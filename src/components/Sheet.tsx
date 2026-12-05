@@ -1,44 +1,49 @@
 /** A bottom sheet of actions (a centred menu on wide screens). Works on web, Android and iOS. */
-import { Modal, Pressable, StyleSheet, useWindowDimensions } from 'react-native';
+import type { LucideIcon } from 'lucide-react-native';
+import { Modal, Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { radius, useColors } from '@/lib/theme';
+import { cn } from '@/lib/utils';
 
-import { Icon, IconName, T } from './ui';
+import { Icon } from './ui/icon';
+import { Text } from './ui/text';
 
-export type SheetAction = { label: string; icon: IconName; onPress: () => void; destructive?: boolean; testID?: string };
+export type SheetAction = { label: string; icon: LucideIcon; onPress: () => void; destructive?: boolean; testID?: string };
 
 export function Sheet({ title, actions, onClose }: { title?: string; actions: SheetAction[] | null; onClose: () => void }) {
-  const c = useColors();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const wide = width >= 700;
   return (
     <Modal visible={!!actions} transparent animationType={wide ? 'fade' : 'slide'} onRequestClose={onClose}>
-      <Pressable style={[styles.backdrop, wide && { justifyContent: 'center' }]} onPress={onClose} accessibilityLabel="Close">
+      <Pressable className={cn('flex-1 bg-black/50', wide ? 'justify-center' : 'justify-end')} onPress={onClose} accessibilityLabel="Close">
         <Pressable
-          style={[
-            styles.sheet,
-            { backgroundColor: c.card, paddingBottom: 12 + insets.bottom },
-            wide && { alignSelf: 'center', width: 380, borderRadius: radius.lg, paddingBottom: 12 },
-          ]}>
+          className={cn(
+            'border-border bg-popover p-2',
+            wide ? 'w-[380px] self-center rounded-2xl border shadow-2xl shadow-black/40' : 'rounded-t-3xl border-t',
+          )}
+          style={wide ? undefined : { paddingBottom: 12 + insets.bottom }}>
+          {!wide ? <View className="mb-1 mt-1 h-1 w-10 self-center rounded-full bg-muted-foreground/30" /> : null}
           {title ? (
-            <T bold muted style={{ paddingHorizontal: 16, paddingVertical: 10 }} numberOfLines={1}>
+            <Text numberOfLines={1} className="px-3 pb-2 pt-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {title}
-            </T>
+            </Text>
           ) : null}
           {(actions ?? []).map((a) => (
             <Pressable
               key={a.label}
               testID={a.testID}
-              accessibilityRole="button"
+              role="button"
               onPress={() => {
                 onClose();
                 a.onPress();
               }}
-              style={({ pressed }) => [styles.action, pressed && { backgroundColor: c.cardAlt }]}>
-              <Icon name={a.icon} color={a.destructive ? c.danger : c.text} />
-              <T style={a.destructive ? { color: c.danger } : undefined}>{a.label}</T>
+              className={cn(
+                'h-12 flex-row items-center gap-3 rounded-xl px-3 active:bg-accent',
+                Platform.select({ web: 'transition-colors hover:bg-accent' }),
+              )}>
+              <Icon as={a.icon} size={18} className={a.destructive ? 'text-destructive' : 'text-muted-foreground'} />
+              <Text className={cn('text-[15px] font-medium', a.destructive && 'text-destructive')}>{a.label}</Text>
             </Pressable>
           ))}
         </Pressable>
@@ -46,9 +51,3 @@ export function Sheet({ title, actions, onClose }: { title?: string; actions: Sh
     </Modal>
   );
 }
-
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  sheet: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, paddingTop: 6 },
-  action: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 18, paddingVertical: 14 },
-});

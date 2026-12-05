@@ -65,6 +65,9 @@ export function startPage(saved: number | undefined | null, count: number, compl
   return Math.min(Math.max(saved ?? 0, 0), count - 1);
 }
 
+/** From this window width the app shows a sidebar instead of a bottom bar. */
+export const WIDE_SCREEN = 900;
+
 /** Library grid: columns for a screen width. */
 export function gridColumns(width: number): number {
   if (width >= 1400) return 8;

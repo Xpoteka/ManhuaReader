@@ -27,7 +27,10 @@ async function signIn(page: Page) {
 
 test.beforeEach(async () => {
   await api('/api/settings', { method: 'PUT', body: { show_adult: true } });
-  for (const s of await api('/api/reader/library')) await api('/api/reader/progress', { method: 'POST', body: { series_id: s.id, read: false } });
+  for (const s of await api('/api/reader/library')) {
+    await api('/api/reader/progress', { method: 'POST', body: { series_id: s.id, read: false } });
+    await api(`/api/reader/shelf/${s.id}`, { method: 'PUT' }); // everything in My library, except where a test says otherwise
+  }
 });
 
 test('a wrong password is refused with a message', async ({ page }) => {
@@ -49,7 +52,7 @@ test('an address that is not ManhuaScraper is explained', async ({ page }) => {
 
 test('read a webtoon chapter to the end, go on to the next, progress syncs', async ({ page }) => {
   await signIn(page);
-  await page.getByLabel('Tower of Tests').first().click();
+  await page.getByLabel('Tower of Tests', { exact: true }).first().click();
   await expect(page.getByTestId('series-title')).toHaveText('Tower of Tests');
   await page.getByTestId('read-next').click(); // "Start reading Chapter 1"
   await expect(page.getByTestId('vertical-reader')).toBeVisible();
@@ -76,7 +79,7 @@ test('read a webtoon chapter to the end, go on to the next, progress syncs', asy
 
 test('paged mode: arrows, tapping the edge, and the saved page', async ({ page }) => {
   await signIn(page);
-  await page.getByLabel('Paged Saga').first().click();
+  await page.getByLabel('Paged Saga', { exact: true }).first().click();
   await page.getByTestId('read-next').click();
   await expect(page.getByTestId('page-indicator')).toHaveText('1 / 5');
   await page.getByTestId('toggle-mode').click();
@@ -103,7 +106,7 @@ test('paged mode: arrows, tapping the edge, and the saved page', async ({ page }
 
 test('mark read from the chapter menu and continue reading', async ({ page }) => {
   await signIn(page);
-  await page.getByLabel('Tower of Tests').first().click();
+  await page.getByLabel('Tower of Tests', { exact: true }).first().click();
   const s = (await api('/api/reader/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
   const detail = await api(`/api/reader/series/${s.id}`);
   const ch2 = detail.chapter_list[1].id;
@@ -123,11 +126,48 @@ test('18+ series disappear when ManhuaScraper hides them', async ({ page }) => {
   await expect(page.getByLabel('Night Garden')).toHaveCount(0);
 });
 
+test('my library and the server library are separate; series can be added and removed', async ({ page }) => {
+  const paged = (await api('/api/reader/library')).find((x: { title: string }) => x.title === 'Paged Saga');
+  await api(`/api/reader/shelf/${paged.id}`, { method: 'DELETE' });
+  await signIn(page);
+  await expect(page.getByTestId('page-title')).toHaveText('My library');
+  await expect(page.getByLabel('Paged Saga', { exact: true })).toHaveCount(0);
+
+  // the server library has everything, and marks what is in my library
+  await page.getByTestId('nav-browse').click();
+  await expect(page.getByTestId('server-library').getByLabel('Paged Saga', { exact: true })).toBeVisible();
+  await page.getByTestId('filter-missing').click();
+  await expect(page.getByTestId('server-library').getByLabel('Tower of Tests', { exact: true })).toHaveCount(0);
+  await page.getByTestId(`toggle-library-${paged.id}`).click();
+  await expect.poll(async () => (await api('/api/reader/library?scope=mine')).map((x: { id: number }) => x.id)).toContain(paged.id);
+
+  await page.getByTestId('nav-index').click();
+  await expect(page.getByTestId('library').getByLabel('Paged Saga', { exact: true })).toBeVisible();
+
+  // and out again from the series page
+  await page.getByTestId('library').getByLabel('Paged Saga', { exact: true }).click();
+  await expect(page.getByTestId('toggle-library')).toHaveText(/In my library/);
+  await page.getByTestId('toggle-library').click();
+  await expect(page.getByTestId('toggle-library')).toHaveText(/Add to library/);
+  await expect.poll(async () => (await api('/api/reader/library?scope=mine')).map((x: { id: number }) => x.id)).not.toContain(paged.id);
+});
+
+test('an empty library points to the server library', async ({ page }) => {
+  for (const s of await api('/api/reader/library')) await api(`/api/reader/shelf/${s.id}`, { method: 'DELETE' });
+  await page.goto('/');
+  await page.getByTestId('username').fill('reader');
+  await page.getByTestId('password').fill('reader-pass');
+  await page.getByTestId('sign-in').click();
+  await expect(page.getByText('Your library is empty')).toBeVisible();
+  await page.getByTestId('empty-browse').click();
+  await expect(page.getByTestId('page-title').last()).toHaveText('Server library');
+});
+
 test('updates list and signing out', async ({ page }) => {
   await signIn(page);
-  await page.getByText('Updates', { exact: true }).click();
+  await page.getByTestId('nav-updates').click();
   await expect(page.getByTestId('updates')).toContainText('Tower of Tests');
-  await page.getByText('Settings', { exact: true }).click();
+  await page.getByTestId('nav-settings').click();
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('sign-in')).toBeVisible();
 });

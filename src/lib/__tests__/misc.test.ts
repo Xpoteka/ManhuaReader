@@ -1,6 +1,6 @@
 import type { SeriesCard } from '../api';
 import { dayLabel, groupByDay } from '../dates';
-import { sortSeries } from '../library';
+import { cardSubtitle, hasOwnLibrary, readFraction, sortSeries, withInLibrary } from '../library';
 import { formatBytes, groupBySeries, pool } from '../offline-types';
 import { load, loadRaw, save } from '../store';
 
@@ -16,6 +16,21 @@ test('library search, unread filter and sorting', () => {
   expect(sortSeries(list, 'unread', '', false).map((s) => s.id)).toEqual([2, 3, 1]);
   expect(sortSeries(list, 'title', 'GAM', false).map((s) => s.id)).toEqual([3]);
   expect(sortSeries(list, 'title', '', true).map((s) => s.id)).toEqual([2, 3]);
+});
+
+test('own library support, optimistic toggles and card lines', () => {
+  const old = card(1, 'Alpha', 0, null);
+  expect(hasOwnLibrary([old])).toBe(false);
+  expect(hasOwnLibrary([])).toBe(true);
+  const fresh = { ...old, in_library: false };
+  expect(hasOwnLibrary([fresh])).toBe(true);
+  expect(withInLibrary([fresh, card(2, 'Beta', 1, null)], 1, true).map((s) => s.in_library)).toEqual([true, undefined]);
+  expect(cardSubtitle(card(1, 'A', 3, null))).toBe('3 unread');
+  expect(cardSubtitle(card(1, 'A', 0, null))).toBe('5 chapters');
+  expect(cardSubtitle({ ...card(1, 'A', 0, null), chapters: 1 })).toBe('1 chapter');
+  expect(cardSubtitle({ ...card(1, 'A', 0, null), chapters: 0 })).toBe('No chapters yet');
+  expect(readFraction(card(1, 'A', 1, null))).toBe(0.8);
+  expect(readFraction({ read: 0, chapters: 0 })).toBe(0);
 });
 
 test('day labels and grouping', () => {

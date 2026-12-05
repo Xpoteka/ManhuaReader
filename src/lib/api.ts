@@ -35,7 +35,12 @@ export type SeriesCard = {
   last_read_at: string | null;
   latest_chapter: number | null;
   next: ChapterBrief | null;
+  /** In the user's own library (ManhuaScraper 2.4.0+; missing on older servers). */
+  in_library?: boolean;
 };
+
+/** Which library: the user's own ("My library") or everything on the server. */
+export type Scope = 'mine' | 'server';
 
 export type ChapterItem = ChapterBrief & {
   pages: number | null;
@@ -78,6 +83,7 @@ export type Update = ChapterBrief & {
   series_title: string;
   cover: string;
   downloaded_at: string | null;
+  in_library?: boolean;
 };
 
 export type ServerInfo = {
@@ -234,16 +240,22 @@ export class Client {
     return this.request('/api/reader/me');
   }
 
-  library(all = false): Promise<SeriesCard[]> {
-    return this.request(`/api/reader/library${all ? '?all=true' : ''}`);
+  /** The server library (series with downloaded chapters), or with `scope: 'mine'` the user's own. */
+  library(scope: Scope = 'server', all = false): Promise<SeriesCard[]> {
+    return this.request(`/api/reader/library?scope=${scope}${all ? '&all=true' : ''}`);
+  }
+
+  /** Adds a series to the user's own library, or takes it out. */
+  setInLibrary(seriesId: number, inLibrary: boolean): Promise<{ series_id: number; in_library: boolean; added_at: string | null }> {
+    return this.request(`/api/reader/shelf/${seriesId}`, { method: inLibrary ? 'PUT' : 'DELETE' });
   }
 
   continueReading(limit = 20): Promise<SeriesCard[]> {
     return this.request(`/api/reader/continue?limit=${limit}`);
   }
 
-  updates(limit = 50): Promise<Update[]> {
-    return this.request(`/api/reader/updates?limit=${limit}`);
+  updates(limit = 50, scope: Scope = 'server'): Promise<Update[]> {
+    return this.request(`/api/reader/updates?limit=${limit}&scope=${scope}`);
   }
 
   series(id: number): Promise<SeriesDetail> {
