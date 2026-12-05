@@ -1,34 +1,40 @@
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
+import { BookOpenText, Monitor, Moon, Rows3, Sun } from 'lucide-react-native';
 import { ReactNode, useEffect, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { Platform, ScrollView, Switch, View } from 'react-native';
 
 import { AccountSettings } from '@/components/AccountSettings';
-import { Button, Chip, T } from '@/components/ui';
+import { PageHeader } from '@/components/PageHeader';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Segmented } from '@/components/ui/segmented';
+import { Text } from '@/components/ui/text';
 import { DEFAULT_PREFS, usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
-import { radius, useColors } from '@/lib/theme';
+import { useColors } from '@/lib/theme';
+import { cn } from '@/lib/utils';
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  const c = useColors();
+function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <View style={{ gap: 6 }}>
-      <T bold muted size={13} style={{ textTransform: 'uppercase', marginLeft: 4 }}>
-        {title}
-      </T>
-      <View style={[styles.card, { backgroundColor: c.card }]}>{children}</View>
+    <View className="gap-2">
+      <View className="gap-0.5 px-1">
+        <Text className="text-base font-semibold">{title}</Text>
+        {description ? <Text className="text-sm text-muted-foreground">{description}</Text> : null}
+      </View>
+      <Card className="gap-0 py-0">{children}</Card>
     </View>
   );
 }
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Row({ label, hint, children, last }: { label: string; hint?: string; children: ReactNode; last?: boolean }) {
   return (
-    <View style={styles.row}>
-      <View style={{ flex: 1, minWidth: 160 }}>
-        <T>{label}</T>
-        {hint ? <T muted size={13}>{hint}</T> : null}
+    <View className={cn('flex-row flex-wrap items-center gap-3 px-5 py-3.5', !last && 'border-b border-border/70')}>
+      <View className="min-w-[160px] flex-1 gap-0.5">
+        <Text className="text-[15px] font-medium">{label}</Text>
+        {hint ? <Text className="text-xs text-muted-foreground">{hint}</Text> : null}
       </View>
-      <View style={styles.controls}>{children}</View>
+      <View className="flex-row flex-wrap items-center gap-2">{children}</View>
     </View>
   );
 }
@@ -43,70 +49,88 @@ export default function Settings() {
     client?.me().then((m) => setServerVersion(m.version)).catch(() => setServerVersion(null));
   }, [client]);
 
+  const toggle = (value: boolean, onValueChange: (v: boolean) => void) => (
+    <Switch value={value} onValueChange={onValueChange} trackColor={{ true: c.accent, false: c.cardAlt }} thumbColor="#fff" />
+  );
+
   return (
-    <ScrollView contentContainerStyle={{ padding: 16, gap: 20, maxWidth: 720, width: '100%', alignSelf: 'center' }}>
-      <Section title="Reading">
-        <Row label="Reading mode" hint="Per series too, from the reader's menu">
-          <Chip testID="pref-vertical" label="Vertical" active={prefs.mode === 'vertical'} onPress={() => update({ mode: 'vertical' })} />
-          <Chip testID="pref-paged" label="Paged" active={prefs.mode === 'paged'} onPress={() => update({ mode: 'paged' })} />
+    <ScrollView className="flex-1 bg-background" contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40, gap: 24, maxWidth: 760, width: '100%', alignSelf: 'center' }}>
+      <PageHeader title="Settings" description="Kept on this device. Reading progress and your library are kept on the server." className="pb-0" />
+
+      <Section title="Reading" description="The reading mode can also be set per series, from the reader.">
+        <Row label="Reading mode">
+          <Segmented
+            value={prefs.mode}
+            onChange={(mode) => update({ mode })}
+            options={[
+              { value: 'vertical', label: 'Vertical', icon: Rows3, testID: 'pref-vertical' },
+              { value: 'paged', label: 'Paged', icon: BookOpenText, testID: 'pref-paged' },
+            ]}
+          />
         </Row>
         <Row label="Page direction" hint="Paged mode">
-          <Chip label="Left to right" active={prefs.direction === 'ltr'} onPress={() => update({ direction: 'ltr' })} />
-          <Chip label="Right to left" active={prefs.direction === 'rtl'} onPress={() => update({ direction: 'rtl' })} />
+          <Segmented
+            value={prefs.direction}
+            onChange={(direction) => update({ direction })}
+            options={[
+              { value: 'ltr', label: 'Left to right' },
+              { value: 'rtl', label: 'Right to left' },
+            ]}
+          />
         </Row>
         <Row label="Space between pages" hint="Vertical mode">
-          {[0, 8, 24].map((g) => (
-            <Chip key={g} label={g === 0 ? 'None' : g === 8 ? 'Small' : 'Large'} active={prefs.gap === g} onPress={() => update({ gap: g })} />
-          ))}
+          <Segmented
+            value={prefs.gap}
+            onChange={(gap) => update({ gap })}
+            options={[
+              { value: 0, label: 'None' },
+              { value: 8, label: 'Small' },
+              { value: 24, label: 'Large' },
+            ]}
+          />
         </Row>
         <Row label="Page width on large screens" hint="Vertical mode">
-          {[600, 800, 1100, 0].map((w) => (
-            <Chip key={w} label={w === 0 ? 'Full' : `${w}`} active={prefs.maxWidth === w} onPress={() => update({ maxWidth: w })} />
-          ))}
+          <Segmented
+            value={prefs.maxWidth}
+            onChange={(maxWidth) => update({ maxWidth })}
+            options={[600, 800, 1100, 0].map((w) => ({ value: w, label: w === 0 ? 'Full' : String(w) }))}
+          />
         </Row>
-        <Row label="Tap the edges to turn pages">
-          <Switch value={prefs.tapToTurn} onValueChange={(v) => update({ tapToTurn: v })} />
-        </Row>
-        {Platform.OS !== 'web' ? (
-          <Row label="Keep the screen on while reading">
-            <Switch value={prefs.keepAwake} onValueChange={(v) => update({ keepAwake: v })} />
-          </Row>
-        ) : null}
-        <Row label="Reset per-series modes" hint={`${Object.keys(prefs.seriesMode).length} series have their own mode`}>
-          <Button title="Reset" kind="ghost" onPress={() => update({ seriesMode: DEFAULT_PREFS.seriesMode })} />
+        <Row label="Tap the edges to turn pages">{toggle(prefs.tapToTurn, (v) => update({ tapToTurn: v }))}</Row>
+        {Platform.OS !== 'web' ? <Row label="Keep the screen on while reading">{toggle(prefs.keepAwake, (v) => update({ keepAwake: v }))}</Row> : null}
+        <Row label="Reset per-series modes" hint={`${Object.keys(prefs.seriesMode).length} series have their own mode`} last>
+          <Button title="Reset" variant="outline" size="sm" onPress={() => update({ seriesMode: DEFAULT_PREFS.seriesMode })} />
         </Row>
       </Section>
 
       <Section title="Appearance">
-        <Row label="Theme">
-          <Chip label="System" active={prefs.theme === 'system'} onPress={() => update({ theme: 'system' })} />
-          <Chip label="Dark" active={prefs.theme === 'dark'} onPress={() => update({ theme: 'dark' })} />
-          <Chip label="Light" active={prefs.theme === 'light'} onPress={() => update({ theme: 'light' })} />
+        <Row label="Theme" last>
+          <Segmented
+            value={prefs.theme}
+            onChange={(theme) => update({ theme })}
+            options={[
+              { value: 'system', label: 'System', icon: Monitor },
+              { value: 'dark', label: 'Dark', icon: Moon },
+              { value: 'light', label: 'Light', icon: Sun },
+            ]}
+          />
         </Row>
       </Section>
 
       <AccountSettings />
 
       <Section title="Server">
-        <Row label="ManhuaScraper" hint={account?.server}>
-          <T muted>{serverVersion ? `v${serverVersion}` : ''}</T>
+        <Row label="ManhuaScraper" hint={account?.server} last={Platform.OS === 'web'}>
+          <Text className="text-sm text-muted-foreground">{serverVersion ? `v${serverVersion}` : ''}</Text>
         </Row>
         {Platform.OS !== 'web' ? (
-          <Row label="Image cache" hint="Pages and covers kept for faster loading (offline downloads stay)">
-            <Button title="Clear" kind="ghost" onPress={() => void Image.clearDiskCache()} />
+          <Row label="Image cache" hint="Pages and covers kept for faster loading (offline downloads stay)" last>
+            <Button title="Clear" variant="outline" size="sm" onPress={() => void Image.clearDiskCache()} />
           </Row>
         ) : null}
       </Section>
 
-      <T muted size={13} style={{ textAlign: 'center', color: c.muted }}>
-        ManhuaReader {Constants.expoConfig?.version ?? ''}
-      </T>
+      <Text className="text-center text-xs text-muted-foreground">ManhuaReader {Constants.expoConfig?.version ?? ''}</Text>
     </ScrollView>
   );
 }
-
-const styles = StyleSheet.create({
-  card: { borderRadius: radius.lg, paddingHorizontal: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, flexWrap: 'wrap' },
-  controls: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' },
-});

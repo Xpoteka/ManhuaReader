@@ -1,33 +1,42 @@
+/**
+ * Colours for the few places that need them as values (navigation, spinners, status bar, the reader).
+ * Everything else is styled with Tailwind classes; the tokens live in src/global.css (shadcn/ui
+ * style) and these mirror them.
+ */
+import { colorScheme as nwColorScheme } from 'nativewind';
+import { useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 
 import { usePrefs } from './prefs';
 
+const hsl = (h: number, s: number, l: number, a = 1) => (a === 1 ? `hsl(${h}, ${s}%, ${l}%)` : `hsla(${h}, ${s}%, ${l}%, ${a})`);
+
 export const palette = {
   dark: {
-    bg: '#0f1115',
-    card: '#181b21',
-    cardAlt: '#20242c',
-    border: '#2a2f38',
-    text: '#eef0f4',
-    muted: '#9aa3b2',
-    accent: '#f0a04b',
-    accentText: '#1a1205',
-    danger: '#ef5b5b',
-    success: '#4cc38a',
-    overlay: 'rgba(10,12,16,0.92)',
+    bg: hsl(240, 10, 3.9),
+    card: hsl(240, 6, 6.5),
+    cardAlt: hsl(240, 3.7, 15.9),
+    border: hsl(240, 3.7, 15.9),
+    text: hsl(0, 0, 98),
+    muted: hsl(240, 5, 64.9),
+    accent: hsl(20.5, 90.2, 48.2),
+    accentText: hsl(60, 9.1, 97.8),
+    danger: hsl(0, 62.8, 50.6),
+    success: hsl(142.1, 70.6, 45.3),
+    overlay: hsl(240, 10, 3.9, 0.86),
   },
   light: {
-    bg: '#f6f7f9',
-    card: '#ffffff',
-    cardAlt: '#eef0f3',
-    border: '#dde1e7',
-    text: '#14171c',
-    muted: '#5d6675',
-    accent: '#d9822b',
-    accentText: '#ffffff',
-    danger: '#d64545',
-    success: '#2f9e6b',
-    overlay: 'rgba(250,250,252,0.95)',
+    bg: hsl(0, 0, 100),
+    card: hsl(0, 0, 100),
+    cardAlt: hsl(240, 4.8, 95.9),
+    border: hsl(240, 5.9, 90),
+    text: hsl(240, 10, 3.9),
+    muted: hsl(240, 3.8, 46.1),
+    accent: hsl(24.6, 95, 53.1),
+    accentText: hsl(60, 9.1, 97.8),
+    danger: hsl(0, 72.2, 50.6),
+    success: hsl(142.1, 70.6, 35.3),
+    overlay: hsl(0, 0, 100, 0.9),
   },
 };
 
@@ -43,4 +52,16 @@ export function useColors(): Colors {
   return useIsDark() ? palette.dark : palette.light;
 }
 
-export const radius = { sm: 6, md: 10, lg: 14 };
+/** Keeps Tailwind's `dark:` classes and CSS variables on the theme chosen in Settings. */
+export function useSyncColorScheme(): boolean {
+  const dark = useIsDark();
+  useEffect(() => {
+    nwColorScheme.set(dark ? 'dark' : 'light');
+  }, [dark]);
+  return dark;
+}
+
+/** The page background with some transparency, for fades over artwork. */
+export function backgroundAlpha(dark: boolean, alpha: number): string {
+  return dark ? hsl(240, 10, 3.9, alpha) : hsl(0, 0, 100, alpha);
+}

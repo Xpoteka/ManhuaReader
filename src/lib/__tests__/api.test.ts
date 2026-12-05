@@ -39,7 +39,7 @@ function fakeFetch(answers: Record<string, { status?: number; body?: unknown }>)
 
 describe('Client', () => {
   it('sends the token as a bearer header and in image URLs', async () => {
-    const { impl, calls } = fakeFetch({ 'GET /api/reader/library': { body: [] } });
+    const { impl, calls } = fakeFetch({ 'GET /api/reader/library?scope=server': { body: [] } });
     const c = new Client('http://nas', 'tok en', impl);
     await c.library();
     expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer tok en');
@@ -47,6 +47,23 @@ describe('Client', () => {
     expect(c.imageUrl('/x')).toBe('http://nas/x?token=tok%20en');
     expect(new Client('http://nas', null).imageUrl('/x')).toBe('http://nas/x');
     expect(c.url('file:///local/p0')).toBe('file:///local/p0');
+  });
+
+  it('asks for the own library or the server library, and adds or removes series', async () => {
+    const { impl, calls } = fakeFetch({
+      'GET /api/reader/library?scope=mine': { body: [] },
+      'GET /api/reader/library?scope=server&all=true': { body: [] },
+      'GET /api/reader/updates?limit=10&scope=mine': { body: [] },
+      'PUT /api/reader/shelf/4': { body: { series_id: 4, in_library: true, added_at: 'x' } },
+      'DELETE /api/reader/shelf/4': { body: { series_id: 4, in_library: false, added_at: null } },
+    });
+    const c = new Client('http://nas', 't', impl);
+    await c.library('mine');
+    await c.library('server', true);
+    await c.updates(10, 'mine');
+    expect((await c.setInLibrary(4, true)).in_library).toBe(true);
+    expect((await c.setInLibrary(4, false)).in_library).toBe(false);
+    expect(calls.map((x) => x.init?.method)).toEqual(['GET', 'GET', 'GET', 'PUT', 'DELETE']);
   });
 
   it('turns errors into messages', async () => {

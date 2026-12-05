@@ -3,13 +3,18 @@
  * their own account): who you are, whether to show 18+ series (when an admin allows it), and a new
  * password. Older servers only show the name and the sign-out button.
  */
+import { KeyRound, LogOut } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { View } from 'react-native';
 
-import { Button, Chip, T } from '@/components/ui';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Segmented } from '@/components/ui/segmented';
+import { Text } from '@/components/ui/text';
 import { Me, supportsAccounts } from '@/lib/api';
 import { useSession } from '@/lib/session';
-import { radius, useColors } from '@/lib/theme';
+import { cn } from '@/lib/utils';
 
 const MIN_PASSWORD = 8;
 
@@ -19,7 +24,6 @@ const choiceOf = (me: Me): AdultChoice =>
   me.show_adult_choice === true ? 'show' : me.show_adult_choice === false ? 'hide' : 'server';
 
 export function AccountSettings() {
-  const c = useColors();
   const { account, client, signOut, updateToken, handleError } = useSession();
   const [me, setMe] = useState<Me | null>(null);
   const [saving, setSaving] = useState(false);
@@ -69,113 +73,102 @@ export function AccountSettings() {
     }
   }
 
-  const input = [styles.input, { backgroundColor: c.bg, borderColor: c.border, color: c.text }];
   const role = me?.role ?? account?.role;
+  const name = account?.username;
 
   return (
-    <View style={{ gap: 6 }} testID="account-settings">
-      <T bold muted size={13} style={{ textTransform: 'uppercase', marginLeft: 4 }}>
-        Account
-      </T>
-      <View style={[styles.card, { backgroundColor: c.card }]}>
-        <View style={styles.row}>
-          <View style={{ flex: 1, minWidth: 160 }}>
-            <T testID="account-name">{account?.username ?? 'Logins are off on this server'}</T>
-            {account?.username ? (
-              <T muted size={13}>
-                {role === 'admin' ? 'Admin' : role === 'reader' ? 'Reader' : 'Signed in'}
-                {accounts ? ' · your reading progress is your own' : ''}
-              </T>
+    <View className="gap-2" testID="account-settings">
+      <View className="gap-0.5 px-1">
+        <Text className="text-base font-semibold">Account</Text>
+        {accounts ? <Text className="text-sm text-muted-foreground">Your reading progress and your library are your own.</Text> : null}
+      </View>
+      <Card className="gap-0 py-0">
+        <View className={cn('flex-row flex-wrap items-center gap-3 px-5 py-3.5', (accounts && me) || message ? 'border-b border-border/70' : '')}>
+          <View className="h-10 w-10 items-center justify-center rounded-full bg-primary/15">
+            <Text className="text-base font-bold uppercase text-primary">{(name ?? 'o').slice(0, 1)}</Text>
+          </View>
+          <View className="min-w-[140px] flex-1 gap-0.5">
+            <Text testID="account-name" className="text-[15px] font-medium">
+              {name ?? 'Logins are off on this server'}
+            </Text>
+            {name ? (
+              <Text className="text-xs text-muted-foreground">{role === 'admin' ? 'Admin' : role === 'reader' ? 'Reader' : 'Signed in'}</Text>
             ) : null}
           </View>
-          <Button testID="sign-out" title="Sign out" kind="ghost" onPress={() => void signOut()} />
+          <Button testID="sign-out" title="Sign out" icon={LogOut} variant="outline" size="sm" onPress={() => void signOut()} />
         </View>
 
         {accounts && me ? (
-          <View style={styles.row}>
-            <View style={{ flex: 1, minWidth: 160 }}>
-              <T>18+ series</T>
-              <T muted size={13}>
+          <View className={cn('flex-row flex-wrap items-center gap-3 px-5 py-3.5', me.can_change_password && 'border-b border-border/70')}>
+            <View className="min-w-[160px] flex-1 gap-0.5">
+              <Text className="text-[15px] font-medium">18+ series</Text>
+              <Text className="text-xs text-muted-foreground">
                 {me.allow_adult
                   ? `${me.show_adult ? 'Shown' : 'Hidden'} now. “ManhuaScraper” follows its Show 18+ content setting.`
                   : 'Hidden. An admin can allow them for your account.'}
-              </T>
+              </Text>
             </View>
             {me.allow_adult ? (
-              <View style={styles.controls}>
-                {(['server', 'show', 'hide'] as AdultChoice[]).map((k) => (
-                  <Chip
-                    key={k}
-                    testID={`adult-${k}`}
-                    label={k === 'server' ? 'ManhuaScraper' : k === 'show' ? 'Show' : 'Hide'}
-                    active={choiceOf(me) === k}
-                    onPress={() => void chooseAdult(k)}
-                  />
-                ))}
-              </View>
+              <Segmented
+                value={choiceOf(me)}
+                onChange={(k) => void chooseAdult(k)}
+                options={(['server', 'show', 'hide'] as AdultChoice[]).map((k) => ({
+                  value: k,
+                  label: k === 'server' ? 'ManhuaScraper' : k === 'show' ? 'Show' : 'Hide',
+                  testID: `adult-${k}`,
+                }))}
+              />
             ) : null}
           </View>
         ) : null}
 
         {accounts && me?.can_change_password ? (
-          <View style={[styles.row, { alignItems: 'stretch', flexDirection: 'column' }]}>
-            <T>Change password</T>
-            <TextInput
+          <View className="gap-2.5 px-5 py-4">
+            <Text className="text-[15px] font-medium">Change password</Text>
+            <Input
               testID="current-password"
-              style={input}
+              icon={KeyRound}
               value={current}
               onChangeText={setCurrent}
               placeholder="Current password"
-              placeholderTextColor={c.muted}
               secureTextEntry
               autoCapitalize="none"
               textContentType="password"
               autoComplete="current-password"
             />
-            <TextInput
+            <Input
               testID="new-password"
-              style={input}
               value={password}
               onChangeText={setPassword}
               placeholder={`New password (at least ${MIN_PASSWORD} characters)`}
-              placeholderTextColor={c.muted}
               secureTextEntry
               autoCapitalize="none"
               textContentType="newPassword"
               autoComplete="new-password"
             />
-            <TextInput
+            <Input
               testID="confirm-password"
-              style={input}
               value={confirm}
               onChangeText={setConfirm}
               placeholder="Repeat the new password"
-              placeholderTextColor={c.muted}
               secureTextEntry
               autoCapitalize="none"
               textContentType="newPassword"
               autoComplete="new-password"
               onSubmitEditing={() => void changePassword()}
             />
-            <View style={{ flexDirection: 'row' }}>
-              <Button testID="change-password" title="Change password" kind="secondary" busy={saving} onPress={() => void changePassword()} />
+            <View className="flex-row">
+              <Button testID="change-password" title="Change password" variant="secondary" busy={saving} onPress={() => void changePassword()} />
             </View>
           </View>
         ) : null}
 
         {message ? (
-          <T testID="account-message" size={13} style={{ paddingBottom: 12, color: message.error ? c.danger : c.muted }}>
+          <Text testID="account-message" className={cn('px-5 pb-4 text-sm', message.error ? 'text-destructive' : 'text-muted-foreground')}>
             {message.text}
-          </T>
+          </Text>
         ) : null}
-      </View>
+      </Card>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  card: { borderRadius: radius.lg, paddingHorizontal: 14 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, flexWrap: 'wrap' },
-  controls: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' },
-  input: { borderWidth: 1, borderRadius: radius.md, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
-});
