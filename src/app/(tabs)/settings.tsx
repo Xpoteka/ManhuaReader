@@ -3,6 +3,7 @@ import { Image } from 'expo-image';
 import { ReactNode, useEffect, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
+import { AccountSettings } from '@/components/AccountSettings';
 import { Button, Chip, T } from '@/components/ui';
 import { DEFAULT_PREFS, usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
@@ -34,7 +35,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 
 export default function Settings() {
   const c = useColors();
-  const { account, client, signOut } = useSession();
+  const { account, client } = useSession();
   const { prefs, update } = usePrefs();
   const [serverVersion, setServerVersion] = useState<string | null>(null);
 
@@ -84,12 +85,11 @@ export default function Settings() {
         </Row>
       </Section>
 
+      <AccountSettings />
+
       <Section title="Server">
         <Row label="ManhuaScraper" hint={account?.server}>
           <T muted>{serverVersion ? `v${serverVersion}` : ''}</T>
-        </Row>
-        <Row label="Signed in as" hint={account?.username ?? 'Logins are off on this server'}>
-          <Button testID="sign-out" title="Sign out" kind="ghost" onPress={() => void signOut()} />
         </Row>
         {Platform.OS !== 'web' ? (
           <Row label="Image cache" hint="Pages and covers kept for faster loading (offline downloads stay)">
