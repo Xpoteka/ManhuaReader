@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 
 import { expect, Page, test } from '@playwright/test';
 
+import { compareVersions } from '../src/lib/api';
+
 const API = 'http://localhost:8787';
 const ROOT = process.env.E2E_ROOT ?? '/tmp/manhuareader-e2e';
 const apiKey = () => JSON.parse(readFileSync(`${ROOT}/config/auth.json`, 'utf8')).api_key as string;
@@ -16,13 +18,13 @@ async function api(path: string, init: { method?: string; body?: unknown } = {})
   return res.json();
 }
 
-async function signIn(page: Page) {
+async function signIn(page: Page, username = 'reader', password = 'reader-pass') {
   await page.goto('/');
   await expect(page.getByTestId('server')).toHaveValue('http://localhost:8787'); // from config.json
-  await page.getByTestId('username').fill('reader');
-  await page.getByTestId('password').fill('reader-pass');
+  await page.getByTestId('username').fill(username);
+  await page.getByTestId('password').fill(password);
   await page.getByTestId('sign-in').click();
-  await expect(page.getByText('Tower of Tests').first()).toBeVisible();
+  await expect(page.getByTestId('page-title').first()).toHaveText('My library');
 }
 
 test.beforeEach(async () => {
@@ -170,4 +172,77 @@ test('updates list and signing out', async ({ page }) => {
   await page.getByTestId('nav-settings').click();
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('sign-in')).toBeVisible();
+});
+
+// ------------------------------------------------------------------ several users (ManhuaScraper 2.3.0+)
+
+/** A place in the sidebar or bottom bar: index (My library), browse (Server library), updates, settings. */
+const tab = (page: Page, name: string) => page.getByTestId(`nav-${name}`);
+/** A series in the server library (a new user's own library starts empty). */
+const onServer = (page: Page, title: string) => page.getByTestId('server-library').getByLabel(title, { exact: true });
+
+async function serverVersion(): Promise<string> {
+  return (await (await fetch(`${API}/api/reader/server`)).json()).version;
+}
+
+/** A fresh reader account "alice" (removed first if an earlier run left it). */
+async function freshReader(allowAdult = false): Promise<number> {
+  for (const u of await api('/api/users')) if (u.username === 'alice') await api(`/api/users/${u.id}`, { method: 'DELETE' });
+  return (await api('/api/users', { method: 'POST', body: { username: 'alice', password: 'alice-pass', allow_adult: allowAdult } })).id;
+}
+
+test('a second user: own account, 18+ only when allowed, own password', async ({ page }) => {
+  test.skip(compareVersions(await serverVersion(), '2.3.0') < 0, 'needs ManhuaScraper 2.3.0 (several users)');
+  const id = await freshReader();
+  await signIn(page, 'alice', 'alice-pass');
+  await tab(page, 'browse').click();
+  await expect(onServer(page, 'Tower of Tests')).toBeVisible();
+  await expect(onServer(page, 'Night Garden')).toHaveCount(0); // 18+ not allowed, though ManhuaScraper shows it
+  await tab(page, 'settings').click();
+  await expect(page.getByTestId('account-name')).toHaveText('alice');
+  await expect(page.getByTestId('account-settings')).toContainText('Reader');
+  await expect(page.getByTestId('account-settings')).toContainText('An admin can allow them');
+
+  // allowed now: alice chooses to hide them anyway, then follows ManhuaScraper again
+  await api(`/api/users/${id}`, { method: 'PUT', body: { allow_adult: true } });
+  await page.reload();
+  await page.getByTestId('adult-hide').click();
+  await expect(page.getByTestId('account-settings')).toContainText('Hidden now');
+  await tab(page, 'browse').click();
+  await expect(onServer(page, 'Tower of Tests')).toBeVisible();
+  await expect(onServer(page, 'Night Garden')).toHaveCount(0);
+  await tab(page, 'settings').click();
+  await page.getByTestId('adult-server').click();
+  await expect(page.getByTestId('account-settings')).toContainText('Shown now');
+  await tab(page, 'browse').click();
+  await expect(onServer(page, 'Night Garden')).toBeVisible();
+
+  // a new password keeps this device signed in
+  await tab(page, 'settings').click();
+  // the screen may still settle right after switching tabs: fill until the fields keep their text
+  await expect(async () => {
+    await page.getByTestId('current-password').fill('alice-pass');
+    await page.getByTestId('new-password').fill('alice-new-pass');
+    await page.getByTestId('confirm-password').fill('alice-new-pass');
+    await expect(page.getByTestId('current-password')).toHaveValue('alice-pass', { timeout: 500 });
+  }).toPass();
+  await page.getByTestId('change-password').click();
+  await expect(page.getByTestId('account-message')).toContainText('Password changed');
+  await tab(page, 'browse').click();
+  await expect(onServer(page, 'Tower of Tests')).toBeVisible();
+  await tab(page, 'settings').click();
+  await page.getByTestId('sign-out').click();
+  await signIn(page, 'alice', 'alice-new-pass');
+});
+
+test("each user's reading progress is their own", async ({ page }) => {
+  test.skip(compareVersions(await serverVersion(), '2.3.0') < 0, 'needs ManhuaScraper 2.3.0 (several users)');
+  await freshReader();
+  const tower = (await api('/api/reader/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
+  await api('/api/reader/progress', { method: 'POST', body: { series_id: tower.id } }); // the admin read it all
+  await signIn(page, 'alice', 'alice-pass');
+  await expect(page.getByText('Your library is empty')).toBeVisible(); // her own library, not the admin's
+  await tab(page, 'browse').click();
+  await onServer(page, 'Tower of Tests').click();
+  await expect(page.getByTestId('read-next')).toContainText('Chapter 1'); // alice starts at the beginning
 });

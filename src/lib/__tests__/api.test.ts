@@ -1,4 +1,4 @@
-import { ApiError, Client, compareVersions, normalizeServer } from '../api';
+import { ApiError, Client, compareVersions, normalizeServer, supportsAccounts } from '../api';
 
 describe('normalizeServer', () => {
   it.each([
@@ -84,6 +84,19 @@ describe('Client', () => {
     await expect(old.serverInfo()).rejects.toThrow('too old');
     const other = new Client('http://nas', null, fakeFetch({ 'GET /api/reader/server': { body: { app: 'Komga' } } }).impl);
     await expect(other.serverInfo()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("changes the user's own settings (ManhuaScraper 2.3.0)", async () => {
+    const me = { username: 'alice', version: '2.3.0', via: 'token', show_adult: true, allow_adult: true, show_adult_choice: true };
+    const { impl, calls } = fakeFetch({ 'PUT /api/reader/me': { body: { ...me, token: 'new' } } });
+    const c = new Client('http://nas', 'old', impl);
+    const res = await c.updateMe({ password: 'new password', current_password: 'old password' });
+    expect(res.token).toBe('new');
+    expect(calls[0].init?.method).toBe('PUT');
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ password: 'new password', current_password: 'old password' });
+    expect(supportsAccounts(me)).toBe(true);
+    expect(supportsAccounts({ username: 'x', version: '2.1.0', via: 'token', show_adult: true })).toBe(false);
+    expect(supportsAccounts(null)).toBe(false);
   });
 
   it('saves progress and marks chapters', async () => {

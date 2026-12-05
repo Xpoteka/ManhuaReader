@@ -72,3 +72,36 @@ test('a completed mark survives a later page change before the save', async () =
   await saver.flush();
   expect(saved).toEqual([[1, 3, 10, true]]);
 });
+
+describe('switchPendingOwner', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const mod = require('@react-native-async-storage/async-storage');
+  const AsyncStorage = mod.default ?? mod;
+  const { PENDING_KEY, PENDING_OWNER_KEY, switchPendingOwner } = jest.requireActual('../progress');
+  const pending = async () => JSON.parse((await AsyncStorage.getItem(PENDING_KEY)) ?? 'null');
+
+  beforeEach(async () => {
+    jest.useRealTimers();
+    await AsyncStorage.clear();
+  });
+
+  test("keeps another account's unsent progress aside, and gives it back", async () => {
+    // from before 0.3.0: no owner yet, so the first account to sign in keeps what waits
+    await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ 1: { page: 3, pages: 9, at: 1 } }));
+    await switchPendingOwner('http://nas:8787|alice');
+    expect(await pending()).toEqual({ 1: { page: 3, pages: 9, at: 1 } });
+    expect(JSON.parse(await AsyncStorage.getItem(PENDING_OWNER_KEY))).toBe('http://nas:8787|alice');
+
+    await switchPendingOwner('http://nas:8787|bob'); // Bob must not send Alice's pages
+    expect(await pending()).toBeNull();
+    await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ 2: { page: 1, pages: 4, at: 2 } }));
+
+    await switchPendingOwner('http://nas:8787|alice');
+    expect(await pending()).toEqual({ 1: { page: 3, pages: 9, at: 1 } });
+    await switchPendingOwner('http://nas:8787|alice'); // same account again: nothing moves
+    expect(await pending()).toEqual({ 1: { page: 3, pages: 9, at: 1 } });
+
+    await switchPendingOwner('http://nas:8787|bob');
+    expect(await pending()).toEqual({ 2: { page: 1, pages: 4, at: 2 } });
+  });
+});

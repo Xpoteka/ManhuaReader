@@ -42,3 +42,11 @@ Downloaded chapters open without a connection, also from the **Downloads** tab, 
 ## 18+ content
 
 When **Show 18+ content** is off in ManhuaScraper, 18+ series disappear from every list and can't be opened, also in the apps.
+
+With ManhuaScraper 2.3.0 and later this is per account: someone an admin hasn't allowed 18+ series never sees them. When it is allowed, **Settings › Account › 18+ series** chooses **ManhuaScraper** (follow its setting, the default), **Show** or **Hide**.
+
+## Accounts (ManhuaScraper 2.3.0 and later)
+
+Everyone signs in with their own ManhuaScraper account; an admin adds them in ManhuaScraper's **Settings › Users**. Reading progress, *Continue reading* and the next chapter are your own, shared by your own devices only. **Settings › Account** shows who is signed in and whether it is an admin or a reader account, and lets you change your password (your other devices are then signed out; this one stays signed in).
+
+Several people can share one device: sign out and the next person signs in. Progress read offline and not yet sent stays with the account that read it and is sent the next time that account signs in. Downloaded chapters (apps) belong to the device and are shared by everyone who signs in on it.

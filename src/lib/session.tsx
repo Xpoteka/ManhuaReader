@@ -5,14 +5,15 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 
-import { ApiError, Client, normalizeServer } from './api';
+import { ApiError, Client, normalizeServer, Role } from './api';
+import { switchPendingOwner } from './progress';
 import { getSecret, setSecret } from './secure';
 import { loadRaw, save } from './store';
 
 const TOKEN_KEY = 'manhuareader.token';
 const ACCOUNT_KEY = 'manhuareader.account';
 
-export type Account = { server: string; username: string | null };
+export type Account = { server: string; username: string | null; role?: Role | null };
 
 type Status = 'loading' | 'signedOut' | 'signedIn';
 
@@ -25,6 +26,8 @@ type SessionValue = {
   signIn: (server: string, username: string, password: string) => Promise<void>;
   signInWithKey: (server: string, apiKey: string) => Promise<void>;
   signOut: () => Promise<void>;
+  /** After a password change: the server's new token for this device (and the name, if it changed). */
+  updateToken: (token: string, username?: string | null) => Promise<void>;
   /** Call with any error from the API: signs out on 401. Returns the message to show. */
   handleError: (e: unknown) => string;
 };
@@ -68,7 +71,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       ]);
       setSuggestedServer(saved?.server || fromConfig);
       if (saved?.server && saved.signedIn) {
-        setAccount({ server: saved.server, username: saved.username });
+        await switchPendingOwner(`${saved.server}|${(saved.username ?? '').toLowerCase()}`);
+        setAccount({ server: saved.server, username: saved.username, role: saved.role ?? null });
         setToken(tok);
         setStatus('signedIn');
       } else {
@@ -77,11 +81,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
-  const finish = useCallback(async (server: string, username: string | null, tok: string | null) => {
+  const finish = useCallback(async (server: string, username: string | null, tok: string | null, role?: Role | null) => {
+    await switchPendingOwner(`${server}|${(username ?? '').toLowerCase()}`);
     await setSecret(TOKEN_KEY, tok);
-    await save(ACCOUNT_KEY, { server, username, signedIn: true });
+    await save(ACCOUNT_KEY, { server, username, role: role ?? null, signedIn: true });
     setSuggestedServer(server);
-    setAccount({ server, username });
+    setAccount({ server, username, role: role ?? null });
     setToken(tok);
     setStatus('signedIn');
   }, []);
@@ -97,7 +102,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       if (!username.trim() || !password) throw new Error('Enter your ManhuaScraper user name and password');
       const res = await client.login(username.trim(), password, deviceName());
-      await finish(server, res.username, res.token);
+      await finish(server, res.username, res.token, res.role ?? null);
     },
     [finish],
   );
@@ -110,7 +115,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const client = new Client(server, key);
       await client.serverInfo();
       const me = await client.me();
-      await finish(server, me.username, key);
+      await finish(server, me.username, key, me.role ?? null);
     },
     [finish],
   );
@@ -123,6 +128,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setAccount(null);
     setStatus('signedOut');
   }, [account, suggestedServer]);
+
+  const updateToken = useCallback(
+    async (tok: string, username?: string | null) => {
+      if (!account) return;
+      const next = { ...account, username: username ?? account.username };
+      await setSecret(TOKEN_KEY, tok);
+      await save(ACCOUNT_KEY, { ...next, signedIn: true });
+      setAccount(next);
+      setToken(tok);
+    },
+    [account],
+  );
 
   const handleError = useCallback(
     (e: unknown) => {
@@ -138,8 +155,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const client = useMemo(() => (account ? new Client(account.server, token) : null), [account, token]);
 
   const value = useMemo(
-    () => ({ status, account, client, suggestedServer, signIn, signInWithKey, signOut, handleError }),
-    [status, account, client, suggestedServer, signIn, signInWithKey, signOut, handleError],
+    () => ({ status, account, client, suggestedServer, signIn, signInWithKey, signOut, updateToken, handleError }),
+    [status, account, client, suggestedServer, signIn, signInWithKey, signOut, updateToken, handleError],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }
