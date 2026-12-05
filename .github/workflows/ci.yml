@@ -34,10 +34,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # The ManhuaScraper branch to test against. Point it back at main once that branch is merged.
-      - run: pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper@${MANHUASCRAPER_REF}"
-        env:
-          MANHUASCRAPER_REF: claude/project-thread-180bnl
+      - run: pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper@main"
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --trace off
         env:
