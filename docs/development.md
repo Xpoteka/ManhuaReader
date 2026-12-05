@@ -64,6 +64,11 @@ The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start
 
 ## CI and releases
 
-[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs the tests, builds the Docker image (amd64, arm64) and the Android APK on every push and pull request. On `main`, when `package.json` has a version with no GitHub Release yet, it publishes the release: image tags `X.Y.Z`, `X.Y` and `stable`, and the APK. [ios.yml](../.github/workflows/ios.yml) uploads each release to TestFlight.
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs three jobs side by side on every push and pull request: the tests (unit and Playwright end to end), the Docker image (amd64 and arm64, without emulation: the arm64 stage of the Dockerfile has no `RUN`, so keep it that way) and the Android APK (arm64-v8a only, C++ through ccache). On `main`:
+
+- as soon as the tests and the image pass (about 5 minutes), the image gets `latest`, and if `package.json` has a version with no image yet, `X.Y.Z`, `X.Y` and `stable`. TrueNAS can update from then on;
+- once the APK is built too, the GitHub Release is published with it, and the release starts [ios.yml](../.github/workflows/ios.yml) for TestFlight.
+
+ios.yml also compile-checks pull requests that change `app.json`, `package.json` or `package-lock.json`, but skips the build when only the version number changed. A newer push to a pull request cancels the older run.
 
 To release: bump `version` in `package.json` **and** `app.json` (CI checks they agree), add `docs/releases/X.Y.Z.md`, merge to `main`.

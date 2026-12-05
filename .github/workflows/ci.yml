@@ -9,6 +9,12 @@ on:
 permissions:
   contents: write   # create GitHub Releases
   packages: write
+  actions: write    # start ios.yml for a new release
+
+# A newer push to the same pull request cancels the older run; main always runs to the end.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/manhuareader
@@ -47,13 +53,14 @@ jobs:
           retention-days: 7
 
   docker:
-    needs: test
+    # Starts right away, next to the tests. On main it pushes only the sha-XXXXXXX tag; the
+    # image job below moves latest, X.Y.Z and stable once the tests have passed.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Lowercase image name
         run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
-      - uses: docker/setup-qemu-action@v3
+      # No QEMU: the web build runs on the runner's own platform and the arm64 stage has no RUN.
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         if: github.event_name != 'pull_request'
@@ -66,7 +73,6 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=sha,format=short
       - name: Build (and push on main)
         uses: docker/build-push-action@v6
@@ -91,7 +97,7 @@ jobs:
           docker rm -f mr
 
   android:
-    needs: test
+    # Starts right away, next to the tests: the APK only reaches a release after they pass.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -104,13 +110,20 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      # The app's C++ (React Native codegen) goes through ccache: React Native's CMake uses it when installed
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: android-${{ runner.os }}
+          max-size: 1G
       - run: npm ci
       - name: Version code from the run number
         run: node -e "const f='app.json',j=require('./'+f);j.expo.android.versionCode=Number(process.env.GITHUB_RUN_NUMBER);require('fs').writeFileSync(f,JSON.stringify(j,null,2))"
       - run: npx expo prebuild -p android --no-install
+      # Only arm64-v8a: every current Android phone and tablet. x86/x86_64 are emulators only and
+      # 32-bit ARM phones are long gone; each extra ABI added 2 to 4 minutes of C++ compiling.
       - name: Build the release APK
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease --no-daemon --build-cache -PreactNativeArchitectures=arm64-v8a
       - name: Sign with the release key (when the repository has one)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -136,10 +149,11 @@ jobs:
           path: out/*.apk
           retention-days: 30
 
-  release:
-    # Automatic: when main carries a version that has no GitHub Release yet, tag the image
-    # built above as X.Y.Z, X.Y and stable, attach the APK and publish the release.
-    needs: [docker, android]
+  image:
+    # The web image for TrueNAS: tag it as soon as the tests and the image build pass, without
+    # waiting for the Android APK. When main carries a version with no image yet, tag the image
+    # built above as X.Y.Z, X.Y and stable (and always latest).
+    needs: [test, docker]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -150,6 +164,28 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag the image
+        run: |
+          v=$(node -p "require('./package.json').version")
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manhuareader"
+          built="$image:sha-${GITHUB_SHA::7}"
+          docker buildx imagetools create -t "$image:latest" "$built"
+          if docker buildx imagetools inspect "$image:$v" >/dev/null 2>&1; then
+            docker buildx imagetools create -t "$image:stable" "$image:$v"
+            echo "Image $v already exists: stable points at it."; exit 0
+          fi
+          docker buildx imagetools create -t "$image:$v" -t "$image:${v%.*}" -t "$image:stable" "$built"
+          echo "::notice::Tagged $image:$v and :stable"
+
+  release:
+    # The GitHub Release with the APK, once the image is tagged and the APK is built. A new
+    # release also starts the iOS TestFlight build: a release made with the workflow token
+    # does not trigger ios.yml by itself.
+    needs: [image, android]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: android-apk
@@ -161,10 +197,8 @@ jobs:
           v=$(node -p "require('./package.json').version")
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manhuareader"
           if gh release view "v$v" >/dev/null 2>&1; then
-            docker buildx imagetools create -t "$image:stable" "$image:$v"
             echo "Release v$v already exists."; exit 0
           fi
-          docker buildx imagetools create -t "$image:$v" -t "$image:${v%.*}" -t "$image:stable" "$image:sha-${GITHUB_SHA::7}"
           {
             echo "**Web app:** Docker image \`$image:$v\` (TrueNAS: \`:stable\` shows *Update available*)."
             echo
@@ -175,3 +209,4 @@ jobs:
             if [ -f "docs/releases/$v.md" ]; then cat "docs/releases/$v.md"; echo; fi
           } > notes.md
           gh release create "v$v" out/*.apk --target "$GITHUB_SHA" --title "ManhuaReader $v" --notes-file notes.md --generate-notes
+          gh workflow run ios.yml --ref "v$v" || echo "::warning::Could not start ios.yml; run it by hand for TestFlight."

@@ -6,17 +6,14 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
-RUN npx expo export -p web
+# config.json is written at start-up from MANHUASCRAPER_URL; the app runs as any user (TrueNAS: 568)
+RUN npx expo export -p web && touch dist/config.json && chmod 666 dist/config.json
 
+# No RUN in this stage: CI builds the arm64 image on an amd64 runner without emulation.
 FROM nginxinc/nginx-unprivileged:1.29-alpine
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
-COPY docker/write-config.sh /docker-entrypoint.d/40-manhuareader-config.sh
+COPY --chmod=755 docker/write-config.sh /docker-entrypoint.d/40-manhuareader-config.sh
 COPY --from=build /app/dist /usr/share/nginx/html
-USER root
-# config.json is written at start-up from MANHUASCRAPER_URL; the app runs as any user (TrueNAS: 568)
-RUN chmod 755 /docker-entrypoint.d/40-manhuareader-config.sh \
- && touch /usr/share/nginx/html/config.json && chmod 666 /usr/share/nginx/html/config.json
-USER 101
 ENV MANHUASCRAPER_URL=""
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1

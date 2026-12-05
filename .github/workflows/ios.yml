@@ -11,7 +11,11 @@ on:
     types: [published]
   workflow_dispatch:
   pull_request:
-    paths: ["app.json", "package.json", "package-lock.json", ".github/workflows/ios.yml"]
+    paths: ["app.json", "package.json", "package-lock.json", ".github/workflows/ios.yml", ".github/scripts/native-changed.js"]
+
+concurrency:
+  group: ios-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ios:
@@ -19,24 +23,47 @@ jobs:
     timeout-minutes: 60
     env:
       HAS_SECRETS: ${{ secrets.ASC_KEY_P8_BASE64 != '' && secrets.APPLE_TEAM_ID != '' }}
+      USE_CCACHE: "1"   # React Native's Podfile then compiles through ccache
     steps:
       - uses: actions/checkout@v4
+      # On a pull request that only bumps the version (every release does), there is nothing
+      # new for iOS to compile: skip the 25-minute build.
+      - name: Anything native changed?
+        id: native
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          node .github/scripts/native-changed.js "$BASE" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@v4
+        if: steps.native.outputs.changed != 'false'
         with:
           node-version: 22
           cache: npm
+      - uses: hendrikmuhs/ccache-action@v1.2
+        if: steps.native.outputs.changed != 'false'
+        with:
+          key: ios-${{ runner.os }}
+          max-size: 2G
       - run: npm ci
+        if: steps.native.outputs.changed != 'false'
       - name: Build number from the run number
+        if: steps.native.outputs.changed != 'false'
         run: node -e "const f='app.json',j=require('./'+f);j.expo.ios.buildNumber=String(process.env.GITHUB_RUN_NUMBER);require('fs').writeFileSync(f,JSON.stringify(j,null,2))"
       - run: npx expo prebuild -p ios
+        if: steps.native.outputs.changed != 'false'
       - name: Compile check (no signing)
-        if: env.HAS_SECRETS != 'true'
+        if: steps.native.outputs.changed != 'false' && (env.HAS_SECRETS != 'true' || github.event_name == 'pull_request')
         run: |
-          echo "::notice::No App Store Connect secrets: only checking that the app compiles."
+          echo "::notice::Only checking that the app compiles (no signing, no upload)."
+          # One simulator architecture (arm64, the runner's own) instead of arm64 + x86_64
           xcodebuild -workspace ios/ManhuaReader.xcworkspace -scheme ManhuaReader -configuration Release \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -20
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            CODE_SIGNING_ALLOWED=NO build | tail -20
+          ccache --show-stats || true
       - name: Archive and upload to TestFlight
-        if: env.HAS_SECRETS == 'true'
+        if: env.HAS_SECRETS == 'true' && github.event_name != 'pull_request'
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
