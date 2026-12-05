@@ -133,6 +133,7 @@ test('paged mode: arrows, tapping the edge, and the saved page', async ({ page }
   await expect(page.getByTestId('page-indicator-small')).toHaveText('3 / 5');
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); // and shows it again
   await page.getByTestId('reader-close').click();
+  await expect(page.getByTestId('series-title')).toBeVisible(); // back on the series page before reloading
   await expect
     .poll(async () => (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga').next.progress?.page)
     .toBe(2);
