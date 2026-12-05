@@ -1,15 +1,24 @@
 # Using the reader
 
-## Library
+## My library and the server library
 
-Every series with downloaded chapters, A to Z. The badge counts unread chapters. **Continue reading** shows the series you read last that still have something to read. Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread** hides series you've finished. Pull down (apps) to refresh.
+The app keeps two libraries apart:
+
+- **My library** is yours: the series you added. The badge counts unread chapters. **Continue reading** at the top shows the series you read last that still have something to read. Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread only** hides series you've finished.
+- **Server library** is everything your ManhuaScraper has downloaded. The bookmark button on a cover adds the series to My library (orange: it is in there; tap again to take it out). **Not in my library** and **In my library** filter the list.
+
+A series can also be added or removed with **Add to library** on its page. Taking a series out of My library keeps its chapters on the server and your reading progress. My library needs ManhuaScraper 2.4.0 or later; with an older server, My library shows the whole server library and says so.
+
+On a computer or tablet the libraries, **Updates**, **Downloads** and **Settings** are in the sidebar; on a phone they are in the bar at the bottom. Pull down (apps) to refresh.
 
 ## Series
 
-The button under the cover starts or continues where you are: the chapter in progress, or the first unread chapter after the last one you read. Each chapter shows **Read** or the page you stopped on.
+The page shows what ManhuaScraper knows about the series: banner, score, publication dates, tags (spoiler tags stay hidden until you tap **spoiler tags**), characters, staff, related series and links (ManhuaScraper 2.2.0 or later; older servers show the cover, genres and description). A related series that is on your server opens in the app.
+
+The orange button starts or continues where you are: the chapter in progress, or the first unread chapter after the last one you read. Each chapter shows **Read** or the page you stopped on.
 
 - Tap a chapter to read it. Long-press it, or tap **⋯**, for **Mark as read/unread**, **Mark this and earlier as read**, and **Download** (apps).
-- **⋮** at the top: mark all read or unread, download unread or all chapters (apps).
+- **⋮** at the top: add to or remove from My library, mark all read or unread, download unread or all chapters (apps).
 - **Newest first / Oldest first** switches the order.
 
 ## Reader

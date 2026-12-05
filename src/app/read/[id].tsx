@@ -16,6 +16,7 @@ import { Progress } from '@/components/ui/misc';
 import { Text } from '@/components/ui/text';
 import type { ChapterDetail, Page } from '@/lib/api';
 import { startPage, Zone } from '@/lib/layout';
+import { chapterDisplay } from '@/lib/metadata';
 import { offlineChapter } from '@/lib/offline';
 import { usePrefs } from '@/lib/prefs';
 import { ProgressSaver } from '@/lib/progress';
@@ -309,8 +310,7 @@ function Reader({ chapterId }: { chapterId: number }) {
                 {chapter.series_title}
               </Text>
               <Text numberOfLines={1} className="text-xs text-zinc-400">
-                {chapter.label}
-                {chapter.title && chapter.title !== chapter.label ? ` · ${chapter.title}` : ''}
+                {chapterDisplay(chapter)}
                 {offline ? ' · offline' : ''}
               </Text>
             </Pressable>

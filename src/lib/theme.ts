@@ -60,3 +60,8 @@ export function useSyncColorScheme(): boolean {
   }, [dark]);
   return dark;
 }
+
+/** The page background with some transparency, for fades over artwork. */
+export function backgroundAlpha(dark: boolean, alpha: number): string {
+  return dark ? hsl(240, 10, 3.9, alpha) : hsl(0, 0, 100, alpha);
+}

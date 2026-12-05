@@ -14,16 +14,19 @@ import {
   EllipsisVertical,
   EyeOff,
   Play,
+  Star,
   Trash2,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Cover, useCoverUri } from '@/components/Cover';
+import { Links, People, Related, Tags } from '@/components/SeriesExtras';
 import { Sheet, SheetAction } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
+import { Fade } from '@/components/ui/fade';
 import { Button, IconButton } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Progress } from '@/components/ui/misc';
@@ -32,9 +35,10 @@ import type { ChapterItem, SeriesDetail } from '@/lib/api';
 import { confirm } from '@/lib/confirm';
 import { useDownloads } from '@/lib/downloads';
 import { readFraction } from '@/lib/library';
+import { chapterDisplay, groupByVolume, mainCastFirst, publishedRange, scoreLabel, staffByName } from '@/lib/metadata';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
-import { useColors } from '@/lib/theme';
+import { backgroundAlpha, useColors, useIsDark } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 
@@ -63,6 +67,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 
 export default function SeriesScreen() {
   const c = useColors();
+  const dark = useIsDark();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -70,18 +75,33 @@ export default function SeriesScreen() {
   const { client, handleError } = useSession();
   const downloads = useDownloads();
   const shelf = useShelf();
-  const backdrop = useCoverUri(seriesId);
   const { data, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => cl.series(seriesId));
+  const blurred = useCoverUri(seriesId, data?.poster);
   const [newestFirst, setNewestFirst] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu] = useState<{ title: string; actions: SheetAction[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const chapters = useMemo(() => {
+  type Row = { kind: 'volume'; key: string; label: string } | { kind: 'chapter'; key: string; ch: ChapterItem; first: boolean; last: boolean };
+  const rows = useMemo(() => {
     const list = data?.chapter_list ?? [];
-    return newestFirst ? [...list].reverse() : list;
+    const groups = groupByVolume(newestFirst ? [...list].reverse() : list);
+    const out: Row[] = [];
+    groups.forEach((g, gi) => {
+      if (groups.length > 1) out.push({ kind: 'volume', key: `v-${gi}`, label: g.volume ? `Volume ${g.volume}` : 'No volume' });
+      g.chapters.forEach((ch, i) => out.push({ kind: 'chapter', key: String(ch.id), ch, first: i === 0, last: i === g.chapters.length - 1 }));
+    });
+    return out;
   }, [data, newestFirst]);
+
+  // the first look-up of artwork and details runs in the background on the server: ask again
+  const pending = data?.metadata === 'pending';
+  useEffect(() => {
+    if (!pending) return;
+    const t = setTimeout(() => void reload(), 30_000);
+    return () => clearTimeout(t);
+  }, [pending, reload]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -180,10 +200,19 @@ export default function SeriesScreen() {
   const wide = width >= 760;
   const status = s.status !== 'unknown' ? s.status[0].toUpperCase() + s.status.slice(1) : null;
   const people = [...new Set([...s.authors, ...s.artists])];
+  const score = scoreLabel({ score: s.score ?? null, rating: s.rating ?? null });
+  const published = publishedRange({ start_date: s.start_date ?? null, end_date: s.end_date ?? null, status: s.status });
+  const cast = mainCastFirst(s.characters).map((p) => ({ name: p.name, sub: p.role, person: p }));
+  // without AniList the staff is just the authors and artists (no pictures), already shown under the title
+  const staffList = staffByName(s.staff);
+  const staff = staffList.some((x) => x.person.image)
+    ? staffList.map((x) => ({ name: x.name, sub: x.roles.join(', ') || null, person: x.person }))
+    : [];
+  const altTitle = s.alt_titles.find((t) => t && t !== s.title);
   const shelfKnown = typeof s.in_library === 'boolean';
 
   const actionsRow = (
-    <View className={cn('flex-row flex-wrap gap-2', !wide && 'w-full')}>
+    <View className={cn('gap-2', wide ? 'flex-row flex-wrap' : 'w-full')}>
       {next && nextLabel ? (
         <Button
           testID="read-next"
@@ -191,7 +220,6 @@ export default function SeriesScreen() {
           title={nextLabel}
           icon={Play}
           onPress={() => router.push(`/read/${next.id}`)}
-          className={cn(!wide && 'flex-1')}
         />
       ) : s.chapters ? (
         <Button
@@ -200,7 +228,6 @@ export default function SeriesScreen() {
           title="All read · read again"
           icon={CheckCheck}
           onPress={() => router.push(`/read/${s.chapter_list[0].id}`)}
-          className={cn(!wide && 'flex-1')}
         />
       ) : null}
       {shelfKnown ? (
@@ -220,19 +247,30 @@ export default function SeriesScreen() {
   const header = (
     <View className="gap-6 pb-3">
       <View className={cn('gap-6', wide ? 'flex-row items-end' : 'items-center')}>
-        <View className="overflow-hidden rounded-2xl border border-white/10 shadow-2xl shadow-black/50" style={{ width: wide ? 210 : 160 }}>
-          <Cover seriesId={s.id} className="rounded-none" />
+        <View className="overflow-hidden rounded-2xl border border-white/10 shadow-2xl shadow-black/50" style={{ width: wide ? 210 : 140 }}>
+          <Cover seriesId={s.id} poster={s.poster} className="rounded-none" />
         </View>
         <View className={cn('min-w-0 gap-3', wide ? 'flex-1 pb-1' : 'w-full items-center')}>
           <View className={cn('flex-row flex-wrap gap-1.5', !wide && 'justify-center')}>
             {s.type ? <Badge variant="secondary" label={s.type} /> : null}
             {status ? <Badge variant={s.status === 'ongoing' ? 'success' : 'outline'} label={status} /> : null}
-            {s.year ? <Badge variant="outline" label={s.year} /> : null}
+            {published ? <Badge variant="outline" label={published} /> : s.year ? <Badge variant="outline" label={s.year} /> : null}
+            {score ? (
+              <Badge variant="outline" testID="score">
+                <Icon as={Star} size={11} className="text-primary" />
+                <Text>{score}</Text>
+              </Badge>
+            ) : null}
             {s.adult ? <Badge variant="destructive" label="18+" /> : null}
           </View>
           <Text variant="h1" className={cn('text-[30px] leading-tight', !wide && 'text-center text-2xl')} testID="series-title">
             {s.title}
           </Text>
+          {altTitle ? (
+            <Text numberOfLines={1} className={cn('-mt-2 text-sm text-muted-foreground', !wide && 'text-center')}>
+              {altTitle}
+            </Text>
+          ) : null}
           {people.length ? (
             <Text className={cn('text-sm text-muted-foreground', !wide && 'text-center')}>{people.join(' · ')}</Text>
           ) : null}
@@ -257,18 +295,17 @@ export default function SeriesScreen() {
         </Pressable>
       ) : null}
 
-      {s.genres.length ? (
-        <View className="flex-row flex-wrap gap-1.5">
-          {s.genres.map((g) => (
-            <Badge key={g} variant="secondary" label={g} className="px-2.5 py-1" />
-          ))}
-        </View>
-      ) : null}
+      <Tags tags={s.tags} genres={s.genres} />
+      {pending ? <Text className="text-xs text-muted-foreground">Looking up artwork, cast and tags…</Text> : null}
+      <People title="Characters" people={cast} testID="characters" />
+      <People title="Staff" people={staff} testID="staff" />
+      <Related relations={s.relations} />
+      <Links links={s.links} />
       {notice ? <Text className="text-sm text-destructive">{notice}</Text> : null}
 
       <View className="mt-2 flex-row items-center gap-3">
         <Text variant="h3">Chapters</Text>
-        <Badge variant="secondary" label={s.chapters} />
+        <Badge variant="secondary" label={s.chapters} className="self-center" />
         {busy ? <ActivityIndicator color={c.accent} /> : null}
         <View className="flex-1" />
         <Button
@@ -285,29 +322,38 @@ export default function SeriesScreen() {
 
   return (
     <View className="flex-1 bg-background">
-      {backdrop.uri ? (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { height: wide ? 420 : 360 }]}>
-          <Image source={{ uri: backdrop.uri, cacheKey: backdrop.cacheKey }} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={40} />
-          <View className="absolute inset-0 bg-background/75" />
-          <View className="absolute bottom-0 left-0 right-0 h-1/2 bg-background/60" />
-          <View className="absolute bottom-0 left-0 right-0 h-1/4 bg-background/80" />
+      {s.banner || blurred.uri ? (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { height: wide ? 440 : 380 }]} testID={s.banner ? 'banner' : undefined}>
+          {s.banner ? (
+            <Image source={{ uri: client.imageUrl(s.banner), cacheKey: client.url(s.banner) }} style={StyleSheet.absoluteFill} contentFit="cover" />
+          ) : (
+            <Image source={{ uri: blurred.uri!, cacheKey: blurred.cacheKey }} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={50} />
+          )}
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: backgroundAlpha(dark, s.banner ? 0.35 : 0.7) }]} />
+          <Fade color={(a) => backgroundAlpha(dark, a)} style={{ top: '25%' }} />
         </View>
       ) : null}
       <FlatList
         testID="chapters"
-        data={chapters}
-        keyExtractor={(ch) => String(ch.id)}
+        data={rows}
+        keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
         contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + 64, paddingBottom: insets.bottom + 40, maxWidth: 1000, width: '100%', alignSelf: 'center' }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.accent} />}
-        renderItem={({ item: ch, index }) => {
+        renderItem={({ item }) => {
+          if (item.kind === 'volume') {
+            return (
+              <Text variant="label" className="mb-2 mt-4">
+                {item.label}
+              </Text>
+            );
+          }
+          const { ch, first, last } = item;
           const read = ch.progress?.completed;
           const p = progressText(ch);
           const dl = downloads.supported ? downloads.stateOf(ch.id) : 'none';
           const inProgress = ch.progress && !read ? (ch.progress.page + 1) / (ch.progress.pages ?? ch.pages ?? 1) : 0;
           const date = dateText(ch.published_at);
-          const first = index === 0;
-          const last = index === chapters.length - 1;
           return (
             <View
               className={cn(
@@ -325,7 +371,7 @@ export default function SeriesScreen() {
                 <View className="min-w-0 flex-1 gap-0.5">
                   <Text numberOfLines={1} className={cn('text-[15px]', read ? 'text-muted-foreground' : 'font-semibold')}>
                     {ch.label}
-                    {ch.title && ch.title !== ch.label ? <Text className="font-normal text-muted-foreground"> · {ch.title}</Text> : null}
+                    {chapterDisplay(ch) !== ch.label ? <Text className="font-normal text-muted-foreground"> · {ch.title}</Text> : null}
                   </Text>
                   <View className="flex-row items-center gap-2">
                     {p ? <Text className={cn('text-xs', read ? 'text-muted-foreground' : 'font-medium text-primary')}>{p}</Text> : null}

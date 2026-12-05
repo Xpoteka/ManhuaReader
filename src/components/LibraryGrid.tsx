@@ -15,7 +15,7 @@ import { Segmented } from './ui/segmented';
 export const SORT_OPTIONS = [
   { value: 'title' as const, label: 'A–Z', icon: ArrowDownAZ, testID: 'sort-title' },
   { value: 'recent' as const, label: 'Recent', icon: Clock, testID: 'sort-recent' },
-  { value: 'unread' as const, label: 'Unread', icon: Eye, testID: 'sort-unread' },
+  { value: 'unread' as const, label: 'Most unread', icon: Eye, testID: 'sort-unread' },
 ];
 
 export function useGrid(gap = 16, padding = 20) {

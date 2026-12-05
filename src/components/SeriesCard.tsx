@@ -39,7 +39,7 @@ export function SeriesTile({
               'overflow-hidden rounded-xl border border-border/60 shadow-sm shadow-black/20',
               Platform.select({ web: 'transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-lg' }),
             )}>
-            <Cover seriesId={s.id} className="rounded-none" />
+            <Cover seriesId={s.id} poster={s.poster} className="rounded-none" />
             {s.unread > 0 ? <Badge label={s.unread > 999 ? '999+' : s.unread} className="absolute right-2 top-2 shadow-sm" /> : null}
             {s.adult ? <Badge variant="destructive" label="18+" className="absolute left-2 top-2" /> : null}
             {fraction > 0 && fraction < 1 ? (
@@ -95,7 +95,7 @@ export function ContinueCard({ s, width }: { s: Card; width: number }) {
           'flex-row gap-3 rounded-xl border border-border bg-card p-2.5',
           Platform.select({ web: 'transition-colors hover:bg-accent' }),
         )}>
-        <Cover seriesId={s.id} style={{ width: 56 }} className="rounded-md" />
+        <Cover seriesId={s.id} poster={s.poster} style={{ width: 56 }} className="rounded-md" />
         <View className="min-w-0 flex-1 justify-between py-0.5">
           <View className="gap-0.5">
             <Text numberOfLines={1} className="text-sm font-semibold">

@@ -4,16 +4,26 @@
 
 [Expo](https://expo.dev) SDK 58 (React Native 0.88, React 19) with [Expo Router](https://docs.expo.dev/router/introduction/) and TypeScript. One codebase builds the web app (React Native Web), Android and iOS. `android/` and `ios/` are generated (`npx expo prebuild`) and not committed; native settings live in `app.json`.
 
+### Styling
+
+Tailwind CSS 3 through [NativeWind](https://www.nativewind.dev) 4 (`className` on React Native components, on web, Android and iOS), with [shadcn/ui](https://ui.shadcn.com)-style components in the manner of [React Native Reusables](https://reactnativereusables.com): the components live in the repo (`src/components/ui/`) and are ours to change. Icons are [Lucide](https://lucide.dev) (`lucide-react-native`).
+
+- Colours are CSS variables in `src/global.css` (`--background`, `--primary` ...), used as `bg-background`, `text-primary` and so on. `dark:` follows the theme in Settings (`useSyncColorScheme` in `src/lib/theme.ts`).
+- `src/lib/theme.ts` mirrors the colours as values for the few places that need them (navigation, spinners, the reader, which is always dark).
+- `cn()` in `src/lib/utils.ts` merges classes. Variants use `class-variance-authority`.
+- Config: `tailwind.config.js`, `babel.config.js` (NativeWind's JSX), `metro.config.js` (`withNativeWind`).
+
 ## Layout
 
 ```
 src/app/                 screens (file-based routes)
   _layout.tsx            providers, sign-in guard
   login.tsx
-  (tabs)/                Library, Updates, Downloads (apps), Settings
+  (tabs)/                My library (index), Server library (browse), Updates, Downloads (apps), Settings
   series/[id].tsx
   read/[id].tsx          the reader
-src/components/          UI pieces; reader/VerticalReader.tsx and reader/PagedReader.tsx
+src/components/          AppNav (sidebar / bottom bar), library grid, series pieces; reader/VerticalReader.tsx and reader/PagedReader.tsx
+src/components/ui/       shadcn-style primitives: Button, Card, Badge, Input, Segmented, Text, Icon ...
 src/lib/
   api.ts                 ManhuaScraper reader API client
   session.tsx            sign-in, token (secure.ts: Keychain/Keystore; secure.web.ts: localStorage)
@@ -22,6 +32,8 @@ src/lib/
   downloads.tsx          download queue
   layout.ts              reader geometry (page heights, page on screen, tap zones)
   prefs.tsx              reader settings
+  shelf.ts, library.ts   My library: add and remove series, sorting and filters
+  metadata.ts            rich metadata helpers (tags, cast, volumes)
 e2e/                     Playwright tests, seed library, static server
 docker/, Dockerfile      web image (nginx)
 ```

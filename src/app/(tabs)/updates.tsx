@@ -11,6 +11,7 @@ import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
 import type { Scope } from '@/lib/api';
 import { groupByDay } from '@/lib/dates';
+import { chapterDisplay } from '@/lib/metadata';
 import { useColors } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
@@ -62,17 +63,16 @@ export default function Updates() {
                 last ? 'rounded-b-xl border-b' : 'border-b border-b-border/60',
                 Platform.select({ web: 'transition-colors hover:bg-accent' }),
               )}>
-              <Cover seriesId={item.series_id} style={{ width: 42 }} className="rounded-md" />
+              <Cover seriesId={item.series_id} poster={item.poster} style={{ width: 42 }} className="rounded-md" />
               <View className="min-w-0 flex-1 gap-0.5">
                 <Text numberOfLines={1} className={cn('text-[15px]', read ? 'text-muted-foreground' : 'font-semibold')}>
                   {item.series_title}
                 </Text>
                 <Text numberOfLines={1} className="text-sm text-muted-foreground">
-                  {item.label}
-                  {item.title && item.title !== item.label ? ` · ${item.title}` : ''}
+                  {chapterDisplay(item)}
                 </Text>
               </View>
-              {item.in_library ? <Icon as={BookHeart} size={15} className="text-muted-foreground" /> : null}
+              {scope === 'server' && item.in_library ? <Icon as={BookHeart} size={15} className="text-muted-foreground" /> : null}
               {read ? <Icon as={Check} size={18} className="text-muted-foreground" /> : <View className="mr-1 h-2.5 w-2.5 rounded-full bg-primary" />}
             </Pressable>
           </Link>

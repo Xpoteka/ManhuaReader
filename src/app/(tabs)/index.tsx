@@ -71,7 +71,7 @@ export default function MyLibrary() {
         <View className="gap-3">
           <Text variant="h4">All series</Text>
           <Toolbar query={query} onQuery={setQuery} placeholder="Search my library" sort={sort} onSort={setSort}>
-            <FilterChip testID="unread-only" label="Unread" active={unreadOnly} onPress={() => setUnreadOnly(!unreadOnly)} />
+            <FilterChip testID="unread-only" label="Unread only" active={unreadOnly} onPress={() => setUnreadOnly(!unreadOnly)} />
           </Toolbar>
         </View>
       ) : null}
@@ -94,7 +94,7 @@ export default function MyLibrary() {
             <Button testID="empty-browse" title="Browse the server library" icon={Server} onPress={browse} />
           </Empty>
         ) : (
-          <Empty icon={Search} title="No series match" text="Try another search, or turn off the Unread filter." />
+          <Empty icon={Search} title="No series match" text="Try another search, or turn off Unread only." />
         )
       }
     />
