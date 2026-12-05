@@ -15,15 +15,59 @@ export type Progress = {
 export type ChapterBrief = {
   id: number;
   number: number;
+  /** The chapter's real name ("The Weakest Hunter"), never just "Chapter 12". Null when no site names it. */
   title: string | null;
+  /** Volume number from MangaDex ("3"). ManhuaScraper 2.2.0 and later. */
+  volume?: string | null;
   label: string;
   progress: Progress | null;
+};
+
+/** A tag: AniList's (ranked, spoilers marked) or, without AniList, one of MangaUpdates' (rank null). */
+export type Tag = {
+  name: string;
+  /** 0 to 100: how strongly it applies. Null for MangaUpdates tags. */
+  rank: number | null;
+  category: string | null;
+  /** Hide until the reader asks to see spoilers. */
+  spoiler: boolean;
+  description: string | null;
+};
+
+/** A character or a staff member. `image` is an API path (load it with `client.imageUrl`), or null. */
+export type Person = {
+  name: string;
+  native: string | null;
+  /** Characters: "Main", "Supporting", "Background". Staff: "Story", "Art (chs 1-179)", "Original Story" ... */
+  role: string | null;
+  image: string | null;
+  url: string | null;
+};
+
+export type Relation = {
+  relation: string | null; // "Sequel", "Prequel", "Adaptation", "Side story" ...
+  title: string | null;
+  type: string | null; // "Manga", "Anime", "Novel"
+  format: string | null; // "MANGA", "TV", "NOVEL" ...
+  image: string | null;
+  url: string | null;
+  /** Set when the related series is in the library: open it in the app. */
+  series_id: number | null;
+};
+
+export type ExternalLink = {
+  site: string;
+  url: string;
+  /** "info" (AniList, MyAnimeList, MangaDex, MangaUpdates), "streaming" (official sites), "social" ... */
+  type: string | null;
 };
 
 export type SeriesCard = {
   id: number;
   title: string;
   cover: string;
+  /** A sharper cover (ManhuaScraper 2.2.0 and later). Null or missing: use `cover`. */
+  poster?: string | null;
   type: string | null;
   status: string;
   year: string | null;
@@ -47,15 +91,46 @@ export type ChapterItem = ChapterBrief & {
   published_at: string | null;
 };
 
-export type SeriesDetail = SeriesCard & {
-  description: string | null;
-  authors: string[];
-  artists: string[];
-  alt_titles: string[];
-  url: string | null;
-  total_chapters: number;
-  chapter_list: ChapterItem[];
+/**
+ * Rich metadata from AniList, MangaDex and MangaUpdates (ManhuaScraper 2.2.0 and later; missing on
+ * older servers). Every field can be null or empty: not every series is described anywhere.
+ */
+export type SeriesMetadata = {
+  /** Wide banner image (API path), or null. */
+  banner: string | null;
+  /** Main colour of the cover, "#e4a15d". */
+  color: string | null;
+  /** AniList average score, 0 to 100. */
+  score: number | null;
+  /** MangaUpdates rating out of 10. */
+  rating: number | null;
+  popularity: number | null;
+  favourites: number | null;
+  /** "2018-03-04", "2018-03" or "2018". */
+  start_date: string | null;
+  end_date: string | null;
+  volumes: number | null;
+  publishers: { name: string; type: string | null }[];
+  tags: Tag[];
+  characters: Person[];
+  /** AniList staff, or the authors (role "Story") and artists (role "Art") without AniList. */
+  staff: Person[];
+  relations: Relation[];
+  links: ExternalLink[];
+  /** "pending": the first look-up is still running, load the series again in a minute. */
+  metadata: 'ready' | 'pending' | 'off';
 };
+
+export type SeriesDetail = SeriesCard &
+  Partial<SeriesMetadata> & {
+    description: string | null;
+    authors: string[];
+    artists: string[];
+    alt_titles: string[];
+    url: string | null;
+    total_chapters: number;
+    chapter_list: ChapterItem[];
+  };
 
 export type Page = {
   index: number;
@@ -70,6 +145,7 @@ export type ChapterDetail = {
   series_title: string;
   number: number;
   title: string | null;
+  volume?: string | null;
   label: string;
   version: string;
   pages: Page[];
@@ -82,6 +158,7 @@ export type Update = ChapterBrief & {
   series_id: number;
   series_title: string;
   cover: string;
+  poster?: string | null;
   downloaded_at: string | null;
   in_library?: boolean;
 };
