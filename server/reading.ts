@@ -1,0 +1,101 @@
+/** Reading state: progress per chapter, "where to continue", and the cards the apps show. */
+import type { Db } from './db.ts';
+import { localPath, type Chapter, type Series } from './scraper.ts';
+
+export type Progress = { chapter_id: number; series_id: number; page: number; pages: number | null; completed: boolean; updated_at: string };
+
+type Row = Omit<Progress, 'completed'> & { completed: number };
+
+export function progressMap(db: Db, userId: number, seriesIds?: number[]): Map<number, Progress> {
+  let rows: Row[];
+  if (seriesIds) {
+    if (!seriesIds.length) return new Map();
+    rows = db.prepare(`SELECT * FROM progress WHERE user_id = ? AND series_id IN (${seriesIds.map(() => '?').join(',')})`).all(userId, ...seriesIds) as Row[];
+  } else {
+    rows = db.prepare('SELECT * FROM progress WHERE user_id = ?').all(userId) as Row[];
+  }
+  return new Map(rows.map((r) => [r.chapter_id, { ...r, completed: !!r.completed }]));
+}
+
+export function shelfIds(db: Db, userId: number): Set<number> {
+  return new Set((db.prepare('SELECT series_id FROM shelf WHERE user_id = ?').all(userId) as { series_id: number }[]).map((r) => r.series_id));
+}
+
+export function progressJson(p: Progress | undefined) {
+  return p ? { page: p.page, pages: p.pages, completed: p.completed, updated_at: p.updated_at } : null;
+}
+
+/** Where to continue: the chapter in progress after the last one read, else the first unread. */
+export function nextUp(chapters: Chapter[], progress: Map<number, Progress>): Chapter | null {
+  let last = -1;
+  chapters.forEach((c, i) => {
+    const p = progress.get(c.id);
+    if (p && (p.completed || p.page > 0)) last = i;
+  });
+  if (last < 0) return chapters[0] ?? null;
+  if (!progress.get(chapters[last].id)!.completed) return chapters[last];
+  return chapters.slice(last + 1).find((c) => !progress.get(c.id)?.completed) ?? null;
+}
+
+export function brief(c: Chapter | null | undefined, progress: Map<number, Progress>) {
+  if (!c) return null;
+  return { id: c.id, number: c.number, title: c.title, volume: c.volume ?? null, label: c.label, progress: progressJson(progress.get(c.id)) };
+}
+
+export function card(s: Series, progress: Map<number, Progress>, shelf: Set<number>) {
+  const chapters = s.chapter_list;
+  const read = chapters.filter((c) => progress.get(c.id)?.completed).length;
+  const touched = chapters.map((c) => progress.get(c.id)?.updated_at).filter((x): x is string => !!x).sort();
+  return {
+    id: s.id,
+    title: s.title,
+    cover: localPath(s.cover),
+    poster: localPath(s.poster),
+    type: s.type,
+    status: s.status,
+    year: s.year,
+    genres: s.genres ?? [],
+    adult: !!s.adult,
+    chapters: chapters.length,
+    read,
+    unread: chapters.length - read,
+    last_read_at: touched.length ? touched[touched.length - 1] : null,
+    latest_chapter: s.latest_chapter,
+    next: brief(nextUp(chapters, progress), progress),
+    in_library: shelf.has(s.id),
+  };
+}
+
+export function saveProgress(db: Db, userId: number, chapterId: number, seriesId: number, page: number, pages: number | null, completed: boolean | null): Progress {
+  const old = db.prepare('SELECT * FROM progress WHERE user_id = ? AND chapter_id = ?').get(userId, chapterId) as Row | undefined;
+  const p = Math.max(0, pages ? Math.min(page, pages - 1) : page);
+  let done = old ? !!old.completed : false;
+  if (completed !== null) done = completed;
+  else if (pages && p >= pages - 1) done = true;
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, chapter_id) DO UPDATE SET series_id = excluded.series_id, page = excluded.page, pages = excluded.pages,
+       completed = excluded.completed, updated_at = excluded.updated_at`,
+  ).run(userId, chapterId, seriesId, p, pages, done ? 1 : 0, now);
+  return { chapter_id: chapterId, series_id: seriesId, page: p, pages, completed: done, updated_at: now };
+}
+
+export function markRead(db: Db, userId: number, chapters: { id: number; series_id: number; pages: number | null }[], read: boolean): number {
+  const now = new Date().toISOString();
+  let changed = 0;
+  for (const c of chapters) {
+    if (read) {
+      const old = db.prepare('SELECT pages FROM progress WHERE user_id = ? AND chapter_id = ?').get(userId, c.id) as { pages: number | null } | undefined;
+      const pages = old?.pages ?? c.pages;
+      db.prepare(
+        `INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)
+         ON CONFLICT(user_id, chapter_id) DO UPDATE SET page = excluded.page, pages = excluded.pages, completed = 1, updated_at = excluded.updated_at`,
+      ).run(userId, c.id, c.series_id, Math.max(0, (pages ?? 1) - 1), pages, now);
+    } else {
+      db.prepare('DELETE FROM progress WHERE user_id = ? AND chapter_id = ?').run(userId, c.id);
+    }
+    changed++;
+  }
+  return changed;
+}

@@ -1,5 +1,5 @@
 /**
- * Sends reading progress to ManhuaScraper without flooding it: one save per chapter at most every
+ * Sends reading progress to the ManhuaReader server without flooding it: one save per chapter at most every
  * `delay` ms while reading, and right away when the chapter is left or the app goes to the
  * background. Saves that fail (offline) wait in device storage and are sent later.
  */
@@ -17,7 +17,7 @@ const stashKey = (owner: string) => `${PENDING_KEY}:${owner}`;
 /**
  * Call when someone signs in. Saves still waiting for another account (it read offline, then someone
  * else signed in on this device) are put aside under that account, and the new account's own waiting
- * saves come back. With several users on one ManhuaScraper, each user's progress is their own.
+ * saves come back. Each account's progress is its own.
  */
 export async function switchPendingOwner(owner: string): Promise<void> {
   const current = await loadRaw<string | null>(PENDING_OWNER_KEY, null);

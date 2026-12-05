@@ -42,4 +42,4 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## This project
 
-ManhuaReader reads a ManhuaScraper library through its `/api/reader/*` API (ManhuaScraper repo, `manhuascraper/reader.py`). See docs/development.md for the layout and tests. Before finishing: `npm run typecheck`, `npm run lint`, `npm test`, and `npm run build:web && npm run e2e` (needs ManhuaScraper installed in Python). Keep `version` equal in package.json and app.json.
+ManhuaReader owns all reader state: accounts, sign-ins, progress, libraries and 18+ choices live in its own server (`server/`, docs/server.md). ManhuaScraper is only an indexer and scraper: the server reads series, chapters and pages from its read-only content API (`/api/content/*`, ManhuaScraper 3.0.0+) with its API key. Never put users or reading state back into ManhuaScraper. See docs/development.md for the layout and tests. Before finishing: `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:server`, and `npm run build:web && npm run e2e` (needs ManhuaScraper installed in Python). Keep `version` equal in package.json and app.json.

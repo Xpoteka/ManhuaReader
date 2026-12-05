@@ -46,3 +46,6 @@ android/
 coverage/
 test-results/
 playwright-report/
+
+# the server run locally (npm run server)
+/data/

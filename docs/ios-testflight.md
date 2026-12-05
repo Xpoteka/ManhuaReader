@@ -36,4 +36,4 @@ Pick your team under **Signing & Capabilities**, then **Product › Archive › 
 
 ## Notes
 
-- The app allows `http://` connections (App Transport Security exception) and asks once for **Local Network** access, which it needs to reach ManhuaScraper on your home network. If you tapped *Don't Allow*, turn it on in **Settings › ManhuaReader › Local Network**.
+- The app allows `http://` connections (App Transport Security exception) and asks once for **Local Network** access, which it needs to reach the ManhuaReader server on your home network. If you tapped *Don't Allow*, turn it on in **Settings › ManhuaReader › Local Network**.

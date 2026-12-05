@@ -1,0 +1,130 @@
+/** A small router and helpers on top of node:http (no framework, no dependencies). */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+import type { User } from './auth.ts';
+
+export class HttpError extends Error {
+  status: number;
+  headers: Record<string, string>;
+  constructor(status: number, message: string, headers: Record<string, string> = {}) {
+    super(message);
+    this.status = status;
+    this.headers = headers;
+  }
+}
+
+export type Ctx = {
+  req: IncomingMessage;
+  res: ServerResponse;
+  url: URL;
+  params: Record<string, string>;
+  /** The signed-in user (routes that need a sign-in only). */
+  user: User;
+  /** The bearer token of the request, if any. */
+  token: string | null;
+  ip: string;
+};
+
+/** Returned by a handler that wrote the response itself (images, files). */
+export const HANDLED = Symbol('handled');
+
+export type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
+export type Access = 'open' | 'user' | 'admin';
+
+type Route = { method: string; pattern: RegExp; keys: string[]; handler: Handler; access: Access };
+
+export class Router {
+  routes: Route[] = [];
+
+  add(method: string, path: string, access: Access, handler: Handler): void {
+    const keys: string[] = [];
+    const source = path.replace(/:(\w+)/g, (_m, key: string) => {
+      keys.push(key);
+      return '([^/]+)';
+    });
+    this.routes.push({ method, pattern: new RegExp(`^${source}$`), keys, handler, access });
+  }
+
+  get(path: string, access: Access, handler: Handler): void {
+    this.add('GET', path, access, handler);
+  }
+  post(path: string, access: Access, handler: Handler): void {
+    this.add('POST', path, access, handler);
+  }
+  put(path: string, access: Access, handler: Handler): void {
+    this.add('PUT', path, access, handler);
+  }
+  delete(path: string, access: Access, handler: Handler): void {
+    this.add('DELETE', path, access, handler);
+  }
+
+  /** The route for a request, or null; `methods` lists what the path allows when only the method is wrong. */
+  match(method: string, pathname: string): { route: Route; params: Record<string, string> } | { allowed: string[] } | null {
+    const allowed: string[] = [];
+    for (const route of this.routes) {
+      const m = route.pattern.exec(pathname);
+      if (!m) continue;
+      const head = method === 'HEAD' && route.method === 'GET';
+      if (route.method !== method && !head) {
+        allowed.push(route.method);
+        continue;
+      }
+      const params: Record<string, string> = {};
+      route.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
+      return { route, params };
+    }
+    return allowed.length ? { allowed } : null;
+  }
+}
+
+export async function readJson(req: IncomingMessage, limit = 4 * 1024 * 1024): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, 'Too much data');
+    chunks.push(chunk as Buffer);
+  }
+  if (!size) return {};
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body as Record<string, unknown>;
+  } catch {
+    // fall through
+  }
+  throw new HttpError(400, 'Send a JSON object');
+}
+
+export function sendJson(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}): void {
+  const body = data === undefined ? '' : JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+    ...headers,
+  });
+  res.end(res.req?.method === 'HEAD' ? undefined : body);
+}
+
+/** Small checks for request bodies. */
+export function str(v: unknown, name: string, { optional = false } = {}): string | undefined {
+  if (v === undefined || v === null) {
+    if (optional) return undefined;
+    throw new HttpError(400, `${name} is missing`);
+  }
+  if (typeof v !== 'string') throw new HttpError(400, `${name} must be text`);
+  return v;
+}
+
+export function bool(v: unknown, name: string): boolean | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'boolean') throw new HttpError(400, `${name} must be true or false`);
+  return v;
+}
+
+export function int(v: string | number | null | undefined, name: string, { min = -Infinity, max = Infinity, fallback }: { min?: number; max?: number; fallback?: number } = {}): number {
+  if ((v === undefined || v === null || v === '') && fallback !== undefined) return fallback;
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw new HttpError(400, `${name} must be a whole number${Number.isFinite(min) ? ` from ${min}` : ''}${Number.isFinite(max) ? ` to ${max}` : ''}`);
+  return n;
+}

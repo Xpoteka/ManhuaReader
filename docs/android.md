@@ -2,7 +2,7 @@
 
 Each release has an APK built by GitHub Actions (`ManhuaReader-X.Y.Z.apk`). Install it on the phone and allow installs from that source when Android asks. Newer APKs install over older ones and keep your downloads and settings.
 
-The app allows plain `http://` connections, because ManhuaScraper usually runs without HTTPS on a home network.
+The app allows plain `http://` connections, because the ManhuaReader server usually runs without HTTPS on a home network.
 
 ## Signing key
 

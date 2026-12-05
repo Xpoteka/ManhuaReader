@@ -1,8 +1,10 @@
 /**
- * Client for ManhuaScraper's reader API (`/api/reader/*`, ManhuaScraper 2.1.0 and later).
+ * Client for ManhuaReader's own server (`/api/*`, ManhuaReader 0.5.0 and later; see docs/server.md).
+ * That server keeps the accounts, reading progress and libraries, and reads series, chapters and
+ * pages from ManhuaScraper with its API key. The apps never talk to ManhuaScraper themselves.
  *
  * The token goes in the `Authorization` header for JSON calls and in `?token=` for image URLs,
- * because `<img>` tags (web) cannot send headers. See ManhuaScraper's docs/api.md, "Reader".
+ * because `<img>` tags (web) cannot send headers.
  */
 
 export type Progress = {
@@ -166,39 +168,50 @@ export type Update = ChapterBrief & {
 export type ServerInfo = {
   app: string;
   version: string;
-  auth: boolean;
-  configured: boolean;
+  /** No account yet: the first one made becomes the admin. */
+  setup_required: boolean;
   authenticated: boolean;
+  min_password?: number;
 };
 
 export type LoginResult = {
-  token: string | null;
-  username: string | null;
-  /** ManhuaScraper 2.3.0 and later (several users). */
-  user_id?: number;
-  role?: Role;
-  expires_in: number | null;
+  token: string;
+  username: string;
+  user_id: number;
+  role: Role;
+  expires_at: string;
   version: string;
 };
 
-/** Admins run ManhuaScraper; readers only use the reader. */
+/** Admins manage accounts and the connection to ManhuaScraper; readers only read. */
 export type Role = 'admin' | 'reader';
 
-export type Me = {
-  username: string | null;
+export type User = {
+  id: number;
+  username: string;
+  role: Role;
+  admin: boolean;
+  /** May see 18+ series (admins always may). */
+  allow_adult: boolean;
+  /** Their own choice: true/false, or null to follow the server's default. */
+  show_adult: boolean | null;
+  has_password: boolean;
+  created_at: string;
+  /** Came over from ManhuaScraper 2.x. */
+  imported: boolean;
+};
+
+export type UserRow = User & { you: boolean; chapters_read: number; last_read_at: string | null; devices: number };
+
+export type Me = Omit<User, 'show_adult'> & {
   version: string;
-  via: string;
   /** Whether 18+ series show for this user right now. */
   show_adult: boolean;
-  // ManhuaScraper 2.3.0 and later (several users):
-  id?: number | null;
-  role?: Role;
-  admin?: boolean;
-  /** May this user choose to see 18+ series (an admin decides). */
-  allow_adult?: boolean;
-  /** Their own choice: true/false, or null to follow ManhuaScraper's "Show 18+ content". */
-  show_adult_choice?: boolean | null;
-  can_change_password?: boolean;
+  /** Their own choice, or null to follow the server's default. */
+  show_adult_choice: boolean | null;
+  /** The server's default for accounts that did not choose. */
+  server_shows_adult: boolean;
+  can_change_password: boolean;
 };
 
 export type MeUpdate = {
@@ -211,10 +224,16 @@ export type MeUpdate = {
 /** The answer to a change; `token` is set when the password changed (the old token stopped working). */
 export type MeUpdated = Me & { token?: string };
 
-/** Servers that know about several users (per-user progress, account settings). */
-export function supportsAccounts(me: Me | null | undefined): boolean {
-  return !!me && typeof me.allow_adult === 'boolean';
-}
+export type ImportSummary = { at: string; users_added: string[]; users_matched: string[]; progress: number; shelf: number };
+
+/** Server settings (admins). The API key itself is never sent back. */
+export type ServerSettings = {
+  scraper_url: string;
+  scraper_api_key_set: boolean;
+  scraper_api_key_hint: string | null;
+  show_adult_default: boolean;
+  last_import: ImportSummary | null;
+};
 
 export class ApiError extends Error {
   constructor(
@@ -226,16 +245,13 @@ export class ApiError extends Error {
   }
 }
 
-/** The oldest ManhuaScraper with the reader API. */
-export const MIN_SERVER_VERSION = '2.1.0';
-
 /**
- * Turns what people type ("nas:8787", "http://10.0.0.5:8787/", "https://manga.example.com/api")
+ * Turns what people type ("nas:8788", "http://10.0.0.5:8788/", "https://manga.example.com/api")
  * into a base URL without a trailing slash.
  */
 export function normalizeServer(input: string): string {
   let s = input.trim();
-  if (!s) throw new Error('Enter the address of your ManhuaScraper');
+  if (!s) throw new Error('Enter the address of your ManhuaReader server');
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `http://${s}`;
   let url: URL;
   try {
@@ -289,7 +305,7 @@ export class Client {
     return new Client(this.server, token, this.fetchImpl);
   }
 
-  /** Absolute URL of an API path ("/api/reader/...") or of a URL the API returned. */
+  /** Absolute URL of an API path ("/api/...") or of a URL the API returned. */
   url(path: string): string {
     if (/^[a-z]+:\/\//i.test(path)) return path;
     return `${this.server}${path.startsWith('/') ? '' : '/'}${path}`;
@@ -327,71 +343,123 @@ export class Client {
     return (await res.json()) as T;
   }
 
-  /** Checks that the address is a ManhuaScraper with the reader API. */
+  /** Checks that the address is a ManhuaReader server. */
   async serverInfo(): Promise<ServerInfo> {
     let info: ServerInfo;
     try {
-      info = await this.request<ServerInfo>('/api/reader/server');
+      info = await this.request<ServerInfo>('/api/server');
     } catch (e) {
-      if (e instanceof ApiError && e.status === 404) {
-        throw new ApiError(
-          `This ManhuaScraper is too old for the reader. Update it to ${MIN_SERVER_VERSION} or later.`,
-          404,
-        );
+      if (e instanceof ApiError && (e.status === 404 || e.status === 401)) {
+        throw new ApiError('That address is not a ManhuaReader server. Use the ManhuaReader address (port 8788), not ManhuaScraper’s.', e.status);
       }
       throw e;
     }
-    if (info?.app !== 'ManhuaScraper') throw new ApiError('That address is not a ManhuaScraper', 0);
+    if (info?.app !== 'ManhuaReader') {
+      throw new ApiError('That address is not a ManhuaReader server. Use the ManhuaReader address (port 8788), not ManhuaScraper’s.', 0);
+    }
     return info;
   }
 
   login(username: string, password: string, device?: string): Promise<LoginResult> {
-    return this.request('/api/reader/login', { method: 'POST', body: { username, password, device } });
+    return this.request('/api/login', { method: 'POST', body: { username, password, device } });
+  }
+
+  /** Creates the first account (an admin), only while there is none. */
+  async setup(username: string, password: string, device?: string): Promise<LoginResult> {
+    const res = await this.request<{ token: string; expires_at: string; user: User; version: string }>('/api/setup', {
+      method: 'POST',
+      body: { username, password, device },
+    });
+    return { token: res.token, username: res.user.username, user_id: res.user.id, role: res.user.role, expires_at: res.expires_at, version: res.version };
+  }
+
+  logout(): Promise<{ ok: boolean }> {
+    return this.request('/api/logout', { method: 'POST' });
   }
 
   me(): Promise<Me> {
-    return this.request('/api/reader/me');
+    return this.request('/api/me');
   }
 
-  /** The user's own settings (ManhuaScraper 2.3.0+): 18+ choice, password. */
+  /** The user's own settings: 18+ choice, password. */
   updateMe(body: MeUpdate): Promise<MeUpdated> {
-    return this.request('/api/reader/me', { method: 'PUT', body });
+    return this.request('/api/me', { method: 'PUT', body });
   }
 
   /** The server library (series with downloaded chapters), or with `scope: 'mine'` the user's own. */
   library(scope: Scope = 'server', all = false): Promise<SeriesCard[]> {
-    return this.request(`/api/reader/library?scope=${scope}${all ? '&all=true' : ''}`);
+    return this.request(`/api/library?scope=${scope}${all ? '&all=true' : ''}`);
   }
 
   /** Adds a series to the user's own library, or takes it out. */
   setInLibrary(seriesId: number, inLibrary: boolean): Promise<{ series_id: number; in_library: boolean; added_at: string | null }> {
-    return this.request(`/api/reader/shelf/${seriesId}`, { method: inLibrary ? 'PUT' : 'DELETE' });
+    return this.request(`/api/shelf/${seriesId}`, { method: inLibrary ? 'PUT' : 'DELETE' });
   }
 
   continueReading(limit = 20): Promise<SeriesCard[]> {
-    return this.request(`/api/reader/continue?limit=${limit}`);
+    return this.request(`/api/continue?limit=${limit}`);
   }
 
   updates(limit = 50, scope: Scope = 'server'): Promise<Update[]> {
-    return this.request(`/api/reader/updates?limit=${limit}&scope=${scope}`);
+    return this.request(`/api/updates?limit=${limit}&scope=${scope}`);
   }
 
   series(id: number): Promise<SeriesDetail> {
-    return this.request(`/api/reader/series/${id}`);
+    return this.request(`/api/series/${id}`);
   }
 
   chapter(id: number): Promise<ChapterDetail> {
-    return this.request(`/api/reader/chapters/${id}`);
+    return this.request(`/api/chapters/${id}`);
   }
 
   saveProgress(chapterId: number, page: number, pages?: number | null, completed?: boolean): Promise<Progress> {
-    return this.request(`/api/reader/progress/${chapterId}`, {
+    return this.request(`/api/progress/${chapterId}`, {
       method: 'PUT',
       body: { page, pages: pages ?? null, completed: completed ?? null },
     });
   }
 
   mark(body: { chapter_ids?: number[]; series_id?: number; up_to?: number; read: boolean }): Promise<{ changed: number }> {
-    return this.request('/api/reader/progress', { method: 'POST', body });
+    return this.request('/api/progress', { method: 'POST', body });
+  }
+
+  // ---------------------------------------------------------------- admins
+
+  users(): Promise<UserRow[]> {
+    return this.request('/api/users');
+  }
+
+  addUser(body: { username: string; password: string; role: Role; allow_adult: boolean }): Promise<UserRow> {
+    return this.request('/api/users', { method: 'POST', body });
+  }
+
+  updateUser(id: number, body: { username?: string; password?: string; role?: Role; allow_adult?: boolean }): Promise<UserRow> {
+    return this.request(`/api/users/${id}`, { method: 'PUT', body });
+  }
+
+  signOutUser(id: number): Promise<{ ok: boolean }> {
+    return this.request(`/api/users/${id}/logout`, { method: 'POST' });
+  }
+
+  removeUser(id: number): Promise<{ ok: boolean }> {
+    return this.request(`/api/users/${id}`, { method: 'DELETE' });
+  }
+
+  settings(): Promise<ServerSettings> {
+    return this.request('/api/settings');
+  }
+
+  updateSettings(body: { scraper_url?: string; scraper_api_key?: string; show_adult_default?: boolean }): Promise<ServerSettings> {
+    return this.request('/api/settings', { method: 'PUT', body });
+  }
+
+  /** Checks the connection to ManhuaScraper. */
+  testScraper(): Promise<{ ok: boolean; app: string; version: string; series: number }> {
+    return this.request('/api/settings/test', { method: 'POST' });
+  }
+
+  /** Brings over the accounts, progress and libraries ManhuaScraper 2.x kept (safe to repeat). */
+  importFromScraper(): Promise<ImportSummary> {
+    return this.request('/api/settings/import', { method: 'POST' });
   }
 }

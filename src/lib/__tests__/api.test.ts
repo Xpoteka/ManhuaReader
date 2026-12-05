@@ -1,11 +1,11 @@
-import { ApiError, Client, compareVersions, normalizeServer, supportsAccounts } from '../api';
+import { ApiError, Client, compareVersions, normalizeServer } from '../api';
 
 describe('normalizeServer', () => {
   it.each([
     ['10.10.10.47:8787', 'http://10.10.10.47:8787'],
     ['  http://nas:8787/  ', 'http://nas:8787'],
     ['https://manga.example.com/scraper/', 'https://manga.example.com/scraper'],
-    ['http://nas:8787/api/reader/library', 'http://nas:8787'],
+    ['http://nas:8787/api/library', 'http://nas:8787'],
     ['HTTP://Nas:8787', 'http://nas:8787'],
   ])('%s -> %s', (input, out) => expect(normalizeServer(input)).toBe(out));
 
@@ -39,11 +39,11 @@ function fakeFetch(answers: Record<string, { status?: number; body?: unknown }>)
 
 describe('Client', () => {
   it('sends the token as a bearer header and in image URLs', async () => {
-    const { impl, calls } = fakeFetch({ 'GET /api/reader/library?scope=server': { body: [] } });
+    const { impl, calls } = fakeFetch({ 'GET /api/library?scope=server': { body: [] } });
     const c = new Client('http://nas', 'tok en', impl);
     await c.library();
     expect((calls[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer tok en');
-    expect(c.imageUrl('/api/reader/chapters/1/pages/0?v=1')).toBe('http://nas/api/reader/chapters/1/pages/0?v=1&token=tok%20en');
+    expect(c.imageUrl('/api/chapters/1/pages/0?v=1')).toBe('http://nas/api/chapters/1/pages/0?v=1&token=tok%20en');
     expect(c.imageUrl('/x')).toBe('http://nas/x?token=tok%20en');
     expect(new Client('http://nas', null).imageUrl('/x')).toBe('http://nas/x');
     expect(c.url('file:///local/p0')).toBe('file:///local/p0');
@@ -51,11 +51,11 @@ describe('Client', () => {
 
   it('asks for the own library or the server library, and adds or removes series', async () => {
     const { impl, calls } = fakeFetch({
-      'GET /api/reader/library?scope=mine': { body: [] },
-      'GET /api/reader/library?scope=server&all=true': { body: [] },
-      'GET /api/reader/updates?limit=10&scope=mine': { body: [] },
-      'PUT /api/reader/shelf/4': { body: { series_id: 4, in_library: true, added_at: 'x' } },
-      'DELETE /api/reader/shelf/4': { body: { series_id: 4, in_library: false, added_at: null } },
+      'GET /api/library?scope=mine': { body: [] },
+      'GET /api/library?scope=server&all=true': { body: [] },
+      'GET /api/updates?limit=10&scope=mine': { body: [] },
+      'PUT /api/shelf/4': { body: { series_id: 4, in_library: true, added_at: 'x' } },
+      'DELETE /api/shelf/4': { body: { series_id: 4, in_library: false, added_at: null } },
     });
     const c = new Client('http://nas', 't', impl);
     await c.library('mine');
@@ -68,9 +68,9 @@ describe('Client', () => {
 
   it('turns errors into messages', async () => {
     const { impl } = fakeFetch({
-      'GET /api/reader/me': { status: 401, body: { detail: 'Log in first' } },
-      'GET /api/reader/series/9': { status: 404, body: {} },
-      'POST /api/reader/login': { status: 409, body: { detail: { message: 'Create a login' } } },
+      'GET /api/me': { status: 401, body: { detail: 'Log in first' } },
+      'GET /api/series/9': { status: 404, body: {} },
+      'POST /api/login': { status: 409, body: { detail: { message: 'Create a login' } } },
     });
     const c = new Client('http://nas', null, impl);
     await expect(c.me()).rejects.toMatchObject({ status: 401, message: 'Log in first' });
@@ -79,30 +79,60 @@ describe('Client', () => {
     await expect(c.library()).rejects.toMatchObject({ status: 0, message: expect.stringContaining("Can't reach") });
   });
 
-  it('explains servers that are too old or not ManhuaScraper', async () => {
-    const old = new Client('http://nas', null, fakeFetch({ 'GET /api/reader/server': { status: 404, body: { detail: 'Not Found' } } }).impl);
-    await expect(old.serverInfo()).rejects.toThrow('too old');
-    const other = new Client('http://nas', null, fakeFetch({ 'GET /api/reader/server': { body: { app: 'Komga' } } }).impl);
+  it('explains an address that is not a ManhuaReader server (ManhuaScraper, Komga ...)', async () => {
+    // ManhuaScraper 3 answers 401 on /api/server without its API key; 2.x answered 404
+    const scraper = new Client('http://nas', null, fakeFetch({ 'GET /api/server': { status: 401, body: { detail: 'Log in first' } } }).impl);
+    await expect(scraper.serverInfo()).rejects.toThrow('not a ManhuaReader server');
+    const old = new Client('http://nas', null, fakeFetch({ 'GET /api/server': { status: 404, body: { detail: 'Not Found' } } }).impl);
+    await expect(old.serverInfo()).rejects.toThrow('port 8788');
+    const other = new Client('http://nas', null, fakeFetch({ 'GET /api/server': { body: { app: 'Komga' } } }).impl);
     await expect(other.serverInfo()).rejects.toBeInstanceOf(ApiError);
+    const ok = new Client('http://nas', null, fakeFetch({ 'GET /api/server': { body: { app: 'ManhuaReader', version: '0.5.0', setup_required: true, authenticated: false } } }).impl);
+    expect((await ok.serverInfo()).setup_required).toBe(true);
   });
 
-  it("changes the user's own settings (ManhuaScraper 2.3.0)", async () => {
-    const me = { username: 'alice', version: '2.3.0', via: 'token', show_adult: true, allow_adult: true, show_adult_choice: true };
-    const { impl, calls } = fakeFetch({ 'PUT /api/reader/me': { body: { ...me, token: 'new' } } });
+  it('creates the first account and manages users and the ManhuaScraper connection', async () => {
+    const { impl, calls } = fakeFetch({
+      'POST /api/setup': { body: { token: 't', expires_at: 'x', version: '0.5.0', user: { id: 1, username: 'owner', role: 'admin' } } },
+      'GET /api/users': { body: [] },
+      'POST /api/users': { body: { id: 2 } },
+      'PUT /api/users/2': { body: { id: 2 } },
+      'POST /api/users/2/logout': { body: { ok: true } },
+      'DELETE /api/users/2': { body: { ok: true } },
+      'PUT /api/settings': { body: { scraper_url: 'http://nas:8787' } },
+      'POST /api/settings/test': { body: { ok: true, series: 3 } },
+      'POST /api/settings/import': { body: { users_added: ['a'] } },
+    });
+    const c = new Client('http://nas', 't', impl);
+    expect(await c.setup('owner', 'owner-pass')).toMatchObject({ token: 't', username: 'owner', role: 'admin', user_id: 1 });
+    await c.users();
+    await c.addUser({ username: 'a', password: 'a-password', role: 'reader', allow_adult: false });
+    await c.updateUser(2, { allow_adult: true });
+    await c.signOutUser(2);
+    await c.removeUser(2);
+    await c.updateSettings({ scraper_url: 'nas:8787', scraper_api_key: 'k' });
+    expect((await c.testScraper()).series).toBe(3);
+    expect((await c.importFromScraper()).users_added).toEqual(['a']);
+    expect(calls.map((x) => `${x.init?.method} ${x.url.replace('http://nas', '')}`)).toEqual([
+      'POST /api/setup', 'GET /api/users', 'POST /api/users', 'PUT /api/users/2', 'POST /api/users/2/logout', 'DELETE /api/users/2',
+      'PUT /api/settings', 'POST /api/settings/test', 'POST /api/settings/import',
+    ]);
+  });
+
+  it("changes the user's own settings", async () => {
+    const me = { username: 'alice', version: '0.5.0', show_adult: true, allow_adult: true, show_adult_choice: true };
+    const { impl, calls } = fakeFetch({ 'PUT /api/me': { body: { ...me, token: 'new' } } });
     const c = new Client('http://nas', 'old', impl);
     const res = await c.updateMe({ password: 'new password', current_password: 'old password' });
     expect(res.token).toBe('new');
     expect(calls[0].init?.method).toBe('PUT');
     expect(JSON.parse(String(calls[0].init?.body))).toEqual({ password: 'new password', current_password: 'old password' });
-    expect(supportsAccounts(me)).toBe(true);
-    expect(supportsAccounts({ username: 'x', version: '2.1.0', via: 'token', show_adult: true })).toBe(false);
-    expect(supportsAccounts(null)).toBe(false);
   });
 
   it('saves progress and marks chapters', async () => {
     const { impl, calls } = fakeFetch({
-      'PUT /api/reader/progress/5': { body: { page: 2, pages: 10, completed: false } },
-      'POST /api/reader/progress': { body: { changed: 3 } },
+      'PUT /api/progress/5': { body: { page: 2, pages: 10, completed: false } },
+      'POST /api/progress': { body: { changed: 3 } },
     });
     const c = new Client('http://nas', 't', impl);
     await c.saveProgress(5, 2, 10);
