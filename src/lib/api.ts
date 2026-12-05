@@ -168,11 +168,47 @@ export type ServerInfo = {
 export type LoginResult = {
   token: string | null;
   username: string | null;
+  /** ManhuaScraper 2.3.0 and later (several users). */
+  user_id?: number;
+  role?: Role;
   expires_in: number | null;
   version: string;
 };
 
-export type Me = { username: string | null; version: string; via: string; show_adult: boolean };
+/** Admins run ManhuaScraper; readers only use the reader. */
+export type Role = 'admin' | 'reader';
+
+export type Me = {
+  username: string | null;
+  version: string;
+  via: string;
+  /** Whether 18+ series show for this user right now. */
+  show_adult: boolean;
+  // ManhuaScraper 2.3.0 and later (several users):
+  id?: number | null;
+  role?: Role;
+  admin?: boolean;
+  /** May this user choose to see 18+ series (an admin decides). */
+  allow_adult?: boolean;
+  /** Their own choice: true/false, or null to follow ManhuaScraper's "Show 18+ content". */
+  show_adult_choice?: boolean | null;
+  can_change_password?: boolean;
+};
+
+export type MeUpdate = {
+  show_adult?: boolean;
+  reset_show_adult?: boolean;
+  password?: string;
+  current_password?: string;
+};
+
+/** The answer to a change; `token` is set when the password changed (the old token stopped working). */
+export type MeUpdated = Me & { token?: string };
+
+/** Servers that know about several users (per-user progress, account settings). */
+export function supportsAccounts(me: Me | null | undefined): boolean {
+  return !!me && typeof me.allow_adult === 'boolean';
+}
 
 export class ApiError extends Error {
   constructor(
@@ -309,6 +345,11 @@ export class Client {
 
   me(): Promise<Me> {
     return this.request('/api/reader/me');
+  }
+
+  /** The user's own settings (ManhuaScraper 2.3.0+): 18+ choice, password. */
+  updateMe(body: MeUpdate): Promise<MeUpdated> {
+    return this.request('/api/reader/me', { method: 'PUT', body });
   }
 
   library(all = false): Promise<SeriesCard[]> {

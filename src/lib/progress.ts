@@ -10,6 +10,30 @@ export type PendingSave = { page: number; pages: number | null; completed?: bool
 type Pending = Record<string, PendingSave>;
 
 export const PENDING_KEY = 'manhuareader.pendingProgress';
+/** Whose saves wait under PENDING_KEY ("server|user name"), so another account never sends them. */
+export const PENDING_OWNER_KEY = 'manhuareader.pendingProgressOwner';
+const stashKey = (owner: string) => `${PENDING_KEY}:${owner}`;
+
+/**
+ * Call when someone signs in. Saves still waiting for another account (it read offline, then someone
+ * else signed in on this device) are put aside under that account, and the new account's own waiting
+ * saves come back. With several users on one ManhuaScraper, each user's progress is their own.
+ */
+export async function switchPendingOwner(owner: string): Promise<void> {
+  const current = await loadRaw<string | null>(PENDING_OWNER_KEY, null);
+  if (current === owner) return;
+  if (current === null) {
+    // ManhuaReader 0.2 and older kept no owner: what waits is from the one account it had.
+    await save(PENDING_OWNER_KEY, owner);
+    return;
+  }
+  const pending = await loadRaw<Pending>(PENDING_KEY, {});
+  if (current && Object.keys(pending).length) await save(stashKey(current), pending);
+  const mine = await loadRaw<Pending>(stashKey(owner), {});
+  await save(PENDING_KEY, Object.keys(mine).length ? mine : null);
+  await save(stashKey(owner), null);
+  await save(PENDING_OWNER_KEY, owner);
+}
 
 type Storage = {
   load: () => Promise<Pending>;
