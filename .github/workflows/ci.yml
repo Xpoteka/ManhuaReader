@@ -101,7 +101,6 @@ jobs:
           curl -fs localhost:8789/api/server | grep -q '"app":"ManhuaReader"'
           docker logs mr
           docker rm -f mr mr2
-          docker rm -f mr
 
   android:
     needs: test

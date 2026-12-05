@@ -11,7 +11,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npx expo export -p web \
- && mkdir -p /out/data && chmod 777 /out/data
+ && mkdir -p /out/root/data && chmod 777 /out/root/data
 
 FROM node:22-alpine
 WORKDIR /app
@@ -24,8 +24,9 @@ ENV NODE_ENV=production \
 COPY package.json ./
 COPY server/*.ts server/package.json ./server/
 COPY --from=build /app/dist ./dist
-# writable by any user (TrueNAS runs apps as 568); mount a volume here to keep the database
-COPY --from=build /out/data /data
+# /data writable by any user (TrueNAS runs apps as 568); mount a volume here to keep the database.
+# Copied as part of a tree: COPY of the folder itself would create /data as root 755.
+COPY --from=build /out/root/ /
 VOLUME /data
 USER node
 EXPOSE 8080
