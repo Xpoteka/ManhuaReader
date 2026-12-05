@@ -6,7 +6,7 @@ import type { ChapterBrief, Person, Relation, SeriesCard, SeriesDetail, Tag } fr
 
 /** The best cover to show: the sharp poster when the server has one, else the regular cover. */
 export function coverPath(s: Pick<SeriesCard, 'id' | 'cover' | 'poster'>): string {
-  return s.poster || s.cover || `/api/reader/series/${s.id}/cover`;
+  return s.poster || s.cover || `/api/series/${s.id}/cover`;
 }
 
 /** "Chapter 12 · The Return", or just "Chapter 12" when it has no name. */

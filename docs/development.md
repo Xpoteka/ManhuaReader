@@ -25,7 +25,7 @@ src/app/                 screens (file-based routes)
 src/components/          AppNav (sidebar / bottom bar), library grid, series pieces; reader/VerticalReader.tsx and reader/PagedReader.tsx
 src/components/ui/       shadcn-style primitives: Button, Card, Badge, Input, Segmented, Text, Icon ...
 src/lib/
-  api.ts                 ManhuaScraper reader API client
+  api.ts                 client of the ManhuaReader server
   session.tsx            sign-in, token (secure.ts: Keychain/Keystore; secure.web.ts: localStorage)
   progress.ts            batched progress saving with an offline queue
   offline.ts             offline chapters (expo-file-system); offline.web.ts: none on the web
@@ -34,11 +34,19 @@ src/lib/
   prefs.tsx              reader settings
   shelf.ts, library.ts   My library: add and remove series, sorting and filters
   metadata.ts            rich metadata helpers (tags, cast, volumes)
-e2e/                     Playwright tests, seed library, static server
-docker/, Dockerfile      web image (nginx)
+server/                  the ManhuaReader server (see server.md): accounts, progress, libraries, the web app
+  app.ts                 the API
+  auth.ts                accounts, passwords, sign-ins
+  scraper.ts             ManhuaScraper's content API client (API key)
+  reading.ts             progress, "next up", library cards
+  importer.ts            import of ManhuaScraper 2.x accounts and progress
+  db.ts                  SQLite schema (node:sqlite)
+  test/                  node:test tests with a fake ManhuaScraper
+e2e/                     Playwright tests, seed library
+Dockerfile               the server and the web app in one image
 ```
 
-The server side is ManhuaScraper's `/api/reader/*` (see its `docs/api.md`, "Reader").
+The apps talk only to the ManhuaReader server ([server.md](server.md)). It reads series, chapters and pages from ManhuaScraper's read-only content API (`/api/content/*`, see ManhuaScraper's `docs/api.md`, "Content") with ManhuaScraper's API key.
 
 ## Running
 
@@ -49,7 +57,7 @@ npx expo run:ios      # iOS simulator / device (Mac with Xcode)
 npx expo run:android  # Android emulator / device
 ```
 
-A test library to read: install ManhuaScraper (`pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper"`), then `bash e2e/start-scraper.sh` serves a seeded library on `http://localhost:8787` (login `reader` / `reader-pass`).
+A test library to read: install ManhuaScraper 3 (`pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper"`), run `bash e2e/start-scraper.sh` (a seeded library on `http://localhost:8787`), then `npm run build:web && bash e2e/start-reader.sh` (the server and web app on `http://localhost:8788`, login `reader` / `reader-pass`, imported from the seed). `npm run server` starts the server on its own (data in `./data`).
 
 ## Tests
 
@@ -57,10 +65,11 @@ A test library to read: install ManhuaScraper (`pip install "manhuascraper @ git
 npm run typecheck
 npm run lint
 npm test                        # unit tests (Jest): API client, progress saving, reader geometry ...
+npm run test:server             # the server (node:test) against a fake ManhuaScraper
 npm run build:web && npm run e2e   # browser tests on desktop and phone sizes
 ```
 
-The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start-scraper.sh`; `MANHUASCRAPER_PYTHON` picks the Python that has it) and the web build (`e2e/serve.mjs`), then sign in, read in both modes, check progress sync, marking, 18+ hiding and sign-out.
+The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start-scraper.sh`; `MANHUASCRAPER_PYTHON` picks the Python that has it) and the ManhuaReader server with the web build (`e2e/start-reader.sh`), then check the import of ManhuaScraper 2.x accounts and progress, sign in, read in both modes, check progress sync, marking, 18+ per account, users in Settings and sign-out.
 
 ## CI and releases
 

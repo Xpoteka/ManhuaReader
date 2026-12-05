@@ -67,7 +67,7 @@ export async function downloadChapter(
     const covers = coversDir();
     covers.create({ idempotent: true, intermediates: true });
     const cover = new File(covers, String(detail.series_id));
-    if (!cover.exists) await File.downloadFileAsync(client.imageUrl(`/api/reader/series/${detail.series_id}/cover`), cover);
+    if (!cover.exists) await File.downloadFileAsync(client.imageUrl(`/api/series/${detail.series_id}/cover`), cover);
   } catch {
     // no cover yet: the downloads list shows a placeholder
   }

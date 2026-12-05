@@ -5,6 +5,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import { Platform, ScrollView, Switch, View } from 'react-native';
 
 import { AccountSettings } from '@/components/AccountSettings';
+import { AdminSettings } from '@/components/AdminSettings';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -119,8 +120,10 @@ export default function Settings() {
 
       <AccountSettings />
 
+      {account?.role === 'admin' ? <AdminSettings /> : null}
+
       <Section title="Server">
-        <Row label="ManhuaScraper" hint={account?.server} last={Platform.OS === 'web'}>
+        <Row label="ManhuaReader server" hint={account?.server} last={Platform.OS === 'web'}>
           <Text className="text-sm text-muted-foreground">{serverVersion ? `v${serverVersion}` : ''}</Text>
         </Row>
         {Platform.OS !== 'web' ? (

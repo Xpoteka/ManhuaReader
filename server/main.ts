@@ -1,0 +1,45 @@
+/**
+ * Starts ManhuaReader's server: `node server/main.ts` (Node 22.18 or later, no build step).
+ *
+ *   PORT                    8080
+ *   MANHUAREADER_DATA       where reader.db lives (/data in Docker)
+ *   MANHUAREADER_WEB        the web build to serve (dist/)
+ *   MANHUASCRAPER_URL       ManhuaScraper's address, as this server reaches it
+ *   MANHUASCRAPER_API_KEY   its API key (Settings › Security there)
+ *
+ * The last two are defaults: an admin can change them in the app's Settings.
+ */
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { createApp } from './app.ts';
+import { openDb } from './db.ts';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, '..');
+const version = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string }).version;
+const dataDir = resolve(process.env.MANHUAREADER_DATA ?? join(root, 'data'));
+const port = Number(process.env.PORT ?? 8080);
+
+const db = openDb(join(dataDir, 'reader.db'));
+const app = createApp({
+  db,
+  version,
+  webRoot: resolve(process.env.MANHUAREADER_WEB ?? join(root, 'dist')),
+  scraperUrl: process.env.MANHUASCRAPER_URL ?? '',
+  scraperApiKey: process.env.MANHUASCRAPER_API_KEY ?? '',
+});
+
+const server = createServer((req, res) => void app.handle(req, res));
+server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
+  console.log(`ManhuaReader ${version} on port ${port} (data in ${dataDir})`);
+});
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(sig, () => {
+    server.close();
+    db.close();
+    process.exit(0);
+  });
+}

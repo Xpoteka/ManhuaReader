@@ -1,8 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
 /**
- * End-to-end tests of the web build against a real ManhuaScraper (2.1.0+, installed with pip) that
- * serves a small seeded library. `npm run build:web` first. See docs/development.md.
+ * End-to-end tests of the web build, served by ManhuaReader's own server, which reads a small seeded
+ * library from a real ManhuaScraper (3.0.0+, installed with pip). `npm run build:web` first.
+ * See docs/development.md.
  */
 export default defineConfig({
   testDir: 'e2e',
@@ -23,9 +24,10 @@ export default defineConfig({
       timeout: 60_000,
     },
     {
-      command: 'node e2e/serve.mjs 8788 dist http://localhost:8787',
-      url: 'http://localhost:8788/config.json',
+      command: 'bash e2e/start-reader.sh',
+      url: 'http://127.0.0.1:8788/healthz',
       reuseExistingServer: false,
+      timeout: 60_000,
     },
   ],
 });
