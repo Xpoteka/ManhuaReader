@@ -38,7 +38,7 @@ jobs:
       # ManhuaScraper 3.0.0 (content API): its PR branch until it is merged, then main again
       - run: pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper@${MANHUASCRAPER_REF:-main}"
         env:
-          MANHUASCRAPER_REF: claude/project-thread-vlbbt7
+          MANHUASCRAPER_REF: main
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --trace off
         env:
