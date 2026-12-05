@@ -14,7 +14,7 @@ import { Icon } from './ui/icon';
 export function useCoverUri(seriesId: number, poster?: string | null): { uri: string | null; cacheKey: string | undefined } {
   const { client } = useSession();
   const local = offlineCover(seriesId);
-  const path = poster || `/api/reader/series/${seriesId}/cover`;
+  const path = poster || `/api/series/${seriesId}/cover`;
   return { uri: local ?? (client ? client.imageUrl(path) : null), cacheKey: local ?? `${client?.server}${path}` };
 }
 

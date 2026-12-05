@@ -1,6 +1,6 @@
 /**
- * Who is signed in to which ManhuaScraper. The token is kept in secure storage, the address and
- * user name in normal storage. A 401 from the server signs the app out.
+ * Who is signed in to which ManhuaReader server. The token is kept in secure storage, the address
+ * and user name in normal storage. A 401 from the server signs the app out.
  */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
@@ -21,10 +21,13 @@ type SessionValue = {
   status: Status;
   account: Account | null;
   client: Client | null;
-  /** Server address to suggest on the sign-in screen (last used, or the web app's config.json). */
+  /** Server address to suggest on the sign-in screen (last used, or where the web app was loaded from). */
   suggestedServer: string;
+  /** On the web app served by its own server: the address is that server, nothing to type. */
+  sameOrigin: boolean;
   signIn: (server: string, username: string, password: string) => Promise<void>;
-  signInWithKey: (server: string, apiKey: string) => Promise<void>;
+  /** Creates the first account (an admin) on a server that has none yet. */
+  setup: (server: string, username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   /** After a password change: the server's new token for this device (and the name, if it changed). */
   updateToken: (token: string, username?: string | null) => Promise<void>;
@@ -43,16 +46,21 @@ function deviceName(): string {
   return Platform.OS === 'ios' ? 'iOS app' : 'Android app';
 }
 
-/** The web build can ship a config.json next to index.html (the Docker image writes it from MANHUASCRAPER_URL). */
-async function webDefaultServer(): Promise<string> {
-  if (Platform.OS !== 'web') return '';
+/**
+ * The web app's server: ManhuaReader's server serves the web app and answers config.json with
+ * `same_origin: true`, so the app talks to the address it was loaded from. Other hosting can name
+ * a server in config.json.
+ */
+async function webDefaultServer(): Promise<{ server: string; sameOrigin: boolean }> {
+  if (Platform.OS !== 'web') return { server: '', sameOrigin: false };
   try {
     const res = await fetch('/config.json', { cache: 'no-store' });
-    if (!res.ok) return '';
+    if (!res.ok) return { server: '', sameOrigin: false };
     const cfg = await res.json();
-    return typeof cfg?.server === 'string' ? cfg.server : '';
+    if (cfg?.same_origin && globalThis.location?.origin) return { server: globalThis.location.origin, sameOrigin: true };
+    return { server: typeof cfg?.server === 'string' ? cfg.server : '', sameOrigin: false };
   } catch {
-    return '';
+    return { server: '', sameOrigin: false };
   }
 }
 
@@ -61,6 +69,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [suggestedServer, setSuggestedServer] = useState('');
+  const [sameOrigin, setSameOrigin] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -69,7 +78,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         getSecret(TOKEN_KEY),
         webDefaultServer(),
       ]);
-      setSuggestedServer(saved?.server || fromConfig);
+      setSameOrigin(fromConfig.sameOrigin);
+      setSuggestedServer(fromConfig.sameOrigin ? fromConfig.server : saved?.server || fromConfig.server);
       if (saved?.server && saved.signedIn) {
         await switchPendingOwner(`${saved.server}|${(saved.username ?? '').toLowerCase()}`);
         setAccount({ server: saved.server, username: saved.username, role: saved.role ?? null });
@@ -95,39 +105,34 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (serverInput: string, username: string, password: string) => {
       const server = normalizeServer(serverInput);
       const client = new Client(server, null);
-      const info = await client.serverInfo();
-      if (!info.auth) {
-        await finish(server, null, null); // logins are off on that ManhuaScraper
-        return;
-      }
-      if (!username.trim() || !password) throw new Error('Enter your ManhuaScraper user name and password');
+      await client.serverInfo();
+      if (!username.trim() || !password) throw new Error('Enter your user name and password');
       const res = await client.login(username.trim(), password, deviceName());
-      await finish(server, res.username, res.token, res.role ?? null);
+      await finish(server, res.username, res.token, res.role);
     },
     [finish],
   );
 
-  const signInWithKey = useCallback(
-    async (serverInput: string, apiKey: string) => {
+  const setup = useCallback(
+    async (serverInput: string, username: string, password: string) => {
       const server = normalizeServer(serverInput);
-      const key = apiKey.trim();
-      if (!key) throw new Error('Paste the API key from ManhuaScraper › Settings › Security');
-      const client = new Client(server, key);
-      await client.serverInfo();
-      const me = await client.me();
-      await finish(server, me.username, key, me.role ?? null);
+      const client = new Client(server, null);
+      if (!username.trim() || !password) throw new Error('Choose a user name and a password');
+      const res = await client.setup(username.trim(), password, deviceName());
+      await finish(server, res.username, res.token, res.role);
     },
     [finish],
   );
 
   const signOut = useCallback(async () => {
+    if (account && token) void new Client(account.server, token).logout().catch(() => null); // ends this device's sign-in
     await setSecret(TOKEN_KEY, null);
     const server = account?.server ?? suggestedServer;
     await save(ACCOUNT_KEY, { server, username: account?.username ?? null, signedIn: false });
     setToken(null);
     setAccount(null);
     setStatus('signedOut');
-  }, [account, suggestedServer]);
+  }, [account, token, suggestedServer]);
 
   const updateToken = useCallback(
     async (tok: string, username?: string | null) => {
@@ -155,8 +160,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const client = useMemo(() => (account ? new Client(account.server, token) : null), [account, token]);
 
   const value = useMemo(
-    () => ({ status, account, client, suggestedServer, signIn, signInWithKey, signOut, updateToken, handleError }),
-    [status, account, client, suggestedServer, signIn, signInWithKey, signOut, updateToken, handleError],
+    () => ({ status, account, client, suggestedServer, sameOrigin, signIn, setup, signOut, updateToken, handleError }),
+    [status, account, client, suggestedServer, sameOrigin, signIn, setup, signOut, updateToken, handleError],
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

@@ -29,12 +29,16 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npx jest --coverage
+      - run: npm run test:server
       - run: npm run build:web
-      # End-to-end: the web build against a real ManhuaScraper (main) with a seeded library
+      # End-to-end: the web build, served by ManhuaReader's server, against a real ManhuaScraper with a seeded library
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper@main"
+      # ManhuaScraper 3.0.0 (content API): its PR branch until it is merged, then main again
+      - run: pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper@${MANHUASCRAPER_REF:-main}"
+        env:
+          MANHUASCRAPER_REF: main
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --trace off
         env:
@@ -82,13 +86,21 @@ jobs:
         run: |
           docker buildx build --load -t manhuareader:ci .
           # Like TrueNAS: as the "apps" user
-          docker run -d --name mr --user 568:568 -p 8788:8080 -e MANHUASCRAPER_URL=http://nas:8787 manhuareader:ci
+          mkdir -p data && sudo chown 568:568 data
+          docker run -d --name mr --user 568:568 -p 8788:8080 -v "$PWD/data:/data" -e MANHUASCRAPER_URL=http://nas:8787 manhuareader:ci
           for i in $(seq 1 20); do curl -fs localhost:8788/healthz && break; sleep 1; done
-          curl -fs localhost:8788/config.json | grep -q '"server": "http://nas:8787"'
+          curl -fs localhost:8788/api/server | grep -q '"app":"ManhuaReader"'
+          curl -fs localhost:8788/api/server | grep -q '"setup_required":true'
+          curl -fs localhost:8788/config.json | grep -q '"same_origin":true'
           curl -fs localhost:8788/ | grep -qi '<div id="root"'
           curl -fs localhost:8788/series/3 | grep -qi '<div id="root"'
+          test -s data/reader.db
+          # and without a volume, as the image's own user
+          docker run -d --name mr2 -p 8789:8080 manhuareader:ci
+          for i in $(seq 1 20); do curl -fs localhost:8789/healthz && break; sleep 1; done
+          curl -fs localhost:8789/api/server | grep -q '"app":"ManhuaReader"'
           docker logs mr
-          docker rm -f mr
+          docker rm -f mr mr2
 
   android:
     needs: test

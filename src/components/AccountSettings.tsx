@@ -1,7 +1,6 @@
 /**
- * The signed-in account in Settings (ManhuaScraper 2.3.0 and later, where several people can each have
- * their own account): who you are, whether to show 18+ series (when an admin allows it), and a new
- * password. Older servers only show the name and the sign-out button.
+ * The signed-in account in Settings: who you are, whether to show 18+ series (when an admin allows
+ * it), and a new password. Accounts live on the ManhuaReader server.
  */
 import { KeyRound, LogOut } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
@@ -12,7 +11,7 @@ import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
-import { Me, supportsAccounts } from '@/lib/api';
+import type { Me } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -37,7 +36,7 @@ export function AccountSettings() {
   }, [client]);
   useEffect(load, [load]);
 
-  const accounts = supportsAccounts(me);
+  const accounts = !!me;
 
   async function chooseAdult(choice: AdultChoice) {
     if (!client || !me) return;
@@ -104,7 +103,7 @@ export function AccountSettings() {
               <Text className="text-[15px] font-medium">18+ series</Text>
               <Text className="text-xs text-muted-foreground">
                 {me.allow_adult
-                  ? `${me.show_adult ? 'Shown' : 'Hidden'} now. “ManhuaScraper” follows its Show 18+ content setting.`
+                  ? `${me.show_adult ? 'Shown' : 'Hidden'} now. “Server default” follows what an admin set for everyone (${me.server_shows_adult ? 'shown' : 'hidden'}).`
                   : 'Hidden. An admin can allow them for your account.'}
               </Text>
             </View>
@@ -114,7 +113,7 @@ export function AccountSettings() {
                 onChange={(k) => void chooseAdult(k)}
                 options={(['server', 'show', 'hide'] as AdultChoice[]).map((k) => ({
                   value: k,
-                  label: k === 'server' ? 'ManhuaScraper' : k === 'show' ? 'Show' : 'Hide',
+                  label: k === 'server' ? 'Server default' : k === 'show' ? 'Show' : 'Hide',
                   testID: `adult-${k}`,
                 }))}
               />

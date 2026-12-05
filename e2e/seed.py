@@ -3,13 +3,18 @@
     python e2e/seed.py /tmp/mr-e2e          # then:
     MANHUASCRAPER_DATA=/tmp/mr-e2e/config MANHUASCRAPER_LIBRARY=/tmp/mr-e2e/library manhuascraper serve
 
-Login: reader / reader-pass. Needs ManhuaScraper 2.1.0 or later installed (pip).
+It looks like an install updated from ManhuaScraper 2.x: the account "reader" (reader-pass, an admin)
+and one chapter of reading progress wait in ManhuaScraper's export, so ManhuaReader's server imports
+them on its first start. ManhuaScraper's own login is scraper / scraper-pass. Needs ManhuaScraper
+3.0.0 or later installed (pip).
 """
 
 from __future__ import annotations
 
 import io
+import json
 import shutil
+import sqlite3
 import sys
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -17,11 +22,12 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from manhuascraper.auth import Auth
+from manhuascraper.auth import Auth, hash_password
 from manhuascraper.db import Chapter, DownloadState, Event, IndexState, Series, make_sessionmaker
 from manhuascraper.sources.base import SeriesStatus
 
-USER, PASSWORD = "reader", "reader-pass"
+USER, PASSWORD = "reader", "reader-pass"  # ManhuaReader, imported from the 2.x export
+SCRAPER_USER, SCRAPER_PASSWORD = "scraper", "scraper-pass"
 
 SERIES = [
     # title, (width, height) of pages, chapters, pages per chapter, adult
@@ -48,7 +54,13 @@ def main(root: Path) -> None:
     config, library = root / "config", root / "library"
     config.mkdir(parents=True)
     library.mkdir()
-    Auth(config / "auth.json").setup(USER, PASSWORD)
+    auth = Auth(config / "auth.json")
+    auth.setup(SCRAPER_USER, SCRAPER_PASSWORD)
+    # as ManhuaScraper 3.0.0 keeps the accounts of 2.x for ManhuaReader's import
+    data = json.loads((config / "auth.json").read_text())
+    data["former_users"] = [{"id": 1, "username": USER, "password_hash": hash_password(PASSWORD, 1000), "role": "admin",
+                             "allow_adult": True, "show_adult": None, "created_at": "2026-12-01T00:00:00+00:00"}]
+    (config / "auth.json").write_text(json.dumps(data))
     Session = make_sessionmaker(str(config / "manhuascraper.db"))
     now = datetime.now(timezone.utc)
     with Session.begin() as session:
@@ -77,7 +89,21 @@ def main(root: Path) -> None:
                 session.flush()
                 session.add(Event(kind="downloaded", level="success", series_id=s.id, chapter_id=ch.id,
                                   message=f"{title} chapter {n}", at=now - timedelta(hours=10 * (chapters - n) + k)))
-    print(f"Library in {root} (login {USER} / {PASSWORD})")
+    # 2.x reading progress, as 3.0.0 keeps it: the reader read the first page of Paged Saga chapter 1
+    con = sqlite3.connect(config / "manhuascraper.db")
+    first = con.execute("SELECT c.id, c.series_id FROM chapters c JOIN series s ON s.id = c.series_id "
+                        "WHERE s.title = 'Paged Saga' ORDER BY c.number LIMIT 1").fetchone()
+    con.executescript("""
+        CREATE TABLE legacy_read_progress (user_id INTEGER, chapter_id INTEGER, series_id INTEGER, page INTEGER,
+            pages INTEGER, completed BOOLEAN, updated_at DATETIME, PRIMARY KEY (user_id, chapter_id));
+        CREATE TABLE legacy_reader_shelf (user_id INTEGER, series_id INTEGER, added_at DATETIME,
+            PRIMARY KEY (user_id, series_id));
+    """)
+    con.execute("INSERT INTO legacy_read_progress VALUES (1, ?, ?, 1, 5, 0, '2026-12-04 10:00:00.000000')", first)
+    con.execute("INSERT INTO legacy_reader_shelf VALUES (1, ?, '2026-12-04 09:00:00.000000')", (first[1],))
+    con.commit()
+    con.close()
+    print(f"Library in {root} (ManhuaReader login {USER} / {PASSWORD} after the import)")
 
 
 if __name__ == "__main__":

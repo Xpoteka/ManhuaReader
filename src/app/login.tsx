@@ -1,5 +1,5 @@
-import { BookOpen, CircleAlert, KeyRound, Lock, Server, User } from 'lucide-react-native';
-import { useState } from 'react';
+import { BookOpen, CircleAlert, Lock, Server, User } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -9,24 +9,53 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/misc';
 import { Text } from '@/components/ui/text';
+import { Client, normalizeServer } from '@/lib/api';
 import { useSession } from '@/lib/session';
 
 export default function Login() {
-  const { signIn, signInWithKey, suggestedServer } = useSession();
+  const { signIn, setup, suggestedServer, sameOrigin } = useSession();
   const [server, setServer] = useState(suggestedServer);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [useKey, setUseKey] = useState(false);
+  const [confirm, setConfirm] = useState('');
+  /** The server has no account yet: this form makes the first one (an admin). */
+  const [firstAccount, setFirstAccount] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Ask the server whether it still needs its first account (right away on the web app's own server).
+  useEffect(() => {
+    if (!server) return;
+    let url: string;
+    try {
+      url = normalizeServer(server);
+    } catch {
+      return;
+    }
+    const t = setTimeout(() => {
+      new Client(url, null)
+        .serverInfo()
+        .then((info) => setFirstAccount(info.setup_required))
+        .catch(() => setFirstAccount(false));
+    }, sameOrigin ? 0 : 600);
+    return () => clearTimeout(t);
+  }, [server, sameOrigin]);
 
   async function submit() {
     setBusy(true);
     setError(null);
     try {
-      if (useKey) await signInWithKey(server, apiKey);
-      else await signIn(server, username, password);
+      if (firstAccount) {
+        if (password !== confirm) throw new Error('The two passwords are not the same');
+        await setup(server, username, password);
+      } else {
+        const info = await new Client(normalizeServer(server), null).serverInfo();
+        if (info.setup_required) {
+          setFirstAccount(true);
+          throw new Error('This server has no account yet. Create the first one: it can manage the others.');
+        }
+        await signIn(server, username, password);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -48,77 +77,79 @@ export default function Login() {
               </View>
               <View className="items-center gap-1">
                 <Text variant="h2">ManhuaReader</Text>
-                <Text className="text-center text-sm text-muted-foreground">Read your ManhuaScraper library anywhere.</Text>
+                <Text className="text-center text-sm text-muted-foreground">Read your manhua library anywhere.</Text>
               </View>
             </View>
 
             <Card>
               <CardHeader>
-                <CardTitle>Sign in</CardTitle>
-                <CardDescription>{useKey ? 'Use the API key of your ManhuaScraper.' : 'Use your ManhuaScraper user name and password.'}</CardDescription>
+                <CardTitle>{firstAccount ? 'Create the first account' : 'Sign in'}</CardTitle>
+                <CardDescription>
+                  {firstAccount
+                    ? 'This ManhuaReader has no accounts yet. The first one is an admin: it adds the others and connects ManhuaScraper.'
+                    : 'Use your ManhuaReader user name and password.'}
+                </CardDescription>
               </CardHeader>
               <CardContent className="gap-4">
-                <View className="gap-1.5">
-                  <Label>Server address</Label>
-                  <Input
-                    testID="server"
-                    icon={Server}
-                    value={server}
-                    onChangeText={setServer}
-                    placeholder="http://10.10.10.47:8787"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="url"
-                    inputMode="url"
-                    textContentType="URL"
-                  />
-                </View>
-
-                {useKey ? (
+                {!sameOrigin ? (
                   <View className="gap-1.5">
-                    <Label>API key</Label>
+                    <Label>ManhuaReader server</Label>
                     <Input
-                      testID="apikey"
-                      icon={KeyRound}
-                      value={apiKey}
-                      onChangeText={setApiKey}
-                      placeholder="Settings › Security in ManhuaScraper"
+                      testID="server"
+                      icon={Server}
+                      value={server}
+                      onChangeText={setServer}
+                      placeholder="http://10.10.10.47:8788"
                       autoCapitalize="none"
                       autoCorrect={false}
+                      keyboardType="url"
+                      inputMode="url"
+                      textContentType="URL"
+                    />
+                  </View>
+                ) : null}
+
+                <View className="gap-1.5">
+                  <Label>User name</Label>
+                  <Input
+                    testID="username"
+                    icon={User}
+                    value={username}
+                    onChangeText={setUsername}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="username"
+                    textContentType="username"
+                  />
+                </View>
+                <View className="gap-1.5">
+                  <Label>Password</Label>
+                  <Input
+                    testID="password"
+                    icon={Lock}
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry
+                    autoComplete={firstAccount ? 'new-password' : 'current-password'}
+                    textContentType={firstAccount ? 'newPassword' : 'password'}
+                    onSubmitEditing={firstAccount ? undefined : submit}
+                  />
+                </View>
+                {firstAccount ? (
+                  <View className="gap-1.5">
+                    <Label>Repeat the password</Label>
+                    <Input
+                      testID="confirm"
+                      icon={Lock}
+                      value={confirm}
+                      onChangeText={setConfirm}
                       secureTextEntry
+                      autoComplete="new-password"
+                      textContentType="newPassword"
                       onSubmitEditing={submit}
                     />
                   </View>
-                ) : (
-                  <>
-                    <View className="gap-1.5">
-                      <Label>User name</Label>
-                      <Input
-                        testID="username"
-                        icon={User}
-                        value={username}
-                        onChangeText={setUsername}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        autoComplete="username"
-                        textContentType="username"
-                      />
-                    </View>
-                    <View className="gap-1.5">
-                      <Label>Password</Label>
-                      <Input
-                        testID="password"
-                        icon={Lock}
-                        value={password}
-                        onChangeText={setPassword}
-                        secureTextEntry
-                        autoComplete="current-password"
-                        textContentType="password"
-                        onSubmitEditing={submit}
-                      />
-                    </View>
-                  </>
-                )}
+                ) : null}
 
                 {error ? (
                   <View testID="login-error" className="flex-row items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 p-3">
@@ -127,13 +158,12 @@ export default function Login() {
                   </View>
                 ) : null}
 
-                <Button testID="sign-in" title="Sign in" size="lg" onPress={submit} busy={busy} className="mt-1" />
-                <Button variant="link" size="sm" title={useKey ? 'Use user name and password' : 'Use the API key instead'} onPress={() => setUseKey(!useKey)} />
+                <Button testID="sign-in" title={firstAccount ? 'Create account' : 'Sign in'} size="lg" onPress={submit} busy={busy} className="mt-1" />
               </CardContent>
             </Card>
 
             <Text className="px-4 text-center text-xs leading-5 text-muted-foreground">
-              This device gets its own sign-in for a year. Changing your password or “Log out everywhere” in ManhuaScraper signs it out.
+              This device stays signed in for a year. Changing your password, or an admin signing you out, ends it.
             </Text>
           </View>
         </ScrollView>
