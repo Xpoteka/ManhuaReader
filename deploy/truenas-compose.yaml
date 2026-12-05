@@ -1,0 +1,12 @@
+# TrueNAS SCALE: Apps > Discover Apps > ⋮ > Install via YAML, name "manhuareader".
+# Then open http://<nas>:8788 and sign in with your ManhuaScraper login.
+services:
+  manhuareader:
+    image: ghcr.io/xpoteka/manhuareader:stable
+    restart: unless-stopped
+    user: "568:568"
+    ports:
+      - "8788:8080"
+    environment:
+      # The address of ManhuaScraper as your browser reaches it (suggested on the sign-in screen)
+      MANHUASCRAPER_URL: "http://10.10.10.47:8787"

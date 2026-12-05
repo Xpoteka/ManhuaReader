@@ -1,0 +1,267 @@
+/**
+ * Client for ManhuaScraper's reader API (`/api/reader/*`, ManhuaScraper 2.1.0 and later).
+ *
+ * The token goes in the `Authorization` header for JSON calls and in `?token=` for image URLs,
+ * because `<img>` tags (web) cannot send headers. See ManhuaScraper's docs/api.md, "Reader".
+ */
+
+export type Progress = {
+  page: number;
+  pages: number | null;
+  completed: boolean;
+  updated_at: string | null;
+};
+
+export type ChapterBrief = {
+  id: number;
+  number: number;
+  title: string | null;
+  label: string;
+  progress: Progress | null;
+};
+
+export type SeriesCard = {
+  id: number;
+  title: string;
+  cover: string;
+  type: string | null;
+  status: string;
+  year: string | null;
+  genres: string[];
+  adult: boolean;
+  chapters: number;
+  read: number;
+  unread: number;
+  last_read_at: string | null;
+  latest_chapter: number | null;
+  next: ChapterBrief | null;
+};
+
+export type ChapterItem = ChapterBrief & {
+  pages: number | null;
+  published_at: string | null;
+};
+
+export type SeriesDetail = SeriesCard & {
+  description: string | null;
+  authors: string[];
+  artists: string[];
+  alt_titles: string[];
+  url: string | null;
+  total_chapters: number;
+  chapter_list: ChapterItem[];
+};
+
+export type Page = {
+  index: number;
+  width: number | null;
+  height: number | null;
+  url: string;
+};
+
+export type ChapterDetail = {
+  id: number;
+  series_id: number;
+  series_title: string;
+  number: number;
+  title: string | null;
+  label: string;
+  version: string;
+  pages: Page[];
+  prev: ChapterBrief | null;
+  next: ChapterBrief | null;
+  progress: Progress | null;
+};
+
+export type Update = ChapterBrief & {
+  series_id: number;
+  series_title: string;
+  cover: string;
+  downloaded_at: string | null;
+};
+
+export type ServerInfo = {
+  app: string;
+  version: string;
+  auth: boolean;
+  configured: boolean;
+  authenticated: boolean;
+};
+
+export type LoginResult = {
+  token: string | null;
+  username: string | null;
+  expires_in: number | null;
+  version: string;
+};
+
+export type Me = { username: string | null; version: string; via: string; show_adult: boolean };
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+/** The oldest ManhuaScraper with the reader API. */
+export const MIN_SERVER_VERSION = '2.1.0';
+
+/**
+ * Turns what people type ("nas:8787", "http://10.0.0.5:8787/", "https://manga.example.com/api")
+ * into a base URL without a trailing slash.
+ */
+export function normalizeServer(input: string): string {
+  let s = input.trim();
+  if (!s) throw new Error('Enter the address of your ManhuaScraper');
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `http://${s}`;
+  let url: URL;
+  try {
+    url = new URL(s);
+  } catch {
+    throw new Error(`“${input.trim()}” is not a web address`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('The address must start with http:// or https://');
+  }
+  let path = url.pathname.replace(/\/+$/, '');
+  path = path.replace(/\/api(\/.*)?$/, '');
+  return `${url.protocol}//${url.host}${path}`;
+}
+
+/** -1, 0 or 1, like a comparator, for dotted versions ("2.10.0" > "2.9.1"). */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const pb = b.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+async function errorMessage(res: Response): Promise<string> {
+  try {
+    const body = await res.json();
+    const detail = body?.detail;
+    if (typeof detail === 'string') return detail;
+    if (detail?.message) return String(detail.message);
+  } catch {
+    // not JSON
+  }
+  if (res.status === 401) return 'Signed out. Sign in again.';
+  if (res.status === 404) return 'Not found';
+  return `The server answered ${res.status}`;
+}
+
+export class Client {
+  constructor(
+    public readonly server: string,
+    public readonly token: string | null,
+    private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
+  ) {}
+
+  withToken(token: string | null): Client {
+    return new Client(this.server, token, this.fetchImpl);
+  }
+
+  /** Absolute URL of an API path ("/api/reader/...") or of a URL the API returned. */
+  url(path: string): string {
+    if (/^[a-z]+:\/\//i.test(path)) return path;
+    return `${this.server}${path.startsWith('/') ? '' : '/'}${path}`;
+  }
+
+  /** URL for an image: absolute, with the token as a query parameter. */
+  imageUrl(path: string): string {
+    const url = this.url(path);
+    if (!this.token) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(this.token)}`;
+  }
+
+  headers(json = false): Record<string, string> {
+    const h: Record<string, string> = { Accept: 'application/json' };
+    if (json) h['Content-Type'] = 'application/json';
+    if (this.token) h.Authorization = `Bearer ${this.token}`;
+    return h;
+  }
+
+  async request<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(this.url(path), {
+        method: init.method ?? 'GET',
+        headers: this.headers(init.body !== undefined),
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        signal: init.signal,
+      });
+    } catch (e) {
+      if ((e as Error)?.name === 'AbortError') throw e;
+      throw new ApiError(`Can't reach ${this.server}. Check the address and your connection.`, 0);
+    }
+    if (!res.ok) throw new ApiError(await errorMessage(res), res.status);
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
+
+  /** Checks that the address is a ManhuaScraper with the reader API. */
+  async serverInfo(): Promise<ServerInfo> {
+    let info: ServerInfo;
+    try {
+      info = await this.request<ServerInfo>('/api/reader/server');
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        throw new ApiError(
+          `This ManhuaScraper is too old for the reader. Update it to ${MIN_SERVER_VERSION} or later.`,
+          404,
+        );
+      }
+      throw e;
+    }
+    if (info?.app !== 'ManhuaScraper') throw new ApiError('That address is not a ManhuaScraper', 0);
+    return info;
+  }
+
+  login(username: string, password: string, device?: string): Promise<LoginResult> {
+    return this.request('/api/reader/login', { method: 'POST', body: { username, password, device } });
+  }
+
+  me(): Promise<Me> {
+    return this.request('/api/reader/me');
+  }
+
+  library(all = false): Promise<SeriesCard[]> {
+    return this.request(`/api/reader/library${all ? '?all=true' : ''}`);
+  }
+
+  continueReading(limit = 20): Promise<SeriesCard[]> {
+    return this.request(`/api/reader/continue?limit=${limit}`);
+  }
+
+  updates(limit = 50): Promise<Update[]> {
+    return this.request(`/api/reader/updates?limit=${limit}`);
+  }
+
+  series(id: number): Promise<SeriesDetail> {
+    return this.request(`/api/reader/series/${id}`);
+  }
+
+  chapter(id: number): Promise<ChapterDetail> {
+    return this.request(`/api/reader/chapters/${id}`);
+  }
+
+  saveProgress(chapterId: number, page: number, pages?: number | null, completed?: boolean): Promise<Progress> {
+    return this.request(`/api/reader/progress/${chapterId}`, {
+      method: 'PUT',
+      body: { page, pages: pages ?? null, completed: completed ?? null },
+    });
+  }
+
+  mark(body: { chapter_ids?: number[]; series_id?: number; up_to?: number; read: boolean }): Promise<{ changed: number }> {
+    return this.request('/api/reader/progress', { method: 'POST', body });
+  }
+}

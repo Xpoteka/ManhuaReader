@@ -1,0 +1,8 @@
+services:
+  manhuareader:
+    image: ghcr.io/xpoteka/manhuareader:stable
+    restart: unless-stopped
+    ports:
+      - "8788:8080"
+    environment:
+      MANHUASCRAPER_URL: "http://localhost:8787"

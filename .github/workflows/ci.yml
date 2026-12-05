@@ -1,0 +1,177 @@
+name: Test, build and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create GitHub Releases
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/manhuareader
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Versions agree (package.json, app.json)
+        run: |
+          node -e "const p=require('./package.json').version,a=require('./app.json').expo.version; if(p!==a){console.error('package.json '+p+' vs app.json '+a);process.exit(1)}"
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npx jest --coverage
+      - run: npm run build:web
+      # End-to-end: the web build against a real ManhuaScraper (main) with a seeded library
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper@main"
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --trace off
+        env:
+          MANHUASCRAPER_PYTHON: python
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-results
+          path: test-results/
+          retention-days: 7
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lowercase image name
+        run: echo "IMAGE=${IMAGE,,}" >> "$GITHUB_ENV"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+      - name: Build (and push on main)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test the image
+        run: |
+          docker buildx build --load -t manhuareader:ci .
+          # Like TrueNAS: as the "apps" user
+          docker run -d --name mr --user 568:568 -p 8788:8080 -e MANHUASCRAPER_URL=http://nas:8787 manhuareader:ci
+          for i in $(seq 1 20); do curl -fs localhost:8788/healthz && break; sleep 1; done
+          curl -fs localhost:8788/config.json | grep -q '"server": "http://nas:8787"'
+          curl -fs localhost:8788/ | grep -qi '<div id="root"'
+          curl -fs localhost:8788/series/3 | grep -qi '<div id="root"'
+          docker logs mr
+          docker rm -f mr
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npm ci
+      - name: Version code from the run number
+        run: node -e "const f='app.json',j=require('./'+f);j.expo.android.versionCode=Number(process.env.GITHUB_RUN_NUMBER);require('fs').writeFileSync(f,JSON.stringify(j,null,2))"
+      - run: npx expo prebuild -p android --no-install
+      - name: Build the release APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Sign with the release key (when the repository has one)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          mkdir -p out
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::notice::No ANDROID_KEYSTORE_BASE64 secret: the APK keeps the React Native template's shared debug key (updates still install over each other). See docs/android.md to use your own key."
+            cp "$apk" "out/ManhuaReader-$v.apk"; exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > release.jks
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$signer" sign --ks release.jks --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" \
+            --out "out/ManhuaReader-$v.apk" "$apk"
+          "$signer" verify --print-certs "out/ManhuaReader-$v.apk" | head -3
+          rm release.jks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/*.apk
+          retention-days: 30
+
+  release:
+    # Automatic: when main carries a version that has no GitHub Release yet, tag the image
+    # built above as X.Y.Z, X.Y and stable, attach the APK and publish the release.
+    needs: [docker, android]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: out
+      - name: Publish the release if the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/manhuareader"
+          if gh release view "v$v" >/dev/null 2>&1; then
+            docker buildx imagetools create -t "$image:stable" "$image:$v"
+            echo "Release v$v already exists."; exit 0
+          fi
+          docker buildx imagetools create -t "$image:$v" -t "$image:${v%.*}" -t "$image:stable" "$image:sha-${GITHUB_SHA::7}"
+          {
+            echo "**Web app:** Docker image \`$image:$v\` (TrueNAS: \`:stable\` shows *Update available*)."
+            echo
+            echo "**Android:** install \`ManhuaReader-$v.apk\` below (allow installs from your browser or file manager)."
+            echo
+            echo "**iPhone and iPad:** through TestFlight."
+            echo
+            if [ -f "docs/releases/$v.md" ]; then cat "docs/releases/$v.md"; echo; fi
+          } > notes.md
+          gh release create "v$v" out/*.apk --target "$GITHUB_SHA" --title "ManhuaReader $v" --notes-file notes.md --generate-notes
