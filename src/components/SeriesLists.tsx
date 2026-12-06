@@ -65,7 +65,7 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
           </Text>
           {rating ? <Button testID="clear-rating" title="Clear" variant="link" size="sm" onPress={() => void rate(null)} /> : null}
         </View>
-        <View className="flex-row flex-wrap gap-1" role="radiogroup" accessibilityLabel="Your rating out of 10">
+        <View className="max-w-[440px] flex-row gap-1" role="radiogroup" accessibilityLabel="Your rating out of 10">
           {Array.from({ length: 10 }, (_x, i) => i + 1).map((n) => {
             const on = n <= chosen;
             return (
@@ -78,7 +78,7 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
                 onPress={() => void rate(n)}
                 hitSlop={2}
                 className={cn(
-                  'h-8 w-8 items-center justify-center rounded-sm border-rule',
+                  'h-9 min-w-0 flex-1 items-center justify-center rounded-sm border-rule',
                   on ? 'border-seal bg-seal' : 'border-input bg-card',
                   Platform.select({
                     web: on ? 'hover:opacity-90' : 'hover:bg-accent',

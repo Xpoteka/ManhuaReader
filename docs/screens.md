@@ -59,18 +59,20 @@ PageHeader "Updates", "New chapters as your server downloads them." Then the Seg
 
 Design: [Series](design/Series.png), [SeriesWide](design/SeriesWide.png), [SeriesMenu](design/SeriesMenu.png), [ChapterMenu](design/ChapterMenu.png), [SeriesDevice](design/SeriesDevice.png), [Confirm](design/Confirm.png), [NightSeries](design/NightSeries.png). In the app: `src/app/series/[id].tsx`.
 
-![A series on a computer](screenshots/desktop-series.png)
+![A series on a computer](screenshots/desktop-series.png) ![A series on a phone](screenshots/phone-series.png)
 
-1. **SeriesHeader**: the banner fading into the page in dots, outline icon Buttons for Back and the menu on it, the cover overlapping its lower edge, and Badges for type, status, dates, score and 18+.
-2. The **Obi** runs across the page: "Start reading Chapter 1", "Continue Chapter 4, page 9 of 24", or, when everything is read, the ink "All read. Read again".
-3. The title (display face), alternative title, authors and artists.
-4. A small outline Button with the Seal inside, "In my library" or "Add to library", and one line of facts, "5 chapters, 2 unread". A Balloon confirms the change.
-5. In the apps, **Keep on this device**: a Switch that saves new chapters as they arrive, with what is saved and its size.
-6. The synopsis, four lines, then "Show more" when it is longer. Tags as outline Badges with their rank; spoiler tags behind a link.
-7. Cast and Staff as 4:5 portrait panels, Related series as covers, Links as outline Buttons.
-8. **Chapters** with the sort Button (Newest first, Oldest first). A CaptionBox per volume. Each row: the seal dot (unread) or a check (read), the chapter and its name, a dotted leader, the date, and `more`. The chapter in progress sits on `seal-wash` with "page 9 of 24" in `seal-ink`.
+Since 1.1.0 the page is split in two, so the chapters come right after the header and nothing sits on the artwork:
 
-On wide screens it is one centred column, at most 936px wide.
+1. A **top bar** on the page's own paper, above the banner: outline icon Buttons for Back and the menu, and the series title once the page's own title has scrolled away (with a hairline under the bar). The design put these Buttons on the banner; on phones they covered most of it.
+2. **SeriesHeader**: the banner (176px high on phones, 240px on wide screens) fading into the page in dots, shown whole. The cover (116px, 176px wide) reaches up into the banner; what stands beside it starts below the banner: the Badges for type, status, dates, score and 18+ on phones; the title, alternative title, authors and artists, the Badges and the library row on wide screens.
+3. On phones, below the cover: the title (display face), alternative title, authors and artists, then the library row.
+4. The library row: a small outline Button with the Seal inside, "In my library" or "Add to library", and one line of facts, "5 chapters, 2 unread". A Balloon confirms the change.
+5. The **Obi** runs across the page: "Start reading Chapter 1", "Continue Chapter 4, page 9 of 24", or, when everything is read, the ink "All read. Read again".
+6. The Segmented **Chapters | About**, which stays under the top bar while the page scrolls, with the sort Button (Newest first, Oldest first) on the Chapters side. Switching starts the other tab at its top. The page opens on Chapters.
+7. **Chapters**: the ManhuaScraper line when it is connected, then a CaptionBox per volume. Each row: the seal dot (unread) or a check (read), the chapter and its name (on a second line on phones), a dotted leader, the date, and `more`. The chapter in progress sits on `seal-wash` with "page 9 of 24" in `seal-ink`.
+8. **About**: the synopsis (six lines, then "Show more"), tags as outline Badges with their rank (spoiler tags behind a link); your rating out of 10 (ten boxes across) and your linked lists; in the apps, **Keep on this device** (a Switch that saves new chapters as they arrive, with what is saved and its size); Cast and Staff as 4:5 portrait panels (side by side on wide screens), Related series as covers, Links as outline Buttons, and **Details** (other titles, authors, artists, publishers, volumes).
+
+Phones get 20px at the sides. On wide screens it is one centred column, at most 936px wide.
 
 Menus are Sheets. The series menu: mark all as read or unread (after a yes in the confirm dialog), save unread or all chapters to this device (apps), and add to or remove from My library. The chapter menu: mark read or unread, mark this and earlier as read, save or remove from this device (apps).
 
