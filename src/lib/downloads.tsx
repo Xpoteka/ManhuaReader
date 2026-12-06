@@ -4,6 +4,19 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import type { Client } from './api';
 import { downloadChapter, loadIndex, offlineSupported, removeChapter } from './offline';
 import type { OfflineIndex } from './offline-types';
+import { usePrefs } from './prefs';
+import { loadRaw, save } from './store';
+
+/** When each saved chapter was finished (ms), for "Tidy up after reading". */
+const FINISHED_KEY = 'manhuareader.finishedOffline';
+export const TIDY_AFTER_MS = 7 * 86_400_000;
+
+/** Saved chapters that were finished more than a week ago. Pure, unit tested. */
+export function chaptersToTidy(index: OfflineIndex, finished: Record<string, number>, now = Date.now()): number[] {
+  return Object.keys(index)
+    .filter((id) => finished[id] !== undefined && now - finished[id] >= TIDY_AFTER_MS)
+    .map(Number);
+}
 
 export type QueueItem = { chapterId: number; label: string; seriesTitle: string };
 export type Active = QueueItem & { done: number; total: number };
@@ -18,6 +31,8 @@ type DownloadsValue = {
   remove: (chapterIds: number[]) => Promise<void>;
   cancelAll: () => void;
   isOffline: (chapterId: number) => boolean;
+  /** The reader finished a chapter: remembered for "Tidy up after reading". */
+  markFinished: (chapterId: number) => void;
   stateOf: (chapterId: number) => 'none' | 'queued' | 'downloading' | 'done';
 };
 
@@ -31,8 +46,35 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const clientRef = useRef<Client | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const { prefs } = usePrefs();
+
   useEffect(() => {
     void loadIndex().then(setIndex);
+  }, []);
+
+  // Tidy up after reading: on start and whenever the list changes, chapters finished a week ago leave.
+  useEffect(() => {
+    if (!prefs.tidyUp || !offlineSupported || !Object.keys(index).length) return;
+    void (async () => {
+      const finished = await loadRaw<Record<string, number>>(FINISHED_KEY, {});
+      const old = chaptersToTidy(index, finished);
+      if (!old.length) return;
+      for (const id of old) {
+        await removeChapter(id);
+        delete finished[String(id)];
+      }
+      await save(FINISHED_KEY, finished);
+      setIndex(await loadIndex());
+    })();
+  }, [prefs.tidyUp, index]);
+
+  const markFinished = useCallback((chapterId: number) => {
+    void (async () => {
+      const finished = await loadRaw<Record<string, number>>(FINISHED_KEY, {});
+      if (finished[String(chapterId)]) return;
+      finished[String(chapterId)] = Date.now();
+      await save(FINISHED_KEY, finished);
+    })();
   }, []);
 
   // Work through the queue one chapter at a time.
@@ -88,8 +130,8 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ supported: offlineSupported, index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf }),
-    [index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf],
+    () => ({ supported: offlineSupported, index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished }),
+    [index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished],
   );
   return <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>;
 }

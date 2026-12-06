@@ -3,29 +3,30 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowLeftRight, ArrowRight, BookOpenText, CheckCheck, Rows3, SkipBack, SkipForward } from 'lucide-react-native';
 import { AppState, Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PagedReader } from '@/components/reader/PagedReader';
 import { ReaderHandle, VerticalReader } from '@/components/reader/VerticalReader';
 import { ErrorView, Loading } from '@/components/states';
+import { SealMark } from '@/components/ui/seal';
+import { Stamp } from '@/components/ui/stamp';
+import { DotRow } from '@/components/ui/tone';
 import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Progress } from '@/components/ui/misc';
+import { Icon, type IconName } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
-import type { ChapterDetail, Page } from '@/lib/api';
+import type { ChapterDetail, Page, SeriesDetail } from '@/lib/api';
+import { useDownloads } from '@/lib/downloads';
+import { startOfWeek } from '@/lib/home';
 import { startPage, Zone } from '@/lib/layout';
-import { chapterDisplay } from '@/lib/metadata';
 import { offlineChapter } from '@/lib/offline';
 import { usePrefs } from '@/lib/prefs';
 import { ProgressSaver } from '@/lib/progress';
 import { useSession } from '@/lib/session';
+import { readerColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
-/** The reader is always dark, whatever the app's theme: its chrome uses fixed colours. */
-const BAR = 'border-white/10 bg-zinc-950/85';
-
+/** The reader is black in both themes: its chrome uses the reader tokens. */
 function ChromeButton({
   icon,
   label,
@@ -34,7 +35,7 @@ function ChromeButton({
   testID,
   text,
 }: {
-  icon: React.ComponentProps<typeof Icon>['as'];
+  icon: IconName;
   label: string;
   onPress: () => void;
   disabled?: boolean;
@@ -50,14 +51,96 @@ function ChromeButton({
       disabled={disabled}
       hitSlop={6}
       className={cn(
-        'h-10 flex-row items-center justify-center gap-1.5 rounded-full',
+        'h-10 flex-row items-center justify-center gap-1.5 rounded-md',
         text ? 'px-3' : 'w-10',
-        disabled ? 'opacity-30' : 'active:bg-white/15',
-        Platform.select({ web: cn('transition-colors', !disabled && 'hover:bg-white/10') }),
+        disabled ? 'opacity-40' : 'active:bg-white/10',
+        Platform.select({ web: cn(!disabled && 'hover:bg-white/10') }),
       )}>
-      <Icon as={icon} size={19} className="text-zinc-100" />
-      {text ? <Text className="text-[13px] font-medium text-zinc-100">{text}</Text> : null}
+      <Icon name={icon} size={20} className="text-reader-foreground" />
+      {text ? <Text className="font-strong text-[13px] leading-[18px] text-reader-foreground">{text}</Text> : null}
     </Pressable>
+  );
+}
+
+/** Where this chapter stands in its series, for the end card. */
+function standing(series: SeriesDetail | null, chapterId: number) {
+  if (!series) return null;
+  const list = series.chapter_list;
+  const at = list.findIndex((c) => c.id === chapterId);
+  if (at < 0) return null;
+  const read = list.filter((c, i) => i === at || c.progress?.completed).length;
+  const from = Math.max(0, Math.min(at - 5, list.length - 10));
+  const dots = list.slice(from, from + 10).map((c, i) => from + i === at || !!c.progress?.completed);
+  return { read, total: list.length, title: series.title, dots };
+}
+
+/**
+ * The EndCard: after the last page. The chapter is stamped read, its place in the series as dots, then
+ * "To be continued" and the next chapter, or "You're caught up". The tally counts this week's chapters.
+ */
+function EndCard({
+  chapter,
+  series,
+  tally,
+  onNext,
+  onClose,
+  bottom,
+}: {
+  chapter: ChapterDetail;
+  series: SeriesDetail | null;
+  tally: number | null;
+  onNext: () => void;
+  onClose: () => void;
+  bottom: number;
+}) {
+  const st = standing(series, chapter.id);
+  const caughtUp = !chapter.next;
+  return (
+    <View testID="end-card" className="items-start gap-4 bg-reader px-6 pt-8" style={{ paddingBottom: 48 + bottom }}>
+      <View className="w-full max-w-[420px] flex-row items-center gap-4">
+        <SealMark size={56} className="border-reader" />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text className="font-strong text-[15px] leading-5 text-reader-foreground">{chapter.label}, read</Text>
+          {st ? (
+            <Text variant="ui" className="text-reader-muted">
+              {st.read === st.total ? `All ${st.total} chapters of ${st.title}` : `${st.read} of ${st.total} chapters in ${st.title}`}
+            </Text>
+          ) : null}
+          {st ? (
+            <View className="mt-1 flex-row gap-1.5" accessibilityLabel={`${st.read} of ${st.total} read`}>
+              {st.dots.map((read, i) => (
+                <View key={i} className={cn('h-2.5 w-2.5 rounded-full', read ? 'bg-seal' : 'border border-dashed border-reader-muted')} />
+              ))}
+            </View>
+          ) : null}
+        </View>
+      </View>
+      <Text className="font-display text-[40px] leading-[48px] text-reader-foreground" role="heading">
+        {caughtUp ? 'You’re caught up' : 'To be continued'}
+      </Text>
+      <View className="w-full max-w-[420px] gap-3">
+        {caughtUp ? (
+          <>
+            <Button testID="find-new" size="lg" variant="outline" className="border-reader-foreground bg-transparent" onPress={() => router.navigate('/library')}>
+              <Text className="text-reader-foreground">Find something new</Text>
+            </Button>
+            <Button variant="link" className="self-start" onPress={onClose} testID="back-to-series">
+              <Text className="text-reader-foreground">Back to the series</Text>
+            </Button>
+          </>
+        ) : (
+          <Button testID="next-chapter" size="lg" variant="read" title={`Next: ${chapter.next!.label}`} icon="play" onPress={onNext} />
+        )}
+      </View>
+      {tally !== null ? (
+        <View className="flex-row items-center gap-2" testID="week-tally">
+          <Stamp size="sm" count={tally} className="border-reader" label={`${tally} this week`} />
+          <Text variant="ui" className="text-reader-muted">
+            {tally === 1 ? 'chapter' : 'chapters'} this week
+          </Text>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -77,6 +160,10 @@ function Reader({ chapterId }: { chapterId: number }) {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [chrome, setChrome] = useState(true);
+  const [series, setSeries] = useState<SeriesDetail | null>(null);
+  const [tally, setTally] = useState<number | null>(null);
+  const [endShown, setEndShown] = useState(false);
+  const downloads = useDownloads();
   const reader = useRef<ReaderHandle>(null);
   const saver = useMemo(() => (client ? new ProgressSaver(client) : null), [client]);
 
@@ -118,6 +205,23 @@ function Reader({ chapterId }: { chapterId: number }) {
     if (!chapter || !saver) return;
     saver.record(chapter.id, page, chapter.pages.length);
   }, [chapter, page, saver]);
+
+  // The last page: the chapter is finished. Fetch what the end card shows (the series, the week's tally).
+  const atEnd = !!chapter && chapter.pages.length > 0 && page >= chapter.pages.length - 1;
+  const { markFinished } = downloads;
+  useEffect(() => {
+    if (!atEnd || !chapter || !client) return;
+    markFinished(chapter.id);
+    let live = true;
+    client.series(chapter.series_id).then((s) => live && setSeries(s)).catch(() => {});
+    client
+      .week(startOfWeek())
+      .then((w) => live && setTally(w.read.length + (w.read.some((r) => r.chapter_id === chapter.id) ? 0 : 1)))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [atEnd, chapter, client, markFinished]);
 
   useEffect(() => {
     if (!saver) return;
@@ -178,6 +282,7 @@ function Reader({ chapterId }: { chapterId: number }) {
     (dir: 'prev' | 'next') => {
       const target = dir === 'next' ? chapter?.next : chapter?.prev;
       if (target) void openChapter(target.id);
+      else if (dir === 'next') setEndShown(true);
       else setChrome(true);
     },
     [chapter, openChapter],
@@ -206,8 +311,9 @@ function Reader({ chapterId }: { chapterId: number }) {
 
   if (error) {
     return (
-      <View className="dark flex-1 bg-zinc-950">
+      <View className="flex-1 bg-background">
         <ErrorView
+          title="The chapter did not open"
           message={error}
           onRetry={() => {
             setError(null);
@@ -225,36 +331,18 @@ function Reader({ chapterId }: { chapterId: number }) {
   const wideBar = width >= 640;
 
   const footer = (
-    <View className="items-center bg-black px-4 pt-10" style={{ paddingBottom: 48 + insets.bottom }}>
-      <View className="w-full max-w-[420px] items-center gap-4 rounded-2xl border border-white/10 bg-zinc-900 p-6">
-        <Text className="text-xs font-semibold uppercase tracking-wider text-zinc-400">End of {chapter.label}</Text>
-        {chapter.next ? (
-          <Button
-            testID="next-chapter"
-            size="lg"
-            title={`Next: ${chapter.next.label}`}
-            icon={ArrowRight}
-            className="w-full"
-            onPress={() => void openChapter(chapter.next!.id)}
-          />
-        ) : (
-          <>
-            <Icon as={CheckCheck} size={28} className="text-orange-500" />
-            <Text className="text-lg font-semibold text-zinc-50">{'You’re all caught up'}</Text>
-            <Pressable
-              role="button"
-              onPress={() => void close()}
-              className="h-10 w-full items-center justify-center rounded-lg border border-white/15 active:bg-white/10">
-              <Text className="text-sm font-semibold text-zinc-100">Back to the series</Text>
-            </Pressable>
-          </>
-        )}
-      </View>
-    </View>
+    <EndCard
+      chapter={chapter}
+      series={series}
+      tally={tally}
+      bottom={insets.bottom}
+      onNext={() => chapter.next && void openChapter(chapter.next.id)}
+      onClose={() => void close()}
+    />
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#000' }} testID="reader">
+    <View style={{ flex: 1, backgroundColor: readerColors.bg }} testID="reader">
       <StatusBar hidden={!chrome} style="light" />
       {n === 0 ? (
         <ErrorView message="This chapter has no pages." />
@@ -293,70 +381,80 @@ function Reader({ chapterId }: { chapterId: number }) {
         />
       )}
 
+      {endShown && mode === 'paged' ? (
+        <Pressable className="absolute inset-0 justify-end bg-black/70" onPress={() => setEndShown(false)} accessibilityLabel="Back to the page">
+          {footer}
+        </Pressable>
+      ) : null}
+
       {!chrome ? (
-        <View pointerEvents="none" className="absolute right-3 rounded-full bg-black/60 px-2.5 py-0.5" style={{ bottom: 8 + insets.bottom }}>
-          <Text className="text-xs font-medium text-white" testID="page-indicator-small">
+        <View
+          pointerEvents="none"
+          className="absolute rounded-full bg-black/60 px-2.5 py-0.5"
+          style={{ bottom: 8 + insets.bottom, [prefs.direction === 'rtl' && mode === 'paged' ? 'left' : 'right']: 12 }}>
+          <Text variant="caption-strong" className="text-reader-foreground" testID="page-indicator-small">
             {page + 1} / {n}
           </Text>
         </View>
       ) : (
         <>
           <View
-            className={cn('absolute left-0 right-0 top-0 flex-row items-center gap-2 border-b px-2 pb-2', BAR)}
-            style={{ paddingTop: insets.top + 6 }}>
-            <ChromeButton icon={ArrowLeft} label="Close the reader" onPress={() => void close()} testID="reader-close" />
+            className="absolute left-0 right-0 top-0 flex-row items-center gap-2 border-b-hairline border-white/10 bg-reader-chrome px-2 pb-2"
+            style={{ paddingTop: insets.top + 8 }}>
+            <ChromeButton icon="back" label="Close the reader" onPress={() => void close()} testID="reader-close" />
             <Pressable className="min-w-0 flex-1" onPress={() => void close()}>
-              <Text numberOfLines={1} className="text-[15px] font-semibold text-zinc-50">
+              <Text numberOfLines={1} className="font-strong text-[15px] leading-5 text-reader-foreground">
                 {chapter.series_title}
               </Text>
-              <Text numberOfLines={1} className="text-xs text-zinc-400">
-                {chapterDisplay(chapter)}
-                {offline ? ' · offline' : ''}
+              <Text numberOfLines={1} variant="caption" className="text-reader-muted">
+                {chapter.title && chapter.title !== chapter.label ? `${chapter.label}, ${chapter.title}` : chapter.label}
+                {offline ? ', on this device' : ''}
               </Text>
             </Pressable>
           </View>
-          <View pointerEvents="box-none" className="absolute left-0 right-0 items-center px-3" style={{ bottom: insets.bottom + 12 }}>
-            <View
-              className={cn('w-full flex-row items-center gap-1 rounded-2xl border px-2 py-1.5 shadow-2xl shadow-black', BAR)}
-              style={{ maxWidth: 640 }}>
-              <ChromeButton
-                icon={SkipBack}
-                label="Previous chapter"
-                disabled={!chapter.prev}
-                onPress={() => chapter.prev && void openChapter(chapter.prev.id)}
-                testID="prev-chapter"
-              />
-              <View className="min-w-0 flex-1 gap-1.5 px-2">
-                <Text className="text-center text-[13px] font-semibold text-zinc-100" testID="page-indicator">
-                  {page + 1} / {n}
-                </Text>
-                <Progress value={n ? (page + 1) / n : 0} className="h-1 bg-white/15" />
+          <View
+            className="absolute bottom-0 left-0 right-0 flex-row items-center gap-1 border-t-hairline border-white/10 bg-reader-chrome px-2 pt-2"
+            style={{ paddingBottom: insets.bottom + 8 }}>
+            <ChromeButton
+              icon="skip-back"
+              label="Previous chapter"
+              disabled={!chapter.prev}
+              onPress={() => chapter.prev && void openChapter(chapter.prev.id)}
+              testID="prev-chapter"
+            />
+            <View className="min-w-0 flex-1 gap-1.5 px-2">
+              <Text variant="caption-strong" className="text-center text-reader-foreground" testID="page-indicator">
+                {page + 1} / {n}
+              </Text>
+              <View className="relative h-1 w-full" role="progressbar" aria-valuenow={Math.round(((page + 1) / n) * 100)}>
+                <DotRow color={readerColors.muted} cell={4} radius={0.7} />
+                <View className="h-full rounded-full bg-seal" style={{ width: `${n ? ((page + 1) / n) * 100 : 0}%` }} />
               </View>
-              <ChromeButton
-                icon={SkipForward}
-                label="Next chapter"
-                disabled={!chapter.next}
-                onPress={() => chapter.next && void openChapter(chapter.next.id)}
-                testID="next-chapter-bar"
-              />
-              <View className="mx-1 h-6 w-px bg-white/15" />
-              <ChromeButton
-                testID="toggle-mode"
-                icon={mode === 'vertical' ? Rows3 : BookOpenText}
-                label={mode === 'vertical' ? 'Switch to paged mode' : 'Switch to vertical mode'}
-                text={wideBar ? (mode === 'vertical' ? 'Vertical' : 'Paged') : undefined}
-                onPress={() => setSeriesMode(chapter.series_id, mode === 'vertical' ? 'paged' : 'vertical')}
-              />
-              {mode === 'paged' ? (
-                <ChromeButton
-                  testID="toggle-direction"
-                  icon={ArrowLeftRight}
-                  label="Change page direction"
-                  text={prefs.direction === 'ltr' ? 'L→R' : 'R→L'}
-                  onPress={() => update({ direction: prefs.direction === 'ltr' ? 'rtl' : 'ltr' })}
-                />
-              ) : null}
             </View>
+            <ChromeButton
+              icon="skip-forward"
+              label="Next chapter"
+              disabled={!chapter.next}
+              onPress={() => chapter.next && void openChapter(chapter.next.id)}
+              testID="next-chapter-bar"
+            />
+            <View className="mx-1 h-6 w-px bg-white/15" />
+            <ChromeButton
+              testID="toggle-mode"
+              icon={mode === 'vertical' ? 'rows' : 'pages'}
+              label={mode === 'vertical' ? 'Vertical, switch to paged' : 'Paged, switch to vertical'}
+              text={wideBar ? (mode === 'vertical' ? 'Vertical' : 'Paged') : undefined}
+              onPress={() => setSeriesMode(chapter.series_id, mode === 'vertical' ? 'paged' : 'vertical')}
+            />
+            {mode === 'paged' ? (
+              <ChromeButton
+                testID="toggle-direction"
+                icon="swap"
+                label={prefs.direction === 'ltr' ? 'Left to right, change direction' : 'Right to left, change direction'}
+                text={wideBar ? (prefs.direction === 'ltr' ? 'Left to right' : 'Right to left') : undefined}
+                onPress={() => update({ direction: prefs.direction === 'ltr' ? 'rtl' : 'ltr' })}
+              />
+            ) : null}
           </View>
         </>
       )}

@@ -2,42 +2,30 @@
  * Admin-only parts of Settings: the connection to ManhuaScraper (address, API key, import of what
  * ManhuaScraper 2.x kept) and the accounts. Everything is kept on the ManhuaReader server.
  */
-import { Download, KeyRound, Link2, Plug, Server, Trash2, UserPlus } from 'lucide-react-native';
-import { ReactNode, useCallback, useEffect, useState } from 'react';
-import { Switch, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { View } from 'react-native';
 
+import { SettingRow, SettingsCard } from '@/components/SettingsCard';
+import { useConfirm } from '@/components/Sheet';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
+import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
 import type { Role, ServerSettings, UserRow } from '@/lib/api';
-import { confirm } from '@/lib/confirm';
 import { useSession } from '@/lib/session';
-import { useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
 const MIN_PASSWORD = 8;
 
 type Note = { text: string; error: boolean } | null;
 
-function Block({ title, description, testID, children }: { title: string; description?: string; testID?: string; children: ReactNode }) {
-  return (
-    <View className="gap-2" testID={testID}>
-      <View className="gap-0.5 px-1">
-        <Text className="text-base font-semibold">{title}</Text>
-        {description ? <Text className="text-sm text-muted-foreground">{description}</Text> : null}
-      </View>
-      <Card className="gap-0 py-0">{children}</Card>
-    </View>
-  );
-}
-
 function NoteText({ note, testID }: { note: Note; testID: string }) {
   if (!note) return null;
   return (
-    <Text testID={testID} className={cn('text-sm', note.error ? 'text-destructive' : 'text-muted-foreground')}>
+    <Text testID={testID} variant="ui" className={cn(note.error ? 'text-destructive' : 'text-muted-foreground')}>
       {note.text}
     </Text>
   );
@@ -54,12 +42,12 @@ export function AdminSettings() {
 
 function ScraperSettings() {
   const { client, handleError } = useSession();
-  const c = useColors();
   const [s, setS] = useState<ServerSettings | null>(null);
   const [url, setUrl] = useState('');
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
+  const [connected, setConnected] = useState<string | null>(null);
 
   useEffect(() => {
     client
@@ -77,6 +65,7 @@ function ScraperSettings() {
     try {
       setNote({ text: await fn(), error: false });
     } catch (e) {
+      setConnected(null);
       setNote({ text: handleError(e), error: true });
     } finally {
       setBusy(null);
@@ -90,12 +79,14 @@ function ScraperSettings() {
       setUrl(next.scraper_url);
       setKey('');
       const t = await client!.testScraper();
-      return `Saved. Connected to ManhuaScraper ${t.version}: ${t.series} series.`;
+      setConnected(`ManhuaScraper ${t.version}, ${t.series} series`);
+      return 'Saved.';
     });
   const test = () =>
     run('test', async () => {
       const t = await client!.testScraper();
-      return `Connected to ManhuaScraper ${t.version}: ${t.series} series.`;
+      setConnected(`ManhuaScraper ${t.version}, ${t.series} series`);
+      return `Connected to ManhuaScraper ${t.version}, ${t.series} series.`;
     });
   const importNow = () =>
     run('import', async () => {
@@ -113,14 +104,14 @@ function ScraperSettings() {
   }
 
   return (
-    <Block
+    <SettingsCard
       title="ManhuaScraper"
       testID="scraper-settings"
-      description="Where the library comes from. ManhuaReader reads series and pages from ManhuaScraper with its API key; accounts and reading progress stay here.">
-      <View className="gap-2.5 border-b border-border/70 px-5 py-4">
+      description="Where the library comes from. ManhuaReader reads series and pages from ManhuaScraper with its API key. Accounts and reading progress stay here.">
+      <View className="gap-2.5 border-b-hairline border-border pb-4">
         <Input
           testID="scraper-url"
-          icon={Link2}
+          icon="link"
           value={url}
           onChangeText={setUrl}
           placeholder="http://10.10.10.47:8787"
@@ -130,43 +121,41 @@ function ScraperSettings() {
         />
         <Input
           testID="scraper-key"
-          icon={KeyRound}
+          icon="key"
           value={key}
           onChangeText={setKey}
-          placeholder={s?.scraper_api_key_set ? `API key set (${s.scraper_api_key_hint}). Paste a new one to change it.` : 'API key: ManhuaScraper › Settings › Security'}
+          placeholder={s?.scraper_api_key_set ? `API key set, ending ${s.scraper_api_key_hint}` : 'API key, from ManhuaScraper Settings, Security'}
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry
         />
         <View className="flex-row flex-wrap gap-2">
-          <Button testID="scraper-save" title="Save" icon={Server} variant="secondary" size="sm" busy={busy === 'save'} onPress={() => void save()} />
-          <Button testID="scraper-test" title="Test" icon={Plug} variant="outline" size="sm" busy={busy === 'test'} onPress={() => void test()} />
+          <Button testID="scraper-save" title="Save" size="sm" busy={busy === 'save'} onPress={() => void save()} />
+          <Button testID="scraper-test" title="Test" icon="plug" variant="outline" size="sm" busy={busy === 'test'} onPress={() => void test()} />
         </View>
+        {connected ? (
+          <View className="flex-row flex-wrap items-center gap-2" testID="scraper-connected">
+            <Badge variant="success">
+              <Icon name="check" size={12} className="text-success" />
+              <Text>Connected</Text>
+            </Badge>
+            <Text variant="caption" className="text-muted-foreground">
+              {connected}
+            </Text>
+          </View>
+        ) : null}
         <NoteText note={note} testID="scraper-message" />
       </View>
-      <View className="flex-row flex-wrap items-center gap-3 border-b border-border/70 px-5 py-3.5">
-        <View className="min-w-[160px] flex-1 gap-0.5">
-          <Text className="text-[15px] font-medium">Show 18+ series by default</Text>
-          <Text className="text-xs text-muted-foreground">For accounts allowed 18+ that did not choose themselves.</Text>
-        </View>
-        <Switch
-          testID="adult-default"
-          value={!!s?.show_adult_default}
-          onValueChange={(v) => void setDefault(v)}
-          trackColor={{ true: c.accent, false: c.cardAlt }}
-          thumbColor="#fff"
-        />
-      </View>
-      <View className="flex-row flex-wrap items-center gap-3 px-5 py-3.5">
-        <View className="min-w-[160px] flex-1 gap-0.5">
-          <Text className="text-[15px] font-medium">Import from ManhuaScraper 2.x</Text>
-          <Text className="text-xs text-muted-foreground">
-            {s?.last_import ? `Last: ${importText(s.last_import)}` : 'Accounts, reading progress and libraries kept by ManhuaScraper 2.1 to 2.4. Safe to repeat.'}
-          </Text>
-        </View>
-        <Button testID="scraper-import" title="Import" icon={Download} variant="outline" size="sm" busy={busy === 'import'} onPress={() => void importNow()} />
-      </View>
-    </Block>
+      <SettingRow title="Show 18+ series by default" description="For accounts allowed 18+ that did not choose themselves.">
+        <Switch testID="adult-default" label="Show 18+ series by default" value={!!s?.show_adult_default} onValueChange={(v) => void setDefault(v)} />
+      </SettingRow>
+      <SettingRow
+        title="Import from ManhuaScraper 2.x"
+        last
+        description={s?.last_import ? `Last: ${importText(s.last_import)}` : 'Accounts, reading progress and libraries kept by ManhuaScraper 2.1 to 2.4. Safe to repeat.'}>
+        <Button testID="scraper-import" title="Import" icon="download" variant="outline" size="sm" busy={busy === 'import'} onPress={() => void importNow()} />
+      </SettingRow>
+    </SettingsCard>
   );
 }
 
@@ -184,7 +173,6 @@ function UsersSettings() {
   const [role, setRole] = useState<Role>('reader');
   const [adult, setAdult] = useState(false);
   const [adding, setAdding] = useState(false);
-  const c = useColors();
 
   const load = useCallback(() => {
     client
@@ -206,8 +194,8 @@ function UsersSettings() {
   }
 
   async function add() {
-    if (!name.trim()) return setNote({ text: 'Choose a user name', error: true });
-    if (password.length < MIN_PASSWORD) return setNote({ text: `The password needs at least ${MIN_PASSWORD} characters`, error: true });
+    if (!name.trim()) return setNote({ text: 'Choose a user name.', error: true });
+    if (password.length < MIN_PASSWORD) return setNote({ text: `Use at least ${MIN_PASSWORD} characters.`, error: true });
     setAdding(true);
     await act(async () => {
       await client!.addUser({ username: name.trim(), password, role, allow_adult: adult });
@@ -215,29 +203,30 @@ function UsersSettings() {
       setPassword('');
       setAdult(false);
       setRole('reader');
-    }, `${name.trim()} can now sign in. Pass on the password; they can change it in Settings.`);
+    }, `${name.trim()} can now sign in. Pass on the password, they can change it in Settings.`);
     setAdding(false);
   }
 
   return (
-    <Block title="Users" testID="users-settings" description="Everyone who signs in to this ManhuaReader. Each has their own progress and library. Admins also manage users and the ManhuaScraper connection.">
+    <SettingsCard title="Users" testID="users-settings" description="Everyone who signs in to this ManhuaReader. Each has their own progress and library.">
       {(users ?? []).map((u) => (
         <UserItem key={u.id} u={u} onAct={act} />
       ))}
-      <View className="gap-2.5 px-5 py-4">
-        <Text className="text-[15px] font-medium">Add a user</Text>
+      <View className="gap-2.5 pt-3">
+        <Text variant="ui-strong">Add a user</Text>
         <Input testID="new-user-name" value={name} onChangeText={setName} placeholder="User name" autoCapitalize="none" autoCorrect={false} />
         <Input
           testID="new-user-password"
           value={password}
           onChangeText={setPassword}
-          placeholder={`Password (at least ${MIN_PASSWORD} characters)`}
+          placeholder={`Password, at least ${MIN_PASSWORD} characters`}
           secureTextEntry
           autoCapitalize="none"
           autoComplete="new-password"
         />
         <View className="flex-row flex-wrap items-center gap-3">
           <Segmented
+            label="Role"
             value={role}
             onChange={setRole}
             options={[
@@ -246,36 +235,42 @@ function UsersSettings() {
             ]}
           />
           <View className="flex-row items-center gap-2">
-            <Switch testID="new-user-adult" value={adult || role === 'admin'} disabled={role === 'admin'} onValueChange={setAdult} trackColor={{ true: c.accent, false: c.cardAlt }} thumbColor="#fff" />
-            <Text className="text-sm">May see 18+</Text>
+            <Switch testID="new-user-adult" label="May see 18+" value={adult || role === 'admin'} disabled={role === 'admin'} onValueChange={setAdult} />
+            <Text variant="ui">May see 18+</Text>
           </View>
         </View>
         <View className="flex-row">
-          <Button testID="add-user" title="Add user" icon={UserPlus} variant="secondary" size="sm" busy={adding} onPress={() => void add()} />
+          <Button testID="add-user" title="Add user" icon="user-plus" variant="secondary" size="sm" busy={adding} onPress={() => void add()} />
         </View>
         <NoteText note={note} testID="users-message" />
       </View>
-    </Block>
+    </SettingsCard>
   );
 }
 
 function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>, done?: string) => Promise<void> }) {
   const { client } = useSession();
-  const c = useColors();
+  const [ask, dialog] = useConfirm();
   const [newPassword, setNewPassword] = useState('');
   const [open, setOpen] = useState(false);
 
   return (
-    <View testID={`user-${u.username}`} className="gap-2.5 border-b border-border/70 px-5 py-3.5">
+    <View testID={`user-${u.username}`} className="gap-2.5 border-b-hairline border-border py-3">
+      {dialog}
       <View className="flex-row flex-wrap items-center gap-3">
         <View className="min-w-[150px] flex-1 gap-0.5">
           <View className="flex-row flex-wrap items-center gap-2">
-            <Text className="text-[15px] font-medium">{u.username}</Text>
-            <Badge variant={u.admin ? 'default' : 'secondary'} label={u.admin ? 'Admin' : 'Reader'} />
-            {u.you ? <Text className="text-xs text-muted-foreground">(you)</Text> : null}
+            <Text variant="ui-strong">{u.username}</Text>
+            <Badge variant={u.admin ? 'solid' : 'outline'} label={u.admin ? 'Admin' : 'Reader'} />
+            {u.you ? (
+              <Text variant="caption" className="text-muted-foreground">
+                you
+              </Text>
+            ) : null}
           </View>
-          <Text className="text-xs text-muted-foreground">
-            {u.chapters_read} chapter(s) read · {u.devices} device(s) signed in{u.imported ? ' · from ManhuaScraper' : ''}
+          <Text variant="caption" className="text-muted-foreground">
+            {u.chapters_read} {u.chapters_read === 1 ? 'chapter' : 'chapters'} read, {u.devices} {u.devices === 1 ? 'device' : 'devices'} signed in
+            {u.imported ? ', from ManhuaScraper' : ''}
           </Text>
         </View>
         <Button testID={`edit-${u.username}`} title={open ? 'Done' : 'Edit'} variant="outline" size="sm" onPress={() => setOpen(!open)} />
@@ -284,6 +279,7 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
         <View className="gap-2.5">
           <View className="flex-row flex-wrap items-center gap-3">
             <Segmented
+              label="Role"
               value={u.role}
               onChange={(role) => void onAct(() => client!.updateUser(u.id, { role }))}
               options={[
@@ -294,13 +290,12 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
             <View className="flex-row items-center gap-2">
               <Switch
                 testID={`adult-${u.username}`}
+                label="May see 18+"
                 value={u.allow_adult}
                 disabled={u.admin}
                 onValueChange={(v) => void onAct(() => client!.updateUser(u.id, { allow_adult: v }))}
-                trackColor={{ true: c.accent, false: c.cardAlt }}
-                thumbColor="#fff"
               />
-              <Text className="text-sm">May see 18+</Text>
+              <Text variant="ui">May see 18+</Text>
             </View>
           </View>
           <View className="flex-row flex-wrap items-center gap-2">
@@ -320,7 +315,7 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
               size="sm"
               onPress={() =>
                 void onAct(async () => {
-                  if (newPassword.length < MIN_PASSWORD) throw new Error(`The password needs at least ${MIN_PASSWORD} characters`);
+                  if (newPassword.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
                   await client!.updateUser(u.id, { password: newPassword });
                   setNewPassword('');
                 }, `New password set for ${u.username}. Their devices are signed out.`)
@@ -332,12 +327,18 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
             {!u.you ? (
               <Button
                 testID={`remove-${u.username}`}
-                title="Remove"
-                icon={Trash2}
+                title={`Remove ${u.username}`}
+                icon="trash"
                 variant="destructive"
                 size="sm"
                 onPress={async () => {
-                  if (!(await confirm(`Remove ${u.username}?`, 'They can no longer sign in, and their reading progress and library are deleted.', 'Remove'))) return;
+                  const ok = await ask({
+                    title: `Remove ${u.username}?`,
+                    text: 'They can no longer sign in, and their reading progress and library are deleted.',
+                    ok: 'Remove',
+                    destructive: true,
+                  });
+                  if (!ok) return;
                   await onAct(() => client!.removeUser(u.id), `${u.username} removed.`);
                 }}
               />

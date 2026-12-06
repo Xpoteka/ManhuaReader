@@ -1,19 +1,27 @@
-import type { LucideIcon, LucideProps } from 'lucide-react-native';
 import { cssInterop } from 'nativewind';
+import Svg, { Path, type SvgProps } from 'react-native-svg';
 
 import { cn } from '@/lib/utils';
 
-type IconProps = LucideProps & { as: LucideIcon; className?: string };
+import paths from './icons.json';
 
-function IconImpl({ as: IconComponent, ...props }: IconProps) {
-  return <IconComponent {...props} />;
+export type IconName = keyof typeof paths;
+
+type IconProps = SvgProps & { name: IconName; size?: number; className?: string };
+
+function IconImpl({ name, size = 18, ...props }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" {...props}>
+      <Path d={paths[name]} fill="currentColor" fillRule="evenodd" />
+    </Svg>
+  );
 }
 
 cssInterop(IconImpl, {
   className: { target: 'style', nativeStyleToProp: { height: 'size', width: 'size' } },
 });
 
-/** A Lucide icon styled with Tailwind: `text-*` sets its colour, `size-*` its size. */
-export function Icon({ as, className, size = 20, ...props }: IconProps) {
-  return <IconImpl as={as} className={cn('text-foreground', className)} size={size} {...props} />;
+/** One of the app's own icons (filled, on a 24 grid): `text-*` sets its colour, `size-*` its size. */
+export function Icon({ className, ...props }: IconProps) {
+  return <IconImpl className={cn('text-foreground', className)} {...props} />;
 }

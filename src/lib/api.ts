@@ -165,6 +165,10 @@ export type Update = ChapterBrief & {
   in_library?: boolean;
 };
 
+export type Finished = { chapter_id: number; series_id: number; completed_at: string };
+
+export type Week = { since: string; read: Finished[] };
+
 export type ServerInfo = {
   app: string;
   version: string;
@@ -398,6 +402,11 @@ export class Client {
 
   continueReading(limit = 20): Promise<SeriesCard[]> {
     return this.request(`/api/continue?limit=${limit}`);
+  }
+
+  /** Chapters read to their end since `since` (ManhuaReader 0.6.0 and later): the reading week. */
+  week(since: Date): Promise<Week> {
+    return this.request(`/api/week?since=${encodeURIComponent(since.toISOString())}`);
   }
 
   updates(limit = 50, scope: Scope = 'server'): Promise<Update[]> {

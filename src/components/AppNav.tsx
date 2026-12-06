@@ -1,39 +1,71 @@
 /**
- * The app's navigation: a sidebar on wide screens (web, tablets), a bottom bar on phones.
- * Used as the tab bar of (tabs)/_layout.tsx.
+ * The app's navigation: a sidebar on wide screens (folding to a rail of icons, remembered on this device),
+ * a tab bar on phones. Used as the tab bar of (tabs)/_layout.tsx.
  */
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import type { LucideIcon } from 'lucide-react-native';
-import { BookHeart, BookOpen, Download, Server, Settings, Sparkles } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
-import { useDownloads } from '@/lib/downloads';
+import { startOfWeek } from '@/lib/home';
+import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
-import { Icon } from './ui/icon';
+import { SavingBand } from './DeviceSheet';
+import { Icon, type IconName } from './ui/icon';
+import { Mark } from './ui/mark';
+import { Stamp } from './ui/stamp';
 import { Text } from './ui/text';
 
-type Item = { name: string; label: string; short: string; icon: LucideIcon; group: 'library' | 'activity' | 'app' };
+type Item = { name: string; label: string; icon: IconName };
 
 export const NAV_ITEMS: Item[] = [
-  { name: 'index', label: 'My library', short: 'Library', icon: BookHeart, group: 'library' },
-  { name: 'browse', label: 'Server library', short: 'Server', icon: Server, group: 'library' },
-  { name: 'updates', label: 'Updates', short: 'Updates', icon: Sparkles, group: 'activity' },
-  { name: 'downloads', label: 'Downloads', short: 'Offline', icon: Download, group: 'activity' },
-  { name: 'settings', label: 'Settings', short: 'Settings', icon: Settings, group: 'app' },
+  { name: 'index', label: 'Home', icon: 'home' },
+  { name: 'library', label: 'Library', icon: 'library' },
+  { name: 'updates', label: 'Updates', icon: 'updates' },
 ];
+const SETTINGS: Item = { name: 'settings', label: 'Settings', icon: 'settings' };
 
-function host(server: string | undefined): string {
+export function host(server: string | undefined): string {
   if (!server) return '';
-  return server.replace(/^https?:\/\//, '');
+  return server.replace(/^https?:\/\//, '').replace(/\/$/, '');
+}
+
+/** Unread new chapters in my library this week: the Stamp beside Updates. Checked when the tab changes. */
+function useNewCount(tab: string | undefined): number {
+  const { client } = useSession();
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    const since = startOfWeek().getTime();
+    client
+      .updates(100, 'mine')
+      .then((ups) => {
+        if (live) setCount(ups.filter((u) => !u.progress?.completed && u.downloaded_at && Date.parse(u.downloaded_at) >= since).length);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [client, tab]);
+  return count;
+}
+
+/** The avatar: the reader's initial in the display face on a tilted seal disc. */
+export function Avatar({ name, size = 32 }: { name: string | null | undefined; size?: number }) {
+  return (
+    <View className="-rotate-6 items-center justify-center rounded-full bg-seal" style={{ width: size, height: size }}>
+      <Text className="font-display text-sm uppercase leading-5 text-seal-foreground">{(name ?? 'r').slice(0, 1)}</Text>
+    </View>
+  );
 }
 
 export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTabBarProps & { wide: boolean }) {
-  const { supported, queue } = useDownloads();
   const { account } = useSession();
+  const { prefs, update } = usePrefs();
   const current = state.routes[state.index]?.name;
-  const items = NAV_ITEMS.filter((i) => i.name !== 'downloads' || supported);
+  const fresh = useNewCount(current);
 
   const go = (name: string) => {
     const route = state.routes.find((r) => r.name === name);
@@ -43,105 +75,118 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
   };
 
   if (wide) {
-    const group = (g: Item['group'], title?: string) => (
-      <View className="gap-0.5">
-        {title ? (
-          <Text variant="label" className="mb-1 px-3 text-[11px]">
-            {title}
-          </Text>
-        ) : null}
-        {items
-          .filter((i) => i.group === g)
-          .map((i) => {
-            const active = current === i.name;
-            return (
-              <Pressable
-                key={i.name}
-                testID={`nav-${i.name}`}
-                role="tab"
-                aria-selected={active}
-                accessibilityLabel={i.label}
-                onPress={() => go(i.name)}
-                className={cn(
-                  'h-10 flex-row items-center gap-3 rounded-lg px-3',
-                  active ? 'bg-primary/10' : '',
-                  Platform.select({ web: cn('transition-colors', !active && 'hover:bg-accent') }),
-                )}>
-                <Icon as={i.icon} size={18} className={active ? 'text-primary' : 'text-muted-foreground'} />
-                <Text className={cn('flex-1 text-sm', active ? 'font-semibold text-primary' : 'font-medium text-sidebar-foreground')}>
-                  {i.label}
-                </Text>
-                {i.name === 'downloads' && queue.length ? (
-                  <View className="min-w-5 items-center rounded-full bg-primary px-1.5">
-                    <Text className="text-[11px] font-bold text-primary-foreground">{queue.length}</Text>
-                  </View>
-                ) : null}
-              </Pressable>
-            );
-          })}
-      </View>
-    );
+    const folded = prefs.railFolded;
+    const item = (i: Item) => {
+      const active = current === i.name;
+      const count = i.name === 'updates' ? fresh : 0;
+      return (
+        <Pressable
+          key={i.name}
+          testID={`nav-${i.name}`}
+          role="tab"
+          aria-selected={active}
+          accessibilityLabel={i.label}
+          onPress={() => go(i.name)}
+          className={cn(
+            'flex-row items-center rounded-md',
+            folded ? 'h-11 w-11 justify-center self-center' : 'h-10 gap-3 px-3',
+            active ? 'bg-primary' : Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }),
+          )}>
+          <Icon name={i.icon} size={18} className={active ? 'text-primary-foreground' : 'text-sidebar-foreground'} />
+          {!folded ? (
+            <Text variant="ui-strong" className={cn('flex-1', active ? 'text-primary-foreground' : 'text-sidebar-foreground')}>
+              {i.label}
+            </Text>
+          ) : null}
+          {count ? (
+            <View className={folded ? 'absolute -right-2 -top-1.5' : ''}>
+              <Stamp size="sm" count={count} className="border-sidebar" label={`${count} new`} />
+            </View>
+          ) : null}
+        </Pressable>
+      );
+    };
     return (
       <View
         role="tablist"
-        className="w-64 gap-6 border-r border-border bg-sidebar px-3"
+        className={cn('gap-6 border-r-rule border-keyline bg-sidebar', folded ? 'w-[70px] items-stretch px-3' : 'w-[248px] px-3')}
         style={{ paddingTop: insets.top + 18, paddingBottom: insets.bottom + 14, paddingLeft: insets.left + 12 }}>
-        <View className="flex-row items-center gap-3 px-2">
-          <View className="h-9 w-9 items-center justify-center rounded-xl bg-primary shadow-sm shadow-primary/30">
-            <Icon as={BookOpen} size={18} className="text-primary-foreground" />
-          </View>
-          <View className="flex-1">
-            <Text className="text-base font-bold tracking-tight">ManhuaReader</Text>
-            <Text numberOfLines={1} className="text-xs text-muted-foreground">
-              {host(account?.server)}
-            </Text>
-          </View>
+        <View className={cn(folded ? 'items-center gap-4' : 'flex-row items-center gap-2.5 px-2')}>
+          <Mark size={36} />
+          {!folded ? (
+            <View className="min-w-0 flex-1">
+              <Text numberOfLines={1} className="font-display text-base leading-[22px]">
+                ManhuaReader
+              </Text>
+              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                {host(account?.server)}
+              </Text>
+            </View>
+          ) : null}
+          <Pressable
+            testID="nav-fold"
+            role="button"
+            accessibilityLabel={folded ? 'Open the sidebar' : 'Fold the sidebar'}
+            onPress={() => update({ railFolded: !folded })}
+            hitSlop={6}
+            className={cn('h-8 w-8 items-center justify-center rounded-md', Platform.select({ web: 'hover:bg-accent' }))}>
+            <Icon name="sidebar" size={18} className="text-muted-foreground" />
+          </Pressable>
         </View>
-        {group('library', 'Library')}
-        {group('activity', 'Activity')}
+        <View className="gap-1">{NAV_ITEMS.map(item)}</View>
         <View className="flex-1" />
-        {group('app')}
-        <View className="flex-row items-center gap-3 rounded-xl border border-border bg-background/60 p-2.5 dark:bg-card">
-          <View className="h-8 w-8 items-center justify-center rounded-full bg-muted">
-            <Text className="text-sm font-semibold uppercase">{(account?.username ?? 'o').slice(0, 1)}</Text>
+        <SavingBand className={folded ? 'hidden' : 'overflow-hidden rounded-md border border-border'} />
+        <View className="gap-1">{item(SETTINGS)}</View>
+        {folded ? (
+          <View className="items-center" accessibilityLabel={`Signed in as ${account?.username ?? 'reader'}`}>
+            <Avatar name={account?.username} />
           </View>
-          <View className="flex-1">
-            <Text numberOfLines={1} className="text-sm font-medium">
-              {account?.username ?? 'Owner'}
-            </Text>
-            <Text numberOfLines={1} className="text-xs text-muted-foreground">
-              Signed in
-            </Text>
+        ) : (
+          <View className="flex-row items-center gap-3 rounded-lg border border-border bg-card p-2.5">
+            <Avatar name={account?.username} />
+            <View className="min-w-0 flex-1">
+              <Text numberOfLines={1} variant="ui-strong">
+                {account?.username ?? 'Reader'}
+              </Text>
+              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                Signed in
+              </Text>
+            </View>
           </View>
-        </View>
+        )}
       </View>
     );
   }
 
   return (
-    <View
-      role="tablist"
-      className="flex-row border-t border-border bg-background/95 px-2 pt-1.5"
-      style={{ paddingBottom: Math.max(insets.bottom, 8), paddingLeft: insets.left + 8, paddingRight: insets.right + 8 }}>
-      {items.map((i) => {
-        const active = current === i.name;
-        return (
-          <Pressable
-            key={i.name}
-            testID={`nav-${i.name}`}
-            role="tab"
-            aria-selected={active}
-            accessibilityLabel={i.label}
-            onPress={() => go(i.name)}
-            className="flex-1 items-center gap-1 py-1">
-            <View className={cn('h-8 w-14 items-center justify-center rounded-full', active && 'bg-primary/15')}>
-              <Icon as={i.icon} size={20} className={active ? 'text-primary' : 'text-muted-foreground'} />
-              {i.name === 'downloads' && queue.length ? <View className="absolute right-2.5 top-1 h-2 w-2 rounded-full bg-primary" /> : null}
-            </View>
-            <Text className={cn('text-[11px]', active ? 'font-semibold text-primary' : 'font-medium text-muted-foreground')}>{i.short}</Text>
-          </Pressable>
-        );
-      })}
+    <View>
+      <SavingBand />
+      <View
+        role="tablist"
+        className="flex-row border-t-rule border-keyline bg-background px-2 pt-1.5"
+        style={{ paddingBottom: Math.max(insets.bottom, 8), paddingLeft: insets.left + 8, paddingRight: insets.right + 8 }}>
+        {[...NAV_ITEMS, SETTINGS].map((i) => {
+          const active = current === i.name;
+          return (
+            <Pressable
+              key={i.name}
+              testID={`nav-${i.name}`}
+              role="tab"
+              aria-selected={active}
+              accessibilityLabel={i.label}
+              onPress={() => go(i.name)}
+              className="flex-1 items-center gap-0.5">
+              <View className={cn('h-7 w-[52px] items-center justify-center rounded-full', active && 'bg-primary')}>
+                <Icon name={i.icon} size={20} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
+                {i.name === 'updates' && fresh ? (
+                  <View className="absolute right-2 top-0.5 h-2 w-2 rounded-full border border-background bg-seal" />
+                ) : null}
+              </View>
+              <Text className={cn('font-strong text-[11px] leading-[14px]', active ? 'text-foreground' : 'text-muted-foreground')}>{i.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }

@@ -4,7 +4,7 @@ import { localPath, type Chapter, type Series } from './scraper.ts';
 
 export type Progress = { chapter_id: number; series_id: number; page: number; pages: number | null; completed: boolean; updated_at: string };
 
-type Row = Omit<Progress, 'completed'> & { completed: number };
+type Row = Omit<Progress, 'completed'> & { completed: number; completed_at?: string | null };
 
 export function progressMap(db: Db, userId: number, seriesIds?: number[]): Map<number, Progress> {
   let rows: Row[];
@@ -73,11 +73,14 @@ export function saveProgress(db: Db, userId: number, chapterId: number, seriesId
   if (completed !== null) done = completed;
   else if (pages && p >= pages - 1) done = true;
   const now = new Date().toISOString();
+  // Reading a chapter to its end counts for the reading week, once; a chapter marked unread can count again.
+  const finishedNow = done && !old?.completed;
+  const completedAt = done ? (finishedNow ? now : (old?.completed_at ?? null)) : null;
   db.prepare(
-    `INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id, chapter_id) DO UPDATE SET series_id = excluded.series_id, page = excluded.page, pages = excluded.pages,
-       completed = excluded.completed, updated_at = excluded.updated_at`,
-  ).run(userId, chapterId, seriesId, p, pages, done ? 1 : 0, now);
+       completed = excluded.completed, updated_at = excluded.updated_at, completed_at = excluded.completed_at`,
+  ).run(userId, chapterId, seriesId, p, pages, done ? 1 : 0, now, completedAt);
   return { chapter_id: chapterId, series_id: seriesId, page: p, pages, completed: done, updated_at: now };
 }
 
@@ -98,4 +101,15 @@ export function markRead(db: Db, userId: number, chapters: { id: number; series_
     changed++;
   }
   return changed;
+}
+
+export type Finished = { chapter_id: number; series_id: number; completed_at: string };
+
+/** Chapters read to their end since `since` (ISO), oldest first: the reading week and the end-of-chapter tally. */
+export function finishedSince(db: Db, userId: number, since: string): Finished[] {
+  return db
+    .prepare(
+      'SELECT chapter_id, series_id, completed_at FROM progress WHERE user_id = ? AND completed = 1 AND completed_at >= ? ORDER BY completed_at',
+    )
+    .all(userId, since) as Finished[];
 }

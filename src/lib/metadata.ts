@@ -9,14 +9,14 @@ export function coverPath(s: Pick<SeriesCard, 'id' | 'cover' | 'poster'>): strin
   return s.poster || s.cover || `/api/series/${s.id}/cover`;
 }
 
-/** "Chapter 12 · The Return", or just "Chapter 12" when it has no name. */
+/** "Chapter 12, The Return", or just "Chapter 12" when it has no name. */
 export function chapterDisplay(ch: Pick<ChapterBrief, 'label' | 'title'>): string {
-  return ch.title && ch.title !== ch.label ? `${ch.label} · ${ch.title}` : ch.label;
+  return ch.title && ch.title !== ch.label ? `${ch.label}, ${ch.title}` : ch.label;
 }
 
-/** "Vol. 3", or null. */
+/** "Volume 3", or null. */
 export function volumeLabel(ch: Pick<ChapterBrief, 'volume'>): string | null {
-  return ch.volume ? `Vol. ${ch.volume}` : null;
+  return ch.volume ? `Volume ${ch.volume}` : null;
 }
 
 /**

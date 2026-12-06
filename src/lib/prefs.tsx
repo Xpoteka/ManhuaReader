@@ -22,6 +22,12 @@ export type Prefs = {
   theme: ThemeChoice;
   /** Per-series reading mode, by series id. */
   seriesMode: Record<string, ReadingMode>;
+  /** Wide screens: the sidebar folded to a rail of icons. */
+  railFolded: boolean;
+  /** "Keep on this device", by series id: new chapters are saved as they arrive (apps only). */
+  keep: Record<string, boolean>;
+  /** "Tidy up after reading": a saved chapter leaves this device a week after it was finished. */
+  tidyUp: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -33,6 +39,9 @@ export const DEFAULT_PREFS: Prefs = {
   keepAwake: true,
   theme: 'system',
   seriesMode: {},
+  railFolded: false,
+  keep: {},
+  tidyUp: false,
 };
 
 const KEY = 'manhuareader.prefs';
@@ -53,7 +62,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     load<Prefs>(KEY, DEFAULT_PREFS).then((p) => {
-      setPrefs(p);
+      setPrefs({ ...DEFAULT_PREFS, ...p });
       setLoaded(true);
     });
   }, []);

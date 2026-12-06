@@ -24,10 +24,10 @@ test('cover falls back from poster to cover', () => {
 });
 
 test('chapter names and volumes', () => {
-  expect(chapterDisplay({ label: 'Chapter 1', title: 'The Weakest Hunter' })).toBe('Chapter 1 · The Weakest Hunter');
+  expect(chapterDisplay({ label: 'Chapter 1', title: 'The Weakest Hunter' })).toBe('Chapter 1, The Weakest Hunter');
   expect(chapterDisplay({ label: 'Chapter 2', title: null })).toBe('Chapter 2');
   expect(chapterDisplay({ label: 'Chapter 2', title: 'Chapter 2' })).toBe('Chapter 2');
-  expect(volumeLabel({ volume: '3' })).toBe('Vol. 3');
+  expect(volumeLabel({ volume: '3' })).toBe('Volume 3');
   expect(volumeLabel({ volume: null })).toBeNull();
   expect(volumeLabel({})).toBeNull();
   const groups = groupByVolume([{ n: 1, volume: '1' }, { n: 2, volume: '1' }, { n: 3, volume: null }, { n: 4, volume: '2' }]);

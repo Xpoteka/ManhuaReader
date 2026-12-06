@@ -248,6 +248,31 @@ describe('reading progress and my library', () => {
     assert.equal(s.body.chapter_list[1].progress, null);
   });
 
+  test('the reading week counts chapters read to their end, once, and not those marked read', async () => {
+    const { admin, reader } = await twoUsers(r);
+    const before = new Date(Date.now() - 1000).toISOString();
+    await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 1 } });
+    let week = await r.call('GET', `/api/week?since=${encodeURIComponent(before)}`, { token: reader });
+    assert.deepEqual(week.body.read, []);
+    await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 3 } }); // the last page
+    await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 0 } }); // reading it again counts once
+    await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 3 } });
+    await r.call('POST', '/api/progress', { token: reader, body: { chapter_ids: [31] } }); // marked, not read
+    week = await r.call('GET', `/api/week?since=${encodeURIComponent(before)}`, { token: reader });
+    assert.deepEqual(week.body.read.map((x: { chapter_id: number; series_id: number }) => [x.chapter_id, x.series_id]), [[30, 3]]);
+    assert.ok(Date.parse(week.body.read[0].completed_at) >= Date.parse(before));
+    assert.equal((await r.call('GET', '/api/week', { token: admin })).body.read.length, 0); // per user
+    // since is limited to 35 days back; a bad one is refused
+    const old = await r.call('GET', '/api/week?since=2000-01-01T00:00:00Z', { token: reader });
+    assert.ok(Date.parse(old.body.since) > Date.now() - 36 * 86_400_000);
+    assert.equal((await r.call('GET', '/api/week?since=soon', { token: reader })).status, 400);
+    // marked unread and read to the end again counts again
+    await r.call('POST', '/api/progress', { token: reader, body: { chapter_ids: [30], read: false } });
+    await r.call('PUT', '/api/progress/30', { token: reader, body: { completed: true } });
+    week = await r.call('GET', `/api/week?since=${encodeURIComponent(before)}`, { token: reader });
+    assert.equal(week.body.read.length, 1);
+  });
+
   test('my library is separate from the server library', async () => {
     const { admin, reader } = await twoUsers(r);
     assert.deepEqual((await r.call('GET', '/api/library?scope=mine', { token: reader })).body, []);

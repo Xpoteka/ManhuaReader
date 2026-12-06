@@ -1,13 +1,11 @@
-import { BookOpen, CircleAlert, Lock, Server, User } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/misc';
+import { Mark } from '@/components/ui/mark';
 import { Text } from '@/components/ui/text';
 import { Client, normalizeServer } from '@/lib/api';
 import { useSession } from '@/lib/session';
@@ -22,6 +20,7 @@ export default function Login() {
   const [firstAccount, setFirstAccount] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mismatch, setMismatch] = useState(false);
 
   // Ask the server whether it still needs its first account (right away on the web app's own server).
   useEffect(() => {
@@ -44,9 +43,13 @@ export default function Login() {
   async function submit() {
     setBusy(true);
     setError(null);
+    setMismatch(false);
     try {
       if (firstAccount) {
-        if (password !== confirm) throw new Error('The two passwords are not the same');
+        if (password !== confirm) {
+          setMismatch(true);
+          return;
+        }
         await setup(server, username, password);
       } else {
         const info = await new Client(normalizeServer(server), null).serverInfo();
@@ -65,106 +68,111 @@ export default function Login() {
 
   return (
     <SafeAreaView className="flex-1 bg-background">
-      {Platform.OS === 'web' ? (
-        <View pointerEvents="none" className="absolute -top-40 left-1/2 h-96 w-96 -translate-x-48 rounded-full bg-primary/20 blur-3xl" />
-      ) : null}
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} className="flex-1">
-        <ScrollView contentContainerClassName="flex-grow justify-center p-5" keyboardShouldPersistTaps="handled">
-          <View className="w-full max-w-[420px] gap-6 self-center">
-            <View className="items-center gap-3">
-              <View className="h-14 w-14 items-center justify-center rounded-2xl bg-primary shadow-lg shadow-primary/40">
-                <Icon as={BookOpen} size={28} className="text-primary-foreground" />
+        <ScrollView contentContainerClassName="flex-grow justify-center px-6 py-10" keyboardShouldPersistTaps="handled">
+          <View className="w-full max-w-[400px] gap-6 self-center">
+            {firstAccount ? (
+              <View className="gap-4">
+                <View className="flex-row items-center gap-3">
+                  <Mark size={56} />
+                  <Text variant="title" className="leading-[56px]">
+                    ManhuaReader
+                  </Text>
+                </View>
+                <View className="gap-1">
+                  <Text variant="heading" testID="setup-title">
+                    Create the first account
+                  </Text>
+                  <Text variant="muted">
+                    This ManhuaReader has no accounts yet. The first one is an admin: it adds the others and connects ManhuaScraper.
+                  </Text>
+                </View>
               </View>
-              <View className="items-center gap-1">
-                <Text variant="h2">ManhuaReader</Text>
-                <Text className="text-center text-sm text-muted-foreground">Read your manhua library anywhere.</Text>
+            ) : (
+              <View className="items-center gap-2">
+                <Mark size={56} />
+                <Text variant="title-xl" className="text-center">
+                  ManhuaReader
+                </Text>
+                <Text variant="muted" className="text-center">
+                  Read your library anywhere.
+                </Text>
               </View>
+            )}
+
+            <View className="gap-4">
+              {!sameOrigin ? (
+                <Input
+                  testID="server"
+                  label="ManhuaReader server"
+                  icon="server"
+                  value={server}
+                  onChangeText={setServer}
+                  placeholder="http://10.10.10.47:8788"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  inputMode="url"
+                  textContentType="URL"
+                />
+              ) : null}
+              <Input
+                testID="username"
+                label="User name"
+                icon="user"
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="username"
+                textContentType="username"
+              />
+              <Input
+                testID="password"
+                label="Password"
+                icon="lock"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry
+                autoComplete={firstAccount ? 'new-password' : 'current-password'}
+                textContentType={firstAccount ? 'newPassword' : 'password'}
+                onSubmitEditing={firstAccount ? undefined : submit}
+              />
+              {firstAccount ? (
+                <Input
+                  testID="confirm"
+                  label="Repeat the password"
+                  icon="lock"
+                  value={confirm}
+                  onChangeText={(t) => {
+                    setConfirm(t);
+                    setMismatch(false);
+                  }}
+                  secureTextEntry
+                  autoComplete="new-password"
+                  textContentType="newPassword"
+                  onSubmitEditing={submit}
+                  error={mismatch ? 'The two passwords are not the same.' : undefined}
+                />
+              ) : null}
+
+              {error ? (
+                <View testID="login-error" className="flex-row items-start gap-2.5 rounded-md border-rule border-destructive bg-card p-3">
+                  <Icon name="alert" size={16} className="mt-0.5 text-destructive" />
+                  <Text variant="ui" className="flex-1">
+                    {error}
+                  </Text>
+                </View>
+              ) : null}
+
+              <Button testID="sign-in" title={firstAccount ? 'Create account' : 'Sign in'} size="lg" onPress={submit} busy={busy} className="mt-1" />
             </View>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>{firstAccount ? 'Create the first account' : 'Sign in'}</CardTitle>
-                <CardDescription>
-                  {firstAccount
-                    ? 'This ManhuaReader has no accounts yet. The first one is an admin: it adds the others and connects ManhuaScraper.'
-                    : 'Use your ManhuaReader user name and password.'}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="gap-4">
-                {!sameOrigin ? (
-                  <View className="gap-1.5">
-                    <Label>ManhuaReader server</Label>
-                    <Input
-                      testID="server"
-                      icon={Server}
-                      value={server}
-                      onChangeText={setServer}
-                      placeholder="http://10.10.10.47:8788"
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      keyboardType="url"
-                      inputMode="url"
-                      textContentType="URL"
-                    />
-                  </View>
-                ) : null}
-
-                <View className="gap-1.5">
-                  <Label>User name</Label>
-                  <Input
-                    testID="username"
-                    icon={User}
-                    value={username}
-                    onChangeText={setUsername}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    autoComplete="username"
-                    textContentType="username"
-                  />
-                </View>
-                <View className="gap-1.5">
-                  <Label>Password</Label>
-                  <Input
-                    testID="password"
-                    icon={Lock}
-                    value={password}
-                    onChangeText={setPassword}
-                    secureTextEntry
-                    autoComplete={firstAccount ? 'new-password' : 'current-password'}
-                    textContentType={firstAccount ? 'newPassword' : 'password'}
-                    onSubmitEditing={firstAccount ? undefined : submit}
-                  />
-                </View>
-                {firstAccount ? (
-                  <View className="gap-1.5">
-                    <Label>Repeat the password</Label>
-                    <Input
-                      testID="confirm"
-                      icon={Lock}
-                      value={confirm}
-                      onChangeText={setConfirm}
-                      secureTextEntry
-                      autoComplete="new-password"
-                      textContentType="newPassword"
-                      onSubmitEditing={submit}
-                    />
-                  </View>
-                ) : null}
-
-                {error ? (
-                  <View testID="login-error" className="flex-row items-start gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 p-3">
-                    <Icon as={CircleAlert} size={16} className="mt-0.5 text-destructive" />
-                    <Text className="flex-1 text-sm">{error}</Text>
-                  </View>
-                ) : null}
-
-                <Button testID="sign-in" title={firstAccount ? 'Create account' : 'Sign in'} size="lg" onPress={submit} busy={busy} className="mt-1" />
-              </CardContent>
-            </Card>
-
-            <Text className="px-4 text-center text-xs leading-5 text-muted-foreground">
-              This device stays signed in for a year. Changing your password, or an admin signing you out, ends it.
-            </Text>
+            {!firstAccount ? (
+              <Text variant="caption" className="px-4 text-center text-muted-foreground">
+                This device stays signed in for a year. Changing your password, or an admin signing you out, ends it.
+              </Text>
+            ) : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

@@ -1,24 +1,27 @@
-/** Rich metadata on the series page (ManhuaScraper 2.2.0+): tags, cast, staff, related series, links. */
+/** Rich metadata on the series page: tags as outline Badges, Cast as 4:5 panels, related series, links. */
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { ExternalLink as ExternalLinkIcon, Eye, EyeOff, User } from 'lucide-react-native';
 import { ReactNode, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { ExternalLink, Person, Relation, Tag } from '@/lib/api';
 import { relationLabel, spoilerCount, visibleTags } from '@/lib/metadata';
 import { useSession } from '@/lib/session';
+import { stockFor, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
+import { BlankCover } from './Cover';
 import { Badge } from './ui/badge';
+import { Button } from './ui/button';
 import { Icon } from './ui/icon';
 import { Text } from './ui/text';
+import { Tone } from './ui/tone';
 
 export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
     <View className="gap-3">
       <View className="flex-row items-center justify-between gap-2">
-        <Text variant="h4">{title}</Text>
+        <Text variant="heading">{title}</Text>
         {right}
       </View>
       {children}
@@ -26,11 +29,14 @@ export function Section({ title, children, right }: { title: string; children: R
   );
 }
 
-function ApiImage({ path, className, rounded }: { path: string | null; className?: string; rounded?: boolean }) {
+/** An image from the API on a stock in tone (the stock shows while it loads, or when there is none). */
+function ApiImage({ path, seed, className }: { path: string | null; seed: string; className?: string }) {
   const { client } = useSession();
+  const c = useColors();
   const [failed, setFailed] = useState(false);
   return (
-    <View className={cn('items-center justify-center overflow-hidden bg-muted', rounded && 'rounded-full', className)}>
+    <View className={cn('items-center justify-center overflow-hidden border-rule border-keyline', className)} style={{ backgroundColor: c.stock[stockFor(seed)] }}>
+      <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
       {path && client && !failed ? (
         <Image
           source={{ uri: client.imageUrl(path), cacheKey: client.url(path) }}
@@ -40,7 +46,7 @@ function ApiImage({ path, className, rounded }: { path: string | null; className
           onError={() => setFailed(true)}
         />
       ) : (
-        <Icon as={User} size={20} className="text-muted-foreground/60" />
+        <Icon name="user" size={22} className="text-stock-foreground opacity-50" />
       )}
     </View>
   );
@@ -58,51 +64,51 @@ export function Tags({ tags, genres }: { tags?: Tag[]; genres: string[] }) {
   return (
     <View className="flex-row flex-wrap items-center gap-1.5" testID="tags">
       {(shown.length ? [] : genres).map((g) => (
-        <Badge key={g} variant="secondary" label={g} className="px-2.5 py-1" />
+        <Badge key={g} label={g} />
       ))}
       {shown.map((t) => (
-        <Badge key={t.name} variant={t.spoiler ? 'destructive' : 'secondary'} className="px-2.5 py-1">
+        <Badge key={t.name} variant={t.spoiler ? 'destructive' : 'outline'}>
           <Text>{t.name}</Text>
-          {t.rank != null ? <Text className="font-normal opacity-60">{t.rank}%</Text> : null}
+          {t.rank != null ? <Text className="font-sans text-muted-foreground">{t.rank}%</Text> : null}
         </Badge>
       ))}
       {hidden ? (
-        <Pressable
+        <Button
           testID="toggle-spoilers"
-          role="button"
+          variant="link"
+          size="sm"
+          title={spoilers ? 'Hide spoilers' : `${hidden} spoiler ${hidden === 1 ? 'tag' : 'tags'}`}
           onPress={() => setSpoilers(!spoilers)}
-          className="h-7 flex-row items-center gap-1 rounded-full px-2.5 active:bg-accent">
-          <Icon as={spoilers ? EyeOff : Eye} size={13} className="text-muted-foreground" />
-          <Text className="text-xs font-medium text-muted-foreground">
-            {spoilers ? 'Hide spoilers' : `${hidden} spoiler ${hidden === 1 ? 'tag' : 'tags'}`}
-          </Text>
-        </Pressable>
+          className="ml-1 h-[22px]"
+        />
       ) : null}
     </View>
   );
 }
 
-/** Characters or staff: round portraits in a row. */
+/** Cast or staff: 4:5 panels in a row. */
 export function People({ title, people, testID }: { title: string; people: { name: string; sub: string | null; person: Person }[]; testID?: string }) {
   if (!people.length) return null;
   return (
     <Section title={title}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 pr-4" testID={testID}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 pr-4" testID={testID}>
         {people.slice(0, 24).map(({ name, sub, person }) => (
           <Pressable
             key={`${name}-${sub}`}
             onPress={() => open(person.url)}
             disabled={!person.url}
-            className={cn('w-[88px] items-center gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
-            <ApiImage path={person.image} rounded className="h-16 w-16 border border-border" />
-            <Text numberOfLines={2} className="text-center text-xs font-semibold leading-tight">
-              {name}
-            </Text>
-            {sub ? (
-              <Text numberOfLines={1} className="text-center text-[11px] text-muted-foreground">
-                {sub}
+            className={cn('w-[76px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
+            <ApiImage path={person.image} seed={name} className="aspect-[4/5] w-full rounded-md" />
+            <View>
+              <Text numberOfLines={2} variant="caption-strong">
+                {name}
               </Text>
-            ) : null}
+              {sub ? (
+                <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                  {sub}
+                </Text>
+              ) : null}
+            </View>
           </Pressable>
         ))}
       </ScrollView>
@@ -114,24 +120,44 @@ export function Related({ relations }: { relations?: Relation[] }) {
   if (!relations?.length) return null;
   return (
     <Section title="Related">
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 pr-4" testID="relations">
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 pr-4" testID="relations">
         {relations.map((r, i) => (
           <Pressable
             key={`${r.title}-${i}`}
             onPress={() => (r.series_id ? router.push(`/series/${r.series_id}`) : open(r.url))}
-            className={cn('w-[112px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
-            <View>
-              <ApiImage path={r.image} className="aspect-[2/3] w-full rounded-lg border border-border" />
-              {r.series_id ? <Badge variant="default" label="In app" className="absolute bottom-1.5 left-1.5" /> : null}
+            className={cn('w-[100px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
+            <View className="aspect-[2/3] w-full overflow-hidden rounded-md border-rule border-keyline">
+              <BlankCover seriesId={i + (r.title?.length ?? 0)} title={r.title ?? undefined} />
+              {r.image ? <RelImage path={r.image} /> : null}
             </View>
-            <Text className="text-[11px] font-semibold uppercase tracking-wide text-primary">{relationLabel(r)}</Text>
-            <Text numberOfLines={2} className="text-xs font-medium leading-tight">
-              {r.title}
-            </Text>
+            <View>
+              <Text numberOfLines={2} variant="caption-strong">
+                {r.title}
+              </Text>
+              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                {relationLabel(r)}
+                {r.series_id ? ', on this server' : ''}
+              </Text>
+            </View>
           </Pressable>
         ))}
       </ScrollView>
     </Section>
+  );
+}
+
+function RelImage({ path }: { path: string }) {
+  const { client } = useSession();
+  const [failed, setFailed] = useState(false);
+  if (!client || failed) return null;
+  return (
+    <Image
+      source={{ uri: client.imageUrl(path), cacheKey: client.url(path) }}
+      style={StyleSheet.absoluteFill}
+      contentFit="cover"
+      transition={150}
+      onError={() => setFailed(true)}
+    />
   );
 }
 
@@ -141,17 +167,10 @@ export function Links({ links }: { links?: ExternalLink[] }) {
     <Section title="Links">
       <View className="flex-row flex-wrap gap-2">
         {links.map((l) => (
-          <Pressable
-            key={l.url}
-            role="link"
-            onPress={() => open(l.url)}
-            className={cn(
-              'h-8 flex-row items-center gap-1.5 rounded-full border border-border bg-card px-3 active:bg-accent',
-              Platform.select({ web: 'transition-colors hover:bg-accent' }),
-            )}>
-            <Text className="text-sm font-medium">{l.site}</Text>
-            <Icon as={ExternalLinkIcon} size={13} className="text-muted-foreground" />
-          </Pressable>
+          <Button key={l.url} variant="outline" size="sm" role="link" onPress={() => open(l.url)}>
+            <Text>{l.site}</Text>
+            <Icon name="external" size={14} />
+          </Button>
         ))}
       </View>
     </Section>

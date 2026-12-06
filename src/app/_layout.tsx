@@ -1,25 +1,40 @@
 import '../global.css';
 
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { DeviceSheetProvider } from '@/components/DeviceSheet';
 import { DownloadsProvider } from '@/lib/downloads';
+import { useKeepOnDevice } from '@/lib/keep';
 import { PrefsProvider, usePrefs } from '@/lib/prefs';
 import { SessionProvider, useSession } from '@/lib/session';
 import { useColors, useSyncColorScheme } from '@/lib/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
+/** The faces of Ink & Seal: each weight is its own family (see tailwind.config.js). */
+const FONTS = {
+  'MochiyPopOne-Regular': require('../../assets/fonts/MochiyPopOne-Regular.ttf'),
+  'RoundedMplus1c-Regular': require('../../assets/fonts/RoundedMplus1c-Regular.ttf'),
+  'RoundedMplus1c-Medium': require('../../assets/fonts/RoundedMplus1c-Medium.ttf'),
+  'RoundedMplus1c-Bold': require('../../assets/fonts/RoundedMplus1c-Bold.ttf'),
+  'RoundedMplus1c-ExtraBold': require('../../assets/fonts/RoundedMplus1c-ExtraBold.ttf'),
+};
+
 function Navigation() {
   const { status } = useSession();
   const { loaded } = usePrefs();
   const dark = useSyncColorScheme();
   const c = useColors();
-  const ready = status !== 'loading' && loaded;
+  const [fontsLoaded, fontError] = useFonts(FONTS);
+  useKeepOnDevice();
+  // keep the splash up until the fonts are in (a font that fails to load falls back to the platform's)
+  const ready = status !== 'loading' && loaded && (fontsLoaded || !!fontError);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync().catch(() => {});
@@ -29,7 +44,7 @@ function Navigation() {
   const base = dark ? DarkTheme : DefaultTheme;
   const theme = {
     ...base,
-    colors: { ...base.colors, background: c.bg, card: c.card, text: c.text, border: c.border, primary: c.accent },
+    colors: { ...base.colors, background: c.bg, card: c.card, text: c.text, border: c.border, primary: c.seal },
   };
   return (
     <ThemeProvider value={theme}>
@@ -39,7 +54,7 @@ function Navigation() {
           headerStyle: { backgroundColor: c.bg },
           headerTintColor: c.text,
           headerShadowVisible: false,
-          headerTitleStyle: { fontWeight: '600' },
+          headerTitleStyle: { fontFamily: 'RoundedMplus1c-Bold' },
           contentStyle: { backgroundColor: c.bg },
         }}>
         <Stack.Protected guard={status === 'signedIn'}>
@@ -62,7 +77,9 @@ export default function RootLayout() {
         <SessionProvider>
           <PrefsProvider>
             <DownloadsProvider>
-              <Navigation />
+              <DeviceSheetProvider>
+                <Navigation />
+              </DeviceSheetProvider>
             </DownloadsProvider>
           </PrefsProvider>
         </SessionProvider>
