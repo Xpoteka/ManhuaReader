@@ -6,10 +6,10 @@ Every reader can link their own [AniList](https://anilist.co) and [MyAnimeList](
 | --- | --- | --- |
 | **Saved series** | list → library | Series on the list with a chosen status (Reading, Planning, Completed and Paused by default; Dropped too if you tick it) come into **My library**, once. A series you take out of your library stays out. |
 | | library → list | A series you add to your library, or start reading, goes on the list as Planning (or Reading). Switch off with **Add my library to …**. |
-| **Chapters read** | both ways | The number of the last chapter read. Whichever side is further wins, and nothing is ever marked unread. Chapters read elsewhere are marked read here (only those ManhuaScraper has downloaded). Reading the last chapter the site knows marks the series Completed there. |
+| **Chapters read** | both ways | The number of the last chapter read. Whichever side is further wins, and nothing is ever marked unread. Chapters read elsewhere are marked read here (only those in the library). Reading the last chapter the site knows marks the series Completed there. |
 | **Ratings** | both ways | Your rating out of 10, on a series page. The side that changed since the last sync wins. MyAnimeList only keeps whole points, so 8.5 is 9 there. |
 
-**18+ series** can be left out per list (**Settings › Lists › 18+ series**, on by default). Switched off, a series that is 18+ on the site (AniList's adult flag, MyAnimeList's "nsfw") or in ManhuaScraper is left alone both ways: it doesn't come into your library, isn't put on your list, and its chapters read and rating don't sync. Its entry isn't counted or listed as missing either. Switched back on, the next sync treats those entries as new: progress catches up and a rating set here wins.
+**18+ series** can be left out per list (**Settings › Lists › 18+ series**, on by default). Switched off, a series that is 18+ on the site (AniList's adult flag, MyAnimeList's "nsfw") or in the library is left alone both ways: it doesn't come into your library, isn't put on your list, and its chapters read and rating don't sync. Its entry isn't counted or listed as missing either. Switched back on, the next sync treats those entries as new: progress catches up and a rating set here wins.
 
 Syncing runs every hour, right after linking, after you finish a chapter, rate a series or add one to your library, and when you tap **Sync now** in **Settings › Lists**.
 
@@ -17,7 +17,7 @@ Syncing runs every hour, right after linking, after you finish a chapter, rate a
 
 A list entry is matched to a series here by:
 
-1. its AniList or MyAnimeList id, which ManhuaScraper knows for most series (from AniList and MangaDex; ManhuaScraper 3.1.0 shares them on `/api/content/ids`),
+1. its AniList or MyAnimeList id, which the server finds for most series (from `manhua.json`, or its own look-up on AniList, MangaUpdates and MangaDex),
 2. otherwise the exact title (letters and digits only, so "Solo Leveling!" and "solo-leveling" are the same), English, romaji, native or a synonym, when exactly one series has it.
 
 When a match is wrong or missing, open the series and tap **Change** (or **Find**) next to the list: search the site and pick the right one, or say it isn't on that site. Entries that aren't on this server are listed under **Settings › Lists › Show**; they come into your library by themselves once ManhuaScraper has them (an admin adds them there, for example with an import list).

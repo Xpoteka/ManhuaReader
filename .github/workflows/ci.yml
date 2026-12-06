@@ -31,18 +31,9 @@ jobs:
       - run: npx jest --coverage
       - run: npm run test:server
       - run: npm run build:web
-      # End-to-end: the web build, served by ManhuaReader's server, against a real ManhuaScraper with a seeded library
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      # ManhuaScraper 3.0.0 (content API): its PR branch until it is merged, then main again
-      - run: pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper@${MANHUASCRAPER_REF:-main}"
-        env:
-          MANHUASCRAPER_REF: main
+      # End-to-end: the web build, served by ManhuaReader's server, reading a seeded library folder (e2e/seed.mts)
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --trace off
-        env:
-          MANHUASCRAPER_PYTHON: python
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -87,7 +78,8 @@ jobs:
           docker buildx build --load -t manhuareader:ci .
           # Like TrueNAS: as the "apps" user
           mkdir -p data && sudo chown 568:568 data
-          docker run -d --name mr --user 568:568 -p 8788:8080 -v "$PWD/data:/data" -e MANHUASCRAPER_URL=http://nas:8787 manhuareader:ci
+          node --disable-warning=ExperimentalWarning e2e/seed.mts "$PWD/seed" && chmod -R a+rX seed
+          docker run -d --name mr --user 568:568 -p 8788:8080 -v "$PWD/data:/data" -v "$PWD/seed/library:/library:ro" -e MANHUAREADER_METADATA=off manhuareader:ci
           for i in $(seq 1 20); do curl -fs localhost:8788/healthz && break; sleep 1; done
           curl -fs localhost:8788/api/server | grep -q '"app":"ManhuaReader"'
           curl -fs localhost:8788/api/server | grep -q '"setup_required":true'
@@ -95,6 +87,10 @@ jobs:
           curl -fs localhost:8788/ | grep -qi '<div id="root"'
           curl -fs localhost:8788/series/3 | grep -qi '<div id="root"'
           test -s data/reader.db
+          # it reads the library folder: sign in as the first admin, four series
+          T=$(curl -fs -X POST localhost:8788/api/setup -H 'Content-Type: application/json' -d '{"username":"ci","password":"ci-password"}' | node -p 'JSON.parse(require("fs").readFileSync(0)).token')
+          for i in $(seq 1 20); do [ "$(curl -fs 'localhost:8788/api/library?all=true' -H "Authorization: Bearer $T" | node -p 'JSON.parse(require("fs").readFileSync(0)).length')" = 4 ] && break; sleep 1; done
+          curl -fs 'localhost:8788/api/library?all=true' -H "Authorization: Bearer $T" | grep -q 'Tower of Tests'
           # and without a volume, as the image's own user
           docker run -d --name mr2 -p 8789:8080 manhuareader:ci
           for i in $(seq 1 20); do curl -fs localhost:8789/healthz && break; sleep 1; done

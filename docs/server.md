@@ -1,6 +1,48 @@
 # The ManhuaReader server
 
-`server/` is ManhuaReader's own backend: TypeScript run directly by Node 22.18 or later (type stripping), with Node's built-in SQLite (`node:sqlite`). No framework and no npm dependencies.
+`server/` is ManhuaReader's own backend: TypeScript run directly by Node 22.18 or later (type stripping), with Node's built-in SQLite (`node:sqlite`). No framework and no npm dependencies (it reads ZIP files and picture sizes itself: `zip.ts`, `images.ts`).
+
+## The library (1.0.0)
+
+ManhuaReader reads its library folders itself, like Komga or Kavita (`library.ts`). It needs nothing from ManhuaScraper.
+
+```
+/library
+  Solo Leveling/                    a series: one folder
+    cover.jpg                       its cover (cover, folder or poster), else the first page
+    manhua.json                     optional: what ManhuaScraper (4.0.0+) knows
+    Chapter 1.cbz                   chapters: CBZ or ZIP files, or folders of pictures
+    Chapter 2/001.jpg ...
+```
+
+- **A series** is a folder with chapters, a `manhua.json` or a cover. Dot folders, `@eaDir`, `#recycle` and similar are left out; so are `.part` files. Loose pictures in a series folder are one chapter.
+- **Chapter facts** come from `manhua.json` first, then the CBZ's `ComicInfo.xml` (`Number`, `Title`, `Volume`, `AgeRating`), then the file name ("Ch. 12.5"). The series title: `manhua.json`, then `ComicInfo.xml`'s `Series`, then the folder name.
+- **18+**: an admin's choice for the series, else `manhua.json`'s `adult`, the metadata sites, or an "Adults Only 18+" age rating.
+- **Scanning**: at start, every 15 minutes, from **Settings › Library**, and for one folder when ManhuaScraper's webhook calls `/api/library/changed`. A folder is only opened when its files changed (name, size, time). Page sizes are read when a chapter is first opened, so the first scan of a big library on hard disks is quick.
+- **Ids stay**: a chapter file renamed or moved (same pages) and a series folder renamed (same `manhua.json`) keep their ids. Gone files and folders are hidden for 30 days, then forgotten.
+- **Upgrading from 0.9** (`reader.db.pre-1.0` is kept): series and chapters take ManhuaScraper's ids from `manhua.json` (`scraper.series_id`, `chapters[].scraper_chapter_id`), so progress, My library, ratings, list links and phones' saved chapters keep pointing at the same chapters. Ids of its own start above 1,000,000 (series) and 10,000,000 (chapters). A series scanned before its `manhua.json` was written gets its old id once it is, if nobody used the new one yet.
+
+### `manhua.json` (format `manhua-series/1`)
+
+Written by ManhuaScraper 4.0.0 into each series folder; any tool may write it. Every field is optional.
+
+```json
+{
+  "format": "manhua-series/1",
+  "title": "Solo Leveling",
+  "alt_titles": ["Na Honjaman Level-Up"],
+  "ids": { "anilist": 105398, "mal": 121496, "mangadex": "32d76d19-…", "mangaupdates": 1563 },
+  "adult": false, "status": "completed", "type": "Manhwa", "year": 2018, "latest_chapter": 200,
+  "scraper": { "series_id": 12 },
+  "chapters": [{ "file": "Chapter 1.cbz", "number": 1, "title": "I'm Used to It", "volume": "1", "published_at": "2018-03-04T00:00:00+00:00", "scraper_chapter_id": 340 }]
+}
+```
+
+### Metadata
+
+`metadata.ts` looks every series up in the background, a few requests a second at most: the ids in `manhua.json` first, else a title search on MangaUpdates and AniList (sure matches only: the same title scoring as ManhuaScraper). Then MangaDex (links to the other sites), AniList (banner, cover, tags, cast, staff, relations, score) and MangaUpdates (description, authors, genres, latest chapter). Again after a week; after 12 hours when a site failed. A series opened in the app goes first. Pictures are fetched on first use and kept in `<data>/artwork`. Admins fix matches in the app (series menu › Fix match) and see the rest in **Settings › Library › Needs a match**.
+
+## The database
 
 It keeps everything about readers:
 
@@ -10,12 +52,13 @@ It keeps everything about readers:
 | `sessions` | One per signed-in device: the SHA-256 of a random token, the device, when it ends (a year). |
 | `progress` | Per account and chapter: page, `page_offset` (how far into the page, 0 to 1), pages, completed, when, and `completed_at`: when it was first finished. |
 | `shelf` | Per account: the series in their library ("My library"). |
-| `settings` | ManhuaScraper's address and API key, the 18+ default, the last import, the public address and the AniList / MyAnimeList client ids and secrets. |
+| `settings` | ManhuaScraper's address and API key, the 18+ default, metadata on or off, the webhook secret, the id floors of the upgrade, the public address and the AniList / MyAnimeList client ids and secrets. |
 | `trackers` | Per account and list site (0.9.0): the account's name there, its sign-in tokens, what to sync, the last sync. |
 | `tracker_entries` | What each linked list held at the last sync: status, chapters read, score, and the series it matched here. Lets a sync tell which side changed. |
 | `ratings` | Per account and series: their rating, 1 to 100 (shown out of 10). |
-
-Series, chapters, pages and artwork come from ManhuaScraper's read-only content API (`/api/content/*`, ManhuaScraper 3.0.0+) with its API key. ManhuaScraper's library list is reused for 15 seconds. Chapter and series ids are ManhuaScraper's.
+| `libraries`, `lib_series`, `lib_chapters` | The library folders and what the scans found (1.0.0): folder, title, `manhua.json`, ComicInfo, pages and their sizes, a fingerprint per chapter (to follow renamed files), `gone_at`. |
+| `series_meta` | Per series: the AniList, MyAnimeList, MangaDex and MangaUpdates ids, how they were found (`sidecar`, `search`, `manual`, `none`), the details fetched, an admin's 18+ choice. |
+| `requests` | Series readers asked for (MangaUpdates ids), who asked, `pending` / `approved` / `denied`, ManhuaScraper's id once added. |
 
 ## API
 
@@ -25,29 +68,42 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 
 | Method | Path | What |
 | --- | --- | --- |
-| `GET` | `/api/server` | `{"app": "ManhuaReader", "version", "setup_required", "authenticated", "min_password"}`. While there is no account, it first tries to import ManhuaScraper 2.x's. |
+| `GET` | `/api/server` | `{"app": "ManhuaReader", "version", "setup_required", "authenticated", "min_password"}`. |
 | `POST` | `/api/setup` | `{"username", "password"}`: the first account, an admin, only while there is none (`409` after). Returns `{"token", "expires_at", "user"}`. |
 | `POST` | `/api/login` | `{"username", "password", "device"}` → `{"token", "expires_at", "username", "user_id", "role", "version"}`. `401` wrong password, `429` (with `Retry-After`) after 10 wrong ones in 15 minutes from one address, `409` while there is no account. |
+| `POST` | `/api/library/changed` | For ManhuaScraper's download webhook (or any tool): `Authorization: Bearer <secret from Settings › Library>`, body `{"series": {"folder"}, "chapter": {"file"}}`. Scans that folder now (everything when it names none). `401` without the secret. |
 
 **Signed in**
 
 | Method | Path | What |
 | --- | --- | --- |
 | `POST` | `/api/logout` | Ends this device's sign-in. |
-| `GET` | `/api/me` | The account: `id`, `username`, `role`, `admin`, `allow_adult`, `show_adult` (shown now), `show_adult_choice`, `server_shows_adult`, `imported`, `version`. |
+| `GET` | `/api/me` | The account: `id`, `username`, `role`, `admin`, `allow_adult`, `show_adult` (shown now), `show_adult_choice`, `server_shows_adult`, `version`, `scraper` (ManhuaScraper is connected: requests and the calendar work). |
 | `PUT` | `/api/me` | `{"show_adult": true/false}` or `{"reset_show_adult": true}` (`403` when not allowed); `{"password", "current_password"}` changes the password, signs out every device and returns a new `token` for this one. |
-| `GET` | `/api/library?scope=server&all=false` | The server library (series with downloaded chapters; `all=true`: every series), or `scope=mine`: the account's library (also series without downloads). Cards: `id`, `title`, `cover`, `poster`, `type`, `status`, `year`, `genres`, `adult`, `chapters`, `read`, `unread`, `last_read_at`, `latest_chapter`, `next` (where to continue), `in_library`. |
+| `GET` | `/api/library?scope=server&all=false` | The server library (series with chapters; `all=true`: also those without), or `scope=mine`: the account's library (also series without downloads). Cards: `id`, `title`, `cover`, `poster`, `type`, `status`, `year`, `genres`, `adult`, `chapters`, `read`, `unread`, `last_read_at`, `latest_chapter`, `next` (where to continue), `in_library`. |
 | `PUT`, `DELETE` | `/api/shelf/{series_id}` | Add a series to the account's library, or take it out. |
 | `GET` | `/api/continue?limit=20` | Series read most recently with something left to read. |
 | `GET` | `/api/week?since=` | Chapters the account finished since `since` (an ISO date; default 7 days back, at most 35 days): `{"since", "read": [{"chapter_id", "series_id", "completed_at"}]}`. `400` on a bad date. The app no longer shows a reading week (0.7.0); the endpoint stays for other clients. |
-| `GET` | `/api/updates?limit=50&scope=server` | Chapters downloaded most recently (`scope=mine`: of the account's library), with their progress. |
-| `GET` | `/api/series/{id}` | The card plus description, artwork, tags, cast, staff, related series, links and `chapter_list` with progress. |
-| `GET` | `/api/series/{id}/cover`, `/api/series/{id}/art/{name}` | Pictures, streamed from ManhuaScraper with its caching headers. |
+| `GET` | `/api/updates?limit=50&scope=server` | Chapters that arrived most recently (`scope=mine`: of the account's library), with their progress. |
+| `GET` | `/api/series/{id}` | The card plus description, artwork, tags, cast, staff, related series, links, `metadata` (`pending` until the first look-up, `off`) and `chapter_list` with progress. |
+| `GET` | `/api/series/{id}/cover`, `/api/series/{id}/art/{name}` | The cover file (else the first page); artwork from the metadata sites (`poster`, `banner`, `character-N`, `staff-N`, `relation-N`), kept on disk. |
+| `GET` | `/api/series/{id}/scraper` | `{"connected", "series"}`: what ManhuaScraper says about it (`missing`, `queued`, `downloading`, `forecast` with the next chapter); `series` is null when not connected or unknown there. |
 | `GET` | `/api/chapters/{id}` | Pages (`[{"index", "width", "height", "url"}]`), `prev`, `next`, `progress`. |
-| `GET` | `/api/chapters/{id}/pages/{index}`, `/api/chapters/{id}/file` | A page image, the CBZ. |
+| `GET` | `/api/chapters/{id}/pages/{index}`, `/api/chapters/{id}/file` | A page image (from the CBZ or folder, with an `ETag`), the CBZ itself. |
 | `PUT` | `/api/progress/{chapter_id}` | `{"page", "offset", "pages", "completed"}`. `offset` (0.8.0): how far into the page the top of the screen is, 0 to 1; it comes back in `progress.offset`. With `offset`, only `completed: true` finishes the chapter (the top of a long last page is not its end); without it (older apps), reaching the last page does. Reading a finished chapter again keeps it read. |
 | `POST` | `/api/progress` | Mark read or unread: `{"chapter_ids": [..], "read": true}` or `{"series_id", "up_to"}`. |
 | `PUT` | `/api/series/{id}/rating` | `{"score": 1..100}` or `{"score": null}`: the account's rating (0.9.0). It also comes back as `my_rating` on `/api/series/{id}`. |
+
+### Requests and the release calendar (ManhuaScraper, optional; 1.0.0)
+
+| Method | Path | What |
+| --- | --- | --- |
+| `GET` | `/api/discover?q=` | Search MangaUpdates: `indexer_id`, `title`, `year`, `type`, `cover`, `adult`, `series_id` (already here), `request` (asked already). 18+ left out for those who hide it. |
+| `GET` | `/api/requests` | `{"connected", "requests"}`: admins see everyone's, readers their own. Each: `title`, `status` (`pending`, `approved`, `denied`, `available` once it is in the library), `requested_by`, `mine`, `note`, `series_id`. |
+| `POST` | `/api/requests` | `{"indexer_id", "title", "cover", "year", "type", "adult", "note"}` (`201`). An admin's own request is added to ManhuaScraper at once. `409` asked already, `403` 18+ for an account without 18+, `503` ManhuaScraper not connected. |
+| `PUT` | `/api/requests/{id}` | Admins: `{"status": "approved"}` adds it to ManhuaScraper (monitor all), `{"status": "denied", "note"}`. |
+| `DELETE` | `/api/requests/{id}` | Take a request back (admins: any). |
+| `GET` | `/api/calendar?start=&end=` | ManhuaScraper's release calendar with `series_id` here; series not in the library (or 18+) are left out for those who hide 18+. `{"connected": false}` without ManhuaScraper. |
 
 ### Lists (AniList, MyAnimeList; 0.9.0)
 
@@ -76,8 +132,14 @@ See [AniList and MyAnimeList](lists.md). `{site}` is `anilist` or `mal`.
 | `PUT` | `/api/users/{id}` | Any of `username`, `password` (signs their devices out), `role`, `allow_adult`. There is always an admin. |
 | `POST` | `/api/users/{id}/logout` | Signs the account out everywhere. |
 | `DELETE` | `/api/users/{id}` | Removes the account with its progress and library (not yourself, not the last admin). |
-| `GET`, `PUT` | `/api/settings` | `scraper_url`, `scraper_api_key` (write only: answers say `scraper_api_key_set` and the last 4 characters), `show_adult_default`, `last_import`, `public_url`, `anilist_client_id`, `anilist_client_secret`, `mal_client_id`, `mal_client_secret` (secrets write only). Answers have `lists.{site}`: `client_id`, `client_secret_set`, `ready`, `redirect_url`. |
-| `POST` | `/api/settings/test` | Checks the connection: ManhuaScraper's version and how many series it has. |
-| `POST` | `/api/settings/import` | Imports ManhuaScraper 2.x's accounts, progress and libraries from `/api/content/reader-export`. Accounts are matched by name (an existing one is kept as it is), newer progress wins, nothing is duplicated. |
+| `GET`, `PUT` | `/api/settings` | `scraper_url`, `scraper_api_key` (write only: answers say `scraper_api_key_set` and the last 4 characters), `show_adult_default`, `metadata`, `public_url`, `anilist_client_id`, `anilist_client_secret`, `mal_client_id`, `mal_client_secret` (secrets write only). Answers have `libraries`, `library_hook` (`url` and `secret` for ManhuaScraper's webhook) and `lists.{site}`: `client_id`, `client_secret_set`, `ready`, `redirect_url`. |
+| `POST` | `/api/settings/test` | Checks the connection to ManhuaScraper: `{"app", "version"}`. |
+| `GET` | `/api/admin/library` | `libraries`, `scan` (`running`, `finished_at`, `error`, `folders`, `changed`), `counts` (`series`, `chapters`, `with_sidecar`, `orphan_progress`, `matched`, `unmatched`, `pending`), `metadata`. |
+| `POST`, `DELETE` | `/api/admin/libraries`, `/api/admin/libraries/{id}` | Add a folder `{"path"}` (`400` when the server can't see it) or stop reading one (its series are hidden; added back within 30 days, they keep their ids). |
+| `POST` | `/api/admin/library/scan` | Read every folder again; `{"wait": true}` answers when done. |
+| `GET` | `/api/admin/matches` | Series no site was sure about, with what was found. |
+| `GET` | `/api/series/{id}/match?q=` | How the series is matched (`matched_by`, `manual`, `ids`, `adult_override`) and search results (`site`, `id`, `title`, `score`, ...). |
+| `PUT` | `/api/series/{id}/match` | `{"anilist"}`, `{"mangaupdates"}`, `{"mal"}`, `{"mangadex"}` (any of them), `{"none": true}` or `{"auto": true}`; looks it up again. |
+| `PUT` | `/api/series/{id}/adult` | `{"adult": true / false / null}`: 18+ by hand, or as the files and sites say. |
 
 Anything outside `/api` is the web app (`dist/`), with `/healthz` for the container and `/config.json` telling the web app to use the address it came from.

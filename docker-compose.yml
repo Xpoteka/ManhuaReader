@@ -6,6 +6,9 @@ services:
       - "8788:8080"
     volumes:
       - ./data:/data
+      # The library: a folder per series with CBZ/ZIP files or folders of pictures (read only is enough)
+      - ./manga:/library:ro
     environment:
-      MANHUASCRAPER_URL: "http://manhuascraper:8787"
+      # Optional: ManhuaScraper, for requests and release dates. Can also be set in Settings.
+      MANHUASCRAPER_URL: ""
       MANHUASCRAPER_API_KEY: ""

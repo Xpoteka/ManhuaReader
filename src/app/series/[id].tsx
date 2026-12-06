@@ -12,6 +12,7 @@ import { Cover, useCoverUri } from '@/components/Cover';
 import { SavingBand } from '@/components/DeviceSheet';
 import { placeIn } from '@/components/SeriesCard';
 import { Links, People, Related, Tags } from '@/components/SeriesExtras';
+import { MatchSheet, ScraperLine } from '@/components/SeriesAdmin';
 import { SeriesLists } from '@/components/SeriesLists';
 import { Sheet, SheetAction, useConfirm } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
@@ -67,7 +68,7 @@ export default function SeriesScreen() {
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const seriesId = Number(id);
-  const { client, handleError } = useSession();
+  const { client, handleError, account } = useSession();
   const downloads = useDownloads();
   const { prefs, update } = usePrefs();
   const shelf = useShelf();
@@ -82,6 +83,7 @@ export default function SeriesScreen() {
     actions: SheetAction[];
   } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [matching, setMatching] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const kept = !!prefs.keep[String(seriesId)];
 
@@ -268,6 +270,9 @@ export default function SeriesScreen() {
             onPress: () => void toggleLibrary(),
           },
     );
+    if (account?.role === 'admin') {
+      actions.push({ label: 'Fix match and 18+', icon: 'search', testID: 'fix-match', onPress: () => setMatching(true) });
+    }
     setMenu({ title: s.title, actions });
   }
 
@@ -335,8 +340,7 @@ export default function SeriesScreen() {
             marginTop: wide ? -120 : -72,
             paddingHorizontal: pad,
             gap: wide ? 20 : 12,
-          }}
-        >
+          }}>
           <Cover seriesId={s.id} poster={s.poster} title={s.title} style={{ width: coverW }} />
           <View className="min-w-0 flex-1 flex-row flex-wrap gap-1.5" style={{ paddingBottom: obi ? 44 + 12 : 4 }}>
             {s.type ? <Badge label={s.type} /> : null}
@@ -390,8 +394,7 @@ export default function SeriesScreen() {
               size="sm"
               busy={shelf.pending === s.id}
               onPress={() => void toggleLibrary()}
-              accessibilityLabel={s.in_library ? `${s.title} is in my library. Remove it` : `Add ${s.title} to my library`}
-            >
+              accessibilityLabel={s.in_library ? `${s.title} is in my library. Remove it` : `Add ${s.title} to my library`}>
               {s.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
               <Text>{s.in_library ? 'In my library' : 'Add to library'}</Text>
             </Button>
@@ -406,6 +409,7 @@ export default function SeriesScreen() {
             {shelf.error}
           </Text>
         ) : null}
+        <ScraperLine seriesId={s.id} />
         <SeriesLists key={s.id} seriesId={s.id} title={s.title} rating={s.my_rating} />
 
         {downloads.supported ? (
@@ -501,19 +505,15 @@ export default function SeriesScreen() {
                 className={cn(
                   'min-h-[52px] flex-row items-center gap-3 py-2 pl-2 pr-1',
                   isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
-                )}
-              >
+                )}>
                 <Pressable
                   testID={`chapter-${ch.id}`}
                   role="link"
                   accessibilityLabel={`${ch.label}${ch.title && ch.title !== ch.label ? `, ${ch.title}` : ''}${read ? ', read' : ''}`}
                   onPress={() => router.push(`/read/${ch.id}`)}
                   onLongPress={() => chapterMenu(ch)}
-                  className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}
-                >
-                  <View className="w-3.5 items-center">
-                    {read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}
-                  </View>
+                  className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}>
+                  <View className="w-3.5 items-center">{read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}</View>
                   <View className="min-w-0 shrink gap-0.5">
                     <Text numberOfLines={1} variant={read ? 'ui' : 'ui-strong'} className={read ? 'text-muted-foreground' : ''}>
                       {ch.label}
@@ -541,9 +541,7 @@ export default function SeriesScreen() {
                 </Pressable>
                 {dl === 'done' ? <Icon name="downloaded" size={16} className="text-success" /> : null}
                 {dl === 'downloading' ? <Loader className="bg-muted-foreground" label="Saving" /> : null}
-                {dl === 'queued' ? (
-                  <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel="Waiting to save" />
-                ) : null}
+                {dl === 'queued' ? <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel="Waiting to save" /> : null}
                 <IconButton
                   icon="more"
                   size="sm"
@@ -572,6 +570,7 @@ export default function SeriesScreen() {
         <SavingBand />
       </View>
       <Sheet title={menu?.title} actions={menu?.actions ?? null} onClose={() => setMenu(null)} />
+      {matching ? <MatchSheet seriesId={s.id} title={s.title} onClose={() => setMatching(false)} onChanged={() => void reload()} /> : null}
       {dialog}
     </View>
   );

@@ -1,0 +1,74 @@
+/**
+ * Builds a small library folder and a ManhuaReader 0.9 database for the end-to-end tests (and for
+ * trying the app locally):
+ *
+ *   node e2e/seed.mts /tmp/manhuareader-e2e
+ *   MANHUAREADER_DATA=/tmp/manhuareader-e2e/reader MANHUAREADER_LIBRARY=/tmp/manhuareader-e2e/library node server/main.ts
+ *
+ * The folder looks like ManhuaScraper 4.0.0 writes it (CBZ files, cover, manhua.json with its ids).
+ * The database is one from before 1.0.0: the admin "reader" (reader-pass) has read the first page of
+ * Paged Saga, keyed by ManhuaScraper's ids, so the first start shows the upgrade keeping it.
+ */
+import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { hashPassword } from '../server/auth.ts';
+import { openDb } from '../server/db.ts';
+import { comicInfo, png, sidecar, writeJson, zip } from '../server/test/fixtures.ts';
+
+export const USER = 'reader';
+export const PASSWORD = 'reader-pass';
+
+const SERIES: { title: string; size: [number, number]; chapters: number; pages: number; adult: boolean }[] = [
+  { title: 'Tower of Tests', size: [720, 1800], chapters: 3, pages: 4, adult: false },
+  { title: 'Paged Saga', size: [800, 1200], chapters: 2, pages: 5, adult: false },
+  { title: 'Night Garden', size: [720, 1600], chapters: 1, pages: 2, adult: true },
+  { title: 'Long Strip', size: [600, 3000], chapters: 2, pages: 3, adult: false }, // pages much longer than a screen
+];
+
+async function main(root: string) {
+  rmSync(root, { recursive: true, force: true });
+  const library = join(root, 'library');
+  mkdirSync(library, { recursive: true });
+  const now = Date.now();
+  let chapterId = 0;
+  let pagedFirst = 0;
+  for (const [k, s] of SERIES.entries()) {
+    const folder = join(library, s.title);
+    mkdirSync(folder);
+    writeFileSync(join(folder, 'cover.png'), png(300, 450, s.title, 90 + k * 30));
+    const chapters = [];
+    for (let n = 1; n <= s.chapters; n++) {
+      const file = `${s.title} - Ch. ${String(n).padStart(4, '0')}.cbz`;
+      const pages = Array.from({ length: s.pages }, (_x, p) => ({
+        name: `${String(p + 1).padStart(3, '0')}.png`,
+        data: png(s.size[0], s.size[1], `${s.title} ${n}/${p}`, 60 + ((n + p) % 5) * 35),
+      }));
+      writeFileSync(
+        join(folder, file),
+        zip([...pages, { name: 'ComicInfo.xml', data: comicInfo({ series: s.title, number: n, age: s.adult ? 'Adults Only 18+' : undefined }) }]),
+      );
+      // "downloaded" one after the other, the last chapters most recently
+      const at = new Date(now - (10 * (s.chapters - n) + k) * 3_600_000);
+      utimesSync(join(folder, file), at, at);
+      chapterId++;
+      if (s.title === 'Paged Saga' && n === 1) pagedFirst = chapterId;
+      chapters.push({ file, number: n, scraper_chapter_id: chapterId, published_at: new Date(now - (s.chapters - n) * 86_400_000).toISOString() });
+    }
+    writeJson(join(folder, 'manhua.json'), sidecar({ title: s.title, scraperId: k + 1, adult: s.adult, latest: s.chapters, chapters }));
+  }
+  // ManhuaReader 0.9: its database before 1.0.0
+  const db = openDb(join(root, 'reader', 'reader.db'), 5);
+  db.prepare("INSERT INTO users (id, username, password_hash, role, allow_adult, created_at) VALUES (1, ?, ?, 'admin', 1, '2026-12-01T00:00:00Z')").run(
+    USER,
+    await hashPassword(PASSWORD, 1000),
+  );
+  db.prepare("INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at) VALUES (1, ?, 2, 1, 5, 0, '2026-12-04T10:00:00Z')").run(
+    pagedFirst,
+  );
+  db.prepare("INSERT INTO shelf (user_id, series_id, added_at) VALUES (1, 2, '2026-12-04T09:00:00Z')").run();
+  db.close();
+  console.log(`Library and database in ${root} (sign in as ${USER} / ${PASSWORD})`);
+}
+
+await main(resolve(process.argv[2] ?? '/tmp/manhuareader-e2e'));

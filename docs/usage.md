@@ -17,24 +17,29 @@ When you have read everything, Home says so; on your first day it welcomes you a
 Library holds both your shelf and everything on the server. **My library** / **Everything** switches between them.
 
 - **My library** is yours: the series you added. The red Stamp on a cover counts unread chapters.
-- **Everything** is all that ManhuaScraper has downloaded. The Seal in the corner of a cover is stamped when the series is on your shelf and dashed when it isn't (on a computer it shows when you point at the cover). Tap it to add the series or take it out.
+- **Everything** is all that is in the server's library folders. The Seal in the corner of a cover is stamped when the series is on your shelf and dashed when it isn't (on a computer it shows when you point at the cover). Tap it to add the series or take it out.
 
 Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread only** hides series you've finished, and **On this device** (apps) shows only what is saved. A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf keeps its chapters on the server and your reading progress.
 
 On a computer or a tablet held sideways, Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone or a tablet held upright they are in the bar floating at the bottom. Pull down (apps) to refresh.
 
+## Asking for a series
+
+With ManhuaScraper connected, **Library › Ask for a series** searches MangaUpdates. **Ask** sends the request to the admins; they see it on the same page and say **Yes, add it** (ManhuaScraper downloads it into the library) or **No**. An admin's own **Add** goes straight through. The page shows what happened to each request, and **In the library** once its chapters arrive.
+
 ## Updates
 
-The newest downloaded chapters, by day, for your library or everything.
+The newest chapters, by day, for your library or everything.
 
 ## Series
 
-The page shows what ManhuaScraper knows about the series: banner, score, publication dates, tags (spoiler tags stay hidden until you tap **spoiler tags**), characters, staff, related series and links. A related series that is on your server opens in the app.
+The page shows what AniList, MangaUpdates and MangaDex know about the series (looked up by the server, a few series a minute, so a new series may take a moment): banner, score, publication dates, tags (spoiler tags stay hidden until you tap **spoiler tags**), characters, staff, related series and links. A related series that is on your server opens in the app.
 
 The red band across the page starts or continues where you are: the chapter in progress, or the first unread chapter after the last one you read. Unread chapters have a red dot, read ones a tick, and the chapter you are in shows the page you stopped on.
 
 - Tap a chapter to read it. Long-press it, or tap **⋯**, for **Mark as read** or **unread**, **Mark this and earlier as read**, and **Save to this device** (apps).
-- **⋮** at the top: mark all as read or unread (it asks first), save unread or all chapters to this device (apps), add to or remove from My library.
+- **⋮** at the top: mark all as read or unread (it asks first), save unread or all chapters to this device (apps), add to or remove from My library. Admins also find **Fix match and 18+** there: pick the AniList or MangaUpdates entry the details come from (or none), and mark the series 18+ or not by hand.
+- With ManhuaScraper connected, a line under the chapter count says what is still downloading, what no site has yet, and when the next chapter is expected.
 - **Keep on this device** (apps) saves new chapters of the series as they arrive.
 - **Newest first / Oldest first** switches the order.
 - **Your rating**: tap 1 to 10. With AniList or MyAnimeList linked, the page also shows what each list says (status, chapter, score); **Change** picks another entry when the match is wrong.

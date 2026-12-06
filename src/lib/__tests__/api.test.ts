@@ -87,7 +87,11 @@ describe('Client', () => {
     await expect(old.serverInfo()).rejects.toThrow('port 8788');
     const other = new Client('http://nas', null, fakeFetch({ 'GET /api/server': { body: { app: 'Komga' } } }).impl);
     await expect(other.serverInfo()).rejects.toBeInstanceOf(ApiError);
-    const ok = new Client('http://nas', null, fakeFetch({ 'GET /api/server': { body: { app: 'ManhuaReader', version: '0.5.0', setup_required: true, authenticated: false } } }).impl);
+    const ok = new Client(
+      'http://nas',
+      null,
+      fakeFetch({ 'GET /api/server': { body: { app: 'ManhuaReader', version: '0.5.0', setup_required: true, authenticated: false } } }).impl,
+    );
     expect((await ok.serverInfo()).setup_required).toBe(true);
   });
 
@@ -100,8 +104,9 @@ describe('Client', () => {
       'POST /api/users/2/logout': { body: { ok: true } },
       'DELETE /api/users/2': { body: { ok: true } },
       'PUT /api/settings': { body: { scraper_url: 'http://nas:8787' } },
-      'POST /api/settings/test': { body: { ok: true, series: 3 } },
-      'POST /api/settings/import': { body: { users_added: ['a'] } },
+      'POST /api/settings/test': { body: { ok: true, app: 'ManhuaScraper', version: '4.0.0' } },
+      'POST /api/admin/library/scan': { body: { counts: { series: 3 } } },
+      'POST /api/requests': { body: { id: 1, status: 'pending' } },
     });
     const c = new Client('http://nas', 't', impl);
     expect(await c.setup('owner', 'owner-pass')).toMatchObject({ token: 't', username: 'owner', role: 'admin', user_id: 1 });
@@ -111,11 +116,20 @@ describe('Client', () => {
     await c.signOutUser(2);
     await c.removeUser(2);
     await c.updateSettings({ scraper_url: 'nas:8787', scraper_api_key: 'k' });
-    expect((await c.testScraper()).series).toBe(3);
-    expect((await c.importFromScraper()).users_added).toEqual(['a']);
+    expect((await c.testScraper()).version).toBe('4.0.0');
+    expect((await c.scanLibrary(true)).counts.series).toBe(3);
+    expect((await c.requestSeries({ indexer_id: '60001', title: 'Lone' })).status).toBe('pending');
     expect(calls.map((x) => `${x.init?.method} ${x.url.replace('http://nas', '')}`)).toEqual([
-      'POST /api/setup', 'GET /api/users', 'POST /api/users', 'PUT /api/users/2', 'POST /api/users/2/logout', 'DELETE /api/users/2',
-      'PUT /api/settings', 'POST /api/settings/test', 'POST /api/settings/import',
+      'POST /api/setup',
+      'GET /api/users',
+      'POST /api/users',
+      'PUT /api/users/2',
+      'POST /api/users/2/logout',
+      'DELETE /api/users/2',
+      'PUT /api/settings',
+      'POST /api/settings/test',
+      'POST /api/admin/library/scan',
+      'POST /api/requests',
     ]);
   });
 

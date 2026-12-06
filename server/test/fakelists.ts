@@ -54,14 +54,28 @@ export async function fakeLists(): Promise<FakeLists> {
     },
   };
   const alMedia = (m: AlMedia) => ({
-    id: m.id, idMal: m.idMal, chapters: m.chapters, format: 'MANHWA', isAdult: !!m.adult, startDate: { year: 2024 }, synonyms: m.synonyms ?? [],
-    title: { romaji: m.title, english: m.title, native: null }, coverImage: { medium: `https://img/${m.id}.jpg` },
+    id: m.id,
+    idMal: m.idMal,
+    chapters: m.chapters,
+    format: 'MANHWA',
+    isAdult: !!m.adult,
+    startDate: { year: 2024 },
+    synonyms: m.synonyms ?? [],
+    title: { romaji: m.title, english: m.title, native: null },
+    coverImage: { medium: `https://img/${m.id}.jpg` },
   });
   const alEntry = (id: number) => {
     const e = f.al.list.find((x) => x.mediaId === id);
     return e ? { status: e.status, progress: e.progress, score: e.score } : null;
   };
-  const malNode = (m: MalManga) => ({ id: m.id, title: m.title, num_chapters: m.num_chapters, nsfw: m.nsfw ?? 'white', alternative_titles: { en: m.en ?? '', synonyms: [] }, main_picture: { medium: `https://mal/${m.id}.jpg` } });
+  const malNode = (m: MalManga) => ({
+    id: m.id,
+    title: m.title,
+    num_chapters: m.num_chapters,
+    nsfw: m.nsfw ?? 'white',
+    alternative_titles: { en: m.en ?? '', synonyms: [] },
+    main_picture: { medium: `https://mal/${m.id}.jpg` },
+  });
   const malStatus = (id: number) => {
     const e = f.mal.list.find((x) => x.id === id);
     return e ? { status: e.status, num_chapters_read: e.num_chapters_read, score: e.score } : undefined;
@@ -87,7 +101,12 @@ export async function fakeLists(): Promise<FakeLists> {
       const { query, variables } = JSON.parse(raw) as { query: string; variables: Record<string, any> };
       if (query.includes('Viewer')) return json(200, { data: { Viewer: { id: 77, name: 'alice_al' } } });
       if (query.includes('MediaListCollection')) {
-        const entries = f.al.list.map((e) => ({ status: e.status, progress: e.progress, score: e.score, media: alMedia(f.al.media.find((m) => m.id === e.mediaId)!) }));
+        const entries = f.al.list.map((e) => ({
+          status: e.status,
+          progress: e.progress,
+          score: e.score,
+          media: alMedia(f.al.media.find((m) => m.id === e.mediaId)!),
+        }));
         return json(200, { data: { MediaListCollection: { hasNextChunk: false, lists: [{ entries }] } } });
       }
       if (query.includes('SaveMediaListEntry')) {
@@ -126,7 +145,10 @@ export async function fakeLists(): Promise<FakeLists> {
       let m: RegExpExecArray | null;
       if (p === '/users/@me') return json(200, { id: 55, name: 'alice_mal' });
       if (p === '/users/@me/mangalist') {
-        return json(200, { data: f.mal.list.map((e) => ({ node: malNode(f.mal.manga.find((x) => x.id === e.id)!), list_status: malStatus(e.id) })), paging: {} });
+        return json(200, {
+          data: f.mal.list.map((e) => ({ node: malNode(f.mal.manga.find((x) => x.id === e.id)!), list_status: malStatus(e.id) })),
+          paging: {},
+        });
       }
       if ((m = /^\/manga\/(\d+)\/my_list_status$/.exec(p)) && req.method === 'PATCH') {
         const form = Object.fromEntries(new URLSearchParams(raw));
@@ -145,7 +167,9 @@ export async function fakeLists(): Promise<FakeLists> {
       }
       if (p === '/manga') {
         const q = (url.searchParams.get('q') ?? '').toLowerCase();
-        return json(200, { data: f.mal.manga.filter((x) => x.title.toLowerCase().includes(q)).map((x) => ({ node: { ...malNode(x), my_list_status: malStatus(x.id) } })) });
+        return json(200, {
+          data: f.mal.manga.filter((x) => x.title.toLowerCase().includes(q)).map((x) => ({ node: { ...malNode(x), my_list_status: malStatus(x.id) } })),
+        });
       }
     }
     json(404, { error: 'not found' });
@@ -155,9 +179,10 @@ export async function fakeLists(): Promise<FakeLists> {
   const urls: TrackerUrls = { anilistAuth: `${base}/al/oauth`, anilistApi: `${base}/al/graphql`, malAuth: `${base}/mal/oauth`, malApi: `${base}/mal/api` };
   return Object.assign(f, {
     urls,
-    close: () => new Promise<void>((r) => {
-      server.close(() => r());
-      server.closeAllConnections();
-    }),
+    close: () =>
+      new Promise<void>((r) => {
+        server.close(() => r());
+        server.closeAllConnections();
+      }),
   });
 }
