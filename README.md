@@ -1,8 +1,8 @@
 # ManhuaReader
 
-Self-hosted manga, manhwa and manhua reader for your [ManhuaScraper](https://github.com/Xpoteka/ManhuaScraper) library. Works in the browser on desktop and mobile, with native Android and iOS apps, reading progress sync, vertical and paged modes, and offline downloads.
+Self-hosted manga, manhwa and manhua reader for a library folder of CBZ files, such as the one [ManhuaScraper](https://github.com/Xpoteka/ManhuaScraper) downloads into. Works in the browser on desktop and mobile, with native Android and iOS apps, reading progress sync, vertical and paged modes, and offline downloads.
 
-ManhuaReader has its own server: accounts, reading progress, everyone's library and 18+ choices live there. ManhuaScraper only indexes and downloads; the server reads the library from it with its API key.
+ManhuaReader has its own server: it reads the library folder itself, looks up covers and details on AniList, MangaUpdates and MangaDex, and keeps accounts, reading progress, everyone's library and 18+ choices. It works on its own; ManhuaScraper only downloads, and when connected adds requests for new series and release dates.
 
 <p>
   <img src="docs/screenshots/desktop-home.png" alt="Home on a computer" width="70%">
@@ -13,9 +13,9 @@ ManhuaReader has its own server: accounts, reading progress, everyone's library 
 
 - **One app for every screen**: a web app for desktop and phone browsers, an Android app (APK on every release) and an iOS/iPadOS app (TestFlight). Built with [Expo](https://expo.dev) and React Native from one codebase.
 - **Home** opens at the series you were reading, then rows of what is new on your shelf, what was just released, and something to read next from your server, each with **See more**.
-- **Library**: your own shelf and everything ManhuaScraper downloaded, one tap apart. Covers, unread counts, search, sorting and filters; add a series with the Seal on its cover.
-- **Updates**: the newest downloaded chapters, by day, for your library or everything.
-- **Series pages** with banner, score, tags, characters, staff, related series and links (ManhuaScraper 2.2.0+), description, and the chapter list (by volume) with read marks and where you stopped. Mark chapters read or unread, one by one, "this and earlier", or all.
+- **Library**: your own shelf and everything in the library folder, one tap apart. Covers, unread counts, search, sorting and filters; add a series with the Seal on its cover.
+- **Updates**: the newest chapters, by day, for your library or everything.
+- **Series pages** with banner, score, tags, characters, staff, related series and links (from AniList, MangaUpdates and MangaDex), description, and the chapter list (by volume) with read marks and where you stopped. Mark chapters read or unread, one by one, "this and earlier", or all.
 - **Reader**
   - **Vertical** (webtoon) mode: one continuous strip, laid out before the images load. Scroll to read; a tap shows the menu.
   - **Paged** mode: one page per screen, swipe, tap the edges, mouse wheel or arrow keys, left to right or right to left, pinch to zoom on iOS. Pages much longer than the screen scroll inside the page.
@@ -28,11 +28,13 @@ ManhuaReader has its own server: accounts, reading progress, everyone's library 
 - **Progress sync**: the page you're on is saved on the ManhuaReader server, so you can stop on your phone and continue on your computer. Progress made offline is sent when you're back online.
 - **Saved on this device** (Android and iOS): save chapters, a series' unread chapters or all of them, or keep a series' new chapters as they arrive, and read without a connection. Finished chapters can tidy themselves away after a week.
 - **18+ content** per account: only for accounts an admin allows, and each chooses to show or hide it.
+- **Its own library scanner**: a folder per series with CBZ/ZIP files or folders of pictures; reads `ComicInfo.xml` and ManhuaScraper's `manhua.json`; renamed files and folders keep their reading progress. Admins fix a wrong match from the series page.
+- **With ManhuaScraper (optional)**: readers ask for new series and an admin says yes; series pages show what is still downloading and when the next chapter is expected; new downloads show up at once.
 - **Ink & Seal**, its own look: ink on paper, screentone dots for grey and one red seal for what is yours, round type and its own icons, in Paper (light) and Night (black). A sidebar on computers and tablets, a tab bar on phones. See the [design system](docs/design-system.md) and the [screens](docs/screens.md).
 
 ## Requirements
 
-ManhuaScraper **3.0.0 or later** (it has the read-only content API) and its API key. Accounts are ManhuaReader's own; updating from ManhuaScraper 2.x brings over its accounts and progress (see [Installation](docs/install.md#first-start)).
+A folder of series the server can read. ManhuaScraper is optional (4.0.0 or later for `manhua.json` and the download webhook). Updating from 0.9 keeps everyone's progress: update ManhuaScraper to 4.0.0 first (see [Installation](docs/install.md#first-start)).
 
 ## Install
 

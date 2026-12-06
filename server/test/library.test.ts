@@ -1,0 +1,348 @@
+/** 1.0.0: the library folder (scanning, ids, the upgrade from 0.9.x), metadata matching, the download webhook. */
+import { randomBytes } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, beforeEach, describe, test } from 'node:test';
+
+import { hashPassword } from '../auth.ts';
+import { openDb } from '../db.ts';
+import { imageSize } from '../images.ts';
+import { adultAge, deriveChapter, numberFromName, parseComicInfo } from '../library.ts';
+import { bestScore, normalize } from '../matching.ts';
+import { listEntries, readEntry } from '../zip.ts';
+import { fakeMeta, type FakeMeta } from './fakemeta.ts';
+import { cbz, png, sidecar, writeJson, zip } from './fixtures.ts';
+import { type Reader, readerServer, twoUsers } from './helpers.ts';
+
+let meta: FakeMeta;
+let r: Reader | null = null;
+
+before(async () => {
+  meta = await fakeMeta();
+});
+after(async () => {
+  await r?.close();
+  await meta.close();
+});
+beforeEach(async () => {
+  await r?.close();
+  r = null;
+});
+
+const titles = (list: { title: string }[]) => list.map((s) => s.title);
+
+describe('files', () => {
+  test('ZIP: stored and deflated entries, partial reads', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mr-zip-'));
+    const p = join(dir, 'a.cbz');
+    writeFileSync(
+      p,
+      zip([
+        { name: 'b/1.png', data: 'one' },
+        { name: 'z.txt', data: 'x'.repeat(5000), deflate: true },
+        { name: 'ünï.png', data: 'u' },
+        { name: 'big.png', data: png(640, 9000, randomBytes(3000).toString('hex')), deflate: true },
+      ]),
+    );
+    const fd = openSync(p, 'r');
+    try {
+      const entries = listEntries(fd);
+      assert.deepEqual(
+        entries.map((e) => e.name),
+        ['b/1.png', 'z.txt', 'ünï.png', 'big.png'],
+      );
+      assert.equal(readEntry(fd, entries[0]).toString(), 'one');
+      assert.equal(readEntry(fd, entries[1]).toString(), 'x'.repeat(5000));
+      assert.equal(readEntry(fd, entries[0], 2).toString(), 'on');
+      // the head of a deflated picture is enough for its size
+      assert.ok(entries[3].compressedSize > 2000);
+      assert.deepEqual(imageSize(readEntry(fd, entries[3], 1024)), { width: 640, height: 9000 });
+    } finally {
+      closeSync(fd);
+    }
+    writeFileSync(p, 'not a zip at all');
+    const bad = openSync(p, 'r');
+    assert.throws(() => listEntries(bad));
+    closeSync(bad);
+  });
+
+  test('picture sizes from their headers', () => {
+    assert.deepEqual(imageSize(png(320, 4000)), { width: 320, height: 4000 });
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x01, 0x2c, 0x00, 0xc8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(imageSize(jpeg), { width: 200, height: 300 });
+    const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([0x40, 0x01, 0xf0, 0x00]), Buffer.alloc(10)]);
+    assert.deepEqual(imageSize(gif), { width: 320, height: 240 });
+    assert.equal(imageSize(Buffer.from('nothing')), null);
+  });
+
+  test('ComicInfo.xml, chapter numbers and 18+ age ratings', () => {
+    const ci = parseComicInfo('<ComicInfo><Series>A &amp; B</Series><Number>12.5</Number><Title>Hi</Title><AgeRating>Adults Only 18+</AgeRating></ComicInfo>');
+    assert.equal(ci.series, 'A & B');
+    assert.equal(adultAge(ci.age), true);
+    assert.equal(adultAge('Teen'), false);
+    assert.equal(numberFromName('Chapter 12.5.cbz'), 12.5);
+    assert.equal(numberFromName('Solo Leveling c045 [Group].cbz'), 45);
+    assert.equal(numberFromName('Ch.7'), 7);
+    const d = deriveChapter('Chapter 3.cbz', { number: 4, title: 'From the sidecar' }, ci);
+    assert.deepEqual([d.number, d.title], [4, 'From the sidecar']);
+    assert.deepEqual([deriveChapter('Chapter 3.cbz', undefined, ci).number, deriveChapter('Chapter 3.cbz', undefined, null).number], [12.5, 3]);
+  });
+
+  test('title matching like ManhuaScraper', () => {
+    assert.equal(normalize('The Tower: Return?'), normalize('tower return'));
+    assert.ok(bestScore(['Solo Leveling'], ['Solo Leveling']) >= 0.99);
+    assert.ok(bestScore(['Tower of God'], ['Tower of Gods', 'Kami no Tou']) < 1);
+  });
+});
+
+describe('scanning', () => {
+  test('a fresh library: ids of its own, other folders and part files left out', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    mkdirSync(join(lib, 'Bare Series'));
+    writeFileSync(join(lib, 'Bare Series', 'Ch 1.cbz'), cbz('b1', 2));
+    writeFileSync(join(lib, 'Bare Series', 'Ch 2.cbz.part'), 'partial');
+    mkdirSync(join(lib, 'Bare Series', 'Chapter 3'));
+    for (const i of [1, 2, 3]) writeFileSync(join(lib, 'Bare Series', 'Chapter 3', `${i}.png`), png(100, 100, `b3/${i}`));
+    mkdirSync(join(lib, 'Loose Pages'));
+    writeFileSync(join(lib, 'Loose Pages', '01.png'), png(100, 100, 'l1'));
+    writeFileSync(join(lib, 'Loose Pages', '02.png'), png(100, 100, 'l2'));
+    mkdirSync(join(lib, 'Scraped'));
+    writeFileSync(join(lib, 'Scraped', 'Chapter 1.cbz'), cbz('s1', 1, { series: 'Scraped Title', number: 1, age: 'Adults Only 18+' }));
+    writeJson(
+      join(lib, 'Scraped', 'manhua.json'),
+      sidecar({ title: 'From the Sidecar', scraperId: 77, chapters: [{ file: 'Chapter 1.cbz', number: 1, scraper_chapter_id: 700 }] }),
+    );
+    mkdirSync(join(lib, '@eaDir', 'x'), { recursive: true });
+    writeFileSync(join(lib, '@eaDir', 'x', 'a.png'), png(1, 1));
+    mkdirSync(join(lib, '.hidden'));
+    mkdirSync(join(lib, 'notes'));
+    writeFileSync(join(lib, 'notes', 'readme.txt'), 'hi');
+    r = await readerServer({ lib, legacyIds: false });
+    const { admin } = await twoUsers(r);
+    await r.call('PUT', '/api/me', { token: admin, body: { show_adult: true } });
+    const all = (await r.call('GET', '/api/library?all=true', { token: admin })).body;
+    assert.deepEqual(titles(all), ['Bare Series', 'From the Sidecar', 'Loose Pages']);
+    // no ids from before 1.0.0 to keep: ManhuaScraper's ids are not used
+    assert.ok(all.every((s: { id: number }) => s.id < 10));
+    const bare = (await r.call('GET', `/api/series/${all[0].id}`, { token: admin })).body;
+    assert.deepEqual(
+      bare.chapter_list.map((c: { number: number; pages: number }) => [c.number, c.pages]),
+      [
+        [1, 2],
+        [3, 3],
+      ],
+    );
+    const loose = (await r.call('GET', `/api/series/${all[2].id}`, { token: admin })).body;
+    assert.equal(loose.chapter_list.length, 1);
+    const ch = (await r.call('GET', `/api/chapters/${loose.chapter_list[0].id}`, { token: admin })).body;
+    assert.equal(ch.pages.length, 2);
+    // 18+ from ComicInfo.xml's age rating
+    assert.equal(all[1].adult, true);
+    const status = (await r.call('GET', '/api/admin/library', { token: admin })).body;
+    assert.deepEqual([status.counts.series, status.counts.chapters, status.counts.with_sidecar], [3, 4, 1]);
+  });
+
+  test('gone, back again, renamed: the ids stay', async () => {
+    r = await readerServer();
+    const { admin, reader } = await twoUsers(r);
+    await r.call('PUT', '/api/progress/31', { token: reader, body: { page: 2 } });
+    // a chapter file goes away and comes back
+    renameSync(join(r.lib, 'Tower of Tests', 'Chapter 2.cbz'), join(r.lib, 'Chapter 2.bak'));
+    await r.app.library.scan();
+    assert.equal((await r.call('GET', '/api/chapters/31', { token: reader })).status, 404);
+    renameSync(join(r.lib, 'Chapter 2.bak'), join(r.lib, 'Tower of Tests', 'Chapter 2.cbz'));
+    await r.app.library.scan();
+    assert.equal((await r.call('GET', '/api/chapters/31', { token: reader })).body.progress.page, 2);
+    // a chapter file renamed: same pages, same id
+    renameSync(join(r.lib, 'Tower of Tests', 'Chapter 2.cbz'), join(r.lib, 'Tower of Tests', 'Tower of Tests - Chapter 002.cbz'));
+    await r.app.library.scan();
+    let tower = (await r.call('GET', '/api/series/3', { token: reader })).body;
+    assert.deepEqual(
+      tower.chapter_list.map((c: { id: number }) => c.id),
+      [30, 31, 32],
+    );
+    // the folder renamed: manhua.json says it is the same series
+    renameSync(join(r.lib, 'Tower of Tests'), join(r.lib, 'Tower of Tests (2024)'));
+    await r.app.library.scan();
+    tower = (await r.call('GET', '/api/series/3', { token: reader })).body;
+    assert.equal(tower.title, 'Tower of Tests');
+    assert.equal(tower.chapter_list[1].progress.page, 2);
+    // a series folder removed: hidden
+    rmSync(join(r.lib, 'Paged Saga'), { recursive: true });
+    await r.app.library.scan();
+    assert.deepEqual(titles((await r.call('GET', '/api/library', { token: admin })).body), ['Tower of Tests']);
+  });
+
+  test('scanned before manhua.json was there: the old ids come back once it is', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    mkdirSync(join(lib, 'Late Sidecar'));
+    for (const n of [1, 2]) writeFileSync(join(lib, 'Late Sidecar', `Chapter ${n}.cbz`), cbz(`late${n}`, 2));
+    r = await readerServer({ lib });
+    const { admin } = await twoUsers(r);
+    let s = (await r.call('GET', '/api/library', { token: admin })).body[0];
+    assert.ok(s.id > 1_000_000);
+    writeJson(
+      join(lib, 'Late Sidecar', 'manhua.json'),
+      sidecar({
+        title: 'Late Sidecar',
+        scraperId: 12,
+        chapters: [
+          { file: 'Chapter 1.cbz', number: 1, scraper_chapter_id: 120 },
+          { file: 'Chapter 2.cbz', number: 2, scraper_chapter_id: 121 },
+        ],
+      }),
+    );
+    await r.app.library.scan();
+    s = (await r.call('GET', '/api/series/12', { token: admin })).body;
+    assert.deepEqual(
+      s.chapter_list.map((c: { id: number }) => c.id),
+      [120, 121],
+    );
+  });
+
+  test('the download webhook scans the folder it names', async () => {
+    r = await readerServer();
+    const { admin } = await twoUsers(r);
+    const settings = (await r.call('GET', '/api/settings', { token: admin })).body;
+    assert.match(settings.library_hook.url, /\/api\/library\/changed$/);
+    const secret = settings.library_hook.secret;
+    assert.ok(secret.length >= 20);
+    writeFileSync(join(r.lib, 'Paged Saga', 'Chapter 3.cbz'), cbz('ps3', 3));
+    const body = {
+      event: 'chapter.downloaded',
+      series: { id: 2, title: 'Paged Saga', folder: 'Paged Saga' },
+      chapter: { id: 22, number: 3, file: 'Paged Saga/Chapter 3.cbz' },
+    };
+    assert.equal((await r.call('POST', '/api/library/changed', { body })).status, 401);
+    assert.equal((await r.call('POST', '/api/library/changed', { body, token: 'wrong' })).status, 401);
+    const ok = await r.call('POST', '/api/library/changed', { body, token: secret });
+    assert.deepEqual(ok.body, { ok: true, scanning: 1 });
+    await r.app.library.scan(); // wait for it
+    const paged = (await r.call('GET', '/api/series/2', { token: admin })).body;
+    assert.equal(paged.chapter_list.length, 3);
+    // nothing outside the library
+    const out = await r.call('POST', '/api/library/changed', { body: { series: { folder: '../..' } }, token: secret });
+    assert.equal(out.body.scanning, 'all');
+  });
+
+  test('admins add and remove library folders', async () => {
+    r = await readerServer({ lib: null });
+    const { admin, reader } = await twoUsers(r);
+    assert.equal((await r.call('POST', '/api/admin/libraries', { token: reader, body: { path: '/tmp' } })).status, 403);
+    assert.equal((await r.call('POST', '/api/admin/libraries', { token: admin, body: { path: '/no/such/folder' } })).status, 400);
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    mkdirSync(join(lib, 'One'));
+    writeFileSync(join(lib, 'One', 'Chapter 1.cbz'), cbz('one', 1));
+    const added = await r.call('POST', '/api/admin/libraries', { token: admin, body: { path: lib } });
+    assert.equal(added.body.libraries.length, 1);
+    const scanned = await r.call('POST', '/api/admin/library/scan', { token: admin, body: { wait: true } });
+    assert.equal(scanned.body.counts.series, 1);
+    assert.deepEqual(titles((await r.call('GET', '/api/library', { token: admin })).body), ['One']);
+    const one = (await r.call('GET', '/api/library', { token: admin })).body[0];
+    await r.call('PUT', `/api/progress/${one.next.id}`, { token: admin, body: { page: 0 } });
+    await r.call('DELETE', `/api/admin/libraries/${added.body.libraries[0].id}`, { token: admin });
+    assert.deepEqual((await r.call('GET', '/api/library', { token: admin })).body, []);
+    assert.deepEqual((await r.call('GET', '/api/admin/library', { token: admin })).body.libraries, []);
+    // added back: the same ids, the progress is still there
+    await r.call('POST', '/api/admin/libraries', { token: admin, body: { path: lib } });
+    await r.call('POST', '/api/admin/library/scan', { token: admin, body: { wait: true } });
+    const back = (await r.call('GET', '/api/library', { token: admin })).body[0];
+    assert.equal(back.id, one.id);
+    const page = (await r.call('GET', `/api/series/${back.id}`, { token: admin })).body;
+    assert.deepEqual([page.chapter_list[0].id, page.chapter_list[0].progress?.completed], [one.next.id, true]);
+  });
+});
+
+describe('upgrading from 0.9.x', () => {
+  test('reading state keyed by ManhuaScraper ids keeps pointing at the same chapters', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mr-db-'));
+    const path = join(dir, 'reader.db');
+    const old = openDb(path, 5);
+    const hash = await hashPassword('owner-pass', 1000);
+    old
+      .prepare("INSERT INTO users (id, username, password_hash, role, allow_adult, created_at) VALUES (1, 'owner', ?, 'admin', 1, '2026-12-01T00:00:00Z')")
+      .run(hash);
+    old
+      .prepare(
+        "INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at) VALUES (1, 30, 3, 3, 4, 1, '2026-12-04T10:00:00Z'), (1, 31, 3, 1, 4, 0, '2026-12-05T10:00:00Z'), (1, 555, 55, 1, 4, 0, '2026-12-05T10:00:00Z')",
+      )
+      .run();
+    old.prepare("INSERT INTO shelf (user_id, series_id, added_at) VALUES (1, 3, '2026-12-05T09:00:00Z')").run();
+    old.close();
+    const db = openDb(path);
+    assert.ok(existsSync(`${path}.pre-1.0`)); // the 0.9.x database, to go back
+    const floor = (k: string) => Number((db.prepare('SELECT value FROM settings WHERE key = ?').get(k) as { value: string }).value);
+    assert.deepEqual([floor('legacy_series_floor'), floor('legacy_chapter_floor')], [1_000_000, 10_000_000]);
+    const lib = (await import('./fixtures.ts')).makeLibrary();
+    mkdirSync(join(lib, 'New Here'));
+    writeFileSync(join(lib, 'New Here', 'Chapter 1.cbz'), cbz('new1', 1));
+    r = await readerServer({ db, lib, legacyIds: false });
+    const token = (await r.call('POST', '/api/login', { body: { username: 'owner', password: 'owner-pass' } })).body.token;
+    const tower = (await r.call('GET', '/api/series/3', { token })).body;
+    assert.deepEqual(
+      tower.chapter_list.map((c: { progress: { page: number } | null }) => c.progress?.page ?? null),
+      [3, 1, null],
+    );
+    assert.equal(tower.in_library, true);
+    assert.equal(tower.next.id, 31);
+    const fresh = (await r.call('GET', '/api/library', { token })).body.find((s: { title: string }) => s.title === 'New Here');
+    assert.ok(fresh.id > 1_000_000);
+    assert.equal((await r.call('GET', '/api/admin/library', { token })).body.counts.orphan_progress, 1); // series 55 is not in the folder
+  });
+});
+
+describe('metadata', () => {
+  test('folders without manhua.json are matched by title; the rest wait for an admin', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    for (const name of ['Lone Folder', 'Unknown Thing']) {
+      mkdirSync(join(lib, name));
+      writeFileSync(join(lib, name, 'Chapter 1.cbz'), cbz(name, 1));
+    }
+    r = await readerServer({ lib, metadataUrls: meta.urls });
+    const { admin, reader } = await twoUsers(r);
+    await r.app.metadata.run();
+    const all = (await r.call('GET', '/api/library', { token: admin })).body;
+    const lone = all.find((s: { title: string }) => s.title === 'Lone Folder');
+    assert.equal(lone.type, 'Manhua');
+    assert.match(lone.poster, /\/art\/poster\?v=/);
+    const unknown = all.find((s: { title: string }) => s.title === 'Unknown Thing');
+    const todo = (await r.call('GET', '/api/admin/matches', { token: admin })).body;
+    assert.deepEqual(
+      todo.map((x: { series_id: number }) => x.series_id),
+      [unknown.id],
+    );
+    assert.equal((await r.call('GET', '/api/admin/matches', { token: reader })).status, 403);
+    // an admin searches and picks
+    const found = (await r.call('GET', `/api/series/${unknown.id}/match?q=lone`, { token: admin })).body;
+    assert.equal(found.candidates[0].id, 60001);
+    const set = await r.call('PUT', `/api/series/${unknown.id}/match`, { token: admin, body: { mangaupdates: 60001 } });
+    assert.equal(set.body.metadata, 'ready');
+    const page = (await r.call('GET', `/api/series/${unknown.id}`, { token: admin })).body;
+    assert.equal(page.description, 'Found by its title');
+    assert.deepEqual((await r.call('GET', '/api/admin/matches', { token: admin })).body, []);
+    // no match at all, then automatic again
+    await r.call('PUT', `/api/series/${lone.id}/match`, { token: admin, body: { none: true } });
+    assert.equal((await r.call('GET', `/api/series/${lone.id}`, { token: admin })).body.description, null);
+    await r.call('PUT', `/api/series/${lone.id}/match`, { token: admin, body: { auto: true } });
+    assert.equal((await r.call('GET', `/api/series/${lone.id}`, { token: admin })).body.description, 'Found by its title');
+    // 18+ by hand
+    await r.call('PUT', `/api/series/${lone.id}/adult`, { token: admin, body: { adult: true } });
+    assert.equal((await r.call('GET', `/api/series/${lone.id}`, { token: reader })).status, 404);
+    // metadata off
+    await r.call('PUT', '/api/settings', { token: admin, body: { metadata: false } });
+    assert.equal((await r.call('GET', `/api/series/${unknown.id}`, { token: admin })).body.metadata, 'off');
+  });
+
+  test('a site that fails does not lose what was found before', async () => {
+    r = await readerServer({ metadataUrls: meta.urls });
+    const { admin } = await twoUsers(r);
+    await r.app.metadata.run();
+    const before = (await r.call('GET', '/api/series/3', { token: admin })).body.description;
+    r.app.metadata.urls = { anilist: 'http://127.0.0.1:1', mangaupdates: 'http://127.0.0.1:1', mangadex: 'http://127.0.0.1:1' };
+    await r.app.metadata.refresh(3);
+    assert.equal((await r.call('GET', '/api/series/3', { token: admin })).body.description, before);
+    assert.match(r.app.metadata.row(3)!.error ?? '', /can't reach/);
+  });
+});

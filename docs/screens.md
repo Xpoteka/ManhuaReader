@@ -93,7 +93,7 @@ Hairline Cards, one per subject, in two columns on wide screens and one centred 
 - **Reading**: reading mode, page direction, space between pages, page width on large screens, tapping the edges, keeping the screen on (apps), and resetting per-series modes.
 - **Appearance**: System, Paper or Night.
 - **Account**: who is signed in, Sign out, 18+ (Server default, Show, Hide) and changing the password.
-- **ManhuaScraper** and **Users** (admins): the connection (address, API key, Test, Import from 2.x, the 18+ default, with a Connected badge), and accounts (add, edit, sign out everywhere, remove).
+- **Library**, **ManhuaScraper (optional)** and **Users** (admins): the library folders (add, remove, read now, counts), details look-ups on or off, the 18+ default, the webhook address and secret for ManhuaScraper, the series that need a match; the optional ManhuaScraper connection (address, API key, Test, with a Connected badge); and accounts (add, edit, sign out everywhere, remove).
 - **On this device** (apps): saved chapters with **Manage**, which opens the device sheet, and **Tidy up after reading**: a chapter leaves the device a week after you finish it.
 - **Server**: the ManhuaReader server and its version, and clearing the image cache (apps).
 

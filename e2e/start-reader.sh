@@ -1,13 +1,10 @@
 #!/usr/bin/env bash
-# Runs ManhuaReader's server on :8788 for the end-to-end tests: the web build (dist/) and a fresh
-# database, connected to the ManhuaScraper of start-scraper.sh with its API key.
+# Runs ManhuaReader's server on :8788 for the end-to-end tests: the web build (dist/), a seeded
+# library folder and a database from 0.9 (upgraded on start), with the stand-in ManhuaScraper on :8787.
 set -euo pipefail
 ROOT="${E2E_ROOT:-/tmp/manhuareader-e2e}"
-# after start-scraper.sh has seeded a new library (and so a new API key) and ManhuaScraper answers
-for _ in $(seq 1 90); do curl -fs "http://127.0.0.1:${MANHUASCRAPER_PORT:-8787}/api/health" >/dev/null && break; sleep 1; done
-rm -rf "$ROOT/reader"
-export MANHUASCRAPER_API_KEY
-MANHUASCRAPER_API_KEY=$(node -p "require('$ROOT/config/auth.json').api_key")
-export MANHUASCRAPER_URL="http://127.0.0.1:${MANHUASCRAPER_PORT:-8787}"
-export MANHUAREADER_DATA="$ROOT/reader" MANHUAREADER_WEB="${MANHUAREADER_WEB:-dist}" PORT=8788 HOST=127.0.0.1
+node --disable-warning=ExperimentalWarning e2e/seed.mts "$ROOT"
+export MANHUAREADER_DATA="$ROOT/reader" MANHUAREADER_LIBRARY="$ROOT/library" MANHUAREADER_WEB="${MANHUAREADER_WEB:-dist}" PORT=8788 HOST=127.0.0.1
+export MANHUASCRAPER_URL="http://127.0.0.1:${MANHUASCRAPER_PORT:-8787}" MANHUASCRAPER_API_KEY="e2e-scraper-key-0123456789abcdef"
+export MANHUAREADER_METADATA=off # no look-ups on the real AniList and MangaUpdates
 exec node --disable-warning=ExperimentalWarning server/main.ts

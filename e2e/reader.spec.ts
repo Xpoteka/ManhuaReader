@@ -5,7 +5,7 @@ const API = 'http://localhost:8788';
 
 let adminToken: string | null = null;
 
-/** The ManhuaReader API, as the admin "reader" (imported from ManhuaScraper 2.x on the server's first start). */
+/** The ManhuaReader API, as the admin "reader" (from the 0.9 database e2e/seed.mts makes). */
 async function api(path: string, init: { method?: string; body?: unknown } = {}) {
   if (!adminToken) {
     const res = await fetch(`${API}/api/login`, {
@@ -49,9 +49,10 @@ async function onServer(page: Page, title: string) {
   return tile(page, title);
 }
 
-// Runs first: what ManhuaScraper 2.x kept came over on the server's first start (see e2e/seed.py).
-test('the account and reading progress of ManhuaScraper 2.x were imported', async ({ page }, info) => {
+// Runs first: the 0.9 database was upgraded on the server's first start and kept its place (see e2e/seed.mts).
+test('reading progress from before 1.0 kept its place after the upgrade', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'checks the first start, once');
+  await expect.poll(async () => (await api('/api/library?all=true')).length).toBe(3); // the first scan (Night Garden is 18+, hidden by default)
   const paged = (await api('/api/library')).find((x: { title: string }) => x.title === 'Paged Saga');
   expect(paged.next.progress.page).toBe(1);
   expect((await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).toEqual([paged.id]);
@@ -60,11 +61,11 @@ test('the account and reading progress of ManhuaScraper 2.x were imported', asyn
   await expect(tile(page, 'Paged Saga')).toBeVisible();
   await tab(page, 'settings').click();
   await expect(page.getByTestId('account-settings')).toContainText('Admin');
-  await expect(page.getByTestId('scraper-settings')).toContainText('1 account(s) added (reader), 1 chapter(s) of progress');
+  await expect(page.getByTestId('library-status')).toContainText('4 series, 8 chapters');
 });
 
 test.beforeEach(async ({}, info) => {
-  if (info.title.includes('were imported')) return;
+  if (info.title.includes('after the upgrade')) return;
   await api('/api/settings', { method: 'PUT', body: { show_adult_default: true } });
   await api('/api/me', { method: 'PUT', body: { reset_show_adult: true } });
   for (const s of await api('/api/library')) {
@@ -81,13 +82,12 @@ test('a wrong password is refused with a message', async ({ page }) => {
   await expect(page.getByTestId('login-error')).toContainText('Wrong user name or password');
 });
 
-test('an admin connects ManhuaScraper and adds a user in Settings', async ({ page }) => {
+test('an admin checks the optional ManhuaScraper and adds a user in Settings', async ({ page }) => {
   for (const u of await api('/api/users')) if (u.username === 'bob') await api(`/api/users/${u.id}`, { method: 'DELETE' });
   await signIn(page);
   await tab(page, 'settings').click();
   await page.getByTestId('scraper-test').click();
-  await expect(page.getByTestId('scraper-message')).toContainText('Connected to ManhuaScraper');
-  await expect(page.getByTestId('scraper-message')).toContainText('4 series');
+  await expect(page.getByTestId('scraper-message')).toContainText('Connected to ManhuaScraper 4.0.0');
   await expect(async () => {
     await page.getByTestId('new-user-name').fill('bob');
     await page.getByTestId('new-user-password').fill('bob-password');
@@ -130,9 +130,7 @@ test('read a webtoon chapter to the end, go on to the next, progress syncs', asy
   await expect(page).toHaveURL(new RegExp(`/read/${ch2}$`));
 
   // chapter 1 is read on the server
-  await expect
-    .poll(async () => (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests').read)
-    .toBe(1);
+  await expect.poll(async () => (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests').read).toBe(1);
   await page.getByTestId('page-1-0').click(); // the menu
   await page.getByTestId('reader-close').click();
   await expect(page.getByTestId('series-title')).toBeVisible();
@@ -218,9 +216,7 @@ test('paged mode: arrows, tapping the edge, and the saved page', async ({ page }
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); // and shows it again
   await page.getByTestId('reader-close').click();
   await expect(page.getByTestId('series-title')).toBeVisible(); // back on the series page before reloading
-  await expect
-    .poll(async () => (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga').next.progress?.page)
-    .toBe(2);
+  await expect.poll(async () => (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga').next.progress?.page).toBe(2);
   // opening again continues on page 3, still in paged mode (remembered for this series)
   await page.reload();
   await expect(page.getByTestId('read-next')).toContainText('Continue Chapter 1');
@@ -244,7 +240,8 @@ test('paged mode: the window changing size never moves the page; after the end c
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 2;
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-      for (let i = 1; i <= 8; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / 8, y: y + (dy * i) / 8 }] });
+      for (let i = 1; i <= 8; i++)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / 8, y: y + (dy * i) / 8 }] });
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
     await swipe(-200, 0);
@@ -518,4 +515,15 @@ test('lists: an admin sets up AniList, readers see where to link it, and a serie
   await page.getByTestId('clear-rating').click();
   await expect(page.getByTestId('my-rating')).toHaveText('Not rated');
   await api('/api/settings', { method: 'PUT', body: { anilist_client_id: '' } });
+});
+
+test('with ManhuaScraper connected: what is still coming on a series page, and the requests page', async ({ page }) => {
+  await signIn(page);
+  await (await onServer(page, 'Tower of Tests')).click();
+  await expect(page.getByTestId('series-scraper')).toContainText('1 chapter not found on any site yet');
+  await expect(page.getByTestId('series-scraper')).toContainText('Next: chapter 4');
+  await page.getByTestId('series-back').click();
+  await page.getByTestId('ask-for-series').click();
+  await expect(page.getByTestId('requests-title')).toHaveText('Ask for a series');
+  await expect(page.getByTestId('discover-search')).toBeVisible();
 });

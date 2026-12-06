@@ -2,7 +2,7 @@
  * The Library: one page for the reader's own shelf ("My library") and everything on the server. Seals mark
  * what is on the shelf. Offline, it shows what is saved on this device.
  */
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, TextInput, View } from 'react-native';
 
@@ -67,6 +67,8 @@ export default function Library() {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [onDevice, setOnDevice] = useState(false);
   const { data, error, loading, refreshing, reload, setData } = useApi('library', (client) => client.library('server'));
+  const me = useApi('me', (client) => client.me());
+  const canAsk = !!me.data?.scraper;
 
   const savedBySeries = useMemo(() => {
     const m = new Map<number, number>();
@@ -120,25 +122,23 @@ export default function Library() {
   }
 
   const where = grid.wide ? host(account?.server) || 'the server' : 'the server';
-  const line = offline
-    ? `Offline, ${savedBySeries.size} series on this device`
-    : `${shelfCount} on your shelf, ${all.length} on ${where}`;
+  const line = offline ? `Offline, ${savedBySeries.size} series on this device` : `${shelfCount} on your shelf, ${all.length} on ${where}`;
   const nextSort = () => setSort(SORT_OPTIONS[(SORT_OPTIONS.findIndex((o) => o.value === sort) + 1) % SORT_OPTIONS.length].value);
   const sortNow = SORT_OPTIONS.find((o) => o.value === sort)!;
 
   const chips = (
-      <>
-        <FilterChip testID="unread-only" label="Unread only" active={unreadOnly} onPress={() => setUnreadOnly(!unreadOnly)} />
-        {downloads.supported ? (
-          <FilterChip
-            testID="on-device"
-            icon="downloaded"
-            label="On this device"
-            active={onDevice || offline}
-            onPress={() => (offline ? device.open() : setOnDevice(!onDevice))}
-          />
-        ) : null}
-      </>
+    <>
+      <FilterChip testID="unread-only" label="Unread only" active={unreadOnly} onPress={() => setUnreadOnly(!unreadOnly)} />
+      {downloads.supported ? (
+        <FilterChip
+          testID="on-device"
+          icon="downloaded"
+          label="On this device"
+          active={onDevice || offline}
+          onPress={() => (offline ? device.open() : setOnDevice(!onDevice))}
+        />
+      ) : null}
+    </>
   );
 
   const header = (
@@ -149,10 +149,17 @@ export default function Library() {
         description={line}
         className="pb-0"
         right={
-          grid.wide ? (
-            <View style={{ width: 300 }}>
-              <Input ref={search} testID="search" icon="search" value={query} onChangeText={setQuery} placeholder="Search everything" autoCorrect={false} />
-            </View>
+          grid.wide || canAsk ? (
+            <>
+              {grid.wide ? (
+                <View style={{ width: 300 }}>
+                  <Input ref={search} testID="search" icon="search" value={query} onChangeText={setQuery} placeholder="Search everything" autoCorrect={false} />
+                </View>
+              ) : null}
+              {canAsk ? (
+                <Button testID="ask-for-series" title="Ask for a series" icon="plus" variant="outline" size="sm" onPress={() => router.push('/requests')} />
+              ) : null}
+            </>
           ) : null
         }
       />
@@ -181,16 +188,24 @@ export default function Library() {
         {grid.wide ? (
           <Segmented label="Sort" value={sort} onChange={setSort} options={SORT_OPTIONS} />
         ) : (
-          <Button variant="ghost" size="sm" icon="sort-az" title={sortNow.label} testID="sort" onPress={nextSort} accessibilityLabel={`Sort: ${sortNow.label}`} />
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="sort-az"
+            title={sortNow.label}
+            testID="sort"
+            onPress={nextSort}
+            accessibilityLabel={`Sort: ${sortNow.label}`}
+          />
         )}
         {grid.wide ? chips : null}
       </View>
-      {!grid.wide ? (
-        <View className="flex-row flex-wrap gap-2">
-          {chips}
-        </View>
+      {!grid.wide ? <View className="flex-row flex-wrap gap-2">{chips}</View> : null}
+      {shelf.error ? (
+        <Text className="text-destructive" variant="ui">
+          {shelf.error}
+        </Text>
       ) : null}
-      {shelf.error ? <Text className="text-destructive" variant="ui">{shelf.error}</Text> : null}
     </View>
   );
 

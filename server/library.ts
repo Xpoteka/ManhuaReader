@@ -1,0 +1,1010 @@
+/**
+ * The library: ManhuaReader reads series folders itself (1.0.0), like Komga or Kavita. Nothing here
+ * needs ManhuaScraper.
+ *
+ *   <library>/<Series folder>/            one series
+ *       cover.jpg                         its cover (cover, folder or poster), else the first page
+ *       manhua.json                       optional: what ManhuaScraper knew (ids, titles, chapter names)
+ *       <anything>.cbz | .zip             a chapter (ComicInfo.xml inside is read when there)
+ *       <sub folder of images>/           a chapter
+ *       loose images                      one chapter, when there is nothing else
+ *
+ * A scan only reads what changed since the last one (folder listings, sizes and times). ZIP indexes
+ * and ComicInfo.xml are read when a file is new or changed; page sizes when a chapter is first opened.
+ *
+ * Ids are ManhuaReader's own and stay put: a renamed or moved file keeps its chapter id (same pages),
+ * and a file that disappears is only hidden, for 30 days, so a remount never loses reading state.
+ * Before 1.0.0 reading state was keyed by ManhuaScraper's ids: a folder whose manhua.json carries
+ * them takes those same ids (when no newer series has them), so nothing needs rewriting.
+ */
+import { createHash } from 'node:crypto';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, type Stats } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { type Db, nowIso, Settings, tx } from './db.ts';
+import { IMAGE_EXT, imageSize } from './images.ts';
+import { readEntry, withZip, type ZipEntry } from './zip.ts';
+
+// ---------------------------------------------------------------------- the shapes the API serves
+
+export type Chapter = {
+  id: number;
+  number: number;
+  title: string | null;
+  volume: string | null;
+  label: string;
+  pages: number | null;
+  published_at: string | null;
+};
+
+export type Series = {
+  id: number;
+  title: string;
+  cover: string;
+  poster: string | null;
+  type: string | null;
+  status: string;
+  year: string | null;
+  genres: string[];
+  adult: boolean;
+  latest_chapter: number | null;
+  chapter_list: Chapter[];
+};
+
+export type PageInfo = { index: number; width: number | null; height: number | null; url: string };
+
+export type ChapterDetail = Chapter & {
+  series_id: number;
+  series_title: string;
+  adult: boolean;
+  version: string;
+  page_list: PageInfo[];
+  prev: Chapter | null;
+  next: Chapter | null;
+};
+
+export type Update = Chapter & { series_id: number; series_title: string; adult: boolean; cover: string; poster: string | null; downloaded_at: string | null };
+
+/** A series' ids on the list sites and its other titles: what list sync matches with. */
+export type SeriesIds = {
+  id: number;
+  title: string;
+  alt_titles: string[];
+  adult: boolean;
+  ids: { anilist: number | null; mal: number | null; mangadex: string | null; mangaupdates: number | null };
+};
+
+// ---------------------------------------------------------------------- files
+
+/** manhua.json as ManhuaScraper writes it (every field optional). */
+export type Sidecar = {
+  format?: string;
+  title?: string;
+  alt_titles?: string[];
+  ids?: { anilist?: number | null; mal?: number | null; mangadex?: string | null; mangaupdates?: number | null };
+  adult?: boolean;
+  status?: string | null;
+  type?: string | null;
+  year?: string | null;
+  latest_chapter?: number | null;
+  scraper?: { series_id?: number };
+  chapters?: { file?: string; number?: number; title?: string | null; volume?: string | null; published_at?: string | null; scraper_chapter_id?: number }[];
+};
+
+export const SIDECAR = 'manhua.json';
+export const ARCHIVE_EXT = /\.(cbz|zip)$/i;
+const COVER = /^(cover|folder|poster)\.(jpe?g|png|webp|gif|avif)$/i;
+/** Folders that are never series: NAS and OS litter. */
+const SKIP_DIR = /^(\.|@eaDir$|#recycle$|#snapshot$|\$RECYCLE\.BIN$|System Volume Information$|lost\+found$)/i;
+/** How long a missing file or folder keeps its id (and stays hidden). */
+const KEEP_GONE_DAYS = 30;
+
+export type ComicInfo = {
+  series?: string;
+  localized?: string;
+  title?: string;
+  number?: string;
+  volume?: string;
+  year?: string;
+  month?: string;
+  day?: string;
+  summary?: string;
+  writer?: string;
+  penciller?: string;
+  genre?: string;
+  age?: string;
+  web?: string;
+};
+
+const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function unescapeXml(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    }
+    return XML_ENTITIES[e.toLowerCase()] ?? m;
+  });
+}
+
+export function parseComicInfo(xml: string): ComicInfo {
+  const tag = (name: string) => {
+    const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`, 'i').exec(xml);
+    const v = m ? unescapeXml(m[1]).trim() : '';
+    return v || undefined;
+  };
+  return {
+    series: tag('Series'),
+    localized: tag('LocalizedSeries'),
+    title: tag('Title'),
+    number: tag('Number'),
+    volume: tag('Volume'),
+    year: tag('Year'),
+    month: tag('Month'),
+    day: tag('Day'),
+    summary: tag('Summary'),
+    writer: tag('Writer'),
+    penciller: tag('Penciller'),
+    genre: tag('Genre'),
+    age: tag('AgeRating'),
+    web: tag('Web'),
+  };
+}
+
+/** ComicInfo AgeRating values that mean 18+. */
+export function adultAge(age: string | undefined): boolean {
+  return !!age && /(adults only|18\+|x18|r18|mature 17\+ \(sexual\))/i.test(age);
+}
+
+/** Natural order: "2.jpg" before "10.jpg". */
+export function naturalCompare(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+/** The chapter number in a file name: "Solo Leveling - Ch. 0012.5.cbz" -> 12.5. */
+export function numberFromName(name: string): number | null {
+  const stem = name.replace(/\.(cbz|zip|cbr|cb7|rar|7z)$/i, ''); // only known endings: "Ch.7" is a folder
+  const word = /(?:chapter|chap|ch|episode|ep|#|c)[\s._-]*(\d+(?:\.\d+)?)/i.exec(stem);
+  if (word) return Number(word[1]);
+  const nums = [...stem.matchAll(/(?<![a-z])(\d+(?:\.\d+)?)/gi)].filter((m) => !/(?:vol|v|season|s)[\s._-]*$/i.test(stem.slice(0, m.index)));
+  return nums.length ? Number(nums[nums.length - 1][1]) : null;
+}
+
+/** "Chapter 12", "Ch. 12", "Episode 12", "12": a title that is only the number. */
+function bareTitle(title: string, n: number | null): boolean {
+  const m = /^\s*(?:chapter|chap|ch|episode|ep|#)?\.?\s*(\d+(?:\.\d+)?)\s*$/i.exec(title);
+  return !!m && (n === null || Number(m[1]) === n);
+}
+
+type Found = {
+  file: string;
+  kind: 'zip' | 'dir' | 'loose';
+  size: number;
+  mtime: number;
+};
+
+type ScannedPages = { pages: [string, number | null, number | null][]; fingerprint: string; comic: ComicInfo | null };
+
+function readHead(path: string, bytes = 262_144): Buffer {
+  const fd = openSync(path, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const n = readSync(fd, buf, 0, bytes, 0);
+    return buf.subarray(0, n);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function imagesOf(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && IMAGE_EXT.test(e.name) && !e.name.startsWith('.'))
+    .map((e) => e.name)
+    .sort(naturalCompare);
+}
+
+function zipImages(entries: ZipEntry[]): ZipEntry[] {
+  return entries.filter((e) => IMAGE_EXT.test(e.name) && !/(^|\/)(__MACOSX|\.)/.test(e.name)).sort((a, b) => naturalCompare(a.name, b.name));
+}
+
+/** Pages (names only: sizes come when the chapter is opened), a fingerprint and ComicInfo of one chapter. */
+function scanPages(seriesDir: string, f: Found): ScannedPages {
+  if (f.kind === 'zip') {
+    return withZip(join(seriesDir, f.file), (fd, entries) => {
+      const imgs = zipImages(entries);
+      const ci = entries.find((e) => e.name.toLowerCase() === 'comicinfo.xml' || e.name.toLowerCase().endsWith('/comicinfo.xml'));
+      let comic: ComicInfo | null = null;
+      if (ci && ci.size < 1_000_000) {
+        try {
+          comic = parseComicInfo(readEntry(fd, ci).toString('utf8'));
+        } catch {
+          comic = null;
+        }
+      }
+      const first = imgs[0];
+      const last = imgs[imgs.length - 1];
+      return {
+        pages: imgs.map((e) => [e.name, null, null] as [string, null, null]),
+        fingerprint: first ? `${imgs.length}:${first.crc.toString(16)}:${last.crc.toString(16)}:${first.size}` : `0:${f.size}`,
+        comic,
+      };
+    });
+  }
+  const dir = f.kind === 'dir' ? join(seriesDir, f.file) : seriesDir;
+  const imgs = imagesOf(dir).filter((n) => f.kind === 'dir' || !COVER.test(n));
+  const sizes = imgs.length ? [statSync(join(dir, imgs[0])).size, statSync(join(dir, imgs[imgs.length - 1])).size] : [0, 0];
+  let comic: ComicInfo | null = null;
+  const ciPath = join(dir, 'ComicInfo.xml');
+  if (f.kind === 'dir' && existsSync(ciPath)) {
+    try {
+      comic = parseComicInfo(readFileSync(ciPath, 'utf8'));
+    } catch {
+      comic = null;
+    }
+  }
+  return {
+    pages: imgs.map((n) => [n, null, null] as [string, null, null]),
+    fingerprint: `${imgs.length}:dir:${sizes[0]}:${sizes[1]}`,
+    comic,
+  };
+}
+
+// ---------------------------------------------------------------------- rows
+
+type SeriesRow = {
+  id: number;
+  library_id: number;
+  folder: string;
+  title: string;
+  sidecar: string | null;
+  comic: string | null;
+  cover: string | null;
+  signature: string | null;
+  added_at: string;
+  gone_at: string | null;
+};
+
+type ChapterRow = {
+  id: number;
+  series_id: number;
+  file: string;
+  kind: 'zip' | 'dir' | 'loose';
+  size: number;
+  mtime: number;
+  number: number | null;
+  title: string | null;
+  volume: string | null;
+  published_at: string | null;
+  comic: string | null;
+  pages: string;
+  page_count: number;
+  sized: number;
+  fingerprint: string | null;
+  added_at: string;
+  gone_at: string | null;
+};
+
+export type LibraryRow = { id: number; path: string; added_at: string };
+
+export type ScanStatus = {
+  running: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  folders: number;
+  changed: number;
+};
+
+/** What the metadata layer knows about a series (see metadata.ts). */
+export type MetaFacts = {
+  ids: SeriesIds['ids'];
+  adult: boolean | null;
+  adult_override: boolean | null;
+  poster: string | null;
+  status: string | null;
+  type: string | null;
+  year: string | null;
+  genres: string[];
+  alt_titles: string[];
+  latest_chapter: number | null;
+  title: string | null;
+};
+
+export type MetaSource = { facts(seriesId: number): MetaFacts | null; version(): number };
+
+const BLANK_IDS = { anilist: null, mal: null, mangadex: null, mangaupdates: null };
+
+function json<T>(s: string | null): T | null {
+  if (!s) return null;
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return null;
+  }
+}
+
+function intOrNull(v: unknown): number | null {
+  const n = typeof v === 'string' ? Number(v) : v;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function sidecarIds(s: Sidecar | null): SeriesIds['ids'] {
+  const ids = s?.ids ?? {};
+  const md = typeof ids.mangadex === 'string' && /^[0-9a-f-]{36}$/i.test(ids.mangadex) ? ids.mangadex.toLowerCase() : null;
+  return { anilist: intOrNull(ids.anilist), mal: intOrNull(ids.mal), mangadex: md, mangaupdates: intOrNull(ids.mangaupdates) };
+}
+
+function cleanFolderTitle(folder: string): string {
+  return folder.replace(/\s*[[(](?:manhwa|manhua|manga|webtoon|digital|complete|ongoing)[\])]\s*$/i, '').trim() || folder;
+}
+
+function signatureOf(entries: { name: string; size: number; mtime: number }[]): string {
+  const h = createHash('sha1');
+  for (const e of entries) h.update(`${e.name}\0${e.size}\0${e.mtime}\n`);
+  return h.digest('hex');
+}
+
+export type LibraryOptions = {
+  db: Db;
+  /** Library folders from the environment (MANHUAREADER_LIBRARY), added once when there are none. */
+  defaultPaths?: string[];
+  /** Called after a scan changed something (new chapters, removed ones). */
+  onChange?: (seriesIds: number[]) => void;
+};
+
+export class Library {
+  db: Db;
+  settings: Settings;
+  meta: MetaSource | null = null;
+  status: ScanStatus = { running: false, started_at: null, finished_at: null, error: null, folders: 0, changed: 0 };
+  private onChange?: (ids: number[]) => void;
+  private cache: { key: string; series: Series[]; byId: Map<number, Series>; chapterSeries: Map<number, number> } | null = null;
+  private generation = 0;
+  private scanning: Promise<ScanStatus> | null = null;
+  private again: Set<string> | 'all' | null = null;
+
+  constructor(opts: LibraryOptions) {
+    this.db = opts.db;
+    this.settings = new Settings(opts.db);
+    this.onChange = opts.onChange;
+    if (!this.libraries().length && !this.settings.get('libraries_seeded')) {
+      for (const p of opts.defaultPaths ?? []) if (p.trim()) this.addLibrary(p.trim(), false);
+      this.settings.set('libraries_seeded', '1');
+    }
+  }
+
+  // ------------------------------------------------------------------ library folders
+
+  libraries(): LibraryRow[] {
+    return this.db.prepare('SELECT id, path, added_at FROM libraries WHERE removed_at IS NULL ORDER BY id').all() as LibraryRow[];
+  }
+
+  addLibrary(path: string, check = true): LibraryRow {
+    const p = resolve(path.trim());
+    if (check) {
+      let st: Stats;
+      try {
+        st = statSync(p);
+      } catch {
+        throw new Error(`There is no folder at ${p} on the server`);
+      }
+      if (!st.isDirectory()) throw new Error(`${p} is a file, not a folder`);
+    }
+    this.db.prepare('INSERT INTO libraries (path, added_at) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET removed_at = NULL').run(p, nowIso());
+    this.touch();
+    return this.db.prepare('SELECT id, path, added_at FROM libraries WHERE path = ?').get(p) as LibraryRow;
+  }
+
+  removeLibrary(id: number): void {
+    // Its series are hidden, not forgotten: added back (or under a new path) within 30 days, they keep their ids.
+    const now = nowIso();
+    tx(this.db, () => {
+      this.db.prepare('UPDATE libraries SET removed_at = ? WHERE id = ?').run(now, id);
+      this.db.prepare('UPDATE lib_series SET gone_at = COALESCE(gone_at, ?), signature = NULL WHERE library_id = ?').run(now, id);
+      this.db
+        .prepare('UPDATE lib_chapters SET gone_at = COALESCE(gone_at, ?) WHERE series_id IN (SELECT id FROM lib_series WHERE library_id = ?)')
+        .run(now, id);
+    });
+    this.touch();
+  }
+
+  // ------------------------------------------------------------------ ids
+
+  private floor(kind: 'series' | 'chapter'): number {
+    return Number(this.settings.get(`legacy_${kind}_floor`) ?? 0) || 0;
+  }
+
+  private nextId(kind: 'series' | 'chapter'): number {
+    const table = kind === 'series' ? 'lib_series' : 'lib_chapters';
+    const max = Number((this.db.prepare(`SELECT COALESCE(MAX(id), 0) AS m FROM ${table}`).get() as { m: number }).m);
+    return Math.max(max, this.floor(kind)) + 1;
+  }
+
+  /** ManhuaScraper's id from before 1.0.0, when it is still free and old reading state may use it. */
+  private legacyId(kind: 'series' | 'chapter', id: unknown): number | null {
+    const n = intOrNull(id);
+    if (n === null || n > this.floor(kind)) return null;
+    const table = kind === 'series' ? 'lib_series' : 'lib_chapters';
+    return this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(n) ? null : n;
+  }
+
+  // ------------------------------------------------------------------ scanning
+
+  /** Scan every library (or only these series folders, as "<library id>/<folder>"). One scan at a time. */
+  scan(only?: string[]): Promise<ScanStatus> {
+    if (this.scanning) {
+      if (!only || this.again === 'all') this.again = 'all';
+      else {
+        this.again ??= new Set();
+        for (const o of only) this.again.add(o);
+      }
+      return this.scanning;
+    }
+    this.scanning = (async () => {
+      let next: string[] | undefined = only;
+      for (;;) {
+        await this.runScan(next);
+        if (!this.again) break;
+        next = this.again === 'all' ? undefined : [...this.again];
+        this.again = null;
+      }
+      return this.status;
+    })().finally(() => (this.scanning = null));
+    return this.scanning;
+  }
+
+  get busy(): boolean {
+    return !!this.scanning;
+  }
+
+  /** Folders a webhook named ("Solo Leveling", or a file path in it) as scan targets. */
+  targetsFor(folder: string): string[] {
+    const top = folder.replace(/\\/g, '/').split('/').filter(Boolean)[0];
+    if (!top || top === '.' || top === '..' || top.startsWith('.') || SKIP_DIR.test(top)) return [];
+    return this.libraries()
+      .filter((l) => existsSync(join(l.path, top)))
+      .map((l) => `${l.id}/${top}`);
+  }
+
+  private async runScan(only?: string[]): Promise<void> {
+    const st = this.status;
+    st.running = true;
+    st.started_at = nowIso();
+    st.error = null;
+    st.folders = 0;
+    st.changed = 0;
+    const changed: number[] = [];
+    try {
+      for (const lib of this.libraries()) {
+        let folders: string[];
+        const wanted = only?.filter((o) => o.startsWith(`${lib.id}/`)).map((o) => o.slice(String(lib.id).length + 1));
+        if (only && !wanted?.length) continue;
+        try {
+          folders =
+            wanted ??
+            readdirSync(lib.path, { withFileTypes: true })
+              .filter((e) => e.isDirectory() && !SKIP_DIR.test(e.name))
+              .map((e) => e.name);
+        } catch (e) {
+          st.error = `Can't read ${lib.path}: ${(e as Error).message}`;
+          continue; // an unreachable library hides nothing: a remount must not lose anything
+        }
+        if (!wanted) {
+          // Folders that went away first, so a renamed folder finds its old series (and ids) below.
+          const now = nowIso();
+          const here = new Set(folders);
+          const rows = this.db.prepare('SELECT id, folder FROM lib_series WHERE library_id = ? AND gone_at IS NULL').all(lib.id) as {
+            id: number;
+            folder: string;
+          }[];
+          for (const g of rows) {
+            if (here.has(g.folder)) continue;
+            this.db.prepare('UPDATE lib_series SET gone_at = ?, signature = NULL WHERE id = ?').run(now, g.id);
+            this.db.prepare('UPDATE lib_chapters SET gone_at = COALESCE(gone_at, ?) WHERE series_id = ?').run(now, g.id);
+            changed.push(g.id);
+          }
+        }
+        for (const folder of folders) {
+          st.folders++;
+          try {
+            const id = this.scanFolder(lib, folder);
+            if (id !== null) changed.push(id);
+          } catch (e) {
+            console.error(`Scan of ${join(lib.path, folder)} failed:`, e);
+          }
+          if (st.folders % 10 === 0) await new Promise((r) => setImmediate(r));
+        }
+      }
+      this.purgeGone();
+    } catch (e) {
+      st.error = (e as Error).message;
+    } finally {
+      st.running = false;
+      st.finished_at = nowIso();
+      st.changed = changed.length;
+      if (changed.length) {
+        this.touch();
+        this.onChange?.(changed);
+      }
+    }
+  }
+
+  private purgeGone(): void {
+    const before = new Date(Date.now() - KEEP_GONE_DAYS * 86_400_000).toISOString();
+    this.db.prepare('DELETE FROM lib_chapters WHERE gone_at IS NOT NULL AND gone_at < ?').run(before);
+    this.db.prepare('DELETE FROM lib_series WHERE gone_at IS NOT NULL AND gone_at < ?').run(before);
+    this.db.prepare('DELETE FROM libraries WHERE removed_at IS NOT NULL AND removed_at < ? AND id NOT IN (SELECT library_id FROM lib_series)').run(before);
+  }
+
+  /** Reads one series folder when it changed. Returns the series id when something changed, else null. */
+  scanFolder(lib: LibraryRow, folder: string): number | null {
+    const dir = join(lib.path, folder);
+    let listing;
+    try {
+      listing = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    const found: Found[] = [];
+    const sigParts: { name: string; size: number; mtime: number }[] = [];
+    const loose: string[] = [];
+    let cover: string | null = null;
+    let hasSidecar = false;
+    for (const e of listing.sort((a, b) => naturalCompare(a.name, b.name))) {
+      if (e.name.startsWith('.') || e.name.endsWith('.part')) continue;
+      const p = join(dir, e.name);
+      let st: Stats;
+      try {
+        st = statSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory()) {
+        if (SKIP_DIR.test(e.name)) continue;
+        let imgs: string[];
+        try {
+          imgs = imagesOf(p);
+        } catch {
+          continue;
+        }
+        if (!imgs.length) continue;
+        found.push({ file: e.name, kind: 'dir', size: imgs.length, mtime: Math.floor(st.mtimeMs) });
+        sigParts.push({ name: `${e.name}/`, size: imgs.length, mtime: Math.floor(st.mtimeMs) });
+      } else if (st.isFile()) {
+        sigParts.push({ name: e.name, size: st.size, mtime: Math.floor(st.mtimeMs) });
+        if (ARCHIVE_EXT.test(e.name)) found.push({ file: e.name, kind: 'zip', size: st.size, mtime: Math.floor(st.mtimeMs) });
+        else if (e.name === SIDECAR) hasSidecar = true;
+        else if (COVER.test(e.name)) cover ??= e.name;
+        else if (IMAGE_EXT.test(e.name)) loose.push(e.name);
+      }
+    }
+    if (!found.length && loose.length) {
+      const newest = Math.max(...sigParts.filter((s) => loose.includes(s.name)).map((s) => s.mtime));
+      found.push({ file: '.', kind: 'loose', size: loose.length, mtime: newest });
+    }
+    const signature = signatureOf(sigParts);
+    let row = this.db.prepare('SELECT * FROM lib_series WHERE library_id = ? AND folder = ?').get(lib.id, folder) as SeriesRow | undefined;
+    if (row && row.signature === signature && !row.gone_at) return null;
+    if (!found.length && !hasSidecar && !cover) {
+      // Not (or no longer) a series: other tools' folders, empty folders.
+      if (row && !row.gone_at) {
+        this.db.prepare('UPDATE lib_series SET gone_at = ?, signature = ? WHERE id = ?').run(nowIso(), signature, row.id);
+        this.db.prepare('UPDATE lib_chapters SET gone_at = COALESCE(gone_at, ?) WHERE series_id = ?').run(nowIso(), row.id);
+        return row.id;
+      }
+      return null;
+    }
+    let sidecar: Sidecar | null = null;
+    if (hasSidecar) {
+      try {
+        sidecar = JSON.parse(readFileSync(join(dir, SIDECAR), 'utf8')) as Sidecar;
+        if (!sidecar || typeof sidecar !== 'object') sidecar = null;
+      } catch {
+        sidecar = null;
+      }
+    }
+    const now = nowIso();
+    return tx(this.db, () => {
+      if (!row) {
+        row = this.reviveSeries(lib.id, folder, sidecar);
+      }
+      if (!row) {
+        const id = this.legacyId('series', sidecar?.scraper?.series_id) ?? this.nextId('series');
+        this.db
+          .prepare('INSERT INTO lib_series (id, library_id, folder, title, added_at) VALUES (?, ?, ?, ?, ?)')
+          .run(id, lib.id, folder, cleanFolderTitle(folder), now);
+        row = this.db.prepare('SELECT * FROM lib_series WHERE id = ?').get(id) as SeriesRow;
+      }
+      const seriesId = row.id;
+      const byFile = new Map((this.db.prepare('SELECT * FROM lib_chapters WHERE series_id = ?').all(seriesId) as ChapterRow[]).map((c) => [c.file, c]));
+      const sideChapters = new Map((sidecar?.chapters ?? []).filter((c) => c && typeof c.file === 'string').map((c) => [c.file!, c]));
+      let firstComic: ComicInfo | null = json<ComicInfo>(row.comic);
+      const seen = new Set<string>();
+      for (const f of found) {
+        seen.add(f.file);
+        let c = byFile.get(f.file);
+        let scanned: ScannedPages | null = null;
+        if (!c || c.size !== f.size || c.mtime !== f.mtime || c.kind !== f.kind) {
+          try {
+            scanned = scanPages(dir, f);
+          } catch (e) {
+            console.error(`Can't read ${join(dir, f.file)}: ${(e as Error).message}`);
+            continue;
+          }
+          if (!scanned.pages.length) continue;
+        }
+        const side = sideChapters.get(f.file);
+        const comic = scanned ? scanned.comic : json<ComicInfo>(c!.comic);
+        if (!firstComic && comic) firstComic = comic;
+        const derived = deriveChapter(f.file, side, comic);
+        if (!c) {
+          // A file seen before under another name or folder (same pages): keep its id.
+          const moved = this.db
+            .prepare('SELECT * FROM lib_chapters WHERE fingerprint = ? AND (gone_at IS NOT NULL OR series_id = ?) ORDER BY gone_at DESC LIMIT 1')
+            .get(scanned!.fingerprint, seriesId) as ChapterRow | undefined;
+          if (moved && !seen.has(moved.file) && !(moved.series_id === seriesId && found.some((x) => x.file === moved.file))) {
+            this.db.prepare('UPDATE lib_chapters SET series_id = ?, file = ?, gone_at = NULL WHERE id = ?').run(seriesId, f.file, moved.id);
+            if (moved.series_id === seriesId) byFile.delete(moved.file);
+            c = { ...moved, series_id: seriesId, file: f.file, gone_at: null };
+          }
+        }
+        if (!c) {
+          const id = this.legacyId('chapter', side?.scraper_chapter_id) ?? this.nextId('chapter');
+          const added = new Date(Math.min(f.mtime || Date.now(), Date.now())).toISOString();
+          this.db
+            .prepare(
+              `INSERT INTO lib_chapters (id, series_id, file, kind, size, mtime, number, title, volume, published_at, comic, pages, page_count, sized, fingerprint, added_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+            )
+            .run(
+              id,
+              seriesId,
+              f.file,
+              f.kind,
+              f.size,
+              f.mtime,
+              derived.number,
+              derived.title,
+              derived.volume,
+              derived.published_at,
+              comic ? JSON.stringify(comic) : null,
+              JSON.stringify(scanned!.pages),
+              scanned!.pages.length,
+              scanned!.fingerprint,
+              added,
+            );
+          continue;
+        }
+        if (scanned) {
+          this.db
+            .prepare(
+              `UPDATE lib_chapters SET kind = ?, size = ?, mtime = ?, comic = ?, pages = ?, page_count = ?, sized = 0, fingerprint = ?, gone_at = NULL,
+                 number = ?, title = ?, volume = ?, published_at = ? WHERE id = ?`,
+            )
+            .run(
+              f.kind,
+              f.size,
+              f.mtime,
+              comic ? JSON.stringify(comic) : null,
+              JSON.stringify(scanned.pages),
+              scanned.pages.length,
+              scanned.fingerprint,
+              derived.number,
+              derived.title,
+              derived.volume,
+              derived.published_at,
+              c.id,
+            );
+        } else {
+          this.db
+            .prepare('UPDATE lib_chapters SET gone_at = NULL, number = ?, title = ?, volume = ?, published_at = ? WHERE id = ?')
+            .run(derived.number, derived.title, derived.volume, derived.published_at, c.id);
+        }
+      }
+      for (const [file, c] of byFile) {
+        if (!seen.has(file) && !c.gone_at) this.db.prepare('UPDATE lib_chapters SET gone_at = ? WHERE id = ?').run(now, c.id);
+      }
+      const title = (typeof sidecar?.title === 'string' && sidecar.title.trim()) || firstComic?.localized || firstComic?.series || cleanFolderTitle(folder);
+      this.db
+        .prepare('UPDATE lib_series SET title = ?, sidecar = ?, comic = ?, cover = ?, signature = ?, gone_at = NULL WHERE id = ?')
+        .run(title, sidecar ? JSON.stringify(sidecar) : null, firstComic ? JSON.stringify(firstComic) : null, cover, signature, seriesId);
+      this.rekey(seriesId, sidecar);
+      return seriesId;
+    });
+  }
+
+  /** A folder that was renamed: the gone series with the same ManhuaScraper id, or most of the same chapters. */
+  private reviveSeries(libraryId: number, folder: string, sidecar: Sidecar | null): SeriesRow | undefined {
+    const sid = intOrNull(sidecar?.scraper?.series_id);
+    if (sid === null) return undefined;
+    const gone = this.db.prepare('SELECT * FROM lib_series WHERE gone_at IS NOT NULL AND sidecar IS NOT NULL').all() as SeriesRow[];
+    const hit = gone.find((g) => intOrNull(json<Sidecar>(g.sidecar)?.scraper?.series_id) === sid);
+    if (!hit) return undefined;
+    this.db.prepare('UPDATE lib_series SET library_id = ?, folder = ?, gone_at = NULL, signature = NULL WHERE id = ?').run(libraryId, folder, hit.id);
+    return { ...hit, library_id: libraryId, folder, gone_at: null, signature: null };
+  }
+
+  /**
+   * Safety net for an upgrade done in the other order (ManhuaReader 1.0.0 scanned before ManhuaScraper
+   * wrote manhua.json): give a series and its chapters their old ids when nobody used the new ones yet.
+   */
+  private rekey(seriesId: number, sidecar: Sidecar | null): void {
+    const want = intOrNull(sidecar?.scraper?.series_id);
+    let id = seriesId;
+    if (want !== null && want !== seriesId && seriesId > this.floor('series') && this.legacyId('series', want) !== null && !this.usedSeries(seriesId)) {
+      this.db.exec('PRAGMA defer_foreign_keys = ON');
+      this.db.prepare('UPDATE lib_series SET id = ? WHERE id = ?').run(want, seriesId);
+      this.db.prepare('UPDATE lib_chapters SET series_id = ? WHERE series_id = ?').run(want, seriesId);
+      this.db.prepare('UPDATE series_meta SET series_id = ? WHERE series_id = ?').run(want, seriesId);
+      id = want;
+    }
+    for (const c of sidecar?.chapters ?? []) {
+      const old = intOrNull(c?.scraper_chapter_id);
+      if (old === null || typeof c.file !== 'string') continue;
+      const row = this.db.prepare('SELECT id FROM lib_chapters WHERE series_id = ? AND file = ?').get(id, c.file) as { id: number } | undefined;
+      if (!row || row.id === old || row.id <= this.floor('chapter') || this.legacyId('chapter', old) === null) continue;
+      if (this.db.prepare('SELECT 1 FROM progress WHERE chapter_id = ?').get(row.id)) continue;
+      this.db.prepare('UPDATE lib_chapters SET id = ? WHERE id = ?').run(old, row.id);
+    }
+  }
+
+  private usedSeries(id: number): boolean {
+    return ['progress', 'shelf', 'ratings', 'tracker_entries'].some((t) => !!this.db.prepare(`SELECT 1 FROM ${t} WHERE series_id = ? LIMIT 1`).get(id));
+  }
+
+  // ------------------------------------------------------------------ reading the library
+
+  /** Something changed: lists are built again on next use. */
+  touch(): void {
+    this.generation++;
+  }
+
+  private build() {
+    const key = `${this.generation}:${this.meta?.version() ?? 0}`;
+    if (this.cache?.key === key) return this.cache;
+    const rows = this.db.prepare('SELECT * FROM lib_series WHERE gone_at IS NULL').all() as SeriesRow[];
+    const chapters = this.db
+      .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count FROM lib_chapters WHERE gone_at IS NULL')
+      .all() as Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count'>[];
+    const bySeries = new Map<number, Chapter[]>();
+    const chapterSeries = new Map<number, number>();
+    const files = new Map<number, string>();
+    for (const c of chapters) {
+      const list = bySeries.get(c.series_id) ?? [];
+      list.push({
+        id: c.id,
+        number: c.number ?? 0,
+        title: c.title,
+        volume: c.volume,
+        label: c.number !== null ? `Chapter ${formatNumber(c.number)}` : c.file.replace(/\.[a-z0-9]+$/i, ''),
+        pages: c.page_count,
+        published_at: c.published_at,
+      });
+      files.set(c.id, c.file);
+      bySeries.set(c.series_id, list);
+      chapterSeries.set(c.id, c.series_id);
+    }
+    const series: Series[] = rows.map((r) => {
+      const side = json<Sidecar>(r.sidecar);
+      const comic = json<ComicInfo>(r.comic);
+      const facts = this.meta?.facts(r.id) ?? null;
+      const list = (bySeries.get(r.id) ?? []).sort((a, b) => a.number - b.number || naturalCompare(files.get(a.id)!, files.get(b.id)!));
+      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || adultAge(comic?.age));
+      return {
+        id: r.id,
+        title: r.title,
+        cover: `/api/series/${r.id}/cover`,
+        poster: facts?.poster ?? null,
+        type: facts?.type ?? (typeof side?.type === 'string' ? side.type : null),
+        status: facts?.status ?? (typeof side?.status === 'string' ? side.status : 'unknown'),
+        year: facts?.year ?? (side?.year ? String(side.year) : (comic?.year ?? null)),
+        genres: facts?.genres?.length
+          ? facts.genres
+          : (comic?.genre ?? '')
+              .split(',')
+              .map((g) => g.trim())
+              .filter(Boolean),
+        adult,
+        latest_chapter: facts?.latest_chapter ?? (typeof side?.latest_chapter === 'number' ? side.latest_chapter : null),
+        chapter_list: list,
+      };
+    });
+    series.sort((a, b) => naturalCompare(a.title, b.title));
+    this.cache = { key, series, byId: new Map(series.map((s) => [s.id, s])), chapterSeries };
+    return this.cache;
+  }
+
+  /** Every series (also those without chapters), A to Z, each with its chapters, oldest first. */
+  allSeries(): Series[] {
+    return this.build().series;
+  }
+
+  seriesById(id: number): Series | null {
+    return this.build().byId.get(id) ?? null;
+  }
+
+  seriesOfChapter(chapterId: number): Series | null {
+    const c = this.build();
+    const sid = c.chapterSeries.get(chapterId);
+    return sid === undefined ? null : (c.byId.get(sid) ?? null);
+  }
+
+  /** The folder, manhua.json and ComicInfo.xml of a series (for metadata and admin pages). */
+  seriesFiles(id: number): { folder: string; path: string; sidecar: Sidecar | null; comic: ComicInfo | null; cover: string | null } | null {
+    const r = this.db
+      .prepare('SELECT s.folder, s.sidecar, s.comic, s.cover, l.path FROM lib_series s JOIN libraries l ON l.id = s.library_id WHERE s.id = ?')
+      .get(id) as { folder: string; sidecar: string | null; comic: string | null; cover: string | null; path: string } | undefined;
+    if (!r) return null;
+    return { folder: r.folder, path: join(r.path, r.folder), sidecar: json<Sidecar>(r.sidecar), comic: json<ComicInfo>(r.comic), cover: r.cover };
+  }
+
+  /** Ids on the list sites, from metadata, else from manhua.json. */
+  seriesIds(): SeriesIds[] {
+    return this.allSeries().map((s) => {
+      const files = this.seriesFiles(s.id);
+      const facts = this.meta?.facts(s.id) ?? null;
+      const side = sidecarIds(files?.sidecar ?? null);
+      const ids = facts?.ids ?? BLANK_IDS;
+      const alt = new Set<string>([...(facts?.alt_titles ?? []), ...(files?.sidecar?.alt_titles ?? []).filter((x) => typeof x === 'string')]);
+      alt.delete(s.title);
+      return {
+        id: s.id,
+        title: s.title,
+        alt_titles: [...alt],
+        adult: s.adult,
+        ids: {
+          anilist: ids.anilist ?? side.anilist,
+          mal: ids.mal ?? side.mal,
+          mangadex: ids.mangadex ?? side.mangadex,
+          mangaupdates: ids.mangaupdates ?? side.mangaupdates,
+        },
+      };
+    });
+  }
+
+  /** Chapters added most recently, newest first. */
+  updates(limit: number, seriesIds?: number[]): Update[] {
+    const where = seriesIds ? `AND c.series_id IN (${seriesIds.map(() => '?').join(',') || 'NULL'})` : '';
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.series_id, c.added_at FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+         WHERE c.gone_at IS NULL AND s.gone_at IS NULL ${where} ORDER BY c.added_at DESC, c.id DESC LIMIT ?`,
+      )
+      .all(...(seriesIds ?? []), limit) as { id: number; series_id: number; added_at: string }[];
+    const out: Update[] = [];
+    for (const r of rows) {
+      const s = this.seriesById(r.series_id);
+      const c = s?.chapter_list.find((x) => x.id === r.id);
+      if (!s || !c) continue;
+      out.push({ ...c, series_id: s.id, series_title: s.title, adult: s.adult, cover: s.cover, poster: s.poster, downloaded_at: r.added_at });
+    }
+    return out;
+  }
+
+  private chapterRow(id: number): (ChapterRow & { dir: string }) | null {
+    const r = this.db
+      .prepare(
+        `SELECT c.*, l.path AS lib_path, s.folder AS folder FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+         JOIN libraries l ON l.id = s.library_id WHERE c.id = ? AND c.gone_at IS NULL AND s.gone_at IS NULL`,
+      )
+      .get(id) as (ChapterRow & { lib_path: string; folder: string }) | undefined;
+    return r ? { ...r, dir: join(r.lib_path, r.folder) } : null;
+  }
+
+  /** A chapter with its pages (their sizes are read now if they never were) and its neighbours. */
+  chapter(id: number): ChapterDetail | null {
+    const row = this.chapterRow(id);
+    const series = this.seriesOfChapter(id);
+    if (!row || !series) return null;
+    let pages = JSON.parse(row.pages) as [string, number | null, number | null][];
+    if (!row.sized) {
+      pages = this.measure(row, pages);
+      this.db.prepare('UPDATE lib_chapters SET pages = ?, sized = 1 WHERE id = ?').run(JSON.stringify(pages), id);
+    }
+    const version = createHash('sha1').update(`${row.size}:${row.mtime}:${row.fingerprint}`).digest('hex').slice(0, 12);
+    const list = series.chapter_list;
+    const i = list.findIndex((c) => c.id === id);
+    const c = list[i];
+    return {
+      ...c,
+      series_id: series.id,
+      series_title: series.title,
+      adult: series.adult,
+      version,
+      page_list: pages.map(([, w, h], index) => ({ index, width: w, height: h, url: `/api/chapters/${id}/pages/${index}?v=${version}` })),
+      prev: i > 0 ? list[i - 1] : null,
+      next: i >= 0 && i < list.length - 1 ? list[i + 1] : null,
+    };
+  }
+
+  private measure(row: ChapterRow & { dir: string }, pages: [string, number | null, number | null][]): [string, number | null, number | null][] {
+    try {
+      if (row.kind === 'zip') {
+        return withZip(join(row.dir, row.file), (fd, entries) => {
+          const byName = new Map(entries.map((e) => [e.name, e]));
+          return pages.map(([name]) => {
+            const e = byName.get(name);
+            if (!e) return [name, null, null];
+            let size = imageSize(readEntry(fd, e, 65_536));
+            if (!size && e.size > 65_536) size = imageSize(readEntry(fd, e));
+            return [name, size?.width ?? null, size?.height ?? null];
+          });
+        });
+      }
+      const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
+      return pages.map(([name]) => {
+        const size = imageSize(readHead(join(base, name)));
+        return [name, size?.width ?? null, size?.height ?? null];
+      });
+    } catch {
+      return pages;
+    }
+  }
+
+  /** One page's bytes and its file name (for the content type). */
+  page(id: number, index: number): { name: string; data: Buffer } | null {
+    const row = this.chapterRow(id);
+    if (!row) return null;
+    const pages = JSON.parse(row.pages) as [string][];
+    const name = pages[index]?.[0];
+    if (!name) return null;
+    if (row.kind === 'zip') {
+      return withZip(join(row.dir, row.file), (fd, entries) => {
+        const e = entries.find((x) => x.name === name);
+        return e ? { name, data: readEntry(fd, e) } : null;
+      });
+    }
+    const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
+    return { name, data: readFileSync(join(base, name)) };
+  }
+
+  /** The chapter's CBZ file on disk, or null for chapters that are image folders. */
+  chapterFile(id: number): string | null {
+    const row = this.chapterRow(id);
+    return row && row.kind === 'zip' ? join(row.dir, row.file) : null;
+  }
+
+  /** The cover: the folder's cover image, else the first page of the first chapter. */
+  cover(seriesId: number): { name: string; data: Buffer } | { path: string; name: string } | null {
+    const f = this.seriesFiles(seriesId);
+    if (!f) return null;
+    if (f.cover) return { path: join(f.path, f.cover), name: f.cover };
+    const first = this.seriesById(seriesId)?.chapter_list[0];
+    return first ? this.page(first.id, 0) : null;
+  }
+
+  /** Counts for the admin page. */
+  counts(): { series: number; chapters: number; with_sidecar: number; orphan_progress: number } {
+    const one = (sql: string) => Number((this.db.prepare(sql).get() as { n: number }).n);
+    return {
+      series: one('SELECT COUNT(*) AS n FROM lib_series WHERE gone_at IS NULL'),
+      chapters: one('SELECT COUNT(*) AS n FROM lib_chapters WHERE gone_at IS NULL'),
+      with_sidecar: one('SELECT COUNT(*) AS n FROM lib_series WHERE gone_at IS NULL AND sidecar IS NOT NULL'),
+      orphan_progress: one('SELECT COUNT(*) AS n FROM progress WHERE chapter_id NOT IN (SELECT id FROM lib_chapters WHERE gone_at IS NULL)'),
+    };
+  }
+}
+
+export function formatNumber(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
+}
+
+/** Number, name, volume and date of a chapter: manhua.json first, then ComicInfo.xml, then the file name. */
+export function deriveChapter(
+  file: string,
+  side: { number?: number; title?: string | null; volume?: string | null; published_at?: string | null } | undefined,
+  comic: ComicInfo | null,
+): { number: number | null; title: string | null; volume: string | null; published_at: string | null } {
+  let number: number | null = typeof side?.number === 'number' && Number.isFinite(side.number) ? side.number : null;
+  if (number === null && comic?.number && Number.isFinite(Number(comic.number))) number = Number(comic.number);
+  if (number === null) number = numberFromName(file);
+  let title: string | null = typeof side?.title === 'string' && side.title.trim() ? side.title.trim() : null;
+  if (!title && comic?.title && !bareTitle(comic.title, number)) title = comic.title;
+  const volume = (typeof side?.volume === 'string' && side.volume) || comic?.volume || null;
+  let published: string | null = typeof side?.published_at === 'string' ? side.published_at : null;
+  if (!published && comic?.year && /^\d{4}$/.test(comic.year)) {
+    published = [comic.year, comic.month?.padStart(2, '0'), comic.day?.padStart(2, '0')].filter(Boolean).join('-');
+  }
+  return { number, title, volume, published_at: published };
+}

@@ -1,6 +1,6 @@
 # TrueNAS SCALE: Apps > Discover Apps > ⋮ > Install via YAML, name "manhuareader".
-# Then open http://<nas>:8788: it brings over the accounts and reading progress of ManhuaScraper 2.x
-# (sign in as before), or asks for the first account on a new install.
+# Then open http://<nas>:8788: sign in as before (an update keeps accounts and reading progress), or
+# create the first account on a new install.
 services:
   manhuareader:
     image: ghcr.io/xpoteka/manhuareader:stable
@@ -9,10 +9,13 @@ services:
     ports:
       - "8788:8080"
     volumes:
-      # Accounts, reading progress and libraries (reader.db). Create the dataset first.
+      # Accounts, reading progress, artwork (reader.db). Create the dataset first.
       - /mnt/HDDs/Applications/manhuareader:/data
+      # The library ManhuaScraper (or anything else) downloads into. ManhuaReader only reads it.
+      - /mnt/HDDs/Media/manga:/library:ro
     environment:
-      # ManhuaScraper's address, as this container reaches it (not localhost)
+      MANHUAREADER_LIBRARY: "/library"
+      # Optional: ManhuaScraper, for requests and "next chapter" dates. Not needed to read.
       MANHUASCRAPER_URL: "http://10.10.10.47:8787"
       # ManhuaScraper › Settings › Security › API key. Can also be set later in ManhuaReader's Settings.
       MANHUASCRAPER_API_KEY: ""

@@ -5,18 +5,17 @@
  *   the reader's library here, once: a series taken out of the library is not put back. Series added to
  *   the library here go onto the list as "planning" (or "reading" once started).
  * - **Progress**: the number of the last chapter read. It only moves forward: whichever side is further
- *   wins. Chapters read elsewhere are marked read here (only those ManhuaScraper has downloaded).
+ *   wins. Chapters read elsewhere are marked read here (only those in the library).
  * - **Ratings**: 1 to 100 here; the side that changed since the last sync wins.
  *
  * `tracker_entries` keeps what each list held at the last sync, so a change on either side can be told
- * apart from a change on the other. Series are matched with the ids ManhuaScraper knows (AniList and
- * MyAnimeList ids, 3.1.0) or, failing that, by an exact title; the reader can pick by hand.
+ * apart from a change on the other. Series are matched with the ids the library knows (from metadata or
+ * the folder's manhua.json, 1.0.0) or, failing that, by an exact title; the reader can pick by hand.
  */
-import type { Db } from './db.ts';
-import { nowIso, type Settings } from './db.ts';
+import { type Db, nowIso, type Settings } from './db.ts';
 import { HttpError } from './http.ts';
 import { markRead, progressMap, shelfIds, type Progress } from './reading.ts';
-import type { Scraper, Series, SeriesIds } from './scraper.ts';
+import type { Library, Series, SeriesIds } from './library.ts';
 import {
   type Account,
   type Change,
@@ -57,7 +56,7 @@ export type EntryRow = {
   service: ServiceKey;
   remote_id: number;
   series_id: number | null;
-  /** "id" (ManhuaScraper knows the id), "title", "manual" (picked by the reader; series_id null: "not this one"). */
+  /** "id" (the library knows the id), "title", "manual" (picked by the reader; series_id null: "not this one"). */
   matched_by: string | null;
   title: string;
   alt_titles: string;
@@ -70,7 +69,7 @@ export type EntryRow = {
   local_score: number | null;
   imported: number;
   synced_at: string | null;
-  /** 18+ on the site or in ManhuaScraper. */
+  /** 18+ on the site or in the library. */
   adult: number;
 };
 
@@ -99,7 +98,11 @@ const STATE_TTL = 15 * 60_000;
 
 /** Lower case, letters and digits only: "Solo Leveling!" and "solo-leveling" are the same title. */
 export function normalizeTitle(t: string): string {
-  return t.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  return t
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 /** The number of the last chapter read, as the lists count it (12.5 counts as 12). */
@@ -137,7 +140,7 @@ function matchRemote(key: ServiceKey, r: Remote, idx: Index): { series_id: numbe
 export type ListSyncOptions = {
   db: Db;
   settings: Settings;
-  scraper: Scraper;
+  library: Library;
   services: Record<ServiceKey, Service>;
   /** Wait before sending a change to the lists, so a burst of reading makes one call (ms). */
   pushDelayMs?: number;
@@ -146,7 +149,7 @@ export type ListSyncOptions = {
 export class ListSync {
   db: Db;
   settings: Settings;
-  scraper: Scraper;
+  library: Library;
   services: Record<ServiceKey, Service>;
   pushDelayMs: number;
   private states = new Map<string, Pending>();
@@ -157,7 +160,7 @@ export class ListSync {
   constructor(o: ListSyncOptions) {
     this.db = o.db;
     this.settings = o.settings;
-    this.scraper = o.scraper;
+    this.library = o.library;
     this.services = o.services;
     this.pushDelayMs = o.pushDelayMs ?? 5_000;
   }
@@ -185,12 +188,16 @@ export class ListSync {
 
   /** What the list held at the last sync (without the "not on this site" markers). */
   entries(userId: number, key: ServiceKey): EntryRow[] {
-    return this.db.prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id > 0 ORDER BY title COLLATE NOCASE').all(userId, key) as EntryRow[];
+    return this.db
+      .prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id > 0 ORDER BY title COLLATE NOCASE')
+      .all(userId, key) as EntryRow[];
   }
 
   /** Series the reader said have no entry on this site (marker rows with the negative series id). */
   notOnSite(userId: number, key: ServiceKey): Set<number> {
-    const rows = this.db.prepare('SELECT remote_id FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id < 0').all(userId, key) as { remote_id: number }[];
+    const rows = this.db.prepare('SELECT remote_id FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id < 0').all(userId, key) as {
+      remote_id: number;
+    }[];
     return new Set(rows.map((r) => -r.remote_id));
   }
 
@@ -203,7 +210,9 @@ export class ListSync {
     if (score === null) this.db.prepare('DELETE FROM ratings WHERE user_id = ? AND series_id = ?').run(userId, seriesId);
     else
       this.db
-        .prepare('INSERT INTO ratings (user_id, series_id, score, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, series_id) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at')
+        .prepare(
+          'INSERT INTO ratings (user_id, series_id, score, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, series_id) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at',
+        )
         .run(userId, seriesId, Math.min(100, Math.max(1, Math.round(score))), nowIso());
   }
 
@@ -359,7 +368,9 @@ export class ListSync {
     return this.serial(`${userId}:${key}`, async () => {
       try {
         const s = await this.syncNow(userId, key);
-        this.db.prepare('UPDATE trackers SET last_sync_at = ?, last_error = NULL, last_summary = ? WHERE user_id = ? AND service = ?').run(s.at, JSON.stringify(s), userId, key);
+        this.db
+          .prepare('UPDATE trackers SET last_sync_at = ?, last_error = NULL, last_summary = ? WHERE user_id = ? AND service = ?')
+          .run(s.at, JSON.stringify(s), userId, key);
         return s;
       } catch (e) {
         const msg = e instanceof HttpError ? e.message : 'Something went wrong';
@@ -376,14 +387,26 @@ export class ListSync {
     const svc = this.services[key];
     const account = { id: row.remote_user_id ?? '', name: row.remote_name ?? '' };
     const remote = await this.withToken(row, (t) => svc.list(t, account));
-    const [idList, all] = await Promise.all([this.scraper.seriesIds(), this.scraper.allSeries()]);
+    const [idList, all] = [this.library.seriesIds(), this.library.allSeries()];
     const idx = buildIndex(idList);
     const byId = new Map(all.map((s) => [s.id, s]));
     const statuses = new Set(row.import_statuses.split(',').filter(Boolean));
     const shelf = shelfIds(this.db, userId);
     let progress = progressMap(this.db, userId);
     const old = new Map(this.entries(userId, key).map((e) => [e.remote_id, e]));
-    const sum: Summary = { at: nowIso(), entries: remote.length, matched: 0, unmatched: 0, added: 0, listed: 0, read_here: 0, read_there: 0, rated_here: 0, rated_there: 0, skipped_adult: 0 };
+    const sum: Summary = {
+      at: nowIso(),
+      entries: remote.length,
+      matched: 0,
+      unmatched: 0,
+      added: 0,
+      listed: 0,
+      read_here: 0,
+      read_there: 0,
+      rated_here: 0,
+      rated_there: 0,
+      skipped_adult: 0,
+    };
     const notHere = this.notOnSite(userId, key);
     const seen = new Set<number>();
     const listed = new Set<number>();
@@ -399,7 +422,7 @@ export class ListSync {
         if (m) [sid, by] = [m.series_id, m.by];
       }
       if (sid !== null && by !== 'manual' && notHere.has(sid)) [sid, by] = [null, null]; // the reader said: not this one
-      if (sid !== null && !byId.has(sid)) [sid, by] = [null, null]; // deleted from ManhuaScraper
+      if (sid !== null && !byId.has(sid)) [sid, by] = [null, null]; // gone from the library
       const adult = r.adult || (sid !== null && !!byId.get(sid)?.adult);
       if (adult && !row.sync_adult) {
         // 18+ left out: remember the entry, touch nothing. Switched back on, it counts as first seen.
@@ -466,13 +489,21 @@ export class ListSync {
     // Gone from the list there: keep what we knew (so it isn't put back), without a status.
     for (const e of old.values()) {
       if (!seen.has(e.remote_id) && e.status !== null) {
-        this.db.prepare('UPDATE tracker_entries SET status = NULL, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?').run(sum.at, userId, key, e.remote_id);
+        this.db
+          .prepare('UPDATE tracker_entries SET status = NULL, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?')
+          .run(sum.at, userId, key, e.remote_id);
       }
     }
 
     // Series in the library here that the list has never had: onto the list.
     if (row.add_to_list) {
-      const known = new Set((this.db.prepare('SELECT series_id FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id IS NOT NULL').all(userId, key) as { series_id: number }[]).map((x) => x.series_id));
+      const known = new Set(
+        (
+          this.db.prepare('SELECT series_id FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id IS NOT NULL').all(userId, key) as {
+            series_id: number;
+          }[]
+        ).map((x) => x.series_id),
+      );
       for (const sid of shelf) {
         if (listed.has(sid) || known.has(sid) || notHere.has(sid)) continue;
         if (!row.sync_adult && byId.get(sid)?.adult) continue;
@@ -503,11 +534,35 @@ export class ListSync {
            alt_titles = excluded.alt_titles, cover = excluded.cover, total_chapters = excluded.total_chapters, status = excluded.status,
            progress = excluded.progress, score = excluded.score, local_score = excluded.local_score, imported = excluded.imported, synced_at = excluded.synced_at, adult = excluded.adult`,
       )
-      .run(userId, key, r.remote_id, sid, by, r.title, JSON.stringify(r.alt_titles), r.cover, r.total_chapters, r.status, r.progress, r.score, local, imported, synced ? nowIso() : null, adult ? 1 : 0);
+      .run(
+        userId,
+        key,
+        r.remote_id,
+        sid,
+        by,
+        r.title,
+        JSON.stringify(r.alt_titles),
+        r.cover,
+        r.total_chapters,
+        r.status,
+        r.progress,
+        r.score,
+        local,
+        imported,
+        synced ? nowIso() : null,
+        adult ? 1 : 0,
+      );
   }
 
   /** Puts a series onto the list: "reading" once started, else "planning", with the reader's rating. */
-  private async addToList(row: TrackerRow, svc: Service, sid: number, rid: number, series: Series | undefined, progress: Map<number, Progress>): Promise<boolean> {
+  private async addToList(
+    row: TrackerRow,
+    svc: Service,
+    sid: number,
+    rid: number,
+    series: Series | undefined,
+    progress: Map<number, Progress>,
+  ): Promise<boolean> {
     const current = await this.withToken(row, (t) => svc.get(t, rid));
     if (!current) return false;
     const mine = localProgress(series, progress);
@@ -518,7 +573,9 @@ export class ListSync {
       if (local !== null && row.sync_ratings) change.score = local;
       Object.assign(current, await this.withToken(row, (t) => svc.save(t, rid, change)));
     }
-    const was = this.db.prepare('SELECT matched_by FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').get(row.user_id, row.service, rid) as { matched_by: string | null } | undefined;
+    const was = this.db
+      .prepare('SELECT matched_by FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?')
+      .get(row.user_id, row.service, rid) as { matched_by: string | null } | undefined;
     this.saveEntry(row.user_id, row.service, current, sid, was?.matched_by === 'manual' ? 'manual' : 'id', 1, local, current.adult || !!series?.adult);
     return true;
   }
@@ -544,10 +601,10 @@ export class ListSync {
         const fresh = this.link(userId, row.service);
         if (!fresh) return;
         const svc = this.services[row.service];
-        const series = (await this.scraper.allSeries()).find((s) => s.id === seriesId);
+        const series = this.library.allSeries().find((s) => s.id === seriesId);
         const progress = progressMap(this.db, userId, [seriesId]);
         const entry = this.db
-          .prepare("SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL, remote_id LIMIT 1")
+          .prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL, remote_id LIMIT 1')
           .get(userId, row.service, seriesId) as EntryRow | undefined;
         if (this.notOnSite(userId, row.service).has(seriesId)) return;
         if (!fresh.sync_adult && (series?.adult || entry?.adult)) return; // 18+ left out of this list
@@ -557,7 +614,7 @@ export class ListSync {
           // Onto the list: when the reader asked (library, rating) or started reading it.
           if (!fresh.add_to_list || !(onShelf || mine > 0 || explicit)) return;
           if (entry && !explicit && mine === 0) return; // taken off the list there: leave it off
-          const rid = entry?.remote_id ?? remoteIdFor(row.service, seriesId, await this.scraper.seriesIds());
+          const rid = entry?.remote_id ?? remoteIdFor(row.service, seriesId, this.library.seriesIds());
           if (rid) await this.addToList(fresh, svc, seriesId, rid, series, progress);
           return;
         }
@@ -567,12 +624,17 @@ export class ListSync {
         const local = this.rating(userId, seriesId);
         if (fresh.sync_ratings && local !== entry.local_score && svc.stored(local) !== entry.score) change.score = local;
         if (!Object.keys(change).length) {
-          if (local !== entry.local_score) this.db.prepare('UPDATE tracker_entries SET local_score = ? WHERE user_id = ? AND service = ? AND remote_id = ?').run(local, userId, row.service, entry.remote_id);
+          if (local !== entry.local_score)
+            this.db
+              .prepare('UPDATE tracker_entries SET local_score = ? WHERE user_id = ? AND service = ? AND remote_id = ?')
+              .run(local, userId, row.service, entry.remote_id);
           return;
         }
         const after = await this.withToken(fresh, (t) => svc.save(t, entry.remote_id, change));
         this.db
-          .prepare('UPDATE tracker_entries SET status = ?, progress = ?, score = ?, local_score = ?, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?')
+          .prepare(
+            'UPDATE tracker_entries SET status = ?, progress = ?, score = ?, local_score = ?, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?',
+          )
           .run(after.status, after.progress, after.score, local, nowIso(), userId, row.service, entry.remote_id);
       });
     }
@@ -582,12 +644,14 @@ export class ListSync {
 
   /** What each linked list says about a series. */
   async tracking(userId: number, seriesId: number) {
-    const ids = (await this.scraper.seriesIds()).find((s) => s.id === seriesId);
+    const ids = this.library.seriesIds().find((s) => s.id === seriesId);
     return SERVICES.map((key) => {
       const svc = this.services[key];
       const row = this.link(userId, key);
       const e = row
-        ? (this.db.prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL LIMIT 1').get(userId, key, seriesId) as EntryRow | undefined)
+        ? (this.db
+            .prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL LIMIT 1')
+            .get(userId, key, seriesId) as EntryRow | undefined)
         : undefined;
       const none = row ? this.notOnSite(userId, key).has(seriesId) : false;
       const known = ids && !none ? (key === 'anilist' ? ids.ids.anilist : ids.ids.mal) : null;
@@ -626,10 +690,12 @@ export class ListSync {
     if (!row) throw new HttpError(404, `${this.services[key].name} isn't linked`);
     await this.serial(`${userId}:${key}`, async () => {
       // Whatever pointed at this series before doesn't any more.
-      this.db.prepare("UPDATE tracker_entries SET series_id = NULL, matched_by = 'manual' WHERE user_id = ? AND service = ? AND series_id = ?").run(userId, key, seriesId);
+      this.db
+        .prepare("UPDATE tracker_entries SET series_id = NULL, matched_by = 'manual' WHERE user_id = ? AND service = ? AND series_id = ?")
+        .run(userId, key, seriesId);
       this.db.prepare('DELETE FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').run(userId, key, -seriesId);
       if (remoteId === null) {
-        // A marker row (negative id) so the ids ManhuaScraper knows aren't used for this series.
+        // A marker row (negative id) so the ids the library knows aren't used for this series.
         this.db
           .prepare("INSERT INTO tracker_entries (user_id, service, remote_id, series_id, matched_by, title, synced_at) VALUES (?, ?, ?, NULL, 'manual', '', ?)")
           .run(userId, key, -seriesId, nowIso());
@@ -637,7 +703,8 @@ export class ListSync {
       }
       const r = await this.withToken(row, (t) => this.services[key].get(t, remoteId));
       if (!r) throw new HttpError(404, `No such series on ${this.services[key].name}`);
-      const before = this.db.prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').get(userId, key, remoteId) as EntryRow | undefined;
+      const before = this.db.prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').get(userId, key, remoteId) as
+        EntryRow | undefined;
       // synced_at stays empty: the next push or sync treats it as first seen.
       this.saveEntry(userId, key, r, seriesId, 'manual', before?.imported ?? 1, null);
       this.db.prepare('UPDATE tracker_entries SET synced_at = NULL WHERE user_id = ? AND service = ? AND remote_id = ?').run(userId, key, remoteId);

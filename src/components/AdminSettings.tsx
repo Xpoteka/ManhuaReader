@@ -1,7 +1,8 @@
 /**
- * Admin-only parts of Settings: the connection to ManhuaScraper (address, API key, import of what
- * ManhuaScraper 2.x kept) and the accounts. Everything is kept on the ManhuaReader server.
+ * Admin-only parts of Settings: the library folders and metadata, the optional connection to
+ * ManhuaScraper, the list sites and the accounts. Everything is kept on the ManhuaReader server.
  */
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 
@@ -14,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import type { ListService, Role, ServerSettings, UserRow } from '@/lib/api';
+import type { LibraryStatus, ListService, Role, ServerSettings, Unmatched, UserRow } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -34,6 +35,7 @@ function NoteText({ note, testID }: { note: Note; testID: string }) {
 export function AdminSettings() {
   return (
     <>
+      <LibrarySettings />
       <ScraperSettings />
       <ListSitesSettings />
       <UsersSettings />
@@ -41,6 +43,201 @@ export function AdminSettings() {
   );
 }
 
+function countText(st: LibraryStatus): string {
+  const c = st.counts;
+  const parts = [`${c.series} series`, `${c.chapters} chapters`];
+  if (st.metadata && c.pending) parts.push(`${c.pending} still to look up`);
+  if (st.metadata && c.unmatched) parts.push(`${c.unmatched} without a match`);
+  if (c.orphan_progress) parts.push(`progress for ${c.orphan_progress} chapter(s) not in the folders`);
+  return parts.join(', ');
+}
+
+/**
+ * The library folders ManhuaReader reads itself, the scan, metadata, and the series it could not
+ * match. ManhuaScraper is not needed for any of it; its manhua.json files only make it faster and surer.
+ */
+function LibrarySettings() {
+  const { client, handleError } = useSession();
+  const [st, setSt] = useState<LibraryStatus | null>(null);
+  const [s, setS] = useState<ServerSettings | null>(null);
+  const [todo, setTodo] = useState<Unmatched[]>([]);
+  const [path, setPath] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<Note>(null);
+  const [showSecret, setShowSecret] = useState(false);
+  const [ask, dialog] = useConfirm();
+
+  const load = useCallback(() => {
+    if (!client) return;
+    Promise.all([client.libraryStatus(), client.settings(), client.unmatched()])
+      .then(([a, b, c]) => {
+        setSt(a);
+        setS(b);
+        setTodo(c);
+      })
+      .catch((e) => setNote({ text: handleError(e), error: true }));
+  }, [client, handleError]);
+  useEffect(load, [load]);
+
+  // While a scan runs, look again every few seconds.
+  useEffect(() => {
+    if (!st?.scan.running) return;
+    const t = setTimeout(load, 3000);
+    return () => clearTimeout(t);
+  }, [st, load]);
+
+  async function run(what: string, fn: () => Promise<string | void>) {
+    setBusy(what);
+    setNote(null);
+    try {
+      const text = await fn();
+      if (text) setNote({ text, error: false });
+    } catch (e) {
+      setNote({ text: handleError(e), error: true });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const add = () =>
+    run('add', async () => {
+      if (!path.trim()) throw new Error('Type the folder as the server sees it, like /library.');
+      setSt(await client!.addLibrary(path.trim()));
+      setPath('');
+      return 'Added. Reading it now.';
+    });
+  const scan = () =>
+    run('scan', async () => {
+      setSt(await client!.scanLibrary());
+      return 'Reading the folders again. New and changed series show up as they are found.';
+    });
+
+  async function setFlag(body: { metadata?: boolean; show_adult_default?: boolean }) {
+    try {
+      setS(await client!.updateSettings(body));
+      load();
+    } catch (e) {
+      setNote({ text: handleError(e), error: true });
+    }
+  }
+
+  const scanLine = st
+    ? st.scan.running
+      ? `Reading the folders… ${st.scan.folders} so far`
+      : st.scan.error
+        ? st.scan.error
+        : st.scan.finished_at
+          ? `Last read ${new Date(st.scan.finished_at).toLocaleString()}: ${countText(st)}.`
+          : countText(st)
+    : '';
+
+  return (
+    <SettingsCard
+      title="Library"
+      testID="library-settings"
+      description="The folders this server reads series from: a folder per series, with CBZ or ZIP files or folders of pictures. ManhuaScraper can write into them, so can any other tool.">
+      {dialog}
+      {(st?.libraries ?? []).map((l) => (
+        <View key={l.id} testID={`library-${l.id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-3">
+          <Icon name="drive" size={16} className="text-muted-foreground" />
+          <Text variant="ui" selectable className="min-w-0 flex-1">
+            {l.path}
+          </Text>
+          <Button
+            title="Remove"
+            variant="link"
+            size="sm"
+            onPress={async () => {
+              const ok = await ask({
+                title: `Stop reading ${l.path}?`,
+                text: 'Its series disappear from the app; the files stay where they are. Added back within 30 days, everything picks up where it was.',
+                ok: 'Remove',
+                destructive: true,
+              });
+              if (ok) void run('remove', async () => setSt(await client!.removeLibrary(l.id)));
+            }}
+          />
+        </View>
+      ))}
+      <View className="gap-2.5 border-b-hairline border-border py-3">
+        <View className="flex-row flex-wrap items-center gap-2">
+          <Input
+            testID="library-path"
+            icon="drive"
+            containerClassName="min-w-[200px] flex-1"
+            value={path}
+            onChangeText={setPath}
+            placeholder={st?.libraries.length ? 'Another folder, like /library2' : 'The folder on the server, like /library'}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <Button testID="library-add" title="Add folder" icon="plus" variant="outline" size="sm" busy={busy === 'add'} onPress={() => void add()} />
+        </View>
+        <View className="flex-row flex-wrap items-center gap-2">
+          <Button
+            testID="library-scan"
+            title="Read the folders now"
+            icon="refresh"
+            size="sm"
+            busy={busy === 'scan' || !!st?.scan.running}
+            onPress={() => void scan()}
+          />
+        </View>
+        <Text testID="library-status" variant="caption" className={cn(st?.scan.error ? 'text-destructive' : 'text-muted-foreground')}>
+          {scanLine}
+        </Text>
+        <NoteText note={note} testID="library-message" />
+      </View>
+      <SettingRow title="Look up details" description="Covers, descriptions, tags and cast from AniList, MangaUpdates and MangaDex, a few series a minute.">
+        <Switch testID="metadata-switch" label="Look up details" value={s?.metadata !== false} onValueChange={(v) => void setFlag({ metadata: v })} />
+      </SettingRow>
+      <SettingRow title="Show 18+ series by default" description="For accounts allowed 18+ that did not choose themselves.">
+        <Switch
+          testID="adult-default"
+          label="Show 18+ series by default"
+          value={!!s?.show_adult_default}
+          onValueChange={(v) => void setFlag({ show_adult_default: v })}
+        />
+      </SettingRow>
+      {s?.library_hook ? (
+        <View className="gap-2 border-b-hairline border-border py-3">
+          <Text variant="ui-strong">New chapters at once</Text>
+          <Text variant="caption" className="text-muted-foreground">
+            Optional. Paste these into ManhuaScraper, Settings, Reader apps, so each download shows up right away. Without them the folders are read every 15
+            minutes.
+          </Text>
+          <Text testID="library-hook-url" variant="caption-strong" selectable className="rounded-sm bg-muted px-2 py-1.5">
+            {s.library_hook.url}
+          </Text>
+          <View className="flex-row items-center gap-2">
+            <Text testID="library-hook-secret" variant="caption-strong" selectable className="min-w-0 flex-1 rounded-sm bg-muted px-2 py-1.5">
+              {showSecret ? s.library_hook.secret : '••••••••••••••••'}
+            </Text>
+            <Button title={showSecret ? 'Hide' : 'Show secret'} variant="link" size="sm" onPress={() => setShowSecret(!showSecret)} />
+          </View>
+        </View>
+      ) : null}
+      <View className="gap-1 pt-3" testID="needs-match">
+        <Text variant="ui-strong">Needs a match{todo.length ? ` (${todo.length})` : ''}</Text>
+        <Text variant="caption" className="text-muted-foreground">
+          {todo.length
+            ? 'Series no site was sure about. Open one and choose Fix match from its menu.'
+            : 'Every series found its details, or is still waiting for its turn.'}
+        </Text>
+        {todo.slice(0, 20).map((u) => (
+          <Button key={u.series_id} title={u.title} variant="link" size="sm" className="self-start" onPress={() => router.push(`/series/${u.series_id}`)} />
+        ))}
+        {todo.length > 20 ? (
+          <Text variant="caption" className="text-muted-foreground">
+            and {todo.length - 20} more
+          </Text>
+        ) : null}
+      </View>
+    </SettingsCard>
+  );
+}
+
+/** ManhuaScraper, optional: requests for new series, what is still downloading, the release calendar. */
 function ScraperSettings() {
   const { client, handleError } = useSession();
   const [s, setS] = useState<ServerSettings | null>(null);
@@ -79,37 +276,24 @@ function ScraperSettings() {
       setS(next);
       setUrl(next.scraper_url);
       setKey('');
+      if (!next.scraper_url) return 'Saved. Requests and the calendar are off.';
       const t = await client!.testScraper();
-      setConnected(`ManhuaScraper ${t.version}, ${t.series} series`);
+      setConnected(`ManhuaScraper ${t.version}`);
       return 'Saved.';
     });
   const test = () =>
     run('test', async () => {
       const t = await client!.testScraper();
-      setConnected(`ManhuaScraper ${t.version}, ${t.series} series`);
-      return `Connected to ManhuaScraper ${t.version}, ${t.series} series.`;
+      setConnected(`ManhuaScraper ${t.version}`);
+      return `Connected to ManhuaScraper ${t.version}.`;
     });
-  const importNow = () =>
-    run('import', async () => {
-      const r = await client!.importFromScraper();
-      setS((x) => (x ? { ...x, last_import: r } : x));
-      return importText(r);
-    });
-
-  async function setDefault(v: boolean) {
-    try {
-      setS(await client!.updateSettings({ show_adult_default: v }));
-    } catch (e) {
-      setNote({ text: handleError(e), error: true });
-    }
-  }
 
   return (
     <SettingsCard
-      title="ManhuaScraper"
+      title="ManhuaScraper (optional)"
       testID="scraper-settings"
-      description="Where the library comes from. ManhuaReader reads series and pages from ManhuaScraper with its API key. Accounts and reading progress stay here.">
-      <View className="gap-2.5 border-b-hairline border-border pb-4">
+      description="Not needed to read. Connected, readers can ask for new series, and series pages show what is still downloading and when the next chapter is expected.">
+      <View className="gap-2.5 pb-1">
         <Input
           testID="scraper-url"
           icon="link"
@@ -147,15 +331,6 @@ function ScraperSettings() {
         ) : null}
         <NoteText note={note} testID="scraper-message" />
       </View>
-      <SettingRow title="Show 18+ series by default" description="For accounts allowed 18+ that did not choose themselves.">
-        <Switch testID="adult-default" label="Show 18+ series by default" value={!!s?.show_adult_default} onValueChange={(v) => void setDefault(v)} />
-      </SettingRow>
-      <SettingRow
-        title="Import from ManhuaScraper 2.x"
-        last
-        description={s?.last_import ? `Last: ${importText(s.last_import)}` : 'Accounts, reading progress and libraries kept by ManhuaScraper 2.1 to 2.4. Safe to repeat.'}>
-        <Button testID="scraper-import" title="Import" icon="download" variant="outline" size="sm" busy={busy === 'import'} onPress={() => void importNow()} />
-      </SettingRow>
     </SettingsCard>
   );
 }
@@ -267,7 +442,13 @@ function ListSitesSettings() {
               icon="lock"
               value={secrets[site.service]}
               onChangeText={(v) => setSecrets((x) => ({ ...x, [site.service]: v }))}
-              placeholder={cur?.client_secret_set ? 'Secret set. Paste a new one to replace it' : site.secret === 'required' ? 'Client secret' : 'Client secret, if it has one'}
+              placeholder={
+                cur?.client_secret_set
+                  ? 'Secret set. Paste a new one to replace it'
+                  : site.secret === 'required'
+                    ? 'Client secret'
+                    : 'Client secret, if it has one'
+              }
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
@@ -297,11 +478,6 @@ function ListSitesSettings() {
       </View>
     </SettingsCard>
   );
-}
-
-function importText(r: { users_added: string[]; users_matched: string[]; progress: number; shelf: number }): string {
-  const added = r.users_added.length ? `${r.users_added.length} account(s) added (${r.users_added.join(', ')})` : 'no new accounts';
-  return `${added}, ${r.progress} chapter(s) of progress, ${r.shelf} library entr${r.shelf === 1 ? 'y' : 'ies'}.`;
 }
 
 function UsersSettings() {
@@ -410,7 +586,6 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
           </View>
           <Text variant="caption" className="text-muted-foreground">
             {u.chapters_read} {u.chapters_read === 1 ? 'chapter' : 'chapters'} read, {u.devices} {u.devices === 1 ? 'device' : 'devices'} signed in
-            {u.imported ? ', from ManhuaScraper' : ''}
           </Text>
         </View>
         <Button testID={`edit-${u.username}`} title={open ? 'Done' : 'Edit'} variant="outline" size="sm" onPress={() => setOpen(!open)} />
@@ -463,7 +638,12 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
             />
           </View>
           <View className="flex-row flex-wrap gap-2">
-            <Button title="Sign out their devices" variant="outline" size="sm" onPress={() => void onAct(() => client!.signOutUser(u.id), `${u.username} is signed out everywhere.`)} />
+            <Button
+              title="Sign out their devices"
+              variant="outline"
+              size="sm"
+              onPress={() => void onAct(() => client!.signOutUser(u.id), `${u.username} is signed out everywhere.`)}
+            />
             {!u.you ? (
               <Button
                 testID={`remove-${u.username}`}

@@ -2,9 +2,10 @@
  * ManhuaReader's own database (SQLite, through Node's built-in node:sqlite): accounts, sign-ins,
  * reading progress, each account's library ("My library") and the server settings.
  *
- * Chapters and series are ManhuaScraper's: progress and the library keep its chapter and series ids.
+ * Series and chapters come from the library folders (library.ts). Before 1.0.0 they were ManhuaScraper's
+ * and reading state kept its ids; 1.0.0 gives the same series and chapters those same ids again.
  */
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -102,17 +103,102 @@ const MIGRATIONS: string[] = [
   // 5: 0.9.0. 18+ series can be left out of a list's sync; which entries are 18+.
   `ALTER TABLE trackers ADD COLUMN sync_adult INTEGER NOT NULL DEFAULT 1;
    ALTER TABLE tracker_entries ADD COLUMN adult INTEGER NOT NULL DEFAULT 0;`,
+  // 6: 1.0.0. ManhuaReader reads library folders itself. Series and chapters get ManhuaReader's own ids.
+  // On an upgrade, ids up to the floors are ManhuaScraper's (taken from manhua.json, so reading state from
+  // before 1.0.0 and phones' downloads keep pointing at the same chapters); ids of its own start above them.
+  `CREATE TABLE libraries (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, added_at TEXT NOT NULL, removed_at TEXT);
+   CREATE TABLE lib_series (
+     id INTEGER PRIMARY KEY,
+     library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+     folder TEXT NOT NULL,
+     title TEXT NOT NULL,
+     sidecar TEXT,
+     comic TEXT,
+     cover TEXT,
+     signature TEXT,
+     added_at TEXT NOT NULL,
+     gone_at TEXT,
+     UNIQUE (library_id, folder)
+   );
+   CREATE TABLE lib_chapters (
+     id INTEGER PRIMARY KEY,
+     series_id INTEGER NOT NULL REFERENCES lib_series(id) ON DELETE CASCADE,
+     file TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     size INTEGER NOT NULL,
+     mtime INTEGER NOT NULL,
+     number REAL,
+     title TEXT,
+     volume TEXT,
+     published_at TEXT,
+     comic TEXT,
+     pages TEXT NOT NULL,
+     page_count INTEGER NOT NULL,
+     sized INTEGER NOT NULL DEFAULT 0,
+     fingerprint TEXT,
+     added_at TEXT NOT NULL,
+     gone_at TEXT,
+     UNIQUE (series_id, file)
+   );
+   CREATE INDEX lib_chapters_added ON lib_chapters(added_at);
+   CREATE INDEX lib_chapters_fp ON lib_chapters(fingerprint);
+   CREATE TABLE series_meta (
+     series_id INTEGER PRIMARY KEY REFERENCES lib_series(id) ON DELETE CASCADE,
+     anilist_id INTEGER,
+     mal_id INTEGER,
+     mangadex_id TEXT,
+     mangaupdates_id INTEGER,
+     matched_by TEXT,
+     manual INTEGER NOT NULL DEFAULT 0,
+     adult_override INTEGER,
+     data TEXT,
+     candidates TEXT,
+     fetched_at TEXT,
+     error TEXT
+   );
+   CREATE TABLE requests (
+     id INTEGER PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     indexer TEXT NOT NULL,
+     indexer_id TEXT NOT NULL,
+     title TEXT NOT NULL,
+     cover TEXT,
+     year TEXT,
+     type TEXT,
+     status TEXT NOT NULL DEFAULT 'pending',
+     note TEXT,
+     scraper_series_id INTEGER,
+     created_at TEXT NOT NULL,
+     decided_by INTEGER,
+     decided_at TEXT,
+     adult INTEGER NOT NULL DEFAULT 0,
+     UNIQUE (indexer, indexer_id)
+   );
+   INSERT OR REPLACE INTO settings (key, value) SELECT 'legacy_series_floor',
+     CAST(CASE WHEN COALESCE(MAX(m), 0) > 0 THEN MAX(MAX(m), 1000000) ELSE 0 END AS TEXT) FROM (
+     SELECT MAX(series_id) AS m FROM progress UNION ALL SELECT MAX(series_id) FROM shelf
+     UNION ALL SELECT MAX(series_id) FROM ratings UNION ALL SELECT MAX(series_id) FROM tracker_entries);
+   INSERT OR REPLACE INTO settings (key, value) SELECT 'legacy_chapter_floor',
+     CAST(CASE WHEN COALESCE(MAX(chapter_id), 0) > 0 THEN MAX(MAX(chapter_id), 10000000) ELSE 0 END AS TEXT) FROM progress;`,
 ];
 
 export type Db = DatabaseSync;
 
-export function openDb(path: string): Db {
+/** The migration (1-based) that moved series and chapters into ManhuaReader (1.0.0). */
+const LIBRARY_MIGRATION = 6;
+
+/** Opens (and upgrades) the database; `upTo` stops at an older version, for the upgrade tests. */
+export function openDb(path: string, upTo = MIGRATIONS.length): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
   db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  for (let v = version; v < MIGRATIONS.length; v++) {
+  if (path !== ':memory:' && version > 0 && version < LIBRARY_MIGRATION && upTo >= LIBRARY_MIGRATION && !existsSync(`${path}.pre-1.0`)) {
+    // 1.0.0 changes where series come from: keep the database as it was, to go back to 0.9.x.
+    db.exec(`VACUUM INTO '${`${path}.pre-1.0`.replace(/'/g, "''")}'`);
+  }
+  for (let v = version; v < upTo; v++) {
     db.exec('BEGIN');
     try {
       db.exec(MIGRATIONS[v]);
