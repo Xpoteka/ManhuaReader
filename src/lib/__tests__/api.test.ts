@@ -137,6 +137,8 @@ describe('Client', () => {
     const c = new Client('http://nas', 't', impl);
     await c.saveProgress(5, 2, 10);
     expect(JSON.parse(calls[0].init!.body as string)).toEqual({ page: 2, pages: 10, completed: null });
+    await c.saveProgress(5, 2, 10, undefined, 0.5);
+    expect(JSON.parse(calls[1].init!.body as string)).toEqual({ page: 2, pages: 10, completed: null, offset: 0.5 });
     expect(await c.mark({ series_id: 1, up_to: 3, read: true })).toEqual({ changed: 3 });
   });
 });

@@ -52,6 +52,8 @@ const MIGRATIONS: string[] = [
   // 2: 0.6.0. When a chapter was finished by reading it to the end (not by "mark as read"): the reading week.
   `ALTER TABLE progress ADD COLUMN completed_at TEXT;
    CREATE INDEX progress_completed ON progress(user_id, completed_at);`,
+  // 3: 0.7.0. Where in the page the reader is (0 to 1 of its height), so long pages reopen at the exact spot.
+  `ALTER TABLE progress ADD COLUMN page_offset REAL;`,
 ];
 
 export type Db = DatabaseSync;

@@ -17,9 +17,11 @@ ManhuaReader has its own server: accounts, reading progress, everyone's library 
 - **Updates**: the newest downloaded chapters, by day, for your library or everything.
 - **Series pages** with banner, score, tags, characters, staff, related series and links (ManhuaScraper 2.2.0+), description, and the chapter list (by volume) with read marks and where you stopped. Mark chapters read or unread, one by one, "this and earlier", or all.
 - **Reader**
-  - **Vertical** (webtoon) mode: one continuous strip, laid out before the images load so it opens exactly where you left off.
-  - **Paged** mode: one page per screen, swipe or tap the edges, left to right or right to left, pinch to zoom on iOS.
-  - The mode can be set per series. Tap the middle for the menu, the edges to turn; arrow keys on a computer.
+  - **Vertical** (webtoon) mode: one continuous strip, laid out before the images load. Scroll to read; a tap shows the menu.
+  - **Paged** mode: one page per screen, swipe, tap the edges, mouse wheel or arrow keys, left to right or right to left, pinch to zoom on iOS. Pages much longer than the screen scroll inside the page.
+  - **Exact place**: the spot within the page is saved, so a long page opens again at the same line, on any device.
+  - **Seamless**: after a chapter's end card the next chapter follows in the same reader; keep scrolling or turning.
+  - The mode can be set per series.
   - At the end of a chapter: it is stamped read, with the next chapter or "You're caught up"; the screen stays on while reading (apps).
 - **Accounts**: everyone has their own sign-in, progress and library. Admins add readers and decide who may see 18+ series.
 - **Progress sync**: the page you're on is saved on the ManhuaReader server, so you can stop on your phone and continue on your computer. Progress made offline is sent when you're back online.

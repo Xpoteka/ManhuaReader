@@ -34,6 +34,7 @@ SERIES = [
     ("Tower of Tests", (720, 1800), 3, 4, False),
     ("Paged Saga", (800, 1200), 2, 5, False),
     ("Night Garden", (720, 1600), 1, 2, True),
+    ("Long Strip", (600, 3000), 2, 3, False),  # pages much longer than a screen
 ]
 COLORS = [(214, 92, 92), (92, 160, 214), (110, 190, 120), (220, 180, 90), (170, 120, 210)]
 

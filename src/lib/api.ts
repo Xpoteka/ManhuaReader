@@ -9,6 +9,8 @@
 
 export type Progress = {
   page: number;
+  /** How far into the page, 0 (its top) to 1 (its bottom), at the reading line. Null when saved by an app before 0.7.0. */
+  offset?: number | null;
   pages: number | null;
   completed: boolean;
   updated_at: string | null;
@@ -421,10 +423,11 @@ export class Client {
     return this.request(`/api/chapters/${id}`);
   }
 
-  saveProgress(chapterId: number, page: number, pages?: number | null, completed?: boolean): Promise<Progress> {
+  /** With `offset`, the server finishes a chapter only when `completed` says so (a long last page is not read at its top). */
+  saveProgress(chapterId: number, page: number, pages?: number | null, completed?: boolean, offset?: number | null): Promise<Progress> {
     return this.request(`/api/progress/${chapterId}`, {
       method: 'PUT',
-      body: { page, pages: pages ?? null, completed: completed ?? null },
+      body: { page, pages: pages ?? null, completed: completed ?? null, ...(offset === undefined || offset === null ? {} : { offset }) },
     });
   }
 

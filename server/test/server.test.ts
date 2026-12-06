@@ -236,6 +236,32 @@ describe('reading progress and my library', () => {
     assert.equal((await r.call('PUT', '/api/progress/999', { token: reader, body: { page: 0 } })).status, 404);
   });
 
+  test('the place within a page is kept, and apps that send it say when a chapter is finished', async () => {
+    const { reader } = await twoUsers(r);
+    let p = await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 1, offset: 0.4567891 } });
+    assert.deepEqual([p.body.page, p.body.offset, p.body.completed], [1, 0.4568, false]);
+    const ch = await r.call('GET', '/api/chapters/30', { token: reader });
+    assert.deepEqual([ch.body.progress.page, ch.body.progress.offset], [1, 0.4568]);
+    // the top of a long last page is not its end
+    p = await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 3, offset: 0.1 } });
+    assert.equal(p.body.completed, false);
+    p = await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 3, offset: 0.9, completed: true } });
+    assert.equal(p.body.completed, true);
+    p = await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 0, offset: 0.2 } }); // reading it again keeps it read
+    assert.equal(p.body.completed, true);
+    // an app without offsets: the place is the top of the page
+    p = await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 2 } });
+    assert.equal(p.body.offset, null);
+    assert.equal((await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 1, offset: 2 } })).status, 400);
+    assert.equal((await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 1, offset: 'half' } })).status, 400);
+    // marking read forgets the place within the page
+    await r.call('POST', '/api/progress', { token: reader, body: { chapter_ids: [31] } });
+    await r.call('PUT', '/api/progress/31', { token: reader, body: { page: 1, offset: 0.5 } });
+    await r.call('POST', '/api/progress', { token: reader, body: { chapter_ids: [31] } });
+    const s = await r.call('GET', '/api/series/3', { token: reader });
+    assert.equal(s.body.chapter_list[1].progress.offset, null);
+  });
+
   test('mark read and unread, by chapter or a series up to a number', async () => {
     const { reader } = await twoUsers(r);
     let res = await r.call('POST', '/api/progress', { token: reader, body: { series_id: 3, up_to: 2 } });
@@ -419,7 +445,7 @@ describe('helpers', () => {
 
   test('next up', () => {
     const chs = [1, 2, 3].map((n) => ({ id: n, number: n, title: null, volume: null, label: '', pages: 3, published_at: null }));
-    const p = (id: number, page: number, completed: boolean) => [id, { chapter_id: id, series_id: 1, page, pages: 3, completed, updated_at: '' }] as const;
+    const p = (id: number, page: number, completed: boolean) => [id, { chapter_id: id, series_id: 1, page, offset: null, pages: 3, completed, updated_at: '' }] as const;
     assert.equal(nextUp(chs, new Map())?.id, 1);
     assert.equal(nextUp(chs, new Map([p(1, 2, true)]))?.id, 2);
     assert.equal(nextUp(chs, new Map([p(2, 1, false)]))?.id, 2);

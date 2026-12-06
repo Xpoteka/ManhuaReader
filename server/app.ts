@@ -429,7 +429,14 @@ export function createApp(opts: AppOptions) {
     const page = int(body.page as number, 'page', { min: 0, fallback: 0 });
     const pages = body.pages === null || body.pages === undefined ? chapter.pages : int(body.pages as number, 'pages', { min: 1 });
     const completed = bool(body.completed, 'completed') ?? null;
-    return progressJson(saveProgress(db, ctx.user.id, id, series.id, page, pages, completed));
+    let offset: number | null = null;
+    if (body.offset !== undefined && body.offset !== null) {
+      if (typeof body.offset !== 'number' || !Number.isFinite(body.offset) || body.offset < 0 || body.offset > 1) {
+        throw new HttpError(400, 'offset must be a number from 0 to 1');
+      }
+      offset = body.offset;
+    }
+    return progressJson(saveProgress(db, ctx.user.id, id, series.id, page, pages, completed, offset));
   });
 
   router.post('/api/progress', 'user', async (ctx) => {

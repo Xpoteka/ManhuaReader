@@ -6,7 +6,7 @@
 import type { Client } from './api';
 import { loadRaw, save } from './store';
 
-export type PendingSave = { page: number; pages: number | null; completed?: boolean; at: number };
+export type PendingSave = { page: number; offset?: number; pages: number | null; completed?: boolean; at: number };
 type Pending = Record<string, PendingSave>;
 
 export const PENDING_KEY = 'manhuareader.pendingProgress';
@@ -56,11 +56,15 @@ export class ProgressSaver {
     private storage: Storage = deviceStorage,
   ) {}
 
-  /** Remember where the reader is. Saved after `delay`, or at the next flush. */
-  record(chapterId: number, page: number, pages: number | null, completed?: boolean) {
+  /**
+   * Remember where the reader is: the page and how far into it (0 to 1). Saved after `delay`, or at the
+   * next flush. `completed: true` finishes the chapter; nothing undoes that here.
+   */
+  record(chapterId: number, page: number, pages: number | null, completed?: boolean, offset?: number) {
     const old = this.pending[String(chapterId)];
     this.pending[String(chapterId)] = {
       page,
+      offset: offset === undefined ? undefined : Math.round(Math.min(Math.max(offset, 0), 1) * 10000) / 10000,
       pages,
       // once a chapter is finished here, a later page change before the save must not undo it
       completed: completed ?? old?.completed,
@@ -91,7 +95,7 @@ export class ProgressSaver {
     const failed: Pending = {};
     for (const [id, p] of Object.entries(all)) {
       try {
-        await this.client.saveProgress(Number(id), p.page, p.pages, p.completed);
+        await this.client.saveProgress(Number(id), p.page, p.pages, p.completed, p.offset);
       } catch (e) {
         const status = (e as { status?: number }).status;
         // 404: the chapter is gone (or hidden 18+); drop it. Anything else: try again later.

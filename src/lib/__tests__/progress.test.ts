@@ -34,6 +34,13 @@ test('saves the latest page once after the delay', async () => {
   expect(saved).toEqual([[1, 2, 10, undefined]]);
 });
 
+test('the place within the page goes along, rounded', async () => {
+  const { saver, client } = setup();
+  saver.record(1, 2, 10, undefined, 0.123456);
+  await saver.flush();
+  expect(client.saveProgress).toHaveBeenCalledWith(1, 2, 10, undefined, 0.1235);
+});
+
 test('flush sends right away, several chapters', async () => {
   const { saver, saved } = setup();
   saver.record(1, 4, 5);

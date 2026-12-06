@@ -2,9 +2,18 @@
 import type { Db } from './db.ts';
 import { localPath, type Chapter, type Series } from './scraper.ts';
 
-export type Progress = { chapter_id: number; series_id: number; page: number; pages: number | null; completed: boolean; updated_at: string };
+export type Progress = {
+  chapter_id: number;
+  series_id: number;
+  page: number;
+  /** How far into the page the reader is, 0 (its top) to 1 (its bottom). Null from apps older than 0.7.0. */
+  offset: number | null;
+  pages: number | null;
+  completed: boolean;
+  updated_at: string;
+};
 
-type Row = Omit<Progress, 'completed'> & { completed: number; completed_at?: string | null };
+type Row = Omit<Progress, 'completed' | 'offset'> & { completed: number; completed_at?: string | null; page_offset?: number | null };
 
 export function progressMap(db: Db, userId: number, seriesIds?: number[]): Map<number, Progress> {
   let rows: Row[];
@@ -14,7 +23,12 @@ export function progressMap(db: Db, userId: number, seriesIds?: number[]): Map<n
   } else {
     rows = db.prepare('SELECT * FROM progress WHERE user_id = ?').all(userId) as Row[];
   }
-  return new Map(rows.map((r) => [r.chapter_id, { ...r, completed: !!r.completed }]));
+  return new Map(
+    rows.map((r) => {
+      const { page_offset, completed_at: _, ...rest } = r;
+      return [r.chapter_id, { ...rest, offset: page_offset ?? null, completed: !!r.completed }];
+    }),
+  );
 }
 
 export function shelfIds(db: Db, userId: number): Set<number> {
@@ -22,7 +36,7 @@ export function shelfIds(db: Db, userId: number): Set<number> {
 }
 
 export function progressJson(p: Progress | undefined) {
-  return p ? { page: p.page, pages: p.pages, completed: p.completed, updated_at: p.updated_at } : null;
+  return p ? { page: p.page, offset: p.offset, pages: p.pages, completed: p.completed, updated_at: p.updated_at } : null;
 }
 
 /** Where to continue: the chapter in progress after the last one read, else the first unread. */
@@ -66,22 +80,37 @@ export function card(s: Series, progress: Map<number, Progress>, shelf: Set<numb
   };
 }
 
-export function saveProgress(db: Db, userId: number, chapterId: number, seriesId: number, page: number, pages: number | null, completed: boolean | null): Progress {
+/**
+ * Saves where a reader is in a chapter. Apps that send `offset` (0.7.0 and later) say themselves when a
+ * chapter is finished (`completed`), because the top of a long last page is not its end. Older apps send
+ * only the page, and reaching the last page finishes the chapter.
+ */
+export function saveProgress(
+  db: Db,
+  userId: number,
+  chapterId: number,
+  seriesId: number,
+  page: number,
+  pages: number | null,
+  completed: boolean | null,
+  offset: number | null = null,
+): Progress {
   const old = db.prepare('SELECT * FROM progress WHERE user_id = ? AND chapter_id = ?').get(userId, chapterId) as Row | undefined;
   const p = Math.max(0, pages ? Math.min(page, pages - 1) : page);
+  const off = offset === null ? null : Math.round(Math.min(Math.max(offset, 0), 1) * 10000) / 10000;
   let done = old ? !!old.completed : false;
   if (completed !== null) done = completed;
-  else if (pages && p >= pages - 1) done = true;
+  else if (off === null && pages && p >= pages - 1) done = true;
   const now = new Date().toISOString();
   // Reading a chapter to its end counts for the reading week, once; a chapter marked unread can count again.
   const finishedNow = done && !old?.completed;
   const completedAt = done ? (finishedNow ? now : (old?.completed_at ?? null)) : null;
   db.prepare(
-    `INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(user_id, chapter_id) DO UPDATE SET series_id = excluded.series_id, page = excluded.page, pages = excluded.pages,
-       completed = excluded.completed, updated_at = excluded.updated_at, completed_at = excluded.completed_at`,
-  ).run(userId, chapterId, seriesId, p, pages, done ? 1 : 0, now, completedAt);
-  return { chapter_id: chapterId, series_id: seriesId, page: p, pages, completed: done, updated_at: now };
+    `INSERT INTO progress (user_id, chapter_id, series_id, page, page_offset, pages, completed, updated_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, chapter_id) DO UPDATE SET series_id = excluded.series_id, page = excluded.page, page_offset = excluded.page_offset,
+       pages = excluded.pages, completed = excluded.completed, updated_at = excluded.updated_at, completed_at = excluded.completed_at`,
+  ).run(userId, chapterId, seriesId, p, off, pages, done ? 1 : 0, now, completedAt);
+  return { chapter_id: chapterId, series_id: seriesId, page: p, offset: off, pages, completed: done, updated_at: now };
 }
 
 export function markRead(db: Db, userId: number, chapters: { id: number; series_id: number; pages: number | null }[], read: boolean): number {
@@ -93,7 +122,7 @@ export function markRead(db: Db, userId: number, chapters: { id: number; series_
       const pages = old?.pages ?? c.pages;
       db.prepare(
         `INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)
-         ON CONFLICT(user_id, chapter_id) DO UPDATE SET page = excluded.page, pages = excluded.pages, completed = 1, updated_at = excluded.updated_at`,
+         ON CONFLICT(user_id, chapter_id) DO UPDATE SET page = excluded.page, page_offset = NULL, pages = excluded.pages, completed = 1, updated_at = excluded.updated_at`,
       ).run(userId, c.id, c.series_id, Math.max(0, (pages ?? 1) - 1), pages, now);
     } else {
       db.prepare('DELETE FROM progress WHERE user_id = ? AND chapter_id = ?').run(userId, c.id);

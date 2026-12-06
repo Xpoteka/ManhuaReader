@@ -77,7 +77,7 @@ Design: [Reader](design/Reader.png), [ReaderMenu](design/ReaderMenu.png), [Reade
 
 - Pages on `reader` black, edge to edge. Nothing in the reader follows the theme. Without the menu, only the page number shows, in the outer bottom corner.
 - A tap in the middle shows the menu: on top, Back, the series and the chapter; at the bottom, a bar across the screen with previous chapter, the page number over a seal progress line on a dotted track, next chapter, and the mode (Vertical or Paged, and the direction in paged mode).
-- After the last page comes the **EndCard**: the Seal, "Chapter 4, read", "4 of 5 chapters in Tower of Tests" with a dot per chapter, then "To be continued" and the seal Button "Next: Chapter 5", or "You're caught up" with **Find something new** and **Back to the series**. A Stamp counts the chapters read this week. Reaching the last page also stamps the chapter in the week and, when **Tidy up after reading** is on, starts its week on this device.
+- After the last page comes the **EndCard** (in paged mode, as its own page), and after it the next chapter, so reading just goes on; the header, page number and address follow the chapter being read. The EndCard: the Seal, "Chapter 4, read", "4 of 5 chapters in Tower of Tests" with a dot per chapter, then "To be continued" and the seal Button "Next: Chapter 5", or "You're caught up" with **Find something new** and **Back to the series**. A Stamp counts the chapters read this week. Reaching the last page also stamps the chapter in the week and, when **Tidy up after reading** is on, starts its week on this device. Under **Next** a line says the chapter follows right here.
 
 ## Settings
 
