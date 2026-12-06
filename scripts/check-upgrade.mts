@@ -61,10 +61,15 @@ if (args['scraper-db']) {
     const mine = chapters
       .filter((c) => c.series_id === s.id && c.file_path.startsWith(`${e.name}/`))
       .map((c) => ({ file: posix.relative(e.name, c.file_path), number: c.number, scraper_chapter_id: c.id }));
-    writeFileSync(join(dir, 'manhua.json'), JSON.stringify({ format: 'manhua-series/1', title: s.title, adult: !!s.adult, scraper: { series_id: s.id }, chapters: mine }));
+    writeFileSync(
+      join(dir, 'manhua.json'),
+      JSON.stringify({ format: 'manhua-series/1', title: s.title, adult: !!s.adult, scraper: { series_id: s.id }, chapters: mine }),
+    );
     written++;
   }
-  say(`Shadow library in ${root}: ${written} manhua.json files from ManhuaScraper's database (${series.length} series, ${chapters.length} chapter files there).`);
+  say(
+    `Shadow library in ${root}: ${written} manhua.json files from ManhuaScraper's database (${series.length} series, ${chapters.length} chapter files there).`,
+  );
 }
 
 // 3. Scan, like the first start.
@@ -77,10 +82,14 @@ const st = await lib.scan();
 const secs = (Date.now() - t0) / 1000;
 console.error = log;
 const c = lib.counts();
-say(`Scan: ${secs.toFixed(1)} s, ${st.folders} folders, ${c.series} series, ${c.chapters} chapters, ${c.with_sidecar} with manhua.json${st.error ? `, error: ${st.error}` : ''}`);
+say(
+  `Scan: ${secs.toFixed(1)} s, ${st.folders} folders, ${c.series} series, ${c.chapters} chapters, ${c.with_sidecar} with manhua.json${st.error ? `, error: ${st.error}` : ''}`,
+);
 const one = (sql: string, ...p: (string | number)[]) => Number((db.prepare(sql).get(...p) as { n: number }).n);
 const floor = Number(setting('legacy_series_floor') ?? 0);
-say(`Ids: ${one('SELECT COUNT(*) AS n FROM lib_series WHERE id <= ?', floor)} series kept ManhuaScraper's id, ${one('SELECT COUNT(*) AS n FROM lib_series WHERE id > ?', floor)} got a new one`);
+say(
+  `Ids: ${one('SELECT COUNT(*) AS n FROM lib_series WHERE id <= ?', floor)} series kept ManhuaScraper's id, ${one('SELECT COUNT(*) AS n FROM lib_series WHERE id > ?', floor)} got a new one`,
+);
 say(`Files that could not be read: ${errors.length}`);
 for (const e of errors.slice(0, 15)) say(`  ${e}`);
 
@@ -108,7 +117,9 @@ const sameSeries = one(
 say(`Progress rows whose chapter is now in another series: ${sameSeries}`);
 
 // 5. Opening chapters: page sizes are measured on first open.
-const ids = (db.prepare('SELECT id FROM lib_chapters WHERE gone_at IS NULL ORDER BY RANDOM() LIMIT ?').all(Number(args.sample)) as { id: number }[]).map((r) => r.id);
+const ids = (db.prepare('SELECT id FROM lib_chapters WHERE gone_at IS NULL ORDER BY RANDOM() LIMIT ?').all(Number(args.sample)) as { id: number }[]).map(
+  (r) => r.id,
+);
 const t1 = Date.now();
 let pages = 0;
 let unsized = 0;

@@ -52,7 +52,7 @@ async function onServer(page: Page, title: string) {
 // Runs first: the 0.9 database was upgraded on the server's first start and kept its place (see e2e/seed.mts).
 test('reading progress from before 1.0 kept its place after the upgrade', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'checks the first start, once');
-  await expect.poll(async () => (await api('/api/library?all=true')).length).toBe(4); // the first scan
+  await expect.poll(async () => (await api('/api/library?all=true')).length).toBe(3); // the first scan (Night Garden is 18+, hidden by default)
   const paged = (await api('/api/library')).find((x: { title: string }) => x.title === 'Paged Saga');
   expect(paged.next.progress.page).toBe(1);
   expect((await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).toEqual([paged.id]);
@@ -524,6 +524,6 @@ test('with ManhuaScraper connected: what is still coming on a series page, and t
   await expect(page.getByTestId('series-scraper')).toContainText('Next: chapter 4');
   await page.getByTestId('series-back').click();
   await page.getByTestId('ask-for-series').click();
-  await expect(page.getByTestId('page-title')).toHaveText('Ask for a series');
+  await expect(page.getByTestId('requests-title')).toHaveText('Ask for a series');
   await expect(page.getByTestId('discover-search')).toBeVisible();
 });

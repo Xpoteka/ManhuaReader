@@ -79,7 +79,7 @@ export default function Requests() {
       <View className="mx-auto w-full max-w-[760px] gap-5 px-4">
         <PageHeader
           title="Ask for a series"
-          testID="page-title"
+          testID="requests-title"
           description={admin ? 'Your own asks are added at once. Readers wait for a yes from you.' : 'An admin says yes, then it downloads into the library.'}
           right={<IconButton icon="back" label="Back" onPress={back} variant="outline" testID="requests-back" />}
           className="pb-0"
