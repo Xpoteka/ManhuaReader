@@ -19,7 +19,7 @@ export type SheetAction = { label: string; icon: IconName; onPress: () => void; 
 /** The page behind a sheet or a dialog: black at 45% with level 3 dots. */
 export function Scrim({ onPress, children, className }: { onPress: () => void; children: ReactNode; className?: string }) {
   return (
-    <Pressable className={cn('flex-1 bg-black/45', className)} onPress={onPress} accessibilityLabel="Close">
+    <Pressable className={cn('flex-1 bg-[hsl(var(--scrim)/0.45)]', className)} onPress={onPress} accessibilityLabel="Close">
       <Tone level={3} color="rgba(0,0,0,0.35)" />
       {children}
     </Pressable>

@@ -12,7 +12,7 @@ ManhuaReader has its own server: accounts, reading progress, everyone's library 
 ## Features
 
 - **One app for every screen**: a web app for desktop and phone browsers, an Android app (APK on every release) and an iOS/iPadOS app (TestFlight). Built with [Expo](https://expo.dev) and React Native from one codebase.
-- **Home** opens at the page you stopped on, with your reading week stamped day by day, what is new on your shelf, and something to read next from your server.
+- **Home** opens at the series you were reading, then rows of what is new on your shelf, what was just released, and something to read next from your server, each with **See more**.
 - **Library**: your own shelf and everything ManhuaScraper downloaded, one tap apart. Covers, unread counts, search, sorting and filters; add a series with the Seal on its cover.
 - **Updates**: the newest downloaded chapters, by day, for your library or everything.
 - **Series pages** with banner, score, tags, characters, staff, related series and links (ManhuaScraper 2.2.0+), description, and the chapter list (by volume) with read marks and where you stopped. Mark chapters read or unread, one by one, "this and earlier", or all.

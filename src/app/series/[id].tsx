@@ -20,6 +20,7 @@ import { CaptionBox } from '@/components/ui/caption-box';
 import { Icon } from '@/components/ui/icon';
 import { Loader } from '@/components/ui/loader';
 import { Obi } from '@/components/ui/obi';
+import { Balloon, useToast } from '@/components/ui/balloon';
 import { SealMark } from '@/components/ui/seal';
 import { UnreadDot } from '@/components/ui/stamp';
 import { Switch } from '@/components/ui/switch';
@@ -69,6 +70,7 @@ export default function SeriesScreen() {
   const downloads = useDownloads();
   const { prefs, update } = usePrefs();
   const shelf = useShelf();
+  const [toast, say] = useToast();
   const [ask, dialog] = useConfirm();
   const { data, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => cl.series(seriesId));
   const art = useCoverUri(seriesId, data?.poster);
@@ -143,6 +145,7 @@ export default function SeriesScreen() {
     setData((cur) => (cur ? { ...cur, in_library: want } : cur));
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) setData((cur) => (cur ? { ...cur, in_library: !want } : cur));
+    else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
   }
 
   function save(list: ChapterItem[]) {
@@ -557,6 +560,13 @@ export default function SeriesScreen() {
         <IconButton icon="more-vertical" label="Series actions" onPress={seriesMenu} variant="outline" testID="series-menu" />
       </View>
       <View className="absolute bottom-0 left-0 right-0">
+        {toast ? (
+          <View className="items-start px-4 pb-4" pointerEvents="none">
+            <Balloon toast tail="none" lead={<SealMark size={24} flat />} testID="series-toast">
+              {toast}
+            </Balloon>
+          </View>
+        ) : null}
         <SavingBand />
       </View>
       <Sheet title={menu?.title} actions={menu?.actions ?? null} onClose={() => setMenu(null)} />

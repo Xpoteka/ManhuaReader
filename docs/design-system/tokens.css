@@ -1,0 +1,245 @@
+/* ManhuaReader — Ink & Seal — generated from tokens.json */
+:root, [data-theme="light"] {
+  --background: #fbfaf6; /* Paper: the page behind every screen. Night edition: solid black, so OLED pixels switch off behind the pages. */
+  --foreground: #1a1817; /* Ink: text and icons on `background`, `card`, `muted` and `sidebar`. */
+  --card: #ffffff; /* A fresh sheet laid on the page: panels, settings groups, the bookmark panel, dialogs. */
+  --card-foreground: #1a1817; /* Text on `card`. */
+  --popover: #ffffff; /* Sheets, menus and balloons that float above the page. */
+  --popover-foreground: #1a1817; /* Text on `popover`. */
+  --primary: #1a1817; /* Solid ink, the heaviest thing on the page: default buttons, the selected segment, the active nav item, caption boxes. Never red. */
+  --primary-foreground: #fbfaf6; /* Text and icons on `primary`. */
+  --secondary: #efede6; /* A flat wash for secondary buttons and quiet fills, where a screentone pattern cannot be drawn. */
+  --secondary-foreground: #1a1817; /* Text on `secondary`. */
+  --muted: #efede6; /* Wash: tracks, hover fills, skeleton base. The flat stand-in for screentone. */
+  --muted-foreground: #625d55; /* Toned-down text: subtitles, counts, dates, read chapters, placeholders. Reads on `background`, `card`, `muted`, `sidebar` and `popover`. */
+  --accent: #efede6; /* Hover and pressed fill on rows, ghost and outline buttons. */
+  --accent-foreground: #1a1817; /* Text on `accent`. */
+  --seal: #d3381c; /* The collector's seal, the one colour in the interface. Only for what is the reader's own: the logo, unread stamps, the in-library seal, reading progress and the action that opens a page (the obi). Never for decoration, links, errors or generic buttons. */
+  --seal-foreground: #ffffff; /* Text and marks on a `seal` fill. */
+  --seal-ink: #c02e13; /* The seal colour as text, icon or thin line on `background`, `card`, `muted` and `seal-wash`: "page 2 of 4", the unread dot's label, a progress percentage. */
+  --seal-wash: #fbe5dd; /* Faint seal tint behind the row or chapter the reader is in the middle of. */
+  --destructive: #a3162e; /* Removing things and failures: text, icons and the destructive button fill. Darker and bluer than `seal` in Paper, lighter and pinker in Night, so the two are told apart by lightness as well as hue. */
+  --destructive-foreground: #ffffff; /* Text on a `destructive` fill. */
+  --success: #1f6b43; /* Done states that are not about reading: downloaded, saved, online. */
+  --success-foreground: #ffffff; /* Text on a `success` fill. */
+  --border: #dedad0; /* Hairlines: rules between rows, quiet panel edges. Decorative only; a control's edge uses `input` or `keyline`. */
+  --input: #8a857b; /* The edge of a text field at rest. A line, never a text colour: it holds 3:1 against the page and against a card. */
+  --keyline: #1a1817; /* The ruled panel border: around every cover and page image, the focused field, the tab bar's top edge. Ink in Paper; a mid grey in Night so a shelf of covers does not glare. */
+  --ring: #1a1817; /* Keyboard focus: a solid 2px ring in this colour, 2px outside the control. */
+  --tone: #cbc7bc; /* Screentone dots: hover, skeletons, tracks and the scrim are dot patterns in this colour over the surface beneath (classes `mr-tone-1` to `mr-tone-3`). */
+  --tone-strong: #918c82; /* Denser tone: placeholder covers, disabled fills, the dashed outline of an empty stamp. */
+  --sidebar: #f3f1ea; /* The sidebar on computers and tablets: the book's edge, a shade off the page. */
+  --sidebar-foreground: #2b2826; /* Text and icons in the sidebar. */
+  --stock-sakura: #f7d9d6; /* Tinted newsprint, pink. The four stocks are for the weekly issue header in Updates, placeholder covers and blank panels in empty states; one stock per block, never as a page background. */
+  --stock-tamago: #f4e6a9; /* Tinted newsprint, yellow. */
+  --stock-wakaba: #d6e8ce; /* Tinted newsprint, green. */
+  --stock-sora: #cfe3ee; /* Tinted newsprint, blue. */
+  --on-stock: #1a1817; /* Text and marks on any `stock-*` fill. */
+  --reader: #000000; /* Behind the pages in the reader, in both themes. */
+  --reader-chrome: #141413; /* The reader's top and bottom bars and the end card, in both themes. */
+  --reader-foreground: #f4f1ea; /* Text and icons on `reader-chrome` and `reader`. */
+  --reader-muted: #a39e94; /* Secondary text on `reader-chrome`. */
+  --scrim: #000000; /* Behind sheets and dialogs at 45%, with `mr-tone-3` dots over it. */
+  --app-shell: #000000; /* Splash screen, web theme colour and status bar behind the reader (app.json). */
+  --shadow-lift: 3px 3px 0 0 #1a1817; /* A sheet lifted off the page: menus, balloons, a cover under the pointer or finger. Hard offset, no blur; nothing else casts a shadow. */
+  --shadow-press: 1px 1px 0 0 #1a1817; /* The same sheet as it is pressed back down. */
+}
+[data-theme="dark"] {
+  --background: #000000;
+  --foreground: #f4f1ea;
+  --card: #121211;
+  --card-foreground: #f4f1ea;
+  --popover: #1a1a18;
+  --popover-foreground: #f4f1ea;
+  --primary: #f4f1ea;
+  --primary-foreground: #0c0b0a;
+  --secondary: #1e1d1b;
+  --secondary-foreground: #f4f1ea;
+  --muted: #1e1d1b;
+  --muted-foreground: #a39e94;
+  --accent: #1e1d1b;
+  --accent-foreground: #f4f1ea;
+  --seal: #d3381c;
+  --seal-foreground: #ffffff;
+  --seal-ink: #ff7a5c;
+  --seal-wash: #35130b;
+  --destructive: #ff8597;
+  --destructive-foreground: #1c0509;
+  --success: #7fd1a0;
+  --success-foreground: #06140c;
+  --border: #2a2927;
+  --input: #6b675f;
+  --keyline: #6b675f;
+  --ring: #f4f1ea;
+  --tone: #3a3835;
+  --tone-strong: #6b675f;
+  --sidebar: #0b0b0a;
+  --sidebar-foreground: #e7e3da;
+  --stock-sakura: #4a2a2c;
+  --stock-tamago: #463c16;
+  --stock-wakaba: #25402b;
+  --stock-sora: #1f3a4a;
+  --on-stock: #f4f1ea;
+  --reader: #000000;
+  --reader-chrome: #141413;
+  --reader-foreground: #f4f1ea;
+  --reader-muted: #a39e94;
+  --scrim: #000000;
+  --app-shell: #000000;
+  --shadow-lift: 3px 3px 0 0 #6b675f;
+  --shadow-press: 1px 1px 0 0 #6b675f;
+}
+:root {
+  --space-0-5: 2px; /* Title to subtitle under a cover (gap-0.5). */
+  --space-1: 4px; /* Inside tags and caption boxes; cover to its 18+ tag (gap-1). */
+  --space-1-5: 6px; /* Icon to label in chips and small buttons; how far a stamp breaks out of its cover (gap-1.5). */
+  --space-2: 8px; /* The gutter: between covers, between panels, icon to label in buttons (gap-2). */
+  --space-3: 12px; /* Between a cover and its row text; field padding (gap-3, px-3). */
+  --space-4: 16px; /* Phone page margin; button padding; between rows of covers (px-4, gap-4). */
+  --space-5: 20px; /* Panel padding (p-5). */
+  --space-6: 24px; /* Tablet page margin; between sections (px-6, gap-6). */
+  --space-8: 32px; /* Desktop page margin; empty-state padding (px-8). */
+  --space-12: 48px; /* Before a new screen section on wide screens. */
+  --space-16: 64px; /* Around an empty state. */
+  --radius-sm: 6px; /* Small things: Badges, CaptionBoxes, the 18+ mark, covers under 60px wide, skeleton bars. */
+  --radius-md: 12px; /* Controls and covers: Buttons, fields, chips, the Segmented box, covers on the shelf, cast portraits, sheet rows, nav items. */
+  --radius-lg: 16px; /* Panels: Cards, the Bookmark, the Issue, ContinueCards, the panel of an Empty state. */
+  --radius-xl: 24px; /* Where the interface meets the device's own corners, and where the app speaks: the top of a bottom sheet, dialogs, Balloons. */
+  --radius-full: 9999px; /* Anything that is a dot or a pill: Stamps, the unread dot, Loader dots, avatars, the Switch, the ends of a Progress bar, the tab bar's highlight. */
+  --stroke-hairline: 1px; /* Rules between rows and quiet panel edges, in `border`. */
+  --stroke-keyline: 1.5px; /* The ruled panel border, in `keyline`; control edges, in `input`. */
+  --stroke-heavy: 3px; /* The active tab's bar and the rule under a screen title on wide screens. */
+  --font-display: "Mochiy Pop One", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", system-ui, sans-serif;
+  --font-sans: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Noto Sans CJK JP", "Yu Gothic", system-ui, sans-serif;
+  --text-display: 400 56px/80px var(--font-display); /* The loud moments only: "To be continued" on the end card, the issue number in Updates, the sign-in screen. One per screen at most. */
+  --text-title-xl: 400 36px/52px var(--font-display); /* Series title on wide screens. */
+  --text-title: 400 28px/40px var(--font-display); /* Screen titles and the series title on phones. */
+  --text-heading: 800 20px/26px var(--font-sans); /* Section headings inside a screen: Chapters, Cast, All series. */
+  --text-subheading: 700 16px/22px var(--font-sans); /* Panel, sheet and dialog titles; the obi's label. */
+  --text-body: 400 16px/26px var(--font-sans); /* Synopsis and any text longer than two lines. Keep lines under 70 characters. */
+  --text-ui: 500 14px/20px var(--font-sans); /* Controls, list rows, descriptions under a title. */
+  --text-ui-strong: 700 14px/20px var(--font-sans); /* Button labels, tile titles, unread chapter names. */
+  --text-caption: 500 12px/16px var(--font-sans); /* Tile subtitles, dates, metadata. */
+  --text-caption-strong: 700 12px/16px var(--font-sans); /* Caption boxes, tags, tab bar labels. */
+  --text-stamp: 800 13px/18px var(--font-sans); /* The count inside a Stamp, and the 18+ mark. Numerals under 24px are set in this family, not in the display face. */
+  --text-nombre: 700 11px/14px var(--font-sans); /* Page numbers in the reader. Digits are tabular. */
+}
+.display {
+  font-family: var(--font-display);
+  font-size: 56px;
+  line-height: 80px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.title-xl {
+  font-family: var(--font-display);
+  font-size: 36px;
+  line-height: 52px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.title {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 40px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.heading {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.subheading {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 26px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ui {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.ui-strong {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.caption {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.caption-strong {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.stamp {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.nombre {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+@font-face {
+  font-family: "Mochiy Pop One";
+  src: url("../../assets/fonts/MochiyPopOne-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "M PLUS Rounded 1c";
+  src: url("../../assets/fonts/RoundedMplus1c-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "M PLUS Rounded 1c";
+  src: url("../../assets/fonts/RoundedMplus1c-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "M PLUS Rounded 1c";
+  src: url("../../assets/fonts/RoundedMplus1c-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "M PLUS Rounded 1c";
+  src: url("../../assets/fonts/RoundedMplus1c-ExtraBold.ttf") format("truetype");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
