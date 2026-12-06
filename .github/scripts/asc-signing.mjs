@@ -9,9 +9,17 @@
 //
 //   node asc-signing.mjs create <csr.pem> <outdir>   writes cert.cer, profile.mobileprovision, state.json
 //   node asc-signing.mjs cleanup <outdir>            revokes what create made
+//   node asc-signing.mjs revoke-dev <sha1> ...       revokes the development certificates with these
+//                                                    SHA-1 fingerprints (the ones Xcode made on this runner)
+//
+// The archive itself is signed by Xcode's automatic signing, which makes a new
+// Apple Development certificate on every fresh runner and never removes it.
+// Apple allows only a few, so after a handful of runs signing fails with
+// "Your account has reached the maximum number of certificates". The last step
+// revokes the ones this runner's keychain holds: a fresh runner has none of its own.
 //
 // Env: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_PATH (.p8), BUNDLE_ID
-import { createPrivateKey, sign } from 'node:crypto';
+import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -89,11 +97,28 @@ async function cleanup(outDir) {
   }
 }
 
+async function revokeDev(fingerprints) {
+  const want = new Set(fingerprints.map((f) => f.toLowerCase()));
+  if (!want.size) return console.log('No development certificates on this runner');
+  const list = await api('GET', '/certificates?filter[certificateType]=DEVELOPMENT,IOS_DEVELOPMENT&limit=200');
+  for (const c of list.data) {
+    const sha1 = createHash('sha1').update(Buffer.from(c.attributes.certificateContent, 'base64')).digest('hex');
+    if (!want.has(sha1)) continue;
+    try {
+      await api('DELETE', `/certificates/${c.id}`);
+      console.log(`Revoked development certificate ${c.id} (${c.attributes.name})`);
+    } catch (e) {
+      console.log(`::warning::Could not revoke development certificate ${c.id}: ${e.message}`);
+    }
+  }
+}
+
 const [cmd, ...args] = process.argv.slice(2);
 try {
   if (cmd === 'create') await create(...args);
   else if (cmd === 'cleanup') await cleanup(...args);
-  else throw new Error('usage: asc-signing.mjs create <csr.pem> <outdir> | cleanup <outdir>');
+  else if (cmd === 'revoke-dev') await revokeDev(args);
+  else throw new Error('usage: asc-signing.mjs create <csr.pem> <outdir> | cleanup <outdir> | revoke-dev <sha1>...');
 } catch (e) {
   console.error(`::error::${e.message}`);
   process.exit(1);
