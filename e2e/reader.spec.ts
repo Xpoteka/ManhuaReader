@@ -570,7 +570,7 @@ test("each user's reading progress is their own", async ({ page }) => {
 });
 
 test('lists: an admin sets up AniList, readers see where to link it, and a series can be rated', async ({ page }) => {
-  await api('/api/settings', { method: 'PUT', body: { anilist_client_id: '', mal_client_id: '' } });
+  await api('/api/settings', { method: 'PUT', body: { anilist_client_id: '', mal_client_id: '', anilist_redirect_url: '', mal_redirect_url: '' } });
   const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
   await api(`/api/series/${tower.id}/rating`, { method: 'PUT', body: { score: null } });
   await signIn(page);
@@ -593,6 +593,21 @@ test('lists: an admin sets up AniList, readers see where to link it, and a serie
   await expect(page.getByTestId('list-anilist-status')).toHaveText('Not linked');
   await expect(page.getByTestId('list-anilist-link')).toBeEnabled();
   await expect(page.getByTestId('list-mal-status')).toHaveText('Not set up on this server yet');
+  await expect(page.getByTestId('list-anilist-have-code')).toHaveCount(0); // the site comes back here by itself
+
+  // A server AniList can't send readers back to: AniList's copy-the-code page, and a box to paste into
+  await settings(page, 'admin', 'list-sites');
+  await page.getByTestId('anilist-use-pin').click();
+  await expect(page.getByTestId('anilist-redirect')).toHaveValue('https://anilist.co/api/v2/oauth/pin');
+  await page.getByTestId('list-sites-save').click();
+  await expect(page.getByTestId('list-sites-message')).toContainText('Saved');
+  await expect(page.getByTestId('redirect-anilist')).toHaveText('https://anilist.co/api/v2/oauth/pin');
+  await settings(page, 'lists');
+  await page.getByTestId('list-anilist-have-code').click();
+  await page.getByTestId('list-anilist-paste-input').fill('https://anilist.co/api/v2/oauth/pin?error=access_denied');
+  await page.getByTestId('list-anilist-finish').click();
+  await expect(page.getByTestId('lists-message')).toContainText("You didn't allow ManhuaReader on AniList");
+  await api('/api/settings', { method: 'PUT', body: { anilist_redirect_url: '' } });
 
   // Rating a series, out of 10, on its About tab
   await page.goto(`/series/${tower.id}`);

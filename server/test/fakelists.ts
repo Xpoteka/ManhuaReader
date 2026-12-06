@@ -13,8 +13,17 @@ export type FakeLists = {
   urls: TrackerUrls;
   calls: string[];
   /** AniList: everything it knows, and the viewer's list. */
-  al: { media: AlMedia[]; list: AlEntry[]; token: string; saves: Record<string, unknown>[] };
-  mal: { manga: MalManga[]; list: MalEntry[]; token: string; refresh: string; saves: Record<string, string>[]; verifier: string | null };
+  /** `redirect`: the redirect URL registered on the site (null: any is taken). */
+  al: { media: AlMedia[]; list: AlEntry[]; token: string; saves: Record<string, unknown>[]; redirect: string | null };
+  mal: {
+    manga: MalManga[];
+    list: MalEntry[];
+    token: string;
+    refresh: string;
+    saves: Record<string, string>[];
+    verifier: string | null;
+    redirect: string | null;
+  };
   close: () => Promise<void>;
 };
 
@@ -39,6 +48,7 @@ export async function fakeLists(): Promise<FakeLists> {
       list: [] as AlEntry[],
       token: 'al-token',
       saves: [] as Record<string, unknown>[],
+      redirect: null as string | null,
     },
     mal: {
       manga: [
@@ -51,6 +61,7 @@ export async function fakeLists(): Promise<FakeLists> {
       refresh: 'mal-refresh',
       saves: [] as Record<string, string>[],
       verifier: null as string | null,
+      redirect: null as string | null,
     },
   };
   const alMedia = (m: AlMedia) => ({
@@ -93,7 +104,9 @@ export async function fakeLists(): Promise<FakeLists> {
     // ---------------------------------------------------------------- AniList
     if (url.pathname === '/al/oauth/token') {
       const b = JSON.parse(raw);
-      if (b.code !== 'al-code' || b.client_secret !== 'al-secret') return json(400, { error: 'invalid_grant' });
+      if (f.al.redirect && b.redirect_uri !== f.al.redirect) return json(400, { error: 'invalid_request', hint: 'Check the `redirect_uri` parameter' });
+      if (b.client_secret !== 'al-secret') return json(401, { error: 'invalid_client', message: 'Client authentication failed' });
+      if (b.code !== 'al-code') return json(400, { error: 'invalid_grant' });
       return json(200, { token_type: 'Bearer', expires_in: 31536000, access_token: f.al.token, refresh_token: 'unused' });
     }
     if (url.pathname === '/al/graphql') {
@@ -133,6 +146,7 @@ export async function fakeLists(): Promise<FakeLists> {
     if (url.pathname === '/mal/oauth/token') {
       const b = new URLSearchParams(raw);
       if (b.get('grant_type') === 'authorization_code') {
+        if (f.mal.redirect && b.get('redirect_uri') !== f.mal.redirect) return json(401, { error: 'invalid_client', message: 'Client authentication failed' });
         if (b.get('code') !== 'mal-code' || b.get('code_verifier') !== f.mal.verifier) return json(400, { error: 'invalid_grant' });
       } else if (b.get('grant_type') === 'refresh_token') {
         if (b.get('refresh_token') !== f.mal.refresh) return json(400, { error: 'invalid_grant' });

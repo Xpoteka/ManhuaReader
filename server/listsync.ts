@@ -27,6 +27,7 @@ import {
   type ServiceKey,
   SERVICES,
   type Status,
+  type Tokens,
   STATUSES,
   Unauthorized,
 } from './trackers.ts';
@@ -174,8 +175,28 @@ export class ListSync {
   client(key: ServiceKey): ClientConfig | null {
     const clientId = (this.settings.get(`${key}_client_id`) ?? '').trim();
     const clientSecret = (this.settings.get(`${key}_client_secret`) ?? '').trim();
-    if (!clientId || (key === 'anilist' && !clientSecret)) return null;
+    if (!clientId) return null;
+    // AniList without a secret only works through its pin page, where it shows the token to copy.
+    if (key === 'anilist' && !clientSecret && this.registered(key) !== this.services.anilist.pinUrl) return null;
     return { clientId, clientSecret };
+  }
+
+  /** The redirect URL the admin says is registered on the site ('' when they left it to the server). */
+  registered(key: ServiceKey): string {
+    return (this.settings.get(`${key}_redirect_url`) ?? '').trim();
+  }
+
+  /** The redirect URL to send: the registered one, else this server's own callback. */
+  redirect(key: ServiceKey, callback: string): string {
+    return this.registered(key) || callback;
+  }
+
+  /** True when the site can't bring the reader back to this server by itself: they copy the address or code over. */
+  pasteMode(key: ServiceKey): boolean {
+    const c = this.client(key);
+    if (key === 'anilist' && c && !c.clientSecret) return true;
+    const reg = this.registered(key);
+    return !!reg && !reg.endsWith(`/api/lists/${key}/callback`);
   }
 
   link(userId: number, key: ServiceKey): TrackerRow | null {
@@ -225,16 +246,20 @@ export class ListSync {
 
   // ---------------------------------------------------------------- linking
 
-  /** Where to send the reader to allow ManhuaReader in. */
-  start(userId: number, key: ServiceKey, redirect: string, web: boolean): string {
+  /**
+   * Where to send the reader to allow ManhuaReader in. `paste`: the site won't come back here by itself
+   * (a pin page, or a registered address this server doesn't answer at), so the reader pastes what they get.
+   */
+  start(userId: number, key: ServiceKey, callback: string, web: boolean): { url: string; paste: boolean; redirect: string } {
     const c = this.client(key);
-    if (!c) throw new HttpError(409, `${this.services[key].name} isn't set up on this server yet. An admin adds it in Settings, Lists.`);
+    if (!c) throw new HttpError(409, `${this.services[key].name} isn't set up on this server yet. An admin adds it in Settings, Admin, List sites.`);
     const now = Date.now();
     for (const [k, v] of this.states) if (now - v.at > STATE_TTL) this.states.delete(k);
     const state = newState();
     const verifier = newVerifier();
+    const redirect = this.redirect(key, callback);
     this.states.set(state, { userId, key, verifier, redirect, web, at: now });
-    return this.services[key].authorizeUrl(c, redirect, state, verifier);
+    return { url: this.services[key].authorizeUrl(c, redirect, state, verifier), paste: this.pasteMode(key), redirect };
   }
 
   /** The site sent the reader back with a code: trade it for a token and link the account. */
@@ -242,29 +267,98 @@ export class ListSync {
     const p = this.states.get(state);
     if (!p || p.key !== key || Date.now() - p.at > STATE_TTL) throw new HttpError(400, 'This link has expired. Start again from ManhuaReader.');
     this.states.delete(state);
+    const account = await this.store(p.userId, key, await this.trade(key, code, p));
+    return { userId: p.userId, account, web: p.web };
+  }
+
+  /**
+   * What the reader copied after allowing ManhuaReader: the whole address the site sent them to (with
+   * ?code= and &state=, or #access_token=), the code alone, or the token AniList's pin page shows.
+   */
+  async finishPasted(userId: number, key: ServiceKey, input: string): Promise<Account> {
+    const name = this.services[key].name;
+    const text = input.trim().replace(/\s+/g, '');
+    if (!text) throw new HttpError(400, `Paste the address ${name} sent you to, or the code it shows.`);
+    let code: string | null = null;
+    let state: string | null = null;
+    let token: string | null = null;
+    const at = text.search(/[?#]/);
+    if (at >= 0 && /(code|access_token|error)=/.test(text)) {
+      const q = new URLSearchParams(text.slice(at + 1).replace(/#/g, '&'));
+      const error = q.get('error');
+      if (error)
+        throw new HttpError(
+          400,
+          error === 'access_denied' ? `You didn't allow ManhuaReader on ${name}.` : `${name} said: ${q.get('error_description') ?? error}`,
+        );
+      code = q.get('code');
+      state = q.get('state');
+      token = q.get('access_token');
+    } else if (/^eyJ[\w-]*\.[\w-]+\.[\w-]+$/.test(text))
+      token = text; // AniList's tokens are JWTs
+    else code = text;
+    if (!code && !token)
+      throw new HttpError(400, `There is no code in that address. Copy the address of the page ${name} sent you to after you allowed ManhuaReader.`);
+
+    // The sign-in this belongs to: the one in the address, else this reader's latest for the site.
+    const now = Date.now();
+    let found: [string, Pending] | undefined;
+    if (state) {
+      const p = this.states.get(state);
+      if (p && p.userId === userId && p.key === key) found = [state, p];
+    } else {
+      for (const e of this.states) if (e[1].userId === userId && e[1].key === key && (!found || e[1].at >= found[1].at)) found = e;
+    }
+    if (found && now - found[1].at > STATE_TTL) found = undefined;
+    if (token) {
+      if (found) this.states.delete(found[0]);
+      let tokens;
+      try {
+        tokens = this.services[key].pasted(token);
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(400, `That isn't a ${name} token.`);
+      }
+      try {
+        return await this.store(userId, key, tokens);
+      } catch (e) {
+        if (e instanceof Unauthorized) throw new HttpError(400, `${name} didn't accept that token. Press Link again and copy the new one.`);
+        throw e;
+      }
+    }
+    if (!found)
+      throw new HttpError(400, `This sign-in has expired or was started elsewhere. Press Link again, allow ManhuaReader, then paste the new address.`);
+    this.states.delete(found[0]);
+    return this.store(userId, key, await this.trade(key, code!, found[1]));
+  }
+
+  private async trade(key: ServiceKey, code: string, p: Pending) {
     const c = this.client(key);
     if (!c) throw new HttpError(409, `${this.services[key].name} isn't set up on this server any more.`);
     const svc = this.services[key];
-    let tokens;
     try {
-      tokens = await svc.exchange(c, code, p.redirect, p.verifier);
+      return await svc.exchange(c, code, p.redirect, p.verifier);
     } catch (e) {
       if (e instanceof Unauthorized) throw new HttpError(400, `${svc.name} didn't accept the sign-in. Try again.`);
       throw e;
     }
-    const account = await svc.me(tokens.access_token);
+  }
+
+  /** Keeps the new token and who it belongs to, then brings the list over in the background. */
+  private async store(userId: number, key: ServiceKey, tokens: Tokens): Promise<Account> {
+    const account = await this.services[key].me(tokens.access_token);
     const now = nowIso();
-    const old = this.link(p.userId, key);
-    if (old && old.remote_user_id !== account.id) this.db.prepare('DELETE FROM tracker_entries WHERE user_id = ? AND service = ?').run(p.userId, key);
+    const old = this.link(userId, key);
+    if (old && old.remote_user_id !== account.id) this.db.prepare('DELETE FROM tracker_entries WHERE user_id = ? AND service = ?').run(userId, key);
     this.db
       .prepare(
         `INSERT INTO trackers (user_id, service, remote_user_id, remote_name, access_token, refresh_token, expires_at, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, service) DO UPDATE SET remote_user_id = excluded.remote_user_id, remote_name = excluded.remote_name,
            access_token = excluded.access_token, refresh_token = excluded.refresh_token, expires_at = excluded.expires_at, last_error = NULL`,
       )
-      .run(p.userId, key, account.id, account.name, tokens.access_token, tokens.refresh_token, tokens.expires_at, now);
-    this.background(this.sync(p.userId, key));
-    return { userId: p.userId, account, web: p.web };
+      .run(userId, key, account.id, account.name, tokens.access_token, tokens.refresh_token, tokens.expires_at, now);
+    this.background(this.sync(userId, key));
+    return account;
   }
 
   unlink(userId: number, key: ServiceKey): void {

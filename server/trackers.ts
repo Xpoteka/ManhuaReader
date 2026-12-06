@@ -16,7 +16,10 @@ export const SERVICES: ServiceKey[] = ['anilist', 'mal'];
 export const STATUSES = ['reading', 'planning', 'completed', 'paused', 'dropped'] as const;
 export type Status = (typeof STATUSES)[number];
 
-/** The app registered on the site by an admin (Settings, Lists). */
+/**
+ * The app registered on the site by an admin (Settings, List sites). `clientSecret` may be empty: AniList
+ * then hands the token out itself on its pin page (implicit grant), MyAnimeList doesn't need one.
+ */
 export type ClientConfig = { clientId: string; clientSecret: string };
 export type Tokens = { access_token: string; refresh_token: string | null; expires_at: string | null };
 export type Account = { id: string; name: string };
@@ -54,9 +57,13 @@ export const DEFAULT_URLS: TrackerUrls = {
 export interface Service {
   key: ServiceKey;
   name: string;
+  /** The site's own page that shows the code or token to copy, for servers it can't send readers back to (AniList only). */
+  pinUrl: string | null;
   /** Where the reader is sent to allow ManhuaReader in. */
   authorizeUrl(c: ClientConfig, redirect: string, state: string, verifier: string): string;
   exchange(c: ClientConfig, code: string, redirect: string, verifier: string): Promise<Tokens>;
+  /** A token the reader copied from the site (AniList's pin page): how long it lasts. */
+  pasted(token: string): Tokens;
   /** A new access token from the refresh token (MyAnimeList's last a month); null when the site has none. */
   refresh(c: ClientConfig, refreshToken: string): Promise<Tokens | null>;
   me(token: string): Promise<Account>;
@@ -82,7 +89,7 @@ export function newState(): string {
   return createHash('sha256').update(randomBytes(32)).digest('base64url');
 }
 
-async function call(url: string, init: RequestInit & { what: string }): Promise<Response> {
+async function call(url: string, init: RequestInit & { what: string; keep401?: boolean }): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
@@ -90,7 +97,7 @@ async function call(url: string, init: RequestInit & { what: string }): Promise<
     } catch {
       throw new HttpError(502, `Can't reach ${init.what}`);
     }
-    if (res.status === 401) throw new Unauthorized(`${init.what} refused the sign-in`);
+    if (res.status === 401 && !init.keep401) throw new Unauthorized(`${init.what} refused the sign-in`);
     // AniList allows 30 to 90 calls a minute: wait as long as it says, once or twice.
     if (res.status === 429 && attempt < 2) {
       const wait = Math.min(65, Number(res.headers.get('retry-after')) || 5);
@@ -101,22 +108,46 @@ async function call(url: string, init: RequestInit & { what: string }): Promise<
   }
 }
 
-async function failure(res: Response, what: string): Promise<HttpError> {
+async function failure(res: Response, what: string, status = 502): Promise<HttpError> {
   let detail = '';
   try {
-    const body = (await res.json()) as { message?: string; error?: string; errors?: { message?: string }[]; hint?: string };
-    detail = body.errors?.[0]?.message ?? body.message ?? body.hint ?? body.error ?? '';
+    const body = (await res.json()) as { message?: string; error?: string; error_description?: string; errors?: { message?: string }[]; hint?: string };
+    detail = body.errors?.[0]?.message ?? body.hint ?? body.error_description ?? body.message ?? body.error ?? '';
   } catch {
     // not JSON
   }
-  return new HttpError(502, `${what} answered ${res.status}${detail ? `: ${detail}` : ''}`);
+  return new HttpError(status, `${what} answered ${res.status}${detail ? `: ${detail}` : ''}`);
 }
+
+/**
+ * Why the site wouldn't trade the code for a token, in words an admin can act on. The usual cause is a
+ * redirect URL that isn't exactly the one registered on the site, or a wrong client secret.
+ */
+async function exchangeFailure(res: Response, what: string): Promise<HttpError> {
+  const e = await failure(res, what, 400);
+  const m = e.message.toLowerCase();
+  let hint = '';
+  if (/redirect/.test(m)) hint = ` The redirect URL in Settings, Admin, List sites must be exactly the one registered on ${what}.`;
+  else if (/client/.test(m) || res.status === 401)
+    hint = ` Check the client ID and secret in Settings, Admin, List sites, and that the redirect URL there is exactly the one registered on ${what}.`;
+  else if (/expired|invalid_grant|code/.test(m)) hint = ' The code may have been used already or expired: press Link again.';
+  return new HttpError(400, `${e.message}.${hint}`.replace(/\.\./g, '.'));
+}
+
+const YEAR_MS = 365 * 86_400_000;
 
 const clamp = (n: number) => Math.max(0, Math.round(n));
 
 // ---------------------------------------------------------------------- AniList
 
-const AL_STATUS: Record<string, Status> = { CURRENT: 'reading', REPEATING: 'reading', PLANNING: 'planning', COMPLETED: 'completed', PAUSED: 'paused', DROPPED: 'dropped' };
+const AL_STATUS: Record<string, Status> = {
+  CURRENT: 'reading',
+  REPEATING: 'reading',
+  PLANNING: 'planning',
+  COMPLETED: 'completed',
+  PAUSED: 'paused',
+  DROPPED: 'dropped',
+};
 const AL_OUT: Record<Status, string> = { reading: 'CURRENT', planning: 'PLANNING', completed: 'COMPLETED', paused: 'PAUSED', dropped: 'DROPPED' };
 const AL_MEDIA = 'id idMal chapters format isAdult startDate { year } synonyms title { romaji english native } coverImage { medium }';
 
@@ -158,7 +189,8 @@ export function anilist(urls: TrackerUrls): Service {
     if (token) headers.Authorization = `Bearer ${token}`;
     const res = await call(urls.anilistApi, { method: 'POST', headers, body: JSON.stringify({ query, variables }), what: 'AniList' });
     const body = (await res.json().catch(() => null)) as { data?: T; errors?: { message?: string; status?: number }[] } | null;
-    if (body?.errors?.some((e) => e.status === 401 || /invalid token|unauthorized/i.test(e.message ?? ''))) throw new Unauthorized('AniList refused the sign-in');
+    if (body?.errors?.some((e) => e.status === 401 || /invalid token|unauthorized/i.test(e.message ?? '')))
+      throw new Unauthorized('AniList refused the sign-in');
     if (!res.ok || !body?.data) {
       const msg = body?.errors?.[0]?.message;
       if (msg) throw new HttpError(502, `AniList: ${msg}`);
@@ -170,7 +202,10 @@ export function anilist(urls: TrackerUrls): Service {
   return {
     key: 'anilist',
     name: 'AniList',
+    pinUrl: `${urls.anilistAuth}/pin`,
     authorizeUrl(c, redirect, state) {
+      // Without a secret AniList hands the token out itself (implicit grant), on the redirect it has on file.
+      if (!c.clientSecret) return `${urls.anilistAuth}/authorize?${new URLSearchParams({ client_id: c.clientId, response_type: 'token' })}`;
       const q = new URLSearchParams({ client_id: c.clientId, redirect_uri: redirect, response_type: 'code', state });
       return `${urls.anilistAuth}/authorize?${q}`;
     },
@@ -180,11 +215,15 @@ export function anilist(urls: TrackerUrls): Service {
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ grant_type: 'authorization_code', client_id: c.clientId, client_secret: c.clientSecret, redirect_uri: redirect, code }),
         what: 'AniList',
+        keep401: true,
       });
-      if (!res.ok) throw await failure(res, 'AniList');
+      if (!res.ok) throw await exchangeFailure(res, 'AniList');
       const t = (await res.json()) as { access_token: string; expires_in?: number };
       // AniList tokens last a year and can't be refreshed: the reader links again then.
       return { access_token: t.access_token, refresh_token: null, expires_at: t.expires_in ? new Date(Date.now() + t.expires_in * 1000).toISOString() : null };
+    },
+    pasted(token) {
+      return { access_token: token, refresh_token: null, expires_at: new Date(Date.now() + YEAR_MS).toISOString() };
     },
     async refresh() {
       return null;
@@ -300,7 +339,7 @@ function malRemote(n: MalNode, s: MalStatus | null | undefined): Remote {
 }
 
 export function myanimelist(urls: TrackerUrls): Service {
-  async function token(c: ClientConfig, form: Record<string, string>): Promise<Tokens> {
+  async function token(c: ClientConfig, form: Record<string, string>, linking = false): Promise<Tokens> {
     const body = new URLSearchParams({ client_id: c.clientId, ...(c.clientSecret ? { client_secret: c.clientSecret } : {}), ...form });
     const res = await fetch(`${urls.malAuth}/token`, {
       method: 'POST',
@@ -310,6 +349,7 @@ export function myanimelist(urls: TrackerUrls): Service {
     }).catch(() => {
       throw new HttpError(502, "Can't reach MyAnimeList");
     });
+    if (!res.ok && linking) throw await exchangeFailure(res, 'MyAnimeList');
     if (res.status === 400 || res.status === 401) throw new Unauthorized('MyAnimeList refused the sign-in');
     if (!res.ok) throw await failure(res, 'MyAnimeList');
     const t = (await res.json()) as { access_token: string; refresh_token?: string; expires_in?: number };
@@ -335,13 +375,24 @@ export function myanimelist(urls: TrackerUrls): Service {
   return {
     key: 'mal',
     name: 'MyAnimeList',
+    pinUrl: null,
     authorizeUrl(c, redirect, state, verifier) {
       // MyAnimeList only supports the "plain" PKCE method: the challenge is the verifier itself.
-      const q = new URLSearchParams({ response_type: 'code', client_id: c.clientId, redirect_uri: redirect, state, code_challenge: verifier, code_challenge_method: 'plain' });
+      const q = new URLSearchParams({
+        response_type: 'code',
+        client_id: c.clientId,
+        redirect_uri: redirect,
+        state,
+        code_challenge: verifier,
+        code_challenge_method: 'plain',
+      });
       return `${urls.malAuth}/authorize?${q}`;
     },
     exchange(c, code, redirect, verifier) {
-      return token(c, { grant_type: 'authorization_code', code, redirect_uri: redirect, code_verifier: verifier });
+      return token(c, { grant_type: 'authorization_code', code, redirect_uri: redirect, code_verifier: verifier }, true);
+    },
+    pasted() {
+      throw new HttpError(400, 'Paste the whole address MyAnimeList sent you to, or the code in it.');
     },
     refresh(c, refreshToken) {
       return token(c, { grant_type: 'refresh_token', refresh_token: refreshToken });
