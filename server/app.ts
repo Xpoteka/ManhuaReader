@@ -531,6 +531,44 @@ export function createApp(opts: AppOptions) {
     }));
   });
 
+  // The agenda's past: what arrived, a day at a time, one entry per series a day, paged back with `before`.
+  router.get('/api/releases', 'user', async (ctx) => {
+    const q = ctx.url.searchParams;
+    const days = int(q.get('days'), 'days', { min: 1, max: 60, fallback: 14 });
+    const tz = int(q.get('tz'), 'tz', { min: -840, max: 840, fallback: 0 });
+    const before = q.get('before') ?? new Date(Date.now() + tz * 60_000 + 86_400_000).toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(before)) throw new HttpError(400, 'before is a date like 2026-12-06');
+    const scope = q.get('scope') ?? 'server';
+    if (scope !== 'server' && scope !== 'mine') throw new HttpError(400, 'scope is server or mine');
+    const shelf = shelfIds(db, ctx.user.id);
+    if (scope === 'mine' && !shelf.size) return { days: [], more: false, before: null };
+    const hide = hides(ctx.user);
+    const found = library.releases(before, days, tz, scope === 'mine' ? [...shelf] : undefined);
+    const progress = progressMap(db, ctx.user.id, [...new Set(found.days.flatMap((d) => d.items.map((g) => g.series.id)))]);
+    const out = found.days
+      .map((d) => ({
+        day: d.day,
+        items: d.items
+          .filter((g) => !(hide && g.series.adult))
+          .map((g) => ({
+            series_id: g.series.id,
+            series_title: g.series.title,
+            cover: g.series.cover,
+            poster: g.series.poster,
+            adult: !!g.series.adult,
+            in_library: shelf.has(g.series.id),
+            at: g.at,
+            count: g.chapters.length,
+            first: brief(g.chapters[0], progress),
+            last: brief(g.chapters[g.chapters.length - 1], progress),
+            unread: g.chapters.filter((c) => !progress.get(c.id)?.completed).length,
+          })),
+      }))
+      .filter((d) => d.items.length);
+    const oldest = found.days.length ? found.days[found.days.length - 1].day : null;
+    return { days: out, more: found.more, before: found.more ? oldest : null };
+  });
+
   router.get('/api/series/:id', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const s = seriesOr404(ctx.user, id);

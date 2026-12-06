@@ -446,24 +446,31 @@ test('an empty shelf: a welcome on Home, and Library points to everything', asyn
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
 });
 
-test('calendar: what is coming for my library or everything, what arrived, and signing out', async ({ page }) => {
+test('calendar: one agenda, what arrived above Today and what is coming below it, and signing out', async ({ page }) => {
   await signIn(page);
   await tab(page, 'calendar').click();
-  // ManhuaScraper is connected: Coming up first, on My library
-  await expect(page.getByTestId('calendar-coming')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('calendar')).toContainText('Tower of Tests');
-  await expect(page.getByTestId('calendar')).toContainText('Chapter 4');
-  await expect(page.getByTestId('calendar')).toContainText('On a break');
-  await expect(page.getByTestId('calendar')).not.toContainText('Not Here Yet'); // not in my library
-  await page.getByTestId('calendar-server').click();
-  await expect(page.getByTestId('calendar')).toContainText('Not Here Yet');
-  // Arrived: the chapters this server read, by day
-  await page.getByTestId('calendar-arrived').click();
-  await expect(page.getByTestId('calendar')).toContainText('Paged Saga');
-  // the old Updates address lands there too
+  const agenda = page.getByTestId('calendar');
+  // no switches: everything on one list
+  await expect(page.getByTestId('calendar-coming')).toHaveCount(0);
+  await expect(page.getByTestId('calendar-mine')).toHaveCount(0);
+  // Today: what this server got today, one row per series however many chapters
+  const today = page.getByTestId('agenda-day-today');
+  await expect(today).toContainText('Today');
+  await expect(today.getByTestId(/^arrived-/).first()).toBeVisible();
+  const towerRows = today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' });
+  await expect(towerRows).toHaveCount(1);
+  await expect(towerRows).toContainText(/Chapters \d+ to \d+/);
+  // below Today: what ManhuaScraper expects, also for series not in my library or not here at all
+  await expect(agenda).toContainText('Chapter 4');
+  await expect(agenda).toContainText('Not Here Yet');
+  await expect(agenda).toContainText('On a break');
+  // the whole history is here, so the top says so
+  await expect(page.getByTestId('agenda-start')).toHaveText('Nothing came in before this.');
+  await page.getByTestId('agenda-today').click();
+  await expect(today).toBeInViewport();
+  // the old Updates address lands on the agenda
   await page.goto('/updates?scope=mine');
-  await expect(page.getByTestId('calendar-arrived')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('calendar-mine')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('agenda-day-today')).toBeVisible();
   await settings(page, 'account');
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('sign-in')).toBeVisible();

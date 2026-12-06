@@ -173,6 +173,25 @@ export type Update = ChapterBrief & {
   in_library?: boolean;
 };
 
+/** The chapters of one series that arrived on one day (the agenda's past). */
+export type ReleaseGroup = {
+  series_id: number;
+  series_title: string;
+  cover: string;
+  poster?: string | null;
+  adult: boolean;
+  in_library: boolean;
+  /** When the last of them arrived. */
+  at: string;
+  count: number;
+  first: ChapterBrief;
+  last: ChapterBrief;
+  unread: number;
+};
+export type ReleaseDay = { day: string; items: ReleaseGroup[] };
+/** `before` is the cursor for the page before this one, null when this is the first day there is. */
+export type ReleasePage = { days: ReleaseDay[]; more: boolean; before: string | null };
+
 export type ServerInfo = {
   app: string;
   version: string;
@@ -658,6 +677,12 @@ export class Client {
   /** New chapters, newest first. `perSeries`: only the newest chapter of each series (1.1.0; older servers send every chapter). */
   updates(limit = 50, scope: Scope = 'server', perSeries = false): Promise<Update[]> {
     return this.request(`/api/updates?limit=${limit}&scope=${scope}${perSeries ? '&per_series=true' : ''}`);
+  }
+
+  /** What arrived, `days` days with chapters at a time, before `before` (a YYYY-MM-DD in the reader's time zone). */
+  releases(before?: string, days = 14): Promise<ReleasePage> {
+    const tz = -new Date().getTimezoneOffset();
+    return this.request(`/api/releases?days=${days}&tz=${tz}${before ? `&before=${before}` : ''}`);
   }
 
   series(id: number): Promise<SeriesDetail> {

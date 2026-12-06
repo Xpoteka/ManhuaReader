@@ -1,28 +1,26 @@
 /**
- * The Calendar's "Coming up" agenda from ManhuaScraper's release calendar: series that are late first, then
- * each day from today with the chapters expected on it, then series on a break. Pure, unit tested.
+ * The Calendar's agenda: one list of every release, what arrived on the days before (from this server)
+ * above Today, what is expected after it below (from ManhuaScraper's release calendar, when connected), and
+ * series on a break at the end. Pure, unit tested.
  */
-import type { CalendarEntry, ReleaseCalendar, WatchItem } from './api';
+import type { CalendarEntry, ReleaseCalendar, ReleaseDay, ReleaseGroup, WatchItem } from './api';
 import { longDate } from './dates';
 
-export type AgendaSection =
-  | { key: string; kind: 'late'; title: string; data: WatchItem[] }
-  | { key: string; kind: 'day'; title: string; data: CalendarEntry[] }
-  | { key: string; kind: 'break'; title: string; data: WatchItem[] };
+export type AgendaRow =
+  | { type: 'arrived'; key: string; g: ReleaseGroup }
+  | { type: 'due'; key: string; e: CalendarEntry }
+  | { type: 'late'; key: string; w: WatchItem }
+  | { type: 'break'; key: string; w: WatchItem };
+
+export type AgendaSection = { key: string; when: 'past' | 'today' | 'future' | 'break'; title: string; rows: AgendaRow[] };
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 
-/** "Today", "Tomorrow", then the date written out. */
-export function aheadHeading(iso: string, now = new Date()): string {
-  const days = Math.round((startOfDay(new Date(iso)).getTime() - startOfDay(now).getTime()) / 86_400_000);
-  if (days <= 0) return 'Today';
-  if (days === 1) return 'Tomorrow';
-  return longDate(new Date(iso), now);
-}
+const num = (x: number) => (Number.isInteger(x) ? String(x) : String(Math.round(x * 10) / 10));
 
 /** "Chapter 61", "Chapters 61 and 62", "Chapters 61 to 64". */
 export function chaptersLabel(numbers: number[] | undefined): string {
-  const n = (numbers ?? []).map((x) => (Number.isInteger(x) ? String(x) : String(Math.round(x * 10) / 10)));
+  const n = (numbers ?? []).map(num);
   if (!n.length) return 'Next chapter';
   if (n.length === 1) return `Chapter ${n[0]}`;
   if (n.length === 2) return `Chapters ${n[0]} and ${n[1]}`;
@@ -49,28 +47,75 @@ export function lateLine(w: WatchItem): string {
   return `${what}, ${days} ${days === 1 ? 'day' : 'days'} late`;
 }
 
-export function agenda(cal: ReleaseCalendar, now = new Date()): AgendaSection[] {
-  const out: AgendaSection[] = [];
-  const late = cal.watch.filter((w) => w.status === 'delayed');
-  if (late.length) out.push({ key: 'late', kind: 'late', title: 'Late', data: late });
-  const today = startOfDay(now).getTime();
-  const days = new Map<number, CalendarEntry[]>();
-  for (const e of cal.entries) {
-    if (e.kind !== 'known' && e.kind !== 'estimate') continue; // released: see Arrived; late: in Late
+/** A local day as YYYY-MM-DD. */
+export function ymd(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** "Today", "Yesterday", "Tomorrow", then the date written out, for a local YYYY-MM-DD. */
+export function dayTitle(day: string, now = new Date()): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  const diff = Math.round((date.getTime() - startOfDay(now).getTime()) / 86_400_000);
+  if (diff === 0) return 'Today';
+  if (diff === -1) return 'Yesterday';
+  if (diff === 1) return 'Tomorrow';
+  return longDate(date, now);
+}
+
+/** "Chapter 61", "Chapters 61 and 62", "Chapters 1 to 50" for what arrived of a series on a day. */
+export function arrivedLine(g: ReleaseGroup): string {
+  if (g.count === 1) return g.last.label;
+  const [a, b] = [g.first.number, g.last.number];
+  if (a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) return `${g.count} chapters`;
+  if (g.count === 2) return chaptersLabel([a, b]);
+  return `Chapters ${num(a)} to ${num(b)}`;
+}
+
+/**
+ * The whole agenda, oldest first: the days with chapters that arrived (`past`, any order), Today (what
+ * arrived today, late series, what is due today), the days ahead from the release calendar (`cal`, null
+ * without ManhuaScraper), then series on a break. Today is always there, so the list can open on it.
+ */
+export function timeline(past: ReleaseDay[], cal: ReleaseCalendar | null, now = new Date()): AgendaSection[] {
+  const today = ymd(now);
+  const mineFirst = (rows: AgendaRow[]) =>
+    rows.sort((a, b) => (a.type === 'arrived' && b.type === 'arrived' ? Number(b.g.in_library) - Number(a.g.in_library) : 0));
+  const arrived = (d: ReleaseDay): AgendaRow[] => mineFirst(d.items.map((g) => ({ type: 'arrived' as const, key: `a${d.day}-${g.series_id}`, g })));
+  const seen = new Set<string>();
+  const before = [...past]
+    .filter((d) => d.day < today && !seen.has(d.day) && seen.add(d.day))
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map((d): AgendaSection => ({ key: `d${d.day}`, when: 'past', title: dayTitle(d.day, now), rows: arrived(d) }));
+
+  const todayRows: AgendaRow[] = past.filter((d) => d.day === today).flatMap(arrived);
+  const ahead = new Map<string, AgendaRow[]>();
+  for (const w of cal?.watch ?? []) if (w.status === 'delayed') todayRows.push({ type: 'late', key: `l${w.scraper_series_id}`, w });
+  for (const e of cal?.entries ?? []) {
+    if (e.kind !== 'known' && e.kind !== 'estimate') continue; // released ones are in what arrived; late ones above
     const at = new Date(e.at);
     if (Number.isNaN(at.getTime())) continue;
-    // a chapter due earlier and not out yet is due today
-    const day = Math.max(startOfDay(at).getTime(), today);
-    if (startOfDay(at).getTime() < today && !e.due && e.kind !== 'known') continue;
-    const list = days.get(day) ?? [];
-    list.push(e);
-    days.set(day, list);
+    let day = ymd(at);
+    if (day < today) {
+      if (!e.due && e.kind !== 'known') continue;
+      day = today; // due earlier and not out yet: due today
+    }
+    const row: AgendaRow = { type: 'due', key: `e${e.scraper_series_id}-${e.at}`, e };
+    if (day === today) todayRows.push(row);
+    else ahead.set(day, [...(ahead.get(day) ?? []), row]);
   }
-  for (const day of [...days.keys()].sort((a, b) => a - b)) {
-    const list = days.get(day)!.sort((a, b) => a.at.localeCompare(b.at) || a.title.localeCompare(b.title));
-    out.push({ key: `d${day}`, kind: 'day', title: aheadHeading(new Date(day).toISOString(), now), data: list });
-  }
-  const pause = cal.watch.filter((w) => w.status === 'hiatus');
-  if (pause.length) out.push({ key: 'break', kind: 'break', title: 'On a break', data: pause });
-  return out;
+  const byTime = (a: AgendaRow, b: AgendaRow) =>
+    a.type === 'due' && b.type === 'due' ? a.e.at.localeCompare(b.e.at) || a.e.title.localeCompare(b.e.title) : 0;
+  const after = [...ahead.keys()]
+    .sort()
+    .map((day): AgendaSection => ({ key: `d${day}`, when: 'future', title: dayTitle(day, now), rows: ahead.get(day)!.sort(byTime) }));
+  const pause = (cal?.watch ?? []).filter((w) => w.status === 'hiatus');
+  return [
+    ...before,
+    { key: 'today', when: 'today', title: 'Today', rows: todayRows },
+    ...after,
+    ...(pause.length
+      ? [{ key: 'break', when: 'break' as const, title: 'On a break', rows: pause.map((w) => ({ type: 'break' as const, key: `b${w.scraper_series_id}`, w })) }]
+      : []),
+  ];
 }

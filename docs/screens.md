@@ -9,7 +9,7 @@ There are four places, in the sidebar on wide screens and in the tab bar on phon
 | Home | ![Home on a phone](screenshots/phone-home.png) | ![Home on a computer](screenshots/desktop-home.png) |
 | Library | ![Library on a phone](screenshots/phone-library.png) | ![Library on a computer](screenshots/desktop-library.png) |
 | Library filters | ![Filters on a phone](screenshots/phone-library-filters.png) | ![Sorted, filtered on a computer](screenshots/desktop-library-filtered.png) |
-| Calendar | ![Calendar on a phone](screenshots/phone-calendar-coming.png) | ![Calendar on a computer](screenshots/desktop-calendar-coming.png) |
+| Calendar | ![Calendar on a phone](screenshots/phone-calendar-agenda.png) | ![Calendar on a computer](screenshots/desktop-calendar-agenda.png) |
 | Settings | ![Settings on a phone](screenshots/phone-settings.png) | ![Settings, Admin, Users on a computer](screenshots/desktop-settings-admin-users.png) |
 
 ## Navigation
@@ -55,12 +55,13 @@ With nothing on the shelf: Empty with the silence Symbol, "Nothing on your shelf
 
 ## Calendar
 
-Design: [Updates](design/Updates.png), [UpdatesWide](design/UpdatesWide.png), [NightUpdates](design/NightUpdates.png) for the day list. In the app: `src/app/(tabs)/calendar.tsx`, `src/lib/calendar.ts`. Calendar took the place of Updates in 1.2.0; old `/updates` links open its Arrived list.
+Design: [Updates](design/Updates.png), [UpdatesWide](design/UpdatesWide.png), [NightUpdates](design/NightUpdates.png) for the day list. In the app: `src/app/(tabs)/calendar.tsx`, `src/lib/calendar.ts`. Calendar took the place of Updates in 1.2.0 and became one agenda in 1.3.0; old `/updates` links open it.
 
-PageHeader "Calendar". Two Segmented controls: **Coming up** / **Arrived** (only with ManhuaScraper connected; without it the page is Arrived alone), and **My library** / **Everything**.
+PageHeader "Calendar" with a **Today** Button that scrolls back to Today. No switches: one list of every release on the server, day by day, each day a CaptionBox ("Yesterday", "Today", "Tomorrow", then "Thursday 3 December").
 
-- **Coming up**: ManhuaScraper's release calendar for the next five weeks as an agenda. First **Late** (series whose next chapter is overdue: "Chapter 61, 3 days late"), then each day from Today, Tomorrow, then the date written out, each a CaptionBox with the series expected that day, their chapters and a Badge: a date the site gave ("Free at 18:00", solid), or a guess from the series' rhythm ("Likely", "Maybe", "A guess"; "Due now" once its day has come). Last **On a break**, series on hiatus with their last chapter. A row opens the series when it is on this server.
-- **Arrived**: the chapters this server got, one CaptionBox per day ("Today", "Yesterday", "Thursday 3 December"), as Updates was. Unread rows carry the seal dot; read ones the check and `muted-foreground`.
+- It opens on **Today**, its CaptionBox followed by a keyline rule to the edge: what the server got today, series whose next chapter is late ("Chapter 61, 3 days late", Badge Late) and what is due today.
+- **Above**, the days before, CaptionBoxes in `muted-foreground`: what arrived, one row per series a day however many chapters came ("Chapters 1 to 50"); series in your library first. Unread rows carry the seal dot, read ones the check and `muted-foreground`. A single chapter opens in the reader, several open the series. Scrolling up loads two more weeks of days with chapters at a time (the Loader shows meanwhile), until "Nothing came in before this."
+- **Below** (with ManhuaScraper connected), the next five weeks of its release calendar: the series expected each day, their chapters and a Badge, a date the site gave ("Free at 18:00", solid) or a guess from the series' rhythm ("Likely", "Maybe", "A guess"). Last **On a break**, series on hiatus with their last chapter. A row opens the series when it is on this server. Without ManhuaScraper the list ends at Today.
 
 The design's Issue (the reading week) is left out: the app does not count how much you read.
 

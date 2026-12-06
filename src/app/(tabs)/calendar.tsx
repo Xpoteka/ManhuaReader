@@ -1,210 +1,317 @@
 /**
- * Calendar (1.1.0, in place of Updates): "Coming up", ManhuaScraper's agenda of the chapters expected from
- * today (late series first, series on a break last), and "Arrived", the new chapters this server read, one
- * CaptionBox per day. Both for My library or Everything. Without ManhuaScraper only Arrived is there: the
- * Reader never needs it.
+ * Calendar (1.3.0): one agenda of every release. It opens on Today; above it, what this server got on the
+ * days before (one row per series a day, older days load as you scroll up); below it, what ManhuaScraper's
+ * release calendar expects in the coming weeks, then series on a break. Without ManhuaScraper there is
+ * only what arrived: the Reader never needs it.
  */
-import { Link, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
-import { Platform, Pressable, SectionList, useWindowDimensions, View } from 'react-native';
+import type { Href } from 'expo-router';
+import { Link } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import {
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { useTabBarSpace } from '@/components/AppNav';
 import { Cover } from '@/components/Cover';
 import { PageHeader } from '@/components/PageHeader';
-import { Refresh } from '@/components/Refresh';
-import { UpdateRow } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { CaptionBox } from '@/components/ui/caption-box';
-import { Segmented } from '@/components/ui/segmented';
+import { Icon } from '@/components/ui/icon';
+import { Loader } from '@/components/ui/loader';
+import { UnreadDot } from '@/components/ui/stamp';
 import { Text } from '@/components/ui/text';
-import type { CalendarEntry, Scope, Update, WatchItem } from '@/lib/api';
-import { type AgendaSection, agenda, chaptersLabel, entryNote, lateLine } from '@/lib/calendar';
-import { dayLabel, groupByDay } from '@/lib/dates';
+import type { ReleaseCalendar, ReleaseDay, ReleasePage } from '@/lib/api';
+import { type AgendaRow as Row, type AgendaSection, arrivedLine, chaptersLabel, entryNote, lateLine, timeline } from '@/lib/calendar';
+import { dayLabel } from '@/lib/dates';
 import { WIDE_SCREEN } from '@/lib/layout';
-import { linkStamp } from '@/lib/links';
 import { useMe } from '@/lib/me';
+import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 
-type View_ = 'coming' | 'arrived';
-
 const DAY = 86_400_000;
-const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+/** Scrolled this close to the top, the days before load. */
+const NEAR_TOP = 400;
 
 export default function Calendar() {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const wide = width >= WIDE_SCREEN;
   const barSpace = useTabBarSpace();
+  const { client, handleError } = useSession();
   const { me, adultKey } = useMe();
   const connected = !!me?.scraper;
-  const params = useLocalSearchParams<{ scope?: Scope; view?: View_; t?: string }>();
-  // a link says what to show; what the reader picks afterwards is kept with that link's stamp (see Library)
-  const stamp = linkStamp(params);
-  const [picked, setPicked] = useState<{ stamp?: string; scope?: Scope; view?: View_ }>({});
-  const mine = picked.stamp === stamp ? picked : {};
-  const scope: Scope = mine.scope ?? params.scope ?? picked.scope ?? 'mine';
-  const chosen: View_ | null = mine.view ?? params.view ?? picked.view ?? null;
-  const setScope = (v: Scope) => setPicked({ stamp, scope: v, view: chosen ?? undefined });
-  const setView = (v: View_) => setPicked({ stamp, scope, view: v });
-  const view: View_ = connected ? (chosen ?? 'coming') : 'arrived';
+  const key = `agenda-${adultKey}-${connected}`;
 
-  const { data, error, loading, refreshing, reload } = useApi(`calendar-${view}-${scope}-${adultKey}`, async (client) => {
-    if (view === 'arrived') return { kind: 'arrived' as const, updates: await client.updates(100, scope) };
+  const { data, error, loading, reload } = useApi(key, async (c) => {
     const now = Date.now();
-    const cal = await client.calendar(ymd(new Date(now - 30 * DAY)), ymd(new Date(now + 36 * DAY)), scope);
-    return { kind: 'coming' as const, sections: agenda(cal, new Date()) };
+    const [first, cal] = await Promise.all([
+      c.releases(undefined, 14),
+      // the release calendar is an extra: the agenda goes on without it
+      connected ? c.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY))).catch(() => null) : Promise.resolve(null),
+    ]);
+    return { first, cal: cal as ReleaseCalendar | null };
   });
 
-  const header = (
-    <PageHeader
-      title="Calendar"
-      testID="page-title"
-      description={connected ? 'When the next chapters are due, and what came in.' : 'New chapters as your server gets them.'}>
-      <View className="flex-row flex-wrap items-center gap-2">
-        {connected ? (
-          <Segmented
-            label="What to show"
-            value={view}
-            onChange={setView}
-            options={[
-              { value: 'coming', label: 'Coming up', testID: 'calendar-coming' },
-              { value: 'arrived', label: 'Arrived', testID: 'calendar-arrived' },
-            ]}
-          />
-        ) : null}
-        <Segmented
-          label="Whose calendar"
-          value={scope}
-          onChange={setScope}
-          options={[
-            { value: 'mine', label: 'My library', testID: 'calendar-mine' },
-            { value: 'server', label: 'Everything', testID: 'calendar-server' },
-          ]}
-        />
-      </View>
-    </PageHeader>
-  );
+  // the days before the first page, loaded while scrolling up; they belong to `key`
+  const [olderOf, setOlderOf] = useState<{ key: string; pages: ReleasePage[] }>({ key, pages: [] });
+  const older = olderOf.key === key ? olderOf.pages : [];
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  const lastPage = older.length ? older[older.length - 1] : data?.first;
+  const cursor = lastPage?.more ? lastPage.before : null;
 
-  const listStyle = { paddingHorizontal: wide ? 32 : 16, paddingBottom: barSpace + 40, maxWidth: 960, width: '100%' as const, alignSelf: 'center' as const };
-  const caption = (title: string) => (
-    <View className="mb-1 mt-4">
-      <CaptionBox>{title}</CaptionBox>
-    </View>
-  );
+  const scroller = useRef<ScrollViewInstance>(null);
+  const at = useRef({ y: 0, height: 0, viewport: 0 });
+  const keep = useRef<{ y: number; height: number } | null>(null); // where we were before older days were added above
+  const [todayY, setTodayY] = useState<number | null>(null);
+  const placed = useRef<string | null>(null);
+
+  const loadOlder = async () => {
+    if (!client || !cursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await client.releases(cursor, 14);
+      keep.current = { y: at.current.y, height: at.current.height };
+      setOlderOf({ key, pages: [...older, page] });
+    } catch (e) {
+      setOlderError(handleError(e));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  // open on Today, once per load of the page
+  useEffect(() => {
+    if (todayY == null || !data || placed.current === key) return;
+    placed.current = key;
+    scroller.current?.scrollTo({ y: Math.max(0, todayY - 8), animated: false });
+  }, [todayY, data, key]);
+
+  // not enough days above Today to scroll up to: get more straight away
+  useEffect(() => {
+    if (todayY != null && placed.current === key && cursor && !loadingOlder && !olderError && todayY < at.current.viewport) void loadOlder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [todayY, cursor, key]);
 
   if (loading && !data) return <Loading label="Opening the calendar" />;
   if (error && !data) return <ErrorView title="The calendar did not load" message={error} onRetry={() => reload()} />;
-  const refresh = <Refresh refreshing={refreshing} onRefresh={() => reload(true)} />;
 
-  if (!data || data.kind === 'arrived') {
-    const list = data?.kind === 'arrived' ? data.updates : [];
-    return (
-      <SectionList<Update>
+  const days: ReleaseDay[] = [...(data?.first.days ?? []), ...older.flatMap((p) => p.days)];
+  const sections = timeline(days, data?.cal ?? null, new Date());
+  const empty = !days.length && sections.length === 1 && !sections[0].rows.length;
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    at.current.y = e.nativeEvent.contentOffset.y;
+    if (at.current.y < NEAR_TOP && placed.current === key && cursor) void loadOlder();
+  };
+  const onContentSizeChange = (_w: number, h: number) => {
+    const was = keep.current;
+    at.current.height = h;
+    if (!was) return;
+    keep.current = null;
+    // keep what was on screen where it was: move down by what was added above
+    scroller.current?.scrollTo({ y: was.y + (h - was.height), animated: false });
+  };
+  const toToday = () => {
+    if (todayY != null) scroller.current?.scrollTo({ y: Math.max(0, todayY - 8), animated: true });
+    void reload();
+  };
+
+  const pad = wide ? 32 : 16;
+  const column = { maxWidth: 960, width: '100%' as const, alignSelf: 'center' as const, paddingHorizontal: pad };
+
+  return (
+    <View className="flex-1 bg-background">
+      <View style={column}>
+        <PageHeader
+          title="Calendar"
+          testID="page-title"
+          className="pb-2"
+          description={connected ? 'What came in, and when the next chapters are due.' : 'Chapters as your server gets them.'}
+          right={<Button variant="outline" size="sm" title="Today" icon="calendar" testID="agenda-today" onPress={toToday} />}
+        />
+      </View>
+      <ScrollView
+        ref={scroller}
         testID="calendar"
-        className="flex-1 bg-background"
-        sections={groupByDay(list, (u) => u.downloaded_at)}
-        keyExtractor={(u) => String(u.id)}
-        contentContainerStyle={listStyle}
-        ListHeaderComponent={header}
-        renderSectionHeader={({ section }) => caption(section.title)}
-        renderItem={({ item }) => <UpdateRow u={item} testID={`update-${item.id}`} />}
-        ListEmptyComponent={
-          scope === 'mine' ? (
-            <Empty title="No new chapters in your library" text="New chapters of series on your shelf show up here. Everything shows all of them." />
-          ) : (
-            <Empty title="No chapters yet" text="Chapters your server gets show up here, newest first." />
-          )
-        }
-        refreshControl={refresh}
-        stickySectionHeadersEnabled={false}
+        className="flex-1"
+        onScroll={onScroll}
+        scrollEventThrottle={32}
+        onLayout={(e) => (at.current.viewport = e.nativeEvent.layout.height)}
+        onContentSizeChange={onContentSizeChange}
+        contentContainerStyle={[column, { paddingBottom: barSpace + Math.max(40, height * 0.5) }]}>
+        <View className="items-center py-4" testID="agenda-top">
+          {loadingOlder ? (
+            <Loader label="Loading earlier days" />
+          ) : olderError ? (
+            <Button variant="ghost" size="sm" title="Load earlier days" onPress={() => void loadOlder()} />
+          ) : cursor ? (
+            <Button variant="ghost" size="sm" title="Earlier days" onPress={() => void loadOlder()} testID="agenda-earlier" />
+          ) : days.length ? (
+            <Text variant="caption" className="text-muted-foreground" testID="agenda-start">
+              Nothing came in before this.
+            </Text>
+          ) : null}
+        </View>
+        {sections.map((s) => (
+          <View
+            key={s.key}
+            testID={`agenda-day-${s.key}`}
+            onLayout={s.when === 'today' ? (e: LayoutChangeEvent) => setTodayY(e.nativeEvent.layout.y) : undefined}>
+            <Section s={s} />
+          </View>
+        ))}
+        {empty ? (
+          <Empty
+            symbol="asleep"
+            title="Nothing here yet"
+            text={
+              connected
+                ? 'Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.'
+                : 'Chapters your server gets show up here day by day.'
+            }
+          />
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}
+
+function Section({ s }: { s: AgendaSection }) {
+  const today = s.when === 'today';
+  return (
+    <View className={cn('pb-2', today && 'pt-2')}>
+      <View className="mb-1 mt-4 flex-row items-center gap-2">
+        <CaptionBox className={s.when === 'past' ? 'bg-muted-foreground' : undefined}>{s.title}</CaptionBox>
+        {today ? <View className="h-px flex-1 bg-keyline" /> : null}
+      </View>
+      {s.rows.map((r) => (
+        <AgendaItem key={r.key} r={r} />
+      ))}
+      {today && !s.rows.length ? (
+        <Text variant="muted" className="py-3 pl-2">
+          Nothing yet today.
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function AgendaItem({ r }: { r: Row }) {
+  if (r.type === 'arrived') {
+    const g = r.g;
+    const one = g.count === 1;
+    const read = !g.unread;
+    const line = one && g.last.title && g.last.title !== g.last.label ? `${g.last.label}, ${g.last.title}` : arrivedLine(g);
+    return (
+      <AgendaRow
+        href={one ? `/read/${g.last.id}` : `/series/${g.series_id}`}
+        testID={`arrived-${g.series_id}`}
+        seriesId={g.series_id}
+        poster={g.poster}
+        title={g.series_title}
+        line={line}
+        dim={read}
+        right={read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}
+        label={read ? 'read' : g.count > 1 && g.unread < g.count ? `${g.unread} unread` : undefined}
       />
     );
   }
-
+  if (r.type === 'due') {
+    const note = entryNote(r.e);
+    return (
+      <AgendaRow
+        href={r.e.series_id ? `/series/${r.e.series_id}` : null}
+        testID={r.e.series_id ? `agenda-${r.e.series_id}` : undefined}
+        seriesId={r.e.series_id}
+        title={r.e.title}
+        line={chaptersLabel(r.e.numbers)}
+        right={<Badge variant={note.variant} label={note.label} />}
+        label={note.label}
+      />
+    );
+  }
+  const w = r.w;
   return (
-    <SectionList<CalendarEntry | WatchItem, AgendaSection>
-      testID="calendar"
-      className="flex-1 bg-background"
-      sections={data.sections as (AgendaSection & { data: (CalendarEntry | WatchItem)[] })[]}
-      keyExtractor={(item, i) => `${item.scraper_series_id}-${'at' in item ? item.at : item.status}-${i}`}
-      contentContainerStyle={listStyle}
-      ListHeaderComponent={header}
-      renderSectionHeader={({ section }) => caption(section.title)}
-      renderItem={({ item, section }) =>
-        section.kind === 'day' ? (
-          <AgendaRow
-            title={item.title}
-            seriesId={item.series_id}
-            line={chaptersLabel((item as CalendarEntry).numbers)}
-            note={entryNote(item as CalendarEntry)}
-          />
-        ) : section.kind === 'late' ? (
-          <AgendaRow title={item.title} seriesId={item.series_id} line={lateLine(item as WatchItem)} note={{ label: 'Late', variant: 'outline' }} />
-        ) : (
-          <AgendaRow
-            title={item.title}
-            seriesId={item.series_id}
-            line={
-              (item as WatchItem).last_release_at
-                ? `Last chapter ${dayLabel((item as WatchItem).last_release_at!).toLowerCase()}`
-                : 'No chapter for a long time'
-            }
-          />
-        )
-      }
-      ListEmptyComponent={
-        scope === 'mine' ? (
-          <Empty
-            symbol="asleep"
-            title="Nothing due in your library"
-            text="Series on your shelf that ManhuaScraper follows show their next chapters here. Everything shows all of them."
-          />
-        ) : (
-          <Empty symbol="asleep" title="Nothing due" text="ManhuaScraper has no dates or guesses for the coming weeks." />
-        )
-      }
-      refreshControl={refresh}
-      stickySectionHeadersEnabled={false}
+    <AgendaRow
+      href={w.series_id ? `/series/${w.series_id}` : null}
+      testID={w.series_id ? `agenda-${w.series_id}` : undefined}
+      seriesId={w.series_id}
+      title={w.title}
+      line={r.type === 'late' ? lateLine(w) : w.last_release_at ? lastChapter(w.last_release_at) : 'No chapter for a long time'}
+      right={r.type === 'late' ? <Badge variant="outline" label="Late" /> : undefined}
+      label={r.type === 'late' ? 'late' : undefined}
     />
   );
 }
 
-/** A series on the agenda: its cover, the chapters, and a badge for how sure the date is. Opens the series when it is here. */
+/** "Last chapter yesterday", "Last chapter on Monday", "Last chapter on 7 Sep". */
+function lastChapter(iso: string): string {
+  const when = dayLabel(iso);
+  return `Last chapter ${when === 'Today' || when === 'Yesterday' ? when.toLowerCase() : `on ${when}`}`;
+}
+
+/** A row of the agenda: the cover, the series, what came or is coming, and a mark at the right. */
 function AgendaRow({
-  title,
+  href,
+  testID,
   seriesId,
+  poster,
+  title,
   line,
-  note,
+  right,
+  dim,
+  label,
 }: {
-  title: string;
+  href: string | null;
+  testID?: string;
   seriesId: number | null;
+  poster?: string | null;
+  title: string;
   line: string;
-  note?: { label: string; variant: 'outline' | 'wash' | 'solid' };
+  right?: React.ReactNode;
+  dim?: boolean;
+  label?: string;
 }) {
   const body = (
     <Pressable
-      testID={seriesId ? `agenda-${seriesId}` : undefined}
-      disabled={!seriesId}
-      accessibilityLabel={`${title}, ${line}${note ? `, ${note.label}` : ''}`}
+      testID={testID}
+      disabled={!href}
+      accessibilityLabel={[title, line, label].filter(Boolean).join(', ')}
       className={cn(
         'min-h-[52px] flex-row items-center gap-3 border-b-hairline border-border py-2 pl-2 pr-1',
-        seriesId ? Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }) : '',
+        href ? Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }) : '',
       )}>
-      {seriesId ? <Cover seriesId={seriesId} style={{ width: 40 }} small /> : <View className="rounded-sm bg-muted" style={{ width: 40, height: 60 }} />}
+      {seriesId ? (
+        <Cover seriesId={seriesId} poster={poster} style={{ width: 40 }} small />
+      ) : (
+        <View className="rounded-sm bg-muted" style={{ width: 40, height: 60 }} />
+      )}
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text numberOfLines={1} variant="ui-strong">
+        <Text numberOfLines={1} variant={dim ? 'ui' : 'ui-strong'} className={dim ? 'text-muted-foreground' : ''}>
           {title}
         </Text>
         <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
           {line}
         </Text>
       </View>
-      {note ? <Badge variant={note.variant} label={note.label} /> : null}
+      {right ? <View className="min-w-6 items-center">{right}</View> : null}
     </Pressable>
   );
-  return seriesId ? (
-    <Link href={`/series/${seriesId}`} asChild>
+  return href ? (
+    <Link href={href as Href} asChild>
       {body}
     </Link>
   ) : (

@@ -16,11 +16,6 @@ export function libraryHref(opts: { scope?: LibraryScope; q?: string; focus?: bo
   return { pathname: '/library', params };
 }
 
-/** The Calendar: what came out (`arrived`) or what is coming (`coming`), for my library or everything. */
-export function calendarHref(scope: LibraryScope, view?: 'arrived' | 'coming'): Href {
-  return { pathname: '/calendar', params: { scope, ...(view ? { view } : {}), t: String(Date.now()) } };
-}
-
 export function moreHref(kind: MoreKind): Href {
   return { pathname: '/more/[kind]', params: { kind } };
 }

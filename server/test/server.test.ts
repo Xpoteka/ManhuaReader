@@ -385,6 +385,45 @@ describe('reading progress and my library', () => {
     const mine = (await r.call('GET', '/api/updates?per_series=true&scope=mine', { token: reader })).body as { series_id: number }[];
     assert.ok(mine.every((u) => u.series_id === 4));
   });
+  test("releases: a day at a time in the reader's time zone, one entry per series a day, paged back", async () => {
+    const { reader } = await twoUsers(r);
+    const db = r.app.db;
+    db.prepare("UPDATE lib_chapters SET added_at = '2026-12-01T10:00:00.000Z'").run();
+    const late = (db.prepare('SELECT id FROM lib_chapters WHERE series_id = 3 ORDER BY number DESC LIMIT 1').get() as { id: number }).id;
+    db.prepare("UPDATE lib_chapters SET added_at = '2026-12-03T23:30:00.000Z' WHERE id = ?").run(late);
+    type Page = {
+      days: { day: string; items: { series_id: number; count: number; first: { id: number }; last: { id: number }; unread: number; in_library: boolean }[] }[];
+      more: boolean;
+      before: string | null;
+    };
+    const get = async (q: string) => (await r.call('GET', `/api/releases?${q}`, { token: reader })).body as Page;
+    let page = await get('before=2026-12-10&days=1&tz=60');
+    assert.deepEqual(
+      page.days.map((d) => d.day),
+      ['2026-12-04'],
+    ); // 23:30 UTC is the next day an hour east
+    assert.equal(page.days[0].items.length, 1);
+    assert.equal(page.days[0].items[0].series_id, 3);
+    assert.equal(page.days[0].items[0].count, 1);
+    assert.equal(page.days[0].items[0].last.id, late);
+    assert.equal(page.more, true);
+    assert.equal(page.before, '2026-12-04');
+    page = await get(`before=${page.before}&days=14&tz=60`);
+    assert.deepEqual(
+      page.days.map((d) => d.day),
+      ['2026-12-01'],
+    );
+    const ids = page.days[0].items.map((g) => g.series_id);
+    assert.equal(new Set(ids).size, ids.length); // one entry per series
+    assert.ok(!ids.includes(1)); // 18+ hidden
+    const tower = page.days[0].items.find((g) => g.series_id === 3)!;
+    assert.ok(tower.count > 1 && tower.unread === tower.count);
+    assert.notEqual(tower.first.id, tower.last.id);
+    assert.equal(page.more, false);
+    assert.equal(page.before, null);
+    assert.equal((await get('before=2026-12-10&days=1&tz=0')).days[0].day, '2026-12-03');
+    assert.equal((await r.call('GET', '/api/releases?before=yesterday', { token: reader })).status, 400);
+  });
 });
 
 describe('18+ per account', () => {

@@ -68,6 +68,9 @@ export type ChapterDetail = Chapter & {
 };
 
 export type Update = Chapter & { series_id: number; series_title: string; adult: boolean; cover: string; poster: string | null; downloaded_at: string | null };
+/** The chapters of one series that arrived on one day. */
+export type ReleaseGroup = { series: Series; chapters: Chapter[]; at: string };
+export type ReleaseDay = { day: string; items: ReleaseGroup[] };
 
 /** A series' ids on the list sites and its other titles: what list sync matches with. */
 export type SeriesIds = {
@@ -956,6 +959,59 @@ export class Library {
       out.push({ ...c, series_id: s.id, series_title: s.title, adult: s.adult, cover: s.cover, poster: s.poster, downloaded_at: r.at });
     }
     return out;
+  }
+
+  /**
+   * What arrived, day by day (in the reader's time zone, `tz` minutes east of UTC), one entry per series a
+   * day however many chapters it got: the `days` days with chapters before `before` (YYYY-MM-DD), newest
+   * first. `more` says whether there are older days.
+   */
+  releases(before: string, days: number, tz: number, seriesIds?: number[]): { days: ReleaseDay[]; more: boolean } {
+    const shift = `${tz >= 0 ? '+' : ''}${tz} minutes`;
+    const where = seriesIds ? `AND c.series_id IN (${seriesIds.map(() => '?').join(',') || 'NULL'})` : '';
+    const live = 'c.gone_at IS NULL AND s.gone_at IS NULL';
+    const picked = (
+      this.db
+        .prepare(
+          `SELECT DISTINCT date(c.added_at, ?) AS day FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+           WHERE ${live} ${where} AND date(c.added_at, ?) < ? ORDER BY day DESC LIMIT ?`,
+        )
+        .all(shift, ...(seriesIds ?? []), shift, before, days) as { day: string }[]
+    ).map((r) => r.day);
+    if (!picked.length) return { days: [], more: false };
+    const oldest = picked[picked.length - 1];
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.series_id, c.added_at, date(c.added_at, ?) AS day FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+         WHERE ${live} ${where} AND date(c.added_at, ?) >= ? AND date(c.added_at, ?) < ?`,
+      )
+      .all(shift, ...(seriesIds ?? []), shift, oldest, shift, before) as { id: number; series_id: number; added_at: string; day: string }[];
+    const byDay = new Map<string, Map<number, { ids: Set<number>; at: string }>>();
+    for (const r of rows) {
+      const day = byDay.get(r.day) ?? new Map();
+      byDay.set(r.day, day);
+      const g = day.get(r.series_id) ?? { ids: new Set<number>(), at: r.added_at };
+      g.ids.add(r.id);
+      if (r.added_at > g.at) g.at = r.added_at;
+      day.set(r.series_id, g);
+    }
+    const out: ReleaseDay[] = [];
+    for (const day of picked) {
+      const items: ReleaseGroup[] = [];
+      for (const [seriesId, g] of byDay.get(day) ?? []) {
+        const s = this.seriesById(seriesId);
+        if (!s) continue;
+        const chapters = s.chapter_list.filter((c) => g.ids.has(c.id));
+        if (!chapters.length) continue;
+        items.push({ series: s, chapters, at: g.at });
+      }
+      items.sort((a, b) => b.at.localeCompare(a.at) || a.series.title.localeCompare(b.series.title));
+      out.push({ day, items });
+    }
+    const more = !!this.db
+      .prepare(`SELECT 1 FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id WHERE ${live} ${where} AND date(c.added_at, ?) < ? LIMIT 1`)
+      .get(...(seriesIds ?? []), shift, oldest);
+    return { days: out, more };
   }
 
   private chapterRow(id: number): (ChapterRow & { dir: string }) | null {
