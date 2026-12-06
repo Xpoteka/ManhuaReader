@@ -5,32 +5,35 @@ import { cn } from '@/lib/utils';
 
 import { Text, TextClassContext } from './text';
 
-const badgeVariants = cva('flex-row items-center justify-center gap-1 self-start overflow-hidden rounded-full border px-2 py-0.5', {
+/** A small rounded label for one fact (type, status, a tag, a role). Counts are Stamps; headings are CaptionBoxes. */
+const badgeVariants = cva('h-[22px] flex-row items-center gap-1 self-start overflow-hidden rounded-sm border px-1.5', {
   variants: {
     variant: {
-      default: 'border-transparent bg-primary',
-      secondary: 'border-transparent bg-secondary',
-      destructive: 'border-transparent bg-destructive',
-      success: 'border-transparent bg-success',
-      outline: 'border-border',
-      glass: 'border-white/10 bg-black/60',
+      outline: 'border-input',
+      wash: 'border-muted bg-muted',
+      solid: 'border-primary bg-primary',
+      success: 'border-success',
+      destructive: 'border-destructive',
+      onart: 'border-transparent bg-black/75',
+      adult: 'h-5 border-foreground bg-foreground px-[5px]',
     },
   },
-  defaultVariants: { variant: 'default' },
+  defaultVariants: { variant: 'outline' },
 });
 
-const badgeTextVariants = cva('text-xs font-semibold', {
+const badgeTextVariants = cva('font-strong text-xs leading-4', {
   variants: {
     variant: {
-      default: 'text-primary-foreground',
-      secondary: 'text-secondary-foreground',
-      destructive: 'text-white',
-      success: 'text-success-foreground',
       outline: 'text-foreground',
-      glass: 'text-white',
+      wash: 'text-foreground',
+      solid: 'text-primary-foreground',
+      success: 'text-success',
+      destructive: 'text-destructive',
+      onart: 'text-white',
+      adult: 'font-heading text-[11px] text-background',
     },
   },
-  defaultVariants: { variant: 'default' },
+  defaultVariants: { variant: 'outline' },
 });
 
 type BadgeProps = ViewProps & VariantProps<typeof badgeVariants> & { className?: string; label?: string | number };

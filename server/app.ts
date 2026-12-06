@@ -13,7 +13,7 @@ import { Accounts, hidesAdult, maySeeAdult, MIN_PASSWORD, publicUser, type User 
 import { type Db, Settings } from './db.ts';
 import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
 import { importReaderState, type ImportSummary } from './importer.ts';
-import { brief, card, markRead, nextUp, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
+import { brief, card, finishedSince, markRead, nextUp, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
 import { localPath, normalizeUrl, Scraper, type Series } from './scraper.ts';
 
 export type AppOptions = {
@@ -300,6 +300,16 @@ export function createApp(opts: AppOptions) {
       if (out.length >= limit) break;
     }
     return out;
+  });
+
+  // Chapters read to their end since a moment (at most 35 days back): the app groups them by its own days.
+  router.get('/api/week', 'user', (ctx) => {
+    const raw = ctx.url.searchParams.get('since');
+    const floor = Date.now() - 35 * 86_400_000;
+    const at = raw ? Date.parse(raw) : Date.now() - 7 * 86_400_000;
+    if (Number.isNaN(at)) throw new HttpError(400, 'since is an ISO date and time');
+    const since = new Date(Math.max(at, floor)).toISOString();
+    return { since, read: finishedSince(db, ctx.user.id, since) };
   });
 
   router.get('/api/updates', 'user', async (ctx) => {

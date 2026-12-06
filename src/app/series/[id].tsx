@@ -1,97 +1,97 @@
+/**
+ * A series: the SeriesHeader (banner, cover, facts) crossed by the Obi that opens the next page, the
+ * library Seal, "Keep on this device", what it is about, and the chapters by volume.
+ */
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import {
-  ArrowDownWideNarrow,
-  ArrowLeft,
-  ArrowUpNarrowWide,
-  BookmarkCheck,
-  BookmarkPlus,
-  Check,
-  CheckCheck,
-  CircleCheck,
-  Download,
-  Ellipsis,
-  EllipsisVertical,
-  EyeOff,
-  Play,
-  Star,
-  Trash2,
-} from 'lucide-react-native';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Cover, useCoverUri } from '@/components/Cover';
+import { SavingBand } from '@/components/DeviceSheet';
+import { placeIn } from '@/components/SeriesCard';
 import { Links, People, Related, Tags } from '@/components/SeriesExtras';
-import { Sheet, SheetAction } from '@/components/Sheet';
+import { Sheet, SheetAction, useConfirm } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
-import { Fade } from '@/components/ui/fade';
 import { Button, IconButton } from '@/components/ui/button';
+import { CaptionBox } from '@/components/ui/caption-box';
 import { Icon } from '@/components/ui/icon';
-import { Progress } from '@/components/ui/misc';
+import { Loader } from '@/components/ui/loader';
+import { Obi } from '@/components/ui/obi';
+import { SealMark } from '@/components/ui/seal';
+import { UnreadDot } from '@/components/ui/stamp';
+import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
+import { DotRow, ToneFade } from '@/components/ui/tone';
 import type { ChapterItem, SeriesDetail } from '@/lib/api';
-import { confirm } from '@/lib/confirm';
 import { useDownloads } from '@/lib/downloads';
-import { readFraction } from '@/lib/library';
-import { chapterDisplay, groupByVolume, mainCastFirst, publishedRange, scoreLabel, staffByName } from '@/lib/metadata';
+import { mainCastFirst, publishedRange, scoreLabel, staffByName, volumeLabel } from '@/lib/metadata';
+import { formatBytes } from '@/lib/offline-types';
+import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
-import { backgroundAlpha, useColors, useIsDark } from '@/lib/theme';
+import { useColors } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 
-function progressText(ch: ChapterItem): string | null {
+/** "page 9 of 24" for a chapter being read, or null. */
+function placeText(ch: ChapterItem): string | null {
   const p = ch.progress;
-  if (!p) return null;
-  if (p.completed) return 'Read';
+  if (!p || p.completed || (p.page === 0 && !p.pages)) return null;
   const pages = p.pages ?? ch.pages;
-  return pages ? `Page ${p.page + 1} of ${pages}` : `Page ${p.page + 1}`;
+  return pages ? `page ${p.page + 1} of ${pages}` : `page ${p.page + 1}`;
 }
 
-function dateText(iso: string | null): string | null {
+/** "2 Dec", or "2 Dec 2024" in another year. */
+function shortDate(iso: string | null): string | null {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  if (Number.isNaN(d.getTime())) return null;
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year,
+  });
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <View className="min-w-[88px] flex-1 gap-0.5 rounded-xl border border-border bg-card/70 px-3.5 py-2.5">
-      <Text className="text-lg font-bold">{value}</Text>
-      <Text className="text-xs text-muted-foreground">{label}</Text>
-    </View>
-  );
-}
+type Row = { kind: 'volume'; key: string; label: string } | { kind: 'chapter'; key: string; ch: ChapterItem };
 
 export default function SeriesScreen() {
   const c = useColors();
-  const dark = useIsDark();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const seriesId = Number(id);
   const { client, handleError } = useSession();
   const downloads = useDownloads();
+  const { prefs, update } = usePrefs();
   const shelf = useShelf();
+  const [ask, dialog] = useConfirm();
   const { data, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => cl.series(seriesId));
-  const blurred = useCoverUri(seriesId, data?.poster);
+  const art = useCoverUri(seriesId, data?.poster);
   const [newestFirst, setNewestFirst] = useState(true);
   const [expanded, setExpanded] = useState(false);
-  const [menu, setMenu] = useState<{ title: string; actions: SheetAction[] } | null>(null);
+  const [menu, setMenu] = useState<{
+    title: string;
+    actions: SheetAction[];
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const kept = !!prefs.keep[String(seriesId)];
 
-  type Row = { kind: 'volume'; key: string; label: string } | { kind: 'chapter'; key: string; ch: ChapterItem; first: boolean; last: boolean };
   const rows = useMemo(() => {
     const list = data?.chapter_list ?? [];
-    const groups = groupByVolume(newestFirst ? [...list].reverse() : list);
     const out: Row[] = [];
-    groups.forEach((g, gi) => {
-      if (groups.length > 1) out.push({ kind: 'volume', key: `v-${gi}`, label: g.volume ? `Volume ${g.volume}` : 'No volume' });
-      g.chapters.forEach((ch, i) => out.push({ kind: 'chapter', key: String(ch.id), ch, first: i === 0, last: i === g.chapters.length - 1 }));
-    });
+    let last: string | null | undefined;
+    for (const ch of newestFirst ? [...list].reverse() : list) {
+      const v = volumeLabel(ch);
+      if (v && v !== last) out.push({ kind: 'volume', key: `v-${ch.id}`, label: v });
+      last = v;
+      out.push({ kind: 'chapter', key: String(ch.id), ch });
+    }
     return out;
   }, [data, newestFirst]);
 
@@ -103,10 +103,26 @@ export default function SeriesScreen() {
     return () => clearTimeout(t);
   }, [pending, reload]);
 
+  // Keep on this device: unread chapters not on the device yet are saved when the series opens.
+  useEffect(() => {
+    if (!kept || !data || !client || !downloads.supported) return;
+    const missing = data.chapter_list.filter((ch) => !ch.progress?.completed && downloads.stateOf(ch.id) === 'none');
+    if (missing.length)
+      downloads.enqueue(
+        client,
+        missing.map((ch) => ({
+          chapterId: ch.id,
+          label: ch.label,
+          seriesTitle: data.title,
+        })),
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kept, data, client]);
+
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
-  if (loading) return <Loading />;
-  if (error && !data) return <ErrorView message={error} onRetry={() => reload()} />;
+  if (loading) return <Loading label="Opening the series" />;
+  if (error && !data) return <ErrorView title="The series did not load" message={error} onRetry={() => reload()} />;
   if (!data || !client) return null;
   const s: SeriesDetail = data;
 
@@ -129,10 +145,16 @@ export default function SeriesScreen() {
     if (result === null) setData((cur) => (cur ? { ...cur, in_library: !want } : cur));
   }
 
-  function download(list: ChapterItem[]) {
+  function save(list: ChapterItem[]) {
     downloads.enqueue(
       client!,
-      list.filter((ch) => downloads.stateOf(ch.id) === 'none').map((ch) => ({ chapterId: ch.id, label: ch.label, seriesTitle: s.title })),
+      list
+        .filter((ch) => downloads.stateOf(ch.id) === 'none')
+        .map((ch) => ({
+          chapterId: ch.id,
+          label: ch.label,
+          seriesTitle: s.title,
+        })),
     );
   }
 
@@ -140,265 +162,405 @@ export default function SeriesScreen() {
     const read = ch.progress?.completed;
     const actions: SheetAction[] = [
       read
-        ? { label: 'Mark as unread', icon: EyeOff, onPress: () => void mark({ chapter_ids: [ch.id], read: false }) }
-        : { label: 'Mark as read', icon: Check, onPress: () => void mark({ chapter_ids: [ch.id], read: true }), testID: 'mark-read' },
+        ? {
+            label: 'Mark as unread',
+            icon: 'eye-off',
+            onPress: () => void mark({ chapter_ids: [ch.id], read: false }),
+            testID: 'mark-unread',
+          }
+        : {
+            label: 'Mark as read',
+            icon: 'check',
+            onPress: () => void mark({ chapter_ids: [ch.id], read: true }),
+            testID: 'mark-read',
+          },
       {
         label: 'Mark this and earlier as read',
-        icon: CheckCheck,
+        icon: 'check-all',
         onPress: () => void mark({ series_id: s.id, up_to: ch.number, read: true }),
         testID: 'mark-earlier',
       },
     ];
     if (downloads.supported) {
       const st = downloads.stateOf(ch.id);
-      if (st === 'done') actions.push({ label: 'Remove download', icon: Trash2, destructive: true, onPress: () => void downloads.remove([ch.id]) });
-      else if (st === 'none') actions.push({ label: 'Download', icon: Download, onPress: () => download([ch]) });
+      if (st === 'done')
+        actions.push({
+          label: 'Remove from this device',
+          icon: 'trash',
+          destructive: true,
+          onPress: () => void downloads.remove([ch.id]),
+        });
+      else if (st === 'none')
+        actions.push({
+          label: 'Save to this device',
+          icon: 'download',
+          onPress: () => save([ch]),
+        });
     }
-    setMenu({ title: `${s.title} · ${ch.label}`, actions });
+    setMenu({ title: `${s.title}, ${ch.label}`, actions });
   }
 
+  const current = s.next && s.next.progress && !s.next.progress.completed ? s.next : null;
+
   function seriesMenu() {
-    const actions: SheetAction[] = [];
-    if (typeof s.in_library === 'boolean') {
-      actions.push(
-        s.in_library
-          ? { label: 'Remove from my library', icon: BookmarkCheck, onPress: () => void toggleLibrary() }
-          : { label: 'Add to my library', icon: BookmarkPlus, onPress: () => void toggleLibrary() },
-      );
-    }
-    actions.push(
+    const actions: SheetAction[] = [
       {
         label: 'Mark all as read',
-        icon: CheckCheck,
+        icon: 'check-all',
+        testID: 'mark-all-read',
         onPress: async () => {
-          if (await confirm('Mark all as read?', `Every downloaded chapter of ${s.title}.`, 'Mark read')) void mark({ series_id: s.id, read: true });
+          const place = current ? ` Your place in ${current.label} is cleared.` : '';
+          if (
+            await ask({
+              title: 'Mark all as read?',
+              text: `Every chapter of ${s.title} on the server.${place}`,
+              ok: 'Mark read',
+            })
+          )
+            void mark({ series_id: s.id, read: true });
         },
       },
       {
         label: 'Mark all as unread',
-        icon: EyeOff,
+        icon: 'eye-off',
+        testID: 'mark-all-unread',
         onPress: async () => {
-          if (await confirm('Mark all as unread?', `Clears the reading progress of ${s.title}.`, 'Mark unread')) void mark({ series_id: s.id, read: false });
+          if (
+            await ask({
+              title: 'Mark all as unread?',
+              text: `Your progress in ${s.title} is cleared.`,
+              ok: 'Mark unread',
+            })
+          )
+            void mark({ series_id: s.id, read: false });
         },
       },
-    );
+    ];
     if (downloads.supported) {
-      actions.push({ label: 'Download unread chapters', icon: Download, onPress: () => download(s.chapter_list.filter((ch) => !ch.progress?.completed)) });
-      actions.push({ label: 'Download all chapters', icon: Download, onPress: () => download(s.chapter_list) });
+      actions.push({
+        label: 'Save unread chapters to this device',
+        icon: 'download',
+        onPress: () => save(s.chapter_list.filter((ch) => !ch.progress?.completed)),
+      });
+      actions.push({
+        label: 'Save all chapters to this device',
+        icon: 'download',
+        onPress: () => save(s.chapter_list),
+      });
     }
+    actions.push(
+      s.in_library
+        ? {
+            label: 'Remove from my library',
+            icon: 'close',
+            destructive: true,
+            testID: 'remove-from-library',
+            onPress: () => void toggleLibrary(),
+          }
+        : {
+            label: 'Add to my library',
+            icon: 'plus',
+            testID: 'add-to-library',
+            onPress: () => void toggleLibrary(),
+          },
+    );
     setMenu({ title: s.title, actions });
   }
 
   const next = s.next;
-  const nextLabel = next
-    ? next.progress && !next.progress.completed && next.progress.page > 0
-      ? `Continue ${next.label}`
-      : s.read === 0
-        ? `Start reading ${next.label}`
-        : `Read ${next.label}`
+  const obi = next
+    ? {
+        label: placeIn(current) ? `Continue ${next.label}` : s.read === 0 ? `Start reading ${next.label}` : `Read ${next.label}`,
+        meta: placeIn(current) ?? (s.read === 0 ? `${s.chapters} ${s.chapters === 1 ? 'chapter' : 'chapters'}` : undefined),
+      }
     : null;
   const wide = width >= 760;
-  const status = s.status !== 'unknown' ? s.status[0].toUpperCase() + s.status.slice(1) : null;
+  const status = s.status && s.status !== 'unknown' ? s.status[0].toUpperCase() + s.status.slice(1) : null;
   const people = [...new Set([...s.authors, ...s.artists])];
-  const score = scoreLabel({ score: s.score ?? null, rating: s.rating ?? null });
-  const published = publishedRange({ start_date: s.start_date ?? null, end_date: s.end_date ?? null, status: s.status });
-  const cast = mainCastFirst(s.characters).map((p) => ({ name: p.name, sub: p.role, person: p }));
-  // without AniList the staff is just the authors and artists (no pictures), already shown under the title
+  const score = scoreLabel({
+    score: s.score ?? null,
+    rating: s.rating ?? null,
+  });
+  const published = publishedRange({
+    start_date: s.start_date ?? null,
+    end_date: s.end_date ?? null,
+    status: s.status,
+  });
+  const cast = mainCastFirst(s.characters).map((p) => ({
+    name: p.name,
+    sub: p.role,
+    person: p,
+  }));
   const staffList = staffByName(s.staff);
   const staff = staffList.some((x) => x.person.image)
-    ? staffList.map((x) => ({ name: x.name, sub: x.roles.join(', ') || null, person: x.person }))
+    ? staffList.map((x) => ({
+        name: x.name,
+        sub: x.roles.join(', ') || null,
+        person: x.person,
+      }))
     : [];
   const altTitle = s.alt_titles.find((t) => t && t !== s.title);
-  const shelfKnown = typeof s.in_library === 'boolean';
-
-  const actionsRow = (
-    <View className={cn('gap-2', wide ? 'flex-row flex-wrap' : 'w-full')}>
-      {next && nextLabel ? (
-        <Button
-          testID="read-next"
-          size="lg"
-          title={nextLabel}
-          icon={Play}
-          onPress={() => router.push(`/read/${next.id}`)}
-        />
-      ) : s.chapters ? (
-        <Button
-          size="lg"
-          variant="secondary"
-          title="All read · read again"
-          icon={CheckCheck}
-          onPress={() => router.push(`/read/${s.chapter_list[0].id}`)}
-        />
-      ) : null}
-      {shelfKnown ? (
-        <Button
-          testID="toggle-library"
-          size="lg"
-          variant={s.in_library ? 'secondary' : 'outline'}
-          title={s.in_library ? 'In my library' : 'Add to library'}
-          icon={s.in_library ? BookmarkCheck : BookmarkPlus}
-          busy={shelf.pending === s.id}
-          onPress={() => void toggleLibrary()}
-        />
-      ) : null}
-    </View>
-  );
+  const savedHere = Object.values(downloads.index).filter((e) => e.seriesId === s.id);
+  const savedBytes = savedHere.reduce((n, e) => n + e.bytes, 0);
+  // Wide: one centred column, as wide as the chapter list (936 at most), with 32 at the least on each side.
+  const pad = wide ? Math.max(32, (width - 936) / 2) : 16;
+  const bannerH = wide ? 220 : 132;
+  const coverW = wide ? 176 : 112;
+  const bannerUri = s.banner ? client.imageUrl(s.banner) : art.uri;
 
   const header = (
-    <View className="gap-6 pb-3">
-      <View className={cn('gap-6', wide ? 'flex-row items-end' : 'items-center')}>
-        <View className="overflow-hidden rounded-2xl border border-white/10 shadow-2xl shadow-black/50" style={{ width: wide ? 210 : 140 }}>
-          <Cover seriesId={s.id} poster={s.poster} className="rounded-none" />
+    <View className="gap-5 pb-2">
+      {/* SeriesHeader */}
+      <View>
+        <View style={{ height: bannerH }} className="overflow-hidden bg-muted" testID={s.banner ? 'banner' : undefined}>
+          {bannerUri ? (
+            <Image
+              source={{
+                uri: bannerUri,
+                cacheKey: s.banner ? client.url(s.banner) : art.cacheKey,
+              }}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+            />
+          ) : null}
+          <ToneFade color={c.bg} />
         </View>
-        <View className={cn('min-w-0 gap-3', wide ? 'flex-1 pb-1' : 'w-full items-center')}>
-          <View className={cn('flex-row flex-wrap gap-1.5', !wide && 'justify-center')}>
-            {s.type ? <Badge variant="secondary" label={s.type} /> : null}
-            {status ? <Badge variant={s.status === 'ongoing' ? 'success' : 'outline'} label={status} /> : null}
-            {published ? <Badge variant="outline" label={published} /> : s.year ? <Badge variant="outline" label={s.year} /> : null}
+        <View
+          className="flex-row items-end"
+          style={{
+            marginTop: wide ? -120 : -72,
+            paddingHorizontal: pad,
+            gap: wide ? 20 : 12,
+          }}
+        >
+          <Cover seriesId={s.id} poster={s.poster} title={s.title} style={{ width: coverW }} />
+          <View className="min-w-0 flex-1 flex-row flex-wrap gap-1.5" style={{ paddingBottom: obi ? 44 + 12 : 4 }}>
+            {s.type ? <Badge label={s.type} /> : null}
+            {status ? <Badge label={status} /> : null}
+            {published ? <Badge label={published} /> : s.year ? <Badge label={s.year} /> : null}
             {score ? (
-              <Badge variant="outline" testID="score">
-                <Icon as={Star} size={11} className="text-primary" />
+              <Badge testID="score">
+                <Icon name="star" size={12} />
                 <Text>{score}</Text>
               </Badge>
             ) : null}
-            {s.adult ? <Badge variant="destructive" label="18+" /> : null}
+            {s.adult ? <Badge variant="adult" label="18+" /> : null}
           </View>
-          <Text variant="h1" className={cn('text-[30px] leading-tight', !wide && 'text-center text-2xl')} testID="series-title">
+        </View>
+        {obi ? (
+          <View style={{ marginTop: -44 }}>
+            <Obi
+              testID="read-next"
+              label={obi.label}
+              meta={obi.meta}
+              flush
+              style={{ paddingHorizontal: pad }}
+              onPress={() => router.push(`/read/${next!.id}`)}
+            />
+          </View>
+        ) : s.chapters ? (
+          <View style={{ marginTop: 12, paddingHorizontal: pad }}>
+            <Obi testID="read-again" quiet label="All read. Read again" onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
+          </View>
+        ) : null}
+      </View>
+
+      <View className="gap-4" style={{ paddingHorizontal: pad }}>
+        <View className="gap-1">
+          <Text variant={wide ? 'title-xl' : 'title'} testID="series-title">
             {s.title}
           </Text>
           {altTitle ? (
-            <Text numberOfLines={1} className={cn('-mt-2 text-sm text-muted-foreground', !wide && 'text-center')}>
+            <Text numberOfLines={1} variant="muted">
               {altTitle}
             </Text>
           ) : null}
-          {people.length ? (
-            <Text className={cn('text-sm text-muted-foreground', !wide && 'text-center')}>{people.join(' · ')}</Text>
-          ) : null}
-          {wide ? actionsRow : null}
+          {people.length ? <Text variant="muted">{people.join(', ')}</Text> : null}
         </View>
-      </View>
-      {!wide ? actionsRow : null}
-      {shelf.error ? <Text className="text-sm text-destructive">{shelf.error}</Text> : null}
 
-      <View className="flex-row flex-wrap gap-2">
-        <Stat label={s.total_chapters > s.chapters ? `downloaded of ${s.total_chapters}` : 'chapters'} value={String(s.chapters)} />
-        <Stat label="unread" value={String(s.unread)} />
-        <Stat label="read" value={`${Math.round(readFraction(s) * 100)}%`} />
-      </View>
-
-      {s.description ? (
-        <Pressable onPress={() => setExpanded(!expanded)} className="gap-1">
-          <Text numberOfLines={expanded ? undefined : 4} className="text-[15px] leading-6 text-foreground/90">
-            {s.description}
+        <View className="flex-row flex-wrap items-center gap-3">
+          {typeof s.in_library === 'boolean' ? (
+            <Button
+              testID="toggle-library"
+              variant="outline"
+              size="sm"
+              busy={shelf.pending === s.id}
+              onPress={() => void toggleLibrary()}
+              accessibilityLabel={s.in_library ? `${s.title} is in my library. Remove it` : `Add ${s.title} to my library`}
+            >
+              {s.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
+              <Text>{s.in_library ? 'In my library' : 'Add to library'}</Text>
+            </Button>
+          ) : null}
+          <Text variant="caption" className="text-muted-foreground" testID="series-facts">
+            {s.chapters} {s.chapters === 1 ? 'chapter' : 'chapters'}
+            {s.total_chapters > s.chapters ? ` of ${s.total_chapters}` : ''}, {s.unread} unread
           </Text>
-          <Text className="text-sm font-semibold text-primary">{expanded ? 'Show less' : 'Show more'}</Text>
-        </Pressable>
-      ) : null}
+        </View>
+        {shelf.error ? (
+          <Text variant="ui" className="text-destructive">
+            {shelf.error}
+          </Text>
+        ) : null}
 
-      <Tags tags={s.tags} genres={s.genres} />
-      {pending ? <Text className="text-xs text-muted-foreground">Looking up artwork, cast and tags…</Text> : null}
-      <People title="Characters" people={cast} testID="characters" />
-      <People title="Staff" people={staff} testID="staff" />
-      <Related relations={s.relations} />
-      <Links links={s.links} />
-      {notice ? <Text className="text-sm text-destructive">{notice}</Text> : null}
+        {downloads.supported ? (
+          <View className="flex-row items-center gap-4 rounded-lg border border-border bg-card px-4 py-3">
+            <View className="min-w-0 flex-1 gap-0.5">
+              <Text variant="ui-strong">Keep on this device</Text>
+              <Text variant="caption" className="text-muted-foreground">
+                {kept ? 'New chapters are saved as they arrive.' : 'Save new chapters as they arrive.'}
+                {savedHere.length ? ` ${savedHere.length} saved, ${formatBytes(savedBytes)}.` : ''}
+              </Text>
+            </View>
+            <Switch
+              testID="keep-on-device"
+              label="Keep on this device"
+              value={kept}
+              onValueChange={(v) => update({ keep: { ...prefs.keep, [String(s.id)]: v } })}
+            />
+          </View>
+        ) : null}
 
-      <View className="mt-2 flex-row items-center gap-3">
-        <Text variant="h3">Chapters</Text>
-        <Badge variant="secondary" label={s.chapters} className="self-center" />
-        {busy ? <ActivityIndicator color={c.accent} /> : null}
-        <View className="flex-1" />
-        <Button
-          testID="sort-chapters"
-          variant="ghost"
-          size="sm"
-          title={newestFirst ? 'Newest first' : 'Oldest first'}
-          icon={newestFirst ? ArrowDownWideNarrow : ArrowUpNarrowWide}
-          onPress={() => setNewestFirst(!newestFirst)}
-        />
+        {s.description ? (
+          <View className="items-start gap-1">
+            <Text numberOfLines={expanded ? undefined : 4}>{s.description}</Text>
+            {s.description.length > 180 ? (
+              <Button variant="link" size="sm" title={expanded ? 'Show less' : 'Show more'} onPress={() => setExpanded(!expanded)} />
+            ) : null}
+          </View>
+        ) : null}
+
+        <Tags tags={s.tags} genres={s.genres} />
+        {pending ? (
+          <View className="flex-row items-center gap-2">
+            <Loader />
+            <Text variant="caption" className="text-muted-foreground">
+              Looking up artwork, cast and tags
+            </Text>
+          </View>
+        ) : null}
+        <People title="Cast" people={cast} testID="characters" />
+        <People title="Staff" people={staff} testID="staff" />
+        <Related relations={s.relations} />
+        <Links links={s.links} />
+        {notice ? (
+          <Text variant="ui" className="text-destructive">
+            {notice}
+          </Text>
+        ) : null}
+
+        <View className="mt-2 flex-row items-center gap-3">
+          <Text variant="heading">Chapters</Text>
+          {busy ? <Loader /> : null}
+          <View className="flex-1" />
+          <Button
+            testID="sort-chapters"
+            variant="ghost"
+            size="sm"
+            title={newestFirst ? 'Newest first' : 'Oldest first'}
+            icon={newestFirst ? 'sort-down' : 'sort-up'}
+            onPress={() => setNewestFirst(!newestFirst)}
+          />
+        </View>
       </View>
     </View>
   );
 
   return (
     <View className="flex-1 bg-background">
-      {s.banner || blurred.uri ? (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { height: wide ? 440 : 380 }]} testID={s.banner ? 'banner' : undefined}>
-          {s.banner ? (
-            <Image source={{ uri: client.imageUrl(s.banner), cacheKey: client.url(s.banner) }} style={StyleSheet.absoluteFill} contentFit="cover" />
-          ) : (
-            <Image source={{ uri: blurred.uri!, cacheKey: blurred.cacheKey }} style={StyleSheet.absoluteFill} contentFit="cover" blurRadius={50} />
-          )}
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: backgroundAlpha(dark, s.banner ? 0.35 : 0.7) }]} />
-          <Fade color={(a) => backgroundAlpha(dark, a)} style={{ top: '25%' }} />
-        </View>
-      ) : null}
       <FlatList
         testID="chapters"
         data={rows}
         keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: insets.top + 64, paddingBottom: insets.bottom + 40, maxWidth: 1000, width: '100%', alignSelf: 'center' }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.accent} />}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 72 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}
         renderItem={({ item }) => {
+          const inner = { paddingHorizontal: pad } as const;
           if (item.kind === 'volume') {
             return (
-              <Text variant="label" className="mb-2 mt-4">
-                {item.label}
-              </Text>
+              <View style={inner} className="mb-1 mt-4">
+                <CaptionBox>{item.label}</CaptionBox>
+              </View>
             );
           }
-          const { ch, first, last } = item;
-          const read = ch.progress?.completed;
-          const p = progressText(ch);
+          const { ch } = item;
+          const read = !!ch.progress?.completed;
+          const place = placeText(ch);
+          const isCurrent = !!place;
           const dl = downloads.supported ? downloads.stateOf(ch.id) : 'none';
-          const inProgress = ch.progress && !read ? (ch.progress.page + 1) / (ch.progress.pages ?? ch.pages ?? 1) : 0;
-          const date = dateText(ch.published_at);
+          const date = shortDate(ch.published_at);
           return (
-            <View
-              className={cn(
-                'flex-row items-center gap-2 border-x border-border bg-card pl-4 pr-1.5',
-                first && 'rounded-t-xl border-t',
-                last ? 'rounded-b-xl border-b' : 'border-b border-b-border/60',
-              )}>
-              <Pressable
-                testID={`chapter-${ch.id}`}
-                role="link"
-                onPress={() => router.push(`/read/${ch.id}`)}
-                onLongPress={() => chapterMenu(ch)}
-                className={cn('flex-1 flex-row items-center gap-3 py-3', Platform.select({ web: 'cursor-pointer' }))}>
-                <View className={cn('h-2 w-2 rounded-full', read ? 'bg-transparent' : 'bg-primary')} />
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text numberOfLines={1} className={cn('text-[15px]', read ? 'text-muted-foreground' : 'font-semibold')}>
-                    {ch.label}
-                    {chapterDisplay(ch) !== ch.label ? <Text className="font-normal text-muted-foreground"> · {ch.title}</Text> : null}
-                  </Text>
-                  <View className="flex-row items-center gap-2">
-                    {p ? <Text className={cn('text-xs', read ? 'text-muted-foreground' : 'font-medium text-primary')}>{p}</Text> : null}
-                    {p && date ? <Text className="text-xs text-muted-foreground">·</Text> : null}
-                    {date ? <Text className="text-xs text-muted-foreground">{date}</Text> : null}
+            <View style={inner}>
+              <View
+                className={cn(
+                  'min-h-[52px] flex-row items-center gap-3 py-2 pl-2 pr-1',
+                  isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
+                )}
+              >
+                <Pressable
+                  testID={`chapter-${ch.id}`}
+                  role="link"
+                  accessibilityLabel={`${ch.label}${ch.title && ch.title !== ch.label ? `, ${ch.title}` : ''}${read ? ', read' : ''}`}
+                  onPress={() => router.push(`/read/${ch.id}`)}
+                  onLongPress={() => chapterMenu(ch)}
+                  className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}
+                >
+                  <View className="w-3.5 items-center">
+                    {read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}
                   </View>
-                  {inProgress > 0 ? <Progress value={inProgress} className="mt-1 h-1 w-32" /> : null}
-                </View>
-              </Pressable>
-              {dl === 'done' ? <Icon as={CircleCheck} size={18} className="text-success" /> : null}
-              {dl === 'downloading' || dl === 'queued' ? <ActivityIndicator size="small" color={c.accent} /> : null}
-              <IconButton
-                icon={Ellipsis}
-                label={`Actions for ${ch.label}`}
-                onPress={() => chapterMenu(ch)}
-                testID={`chapter-menu-${ch.id}`}
-                iconClassName="text-muted-foreground"
-              />
+                  <View className="min-w-0 shrink gap-0.5">
+                    <Text numberOfLines={1} variant={read ? 'ui' : 'ui-strong'} className={read ? 'text-muted-foreground' : ''}>
+                      {ch.label}
+                      {ch.title && ch.title !== ch.label ? (
+                        <Text variant="ui" className="text-muted-foreground">
+                          {' '}
+                          {ch.title}
+                        </Text>
+                      ) : null}
+                    </Text>
+                    {place ? (
+                      <Text variant="caption-strong" className="text-seal-ink">
+                        {place}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View className="relative h-1.5 min-w-4 flex-1">
+                    <DotRow color={c.tone} />
+                  </View>
+                  {date ? (
+                    <Text variant="caption" className="text-muted-foreground">
+                      {date}
+                    </Text>
+                  ) : null}
+                </Pressable>
+                {dl === 'done' ? <Icon name="downloaded" size={16} className="text-success" /> : null}
+                {dl === 'downloading' ? <Loader className="bg-muted-foreground" label="Saving" /> : null}
+                {dl === 'queued' ? (
+                  <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel="Waiting to save" />
+                ) : null}
+                <IconButton
+                  icon="more"
+                  size="sm"
+                  className="h-8 w-8 px-0"
+                  label={`Actions for ${ch.label}`}
+                  onPress={() => chapterMenu(ch)}
+                  testID={`chapter-menu-${ch.id}`}
+                />
+              </View>
             </View>
           );
         }}
       />
-      <View className="absolute left-0 right-0 flex-row items-center justify-between px-3" style={{ top: insets.top + 10 }}>
-        <IconButton icon={ArrowLeft} label="Back" onPress={back} variant="secondary" className="bg-background/70" testID="series-back" />
-        <IconButton icon={EllipsisVertical} label="Series actions" onPress={seriesMenu} variant="secondary" className="bg-background/70" testID="series-menu" />
+      <View className="absolute left-0 right-0 flex-row items-center justify-between px-3" style={{ top: insets.top + 12 }}>
+        <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="series-back" />
+        <IconButton icon="more-vertical" label="Series actions" onPress={seriesMenu} variant="outline" testID="series-menu" />
+      </View>
+      <View className="absolute bottom-0 left-0 right-0">
+        <SavingBand />
       </View>
       <Sheet title={menu?.title} actions={menu?.actions ?? null} onClose={() => setMenu(null)} />
+      {dialog}
     </View>
   );
 }

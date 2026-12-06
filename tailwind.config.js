@@ -1,6 +1,6 @@
-// Tailwind for ManhuaReader (NativeWind). Colours are CSS variables in src/global.css, shadcn/ui style,
-// and mirrored for native-only spots (navigation, spinners, the reader) in src/lib/theme.ts.
-const { hairlineWidth } = require('nativewind/theme');
+// Tailwind for ManhuaReader (NativeWind): the Ink & Seal design system (docs/design-system.md).
+// Colours are CSS variables in src/global.css, mirrored for native-only spots in src/lib/theme.ts.
+const c = (name) => `hsl(var(--${name}))`;
 
 /** @type {import('tailwindcss').Config} */
 module.exports = {
@@ -10,28 +10,41 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        border: 'hsl(var(--border))',
-        input: 'hsl(var(--input))',
-        ring: 'hsl(var(--ring))',
-        background: 'hsl(var(--background))',
-        foreground: 'hsl(var(--foreground))',
-        primary: { DEFAULT: 'hsl(var(--primary))', foreground: 'hsl(var(--primary-foreground))' },
-        secondary: { DEFAULT: 'hsl(var(--secondary))', foreground: 'hsl(var(--secondary-foreground))' },
-        destructive: { DEFAULT: 'hsl(var(--destructive))', foreground: 'hsl(var(--destructive-foreground))' },
-        success: { DEFAULT: 'hsl(var(--success))', foreground: 'hsl(var(--success-foreground))' },
-        muted: { DEFAULT: 'hsl(var(--muted))', foreground: 'hsl(var(--muted-foreground))' },
-        accent: { DEFAULT: 'hsl(var(--accent))', foreground: 'hsl(var(--accent-foreground))' },
-        popover: { DEFAULT: 'hsl(var(--popover))', foreground: 'hsl(var(--popover-foreground))' },
-        card: { DEFAULT: 'hsl(var(--card))', foreground: 'hsl(var(--card-foreground))' },
-        sidebar: { DEFAULT: 'hsl(var(--sidebar))', foreground: 'hsl(var(--sidebar-foreground))' },
+        border: c('border'),
+        input: c('input'),
+        ring: c('ring'),
+        keyline: c('keyline'),
+        background: c('background'),
+        foreground: c('foreground'),
+        primary: { DEFAULT: c('primary'), foreground: c('primary-foreground') },
+        secondary: { DEFAULT: c('secondary'), foreground: c('secondary-foreground') },
+        muted: { DEFAULT: c('muted'), foreground: c('muted-foreground') },
+        accent: { DEFAULT: c('accent'), foreground: c('accent-foreground') },
+        destructive: { DEFAULT: c('destructive'), foreground: c('destructive-foreground') },
+        success: { DEFAULT: c('success'), foreground: c('success-foreground') },
+        popover: { DEFAULT: c('popover'), foreground: c('popover-foreground') },
+        card: { DEFAULT: c('card'), foreground: c('card-foreground') },
+        sidebar: { DEFAULT: c('sidebar'), foreground: c('sidebar-foreground') },
+        seal: { DEFAULT: c('seal'), foreground: c('seal-foreground'), ink: c('seal-ink'), wash: c('seal-wash') },
+        tone: { DEFAULT: c('tone'), strong: c('tone-strong') },
+        stock: {
+          sakura: c('stock-sakura'),
+          tamago: c('stock-tamago'),
+          wakaba: c('stock-wakaba'),
+          sora: c('stock-sora'),
+          foreground: c('on-stock'),
+        },
+        reader: { DEFAULT: c('reader'), chrome: c('reader-chrome'), foreground: c('reader-foreground'), muted: c('reader-muted') },
       },
-      borderRadius: {
-        xl: 'calc(var(--radius) + 4px)',
-        lg: 'var(--radius)',
-        md: 'calc(var(--radius) - 2px)',
-        sm: 'calc(var(--radius) - 4px)',
+      borderRadius: { sm: '6px', md: '12px', lg: '16px', xl: '24px' },
+      borderWidth: { hairline: '1px', rule: '1.5px', heavy: '3px' },
+      fontFamily: {
+        display: ['MochiyPopOne-Regular'],
+        sans: ['RoundedMplus1c-Medium'],
+        body: ['RoundedMplus1c-Regular'],
+        strong: ['RoundedMplus1c-Bold'],
+        heading: ['RoundedMplus1c-ExtraBold'],
       },
-      borderWidth: { hairline: hairlineWidth() },
     },
   },
   plugins: [],

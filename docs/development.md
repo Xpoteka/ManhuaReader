@@ -6,11 +6,13 @@
 
 ### Styling
 
-Tailwind CSS 3 through [NativeWind](https://www.nativewind.dev) 4 (`className` on React Native components, on web, Android and iOS), with [shadcn/ui](https://ui.shadcn.com)-style components in the manner of [React Native Reusables](https://reactnativereusables.com): the components live in the repo (`src/components/ui/`) and are ours to change. Icons are [Lucide](https://lucide.dev) (`lucide-react-native`).
+Tailwind CSS 3 through [NativeWind](https://www.nativewind.dev) 4 (`className` on React Native components, on web, Android and iOS). The look is the **Ink & Seal** design system: [design-system.md](design-system.md) has the tokens, type, icons and components, [screens.md](screens.md) each screen. The components live in the repo (`src/components/ui/`) and are ours to change.
 
-- Colours are CSS variables in `src/global.css` (`--background`, `--primary` ...), used as `bg-background`, `text-primary` and so on. `dark:` follows the theme in Settings (`useSyncColorScheme` in `src/lib/theme.ts`).
-- `src/lib/theme.ts` mirrors the colours as values for the few places that need them (navigation, spinners, the reader, which is always dark).
-- `cn()` in `src/lib/utils.ts` merges classes. Variants use `class-variance-authority`.
+- Colours are CSS variables in `src/global.css` (`--background`, `--seal`, `--keyline` ...), used as `bg-background`, `text-seal-ink` and so on. `dark:` follows the theme in Settings (`useSyncColorScheme` in `src/lib/theme.ts`), which also mirrors the colours as values for the few places that need them (navigation, SVG drawings, the reader, which is always black).
+- Fonts are bundled in `assets/fonts/` (Mochiy Pop One, M PLUS Rounded 1c in four weights, each its own family because Android can't pick weights) and loaded in `src/app/_layout.tsx` before the splash screen hides.
+- Icons are the app's own, in `src/components/ui/icons.json`, drawn with react-native-svg by `<Icon name>`. There is no icon library (Lucide is gone). The logo and the six state Symbols are in `mark-paths.ts` and `symbol-paths.ts`.
+- `cn()` in `src/lib/utils.ts` merges classes with tailwind-merge, **extended** for our line weights (`border-hairline`, `border-rule`, `border-heavy`) and font families (`font-display`, `font-sans`, `font-body`, `font-strong`, `font-heading`). Add a new custom width or family there too, or tailwind-merge may drop it next to a colour class. Variants use `class-variance-authority`.
+- On the web, don't use `hairlineWidth()` in the Tailwind config (it prints invalid CSS), and give an `<Svg>` a width and height or wrap it in a sized View (react-native-svg's web default is 300 by 150).
 - Config: `tailwind.config.js`, `babel.config.js` (NativeWind's JSX), `metro.config.js` (`withNativeWind`).
 
 ## Layout
@@ -19,11 +21,13 @@ Tailwind CSS 3 through [NativeWind](https://www.nativewind.dev) 4 (`className` o
 src/app/                 screens (file-based routes)
   _layout.tsx            providers, sign-in guard
   login.tsx
-  (tabs)/                My library (index), Server library (browse), Updates, Downloads (apps), Settings
+  (tabs)/                Home (index), Library (my shelf and everything), Updates, Settings
   series/[id].tsx
   read/[id].tsx          the reader
-src/components/          AppNav (sidebar / bottom bar), library grid, series pieces; reader/VerticalReader.tsx and reader/PagedReader.tsx
-src/components/ui/       shadcn-style primitives: Button, Card, Badge, Input, Segmented, Text, Icon ...
+src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, rows), WeekCard (the Issue),
+                         Sheet (menus, confirm), DeviceSheet (saved chapters), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
+src/components/ui/       primitives of the design system: Text, Icon, Button, Badge, Input, Segmented, Switch, Card,
+                         Stamp, Seal, Obi, CaptionBox, Balloon, Loader, Tone, Mark, Symbol
 src/lib/
   api.ts                 client of the ManhuaReader server
   session.tsx            sign-in, token (secure.ts: Keychain/Keystore; secure.web.ts: localStorage)
@@ -34,6 +38,8 @@ src/lib/
   prefs.tsx              reader settings
   shelf.ts, library.ts   My library: add and remove series, sorting and filters
   metadata.ts            rich metadata helpers (tags, cast, volumes)
+  home.ts                Home: greeting, the week, Discover and the other picks
+  theme.ts               colours as values, stocks, the one shadow
 server/                  the ManhuaReader server (see server.md): accounts, progress, libraries, the web app
   app.ts                 the API
   auth.ts                accounts, passwords, sign-ins
@@ -69,7 +75,7 @@ npm run test:server             # the server (node:test) against a fake ManhuaSc
 npm run build:web && npm run e2e   # browser tests on desktop and phone sizes
 ```
 
-The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start-scraper.sh`; `MANHUASCRAPER_PYTHON` picks the Python that has it) and the ManhuaReader server with the web build (`e2e/start-reader.sh`), then check the import of ManhuaScraper 2.x accounts and progress, sign in, read in both modes, check progress sync, marking, 18+ per account, users in Settings and sign-out.
+The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start-scraper.sh`; `MANHUASCRAPER_PYTHON` picks the Python that has it) and the ManhuaReader server with the web build (`e2e/start-reader.sh`), then check the import of ManhuaScraper 2.x accounts and progress, sign in, Home, Library's two scopes and the Seal, read in both modes with the end of a chapter and the week, progress sync, marking (with the confirm dialog), 18+ per account, users in Settings and sign-out.
 
 ## CI and releases
 

@@ -1,24 +1,39 @@
 # Using the reader
 
-## My library and the server library
+## Home
 
-The app keeps two libraries apart:
+Home opens where you left off: the page you stopped on, with **Continue Chapter N** across it, and your other part-read series beside or under it. Below that:
 
-- **My library** is yours: the series you added. The badge counts unread chapters. **Continue reading** at the top shows the series you read last that still have something to read. Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread only** hides series you've finished.
-- **Server library** is everything your ManhuaScraper has downloaded. The bookmark button on a cover adds the series to My library (orange: it is in there; tap again to take it out). **Not in my library** and **In my library** filter the list.
+- **This week**: a dot per day, stamped with how many chapters you finished that day. Finishing a chapter in the reader stamps it.
+- **New in your library**: the newest chapters of the series on your shelf, with **All updates**.
+- Something to read next from your server: **Discover** (close to the genres you read), **New on your server**, **Short reads**, **Start something new** and **Read again**.
 
-A series can also be added or removed with **Add to library** on its page. Taking a series out of My library keeps its chapters on the server and your reading progress.
+When you have read everything, Home says so; on your first day it welcomes you and picks a series to start with. Search at the top opens Library with what you typed.
 
-On a computer or tablet the libraries, **Updates**, **Downloads** and **Settings** are in the sidebar; on a phone they are in the bar at the bottom. Pull down (apps) to refresh.
+## Library
+
+Library holds both your shelf and everything on the server. **My library** / **Everything** switches between them.
+
+- **My library** is yours: the series you added. The red Stamp on a cover counts unread chapters.
+- **Everything** is all that ManhuaScraper has downloaded. The Seal in the corner of a cover is stamped when the series is on your shelf and dashed when it isn't (on a computer it shows when you point at the cover). Tap it to add the series or take it out.
+
+Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread only** hides series you've finished, and **On this device** (apps) shows only what is saved. A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf keeps its chapters on the server and your reading progress.
+
+On a computer or tablet Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone they are in the bar at the bottom. Pull down (apps) to refresh.
+
+## Updates
+
+The newest downloaded chapters, by day, for your library or everything, under how many arrived this week.
 
 ## Series
 
 The page shows what ManhuaScraper knows about the series: banner, score, publication dates, tags (spoiler tags stay hidden until you tap **spoiler tags**), characters, staff, related series and links. A related series that is on your server opens in the app.
 
-The orange button starts or continues where you are: the chapter in progress, or the first unread chapter after the last one you read. Each chapter shows **Read** or the page you stopped on.
+The red band across the page starts or continues where you are: the chapter in progress, or the first unread chapter after the last one you read. Unread chapters have a red dot, read ones a tick, and the chapter you are in shows the page you stopped on.
 
-- Tap a chapter to read it. Long-press it, or tap **⋯**, for **Mark as read/unread**, **Mark this and earlier as read**, and **Download** (apps).
-- **⋮** at the top: add to or remove from My library, mark all read or unread, download unread or all chapters (apps).
+- Tap a chapter to read it. Long-press it, or tap **⋯**, for **Mark as read** or **unread**, **Mark this and earlier as read**, and **Save to this device** (apps).
+- **⋮** at the top: mark all as read or unread (it asks first), save unread or all chapters to this device (apps), add to or remove from My library.
+- **Keep on this device** (apps) saves new chapters of the series as they arrive.
 - **Newest first / Oldest first** switches the order.
 
 ## Reader
@@ -33,11 +48,15 @@ The orange button starts or continues where you are: the chapter in progress, or
 
 **Vertical / Paged** in the menu switches the mode for this series only. The default for other series is in **Settings › Reading**, as are the page direction (right to left for Japanese manga), the space between pages and the page width on large screens.
 
-Reaching the last page marks a chapter read. Your place is saved on the ManhuaReader server a moment after each page, and when you leave the reader or the app.
+Reaching the last page marks a chapter read, stamps it in your week and shows what comes next: **To be continued** with the next chapter, or **You're caught up**. Your place is saved on the ManhuaReader server a moment after each page, and when you leave the reader or the app.
 
-## Downloads (Android and iOS)
+## Saved on this device (Android and iOS)
 
-Downloaded chapters open without a connection, also from the **Downloads** tab, which lists them by series with their size. Remove one chapter or a whole series there. Pages you read online are also cached for a while (clear it in **Settings › Image cache**). The web app has no downloads: browsers can clear stored files at any time.
+Saved chapters open without a connection. Save them from a chapter's menu, a series' menu, or with **Keep on this device** on a series. While chapters save, a band above the tab bar shows which one; tap it, the **On this device** chip in Library, or **Settings › On this device › Manage** to see what is saved by series with its size, cancel what is waiting or remove a series. **Tidy up after reading** (off until you turn it on) removes a chapter a week after you finish it. Without a connection, Library shows what is on this device. Pages you read online are also cached for a while (clear it in **Settings › Server › Image cache**). The web app saves nothing: browsers can clear stored files at any time.
+
+## Appearance
+
+**Settings › Appearance** picks **System**, **Paper** (light) or **Night** (black, which switches an OLED screen off behind the pages). The reader is always black.
 
 ## 18+ content
 

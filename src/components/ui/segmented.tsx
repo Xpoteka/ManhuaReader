@@ -1,13 +1,12 @@
-/** shadcn "Tabs" list look: a muted track with the chosen option raised. One choice of several. */
-import type { LucideIcon } from 'lucide-react-native';
+/** One choice of a few, as joined cells in a ruled box (Segmented), and filters that combine (FilterChip). */
 import { Platform, Pressable, View } from 'react-native';
 
 import { cn } from '@/lib/utils';
 
-import { Icon } from './icon';
+import { Icon, type IconName } from './icon';
 import { Text } from './text';
 
-export type SegmentOption<T extends string | number> = { value: T; label: string; icon?: LucideIcon; testID?: string };
+export type SegmentOption<T extends string | number> = { value: T; label: string; icon?: IconName; testID?: string };
 
 export function Segmented<T extends string | number>({
   value,
@@ -15,16 +14,21 @@ export function Segmented<T extends string | number>({
   onChange,
   className,
   size = 'default',
+  label,
 }: {
   value: T;
   options: SegmentOption<T>[];
   onChange: (value: T) => void;
   className?: string;
   size?: 'default' | 'sm';
+  label?: string;
 }) {
   return (
-    <View role="tablist" className={cn('flex-row items-center self-start rounded-lg bg-muted p-1', className)}>
-      {options.map((o) => {
+    <View
+      role="tablist"
+      accessibilityLabel={label}
+      className={cn('flex-row self-start overflow-hidden rounded-md border-rule border-keyline bg-background', className)}>
+      {options.map((o, i) => {
         const active = o.value === value;
         return (
           <Pressable
@@ -35,13 +39,14 @@ export function Segmented<T extends string | number>({
             aria-selected={active}
             onPress={() => onChange(o.value)}
             className={cn(
-              'flex-row items-center justify-center gap-1.5 rounded-md',
-              size === 'sm' ? 'h-7 px-2.5' : 'h-8 px-3',
-              active ? 'bg-background shadow-sm shadow-black/10 dark:bg-input/60' : '',
-              Platform.select({ web: cn('outline-none transition-all', !active && 'hover:bg-background/50') }),
+              'flex-row items-center justify-center gap-1.5',
+              size === 'sm' ? 'h-[27px] px-2.5' : 'h-[33px] px-3',
+              i > 0 && 'border-l-rule border-keyline',
+              active ? 'bg-primary' : 'active:bg-accent',
+              Platform.select({ web: cn('outline-none focus-visible:bg-accent', !active && 'hover:bg-accent') }),
             )}>
-            {o.icon ? <Icon as={o.icon} size={14} className={active ? 'text-foreground' : 'text-muted-foreground'} /> : null}
-            <Text className={cn('text-sm font-medium', active ? 'text-foreground' : 'text-muted-foreground')}>{o.label}</Text>
+            {o.icon ? <Icon name={o.icon} size={14} className={active ? 'text-primary-foreground' : 'text-foreground'} /> : null}
+            <Text className={cn('font-strong text-[13px] leading-[18px]', active ? 'text-primary-foreground' : 'text-foreground')}>{o.label}</Text>
           </Pressable>
         );
       })}
@@ -49,7 +54,7 @@ export function Segmented<T extends string | number>({
   );
 }
 
-/** A rounded pill that toggles a filter on and off. */
+/** A rounded toggle for one filter, filled in ink with a tick when it is on. */
 export function FilterChip({
   label,
   active,
@@ -60,9 +65,10 @@ export function FilterChip({
   label: string;
   active?: boolean;
   onPress: () => void;
-  icon?: LucideIcon;
+  icon?: IconName;
   testID?: string;
 }) {
+  const shown = active ? 'check' : icon;
   return (
     <Pressable
       testID={testID}
@@ -71,12 +77,12 @@ export function FilterChip({
       accessibilityState={{ checked: !!active }}
       onPress={onPress}
       className={cn(
-        'h-8 flex-row items-center gap-1.5 rounded-full border px-3',
-        active ? 'border-primary/40 bg-primary/15' : 'border-border bg-background dark:bg-input/30',
-        Platform.select({ web: cn('outline-none transition-colors', !active && 'hover:bg-accent') }),
+        'h-9 flex-row items-center gap-1.5 rounded-md border-rule px-3',
+        active ? 'border-primary bg-primary' : 'border-keyline bg-background active:bg-accent',
+        Platform.select({ web: cn('outline-none focus-visible:ring-2 focus-visible:ring-ring', !active && 'hover:bg-accent') }),
       )}>
-      {icon ? <Icon as={icon} size={14} className={active ? 'text-primary' : 'text-muted-foreground'} /> : null}
-      <Text className={cn('text-sm font-medium', active ? 'text-primary' : 'text-foreground')}>{label}</Text>
+      {shown ? <Icon name={shown} size={14} className={active ? 'text-primary-foreground' : 'text-foreground'} /> : null}
+      <Text className={cn('font-strong text-[13px] leading-[18px]', active ? 'text-primary-foreground' : 'text-foreground')}>{label}</Text>
     </Pressable>
   );
 }

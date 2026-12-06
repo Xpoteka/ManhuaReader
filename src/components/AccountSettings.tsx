@@ -2,12 +2,12 @@
  * The signed-in account in Settings: who you are, whether to show 18+ series (when an admin allows
  * it), and a new password. Accounts live on the ManhuaReader server.
  */
-import { KeyRound, LogOut } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
+import { Avatar } from '@/components/AppNav';
+import { SettingRow, SettingsCard } from '@/components/SettingsCard';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
@@ -52,9 +52,9 @@ export function AccountSettings() {
   async function changePassword() {
     if (!client) return;
     setMessage(null);
-    if (!current) return setMessage({ text: 'Enter your current password', error: true });
-    if (password.length < MIN_PASSWORD) return setMessage({ text: `The new password needs at least ${MIN_PASSWORD} characters`, error: true });
-    if (password !== confirm) return setMessage({ text: 'The two new passwords are not the same', error: true });
+    if (!current) return setMessage({ text: 'Enter your current password.', error: true });
+    if (password.length < MIN_PASSWORD) return setMessage({ text: `Use at least ${MIN_PASSWORD} characters.`, error: true });
+    if (password !== confirm) return setMessage({ text: 'The two new passwords are not the same.', error: true });
     setSaving(true);
     try {
       const res = await client.updateMe({ password, current_password: current });
@@ -76,98 +76,93 @@ export function AccountSettings() {
   const name = account?.username;
 
   return (
-    <View className="gap-2" testID="account-settings">
-      <View className="gap-0.5 px-1">
-        <Text className="text-base font-semibold">Account</Text>
-        {accounts ? <Text className="text-sm text-muted-foreground">Your reading progress and your library are your own.</Text> : null}
-      </View>
-      <Card className="gap-0 py-0">
-        <View className={cn('flex-row flex-wrap items-center gap-3 px-5 py-3.5', (accounts && me) || message ? 'border-b border-border/70' : '')}>
-          <View className="h-10 w-10 items-center justify-center rounded-full bg-primary/15">
-            <Text className="text-base font-bold uppercase text-primary">{(name ?? 'o').slice(0, 1)}</Text>
-          </View>
-          <View className="min-w-[140px] flex-1 gap-0.5">
-            <Text testID="account-name" className="text-[15px] font-medium">
-              {name ?? 'Logins are off on this server'}
-            </Text>
-            {name ? (
-              <Text className="text-xs text-muted-foreground">{role === 'admin' ? 'Admin' : role === 'reader' ? 'Reader' : 'Signed in'}</Text>
-            ) : null}
-          </View>
-          <Button testID="sign-out" title="Sign out" icon={LogOut} variant="outline" size="sm" onPress={() => void signOut()} />
-        </View>
-
-        {accounts && me ? (
-          <View className={cn('flex-row flex-wrap items-center gap-3 px-5 py-3.5', me.can_change_password && 'border-b border-border/70')}>
-            <View className="min-w-[160px] flex-1 gap-0.5">
-              <Text className="text-[15px] font-medium">18+ series</Text>
-              <Text className="text-xs text-muted-foreground">
-                {me.allow_adult
-                  ? `${me.show_adult ? 'Shown' : 'Hidden'} now. “Server default” follows what an admin set for everyone (${me.server_shows_adult ? 'shown' : 'hidden'}).`
-                  : 'Hidden. An admin can allow them for your account.'}
-              </Text>
-            </View>
-            {me.allow_adult ? (
-              <Segmented
-                value={choiceOf(me)}
-                onChange={(k) => void chooseAdult(k)}
-                options={(['server', 'show', 'hide'] as AdultChoice[]).map((k) => ({
-                  value: k,
-                  label: k === 'server' ? 'Server default' : k === 'show' ? 'Show' : 'Hide',
-                  testID: `adult-${k}`,
-                }))}
-              />
-            ) : null}
-          </View>
-        ) : null}
-
-        {accounts && me?.can_change_password ? (
-          <View className="gap-2.5 px-5 py-4">
-            <Text className="text-[15px] font-medium">Change password</Text>
-            <Input
-              testID="current-password"
-              icon={KeyRound}
-              value={current}
-              onChangeText={setCurrent}
-              placeholder="Current password"
-              secureTextEntry
-              autoCapitalize="none"
-              textContentType="password"
-              autoComplete="current-password"
-            />
-            <Input
-              testID="new-password"
-              value={password}
-              onChangeText={setPassword}
-              placeholder={`New password (at least ${MIN_PASSWORD} characters)`}
-              secureTextEntry
-              autoCapitalize="none"
-              textContentType="newPassword"
-              autoComplete="new-password"
-            />
-            <Input
-              testID="confirm-password"
-              value={confirm}
-              onChangeText={setConfirm}
-              placeholder="Repeat the new password"
-              secureTextEntry
-              autoCapitalize="none"
-              textContentType="newPassword"
-              autoComplete="new-password"
-              onSubmitEditing={() => void changePassword()}
-            />
-            <View className="flex-row">
-              <Button testID="change-password" title="Change password" variant="secondary" busy={saving} onPress={() => void changePassword()} />
-            </View>
-          </View>
-        ) : null}
-
-        {message ? (
-          <Text testID="account-message" className={cn('px-5 pb-4 text-sm', message.error ? 'text-destructive' : 'text-muted-foreground')}>
-            {message.text}
+    <SettingsCard testID="account-settings" title="Account" description={accounts ? 'Your reading progress and your library are your own.' : undefined}>
+      <View className={cn('flex-row items-center gap-3 py-3', ((accounts && me) || message) && 'border-b-hairline border-border')}>
+        <Avatar name={name} />
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text testID="account-name" variant="ui-strong">
+            {name ?? 'Signed in'}
           </Text>
-        ) : null}
-      </Card>
-    </View>
+          {name ? (
+            <Text variant="caption" className="text-muted-foreground">
+              {role === 'admin' ? 'Admin' : role === 'reader' ? 'Reader' : 'Signed in'}
+            </Text>
+          ) : null}
+        </View>
+        <Button testID="sign-out" title="Sign out" icon="sign-out" variant="outline" size="sm" onPress={() => void signOut()} />
+      </View>
+
+      {accounts && me ? (
+        <SettingRow
+          title="18+ series"
+          below={me.allow_adult}
+          last={!me.can_change_password && !message}
+          description={
+            me.allow_adult
+              ? `${me.show_adult ? 'Shown' : 'Hidden'} now. Server default follows what an admin set for everyone, which is ${me.server_shows_adult ? 'shown' : 'hidden'}.`
+              : 'Hidden. An admin can allow them for your account.'
+          }>
+          {me.allow_adult ? (
+            <Segmented
+              label="18+ series"
+              value={choiceOf(me)}
+              onChange={(k) => void chooseAdult(k)}
+              options={(['server', 'show', 'hide'] as AdultChoice[]).map((k) => ({
+                value: k,
+                label: k === 'server' ? 'Server default' : k === 'show' ? 'Show' : 'Hide',
+                testID: `adult-${k}`,
+              }))}
+            />
+          ) : null}
+        </SettingRow>
+      ) : null}
+
+      {accounts && me?.can_change_password ? (
+        <View className="gap-2.5 pt-3">
+          <Text variant="ui-strong">Change password</Text>
+          <Input
+            testID="current-password"
+            icon="key"
+            value={current}
+            onChangeText={setCurrent}
+            placeholder="Current password"
+            secureTextEntry
+            autoCapitalize="none"
+            textContentType="password"
+            autoComplete="current-password"
+          />
+          <Input
+            testID="new-password"
+            value={password}
+            onChangeText={setPassword}
+            placeholder={`New password, at least ${MIN_PASSWORD} characters`}
+            secureTextEntry
+            autoCapitalize="none"
+            textContentType="newPassword"
+            autoComplete="new-password"
+          />
+          <Input
+            testID="confirm-password"
+            value={confirm}
+            onChangeText={setConfirm}
+            placeholder="Repeat the new password"
+            secureTextEntry
+            autoCapitalize="none"
+            textContentType="newPassword"
+            autoComplete="new-password"
+            onSubmitEditing={() => void changePassword()}
+          />
+          <View className="flex-row">
+            <Button testID="change-password" title="Change password" variant="secondary" busy={saving} onPress={() => void changePassword()} />
+          </View>
+        </View>
+      ) : null}
+
+      {message ? (
+        <Text testID="account-message" variant="ui" className={cn('pt-3', message.error ? 'text-destructive' : 'text-muted-foreground')}>
+          {message.text}
+        </Text>
+      ) : null}
+    </SettingsCard>
   );
 }

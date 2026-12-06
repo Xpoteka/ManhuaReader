@@ -1,35 +1,64 @@
-import type { LucideIcon } from 'lucide-react-native';
+import { useState } from 'react';
 import { Platform, TextInput, View, type TextInputProps } from 'react-native';
 
 import { cn } from '@/lib/utils';
 
-import { Icon } from './icon';
+import { Icon, type IconName } from './icon';
+import { Text } from './text';
 
-type InputProps = TextInputProps & { className?: string; icon?: LucideIcon; containerClassName?: string };
+type InputProps = TextInputProps & {
+  className?: string;
+  icon?: IconName;
+  containerClassName?: string;
+  /** A caption-strong label above the field. Only search may rely on its placeholder. */
+  label?: string;
+  /** One line under the field that says what to do; turns the edge destructive. */
+  error?: string;
+};
 
-export function Input({ className, icon, containerClassName, ...props }: InputProps) {
+/** A 44px text field: `input` edge at rest, `ring` at twice the width on focus. */
+export function Input({ className, icon, containerClassName, label, error, onFocus, onBlur, ...props }: InputProps) {
+  const [focused, setFocused] = useState(false);
   const field = (
-    <TextInput
-      className={cn(
-        'h-11 w-full min-w-0 flex-row items-center rounded-lg border border-input bg-background px-3 text-base text-foreground shadow-sm shadow-black/5 dark:bg-input/30',
-        props.editable === false && 'opacity-50',
-        Platform.select({
-          web: 'outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40',
-          native: 'placeholder:text-muted-foreground/60',
-        }),
-        icon && 'pl-10',
-        className,
-      )}
-      {...props}
-    />
+    <View className="relative w-full justify-center">
+      <TextInput
+        className={cn(
+          'h-11 w-full min-w-0 rounded-md bg-card px-3 font-sans text-base text-foreground',
+          focused ? 'border-heavy border-ring' : error ? 'border-rule border-destructive' : 'border-rule border-input',
+          focused && 'px-[10.5px]',
+          props.editable === false && 'opacity-45',
+          Platform.select({ web: 'outline-none placeholder:text-muted-foreground', native: 'placeholder:text-muted-foreground' }),
+          icon && (focused ? 'pl-[38.5px]' : 'pl-10'),
+          className,
+        )}
+        onFocus={(e) => {
+          setFocused(true);
+          onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          onBlur?.(e);
+        }}
+        aria-invalid={!!error}
+        {...props}
+      />
+      {icon ? (
+        <View pointerEvents="none" className="absolute left-3">
+          <Icon name={icon} size={18} className="text-muted-foreground" />
+        </View>
+      ) : null}
+    </View>
   );
-  if (!icon) return field;
+  if (!label && !error) return containerClassName ? <View className={containerClassName}>{field}</View> : field;
   return (
-    <View className={cn('relative w-full justify-center', containerClassName)}>
+    <View className={cn('w-full gap-1.5', containerClassName)}>
+      {label ? <Text variant="caption-strong">{label}</Text> : null}
       {field}
-      <View pointerEvents="none" className="absolute left-3">
-        <Icon as={icon} size={18} className="text-muted-foreground" />
-      </View>
+      {error ? (
+        <Text variant="caption" className="text-destructive">
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }

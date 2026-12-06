@@ -8,7 +8,7 @@ It keeps everything about readers:
 | --- | --- |
 | `users` | Accounts: user name (not case sensitive), password hash (PBKDF2-SHA256, 600,000 rounds, the same format as ManhuaScraper 2.x), role (`admin` or `reader`), `allow_adult` (set by an admin), `show_adult` (their own choice, `null` follows the server default), `imported_from` (their id in ManhuaScraper 2.x). |
 | `sessions` | One per signed-in device: the SHA-256 of a random token, the device, when it ends (a year). |
-| `progress` | Per account and chapter: page, pages, completed, when. |
+| `progress` | Per account and chapter: page, pages, completed, when, and `completed_at`: when it was first finished (the reading week). |
 | `shelf` | Per account: the series in their library ("My library"). |
 | `settings` | ManhuaScraper's address and API key, the 18+ default, the last import. |
 
@@ -36,6 +36,7 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `GET` | `/api/library?scope=server&all=false` | The server library (series with downloaded chapters; `all=true`: every series), or `scope=mine`: the account's library (also series without downloads). Cards: `id`, `title`, `cover`, `poster`, `type`, `status`, `year`, `genres`, `adult`, `chapters`, `read`, `unread`, `last_read_at`, `latest_chapter`, `next` (where to continue), `in_library`. |
 | `PUT`, `DELETE` | `/api/shelf/{series_id}` | Add a series to the account's library, or take it out. |
 | `GET` | `/api/continue?limit=20` | Series read most recently with something left to read. |
+| `GET` | `/api/week?since=` | Chapters the account finished since `since` (an ISO date; default 7 days back, at most 35 days): `{"since", "read": [{"chapter_id", "series_id", "completed_at"}]}`. `400` on a bad date. Home's week and the end of a chapter count these. |
 | `GET` | `/api/updates?limit=50&scope=server` | Chapters downloaded most recently (`scope=mine`: of the account's library), with their progress. |
 | `GET` | `/api/series/{id}` | The card plus description, artwork, tags, cast, staff, related series, links and `chapter_list` with progress. |
 | `GET` | `/api/series/{id}/cover`, `/api/series/{id}/art/{name}` | Pictures, streamed from ManhuaScraper with its caching headers. |

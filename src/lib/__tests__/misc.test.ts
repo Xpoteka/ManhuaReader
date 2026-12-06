@@ -1,5 +1,5 @@
 import type { SeriesCard } from '../api';
-import { dayLabel, groupByDay } from '../dates';
+import { dayHeading, dayLabel, groupByDay } from '../dates';
 import { cardSubtitle, hasOwnLibrary, readFraction, sortSeries, withInLibrary } from '../library';
 import { formatBytes, groupBySeries, pool } from '../offline-types';
 import { load, loadRaw, save } from '../store';
@@ -38,6 +38,9 @@ test('day labels and grouping', () => {
   expect(dayLabel(new Date(2026, 11, 5, 1).toISOString(), now)).toBe('Today');
   expect(dayLabel(new Date(2026, 11, 4, 23).toISOString(), now)).toBe('Yesterday');
   expect(dayLabel(null, now)).toBe('Earlier');
+  expect(dayHeading(new Date(2026, 11, 3, 12).toISOString(), now)).toBe('Thursday 3 December');
+  expect(dayHeading(new Date(2025, 11, 3, 12).toISOString(), now)).toBe('Wednesday 3 December 2025');
+  expect(dayHeading(new Date(2026, 11, 4, 12).toISOString(), now)).toBe('Yesterday');
   const groups = groupByDay(
     [new Date(2026, 11, 5, 9), new Date(2026, 11, 5, 8), new Date(2026, 11, 4, 8)].map((d) => d.toISOString()),
     (x) => x,
