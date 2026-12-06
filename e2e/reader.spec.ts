@@ -252,7 +252,11 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await library(page, 'mine');
   await tab(page, 'index').click();
   if (info.project.name === 'desktop') {
-    await page.getByTestId('home-search').fill('Paged');
+    // right after the tab switch the field can drop a fill, so type until it holds the words
+    await expect(async () => {
+      await page.getByTestId('home-search').fill('Paged');
+      await expect(page.getByTestId('home-search')).toHaveValue('Paged', { timeout: 500 });
+    }).toPass();
     await page.getByTestId('home-search').press('Enter');
     await expect(page.getByTestId('search').first()).toHaveValue('Paged');
     await expect(tile(page, 'Paged Saga')).toBeVisible();
