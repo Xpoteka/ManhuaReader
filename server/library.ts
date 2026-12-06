@@ -186,6 +186,9 @@ type Found = {
 
 type ScannedPages = { pages: [string, number | null, number | null][]; fingerprint: string; comic: ComicInfo | null };
 
+/** Lets the server answer requests between two pieces of a long scan. */
+const breather = () => new Promise<void>((r) => setImmediate(r));
+
 function readHead(path: string, bytes = 262_144): Buffer {
   const fd = openSync(path, 'r');
   try {
@@ -458,6 +461,11 @@ export class Library {
     return !!this.scanning;
   }
 
+  /** Resolves once no scan is running (for shutting down). */
+  async idle(): Promise<void> {
+    while (this.scanning) await this.scanning.catch(() => undefined);
+  }
+
   /** Folders a webhook named ("Solo Leveling", or a file path in it) as scan targets. */
   targetsFor(folder: string): string[] {
     const top = folder.replace(/\\/g, '/').split('/').filter(Boolean)[0];
@@ -508,12 +516,12 @@ export class Library {
         for (const folder of folders) {
           st.folders++;
           try {
-            const id = this.scanFolder(lib, folder);
+            const id = await this.scanFolder(lib, folder);
             if (id !== null) changed.push(id);
           } catch (e) {
             console.error(`Scan of ${join(lib.path, folder)} failed:`, e);
           }
-          if (st.folders % 10 === 0) await new Promise((r) => setImmediate(r));
+          await breather();
         }
       }
       this.purgeGone();
@@ -537,8 +545,12 @@ export class Library {
     this.db.prepare('DELETE FROM libraries WHERE removed_at IS NOT NULL AND removed_at < ? AND id NOT IN (SELECT library_id FROM lib_series)').run(before);
   }
 
-  /** Reads one series folder when it changed. Returns the series id when something changed, else null. */
-  scanFolder(lib: LibraryRow, folder: string): number | null {
+  /**
+   * Reads one series folder when it changed. Returns the series id when something changed, else null.
+   * The chapter files are read first, one at a time with a breather in between, so the server keeps
+   * answering during a long first scan; only the database writes happen in one go.
+   */
+  async scanFolder(lib: LibraryRow, folder: string): Promise<number | null> {
     const dir = join(lib.path, folder);
     let listing;
     try {
@@ -604,6 +616,27 @@ export class Library {
         sidecar = null;
       }
     }
+    const known = new Map(
+      row
+        ? (
+            this.db.prepare('SELECT file, kind, size, mtime FROM lib_chapters WHERE series_id = ?').all(row.id) as Pick<
+              ChapterRow,
+              'file' | 'kind' | 'size' | 'mtime'
+            >[]
+          ).map((c) => [c.file, c])
+        : [],
+    );
+    const read = new Map<string, ScannedPages | Error>();
+    for (const f of found) {
+      const c = known.get(f.file);
+      if (c && c.size === f.size && c.mtime === f.mtime && c.kind === f.kind) continue;
+      try {
+        read.set(f.file, scanPages(dir, f));
+      } catch (e) {
+        read.set(f.file, e as Error);
+      }
+      await breather();
+    }
     const now = nowIso();
     return tx(this.db, () => {
       if (!row) {
@@ -626,12 +659,19 @@ export class Library {
         let c = byFile.get(f.file);
         let scanned: ScannedPages | null = null;
         if (!c || c.size !== f.size || c.mtime !== f.mtime || c.kind !== f.kind) {
-          try {
-            scanned = scanPages(dir, f);
-          } catch (e) {
-            console.error(`Can't read ${join(dir, f.file)}: ${(e as Error).message}`);
+          let got = read.get(f.file);
+          if (!got) {
+            try {
+              got = scanPages(dir, f); // a revived series' chapter that changed: rare
+            } catch (e) {
+              got = e as Error;
+            }
+          }
+          if (got instanceof Error) {
+            console.error(`Can't read ${join(dir, f.file)}: ${got.message}`);
             continue;
           }
+          scanned = got;
           if (!scanned.pages.length) continue;
         }
         const side = sideChapters.get(f.file);
