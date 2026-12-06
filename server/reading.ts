@@ -78,6 +78,8 @@ export function card(s: Series, progress: Map<number, Progress>, shelf: Set<numb
     unread: chapters.length - read,
     last_read_at: touched.length ? touched[touched.length - 1] : null,
     latest_chapter: s.latest_chapter,
+    added_at: s.added_at,
+    updated_at: s.updated_at,
     next: brief(nextUp(chapters, progress), progress),
     in_library: shelf.has(s.id),
   };

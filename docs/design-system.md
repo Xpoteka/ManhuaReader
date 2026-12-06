@@ -174,7 +174,7 @@ Things move only in answer to an action. A press moves 1px down and right. A cov
 ## Assets
 
 - **Icons** are the app's own set in `src/components/ui/icons.json`, drawn by `<Icon name>`: the 44 icons of `assets/Icons`, plus `home` and `sidebar`, which the app needs for its Home tab and the sidebar toggle. They are solid, one colour and round at every corner; one-stroke shapes (arrows, ticks, the cross) swell where the pen lands. Never mix in Lucide, Material or another set. Sizes: 18 by default, 16 in small Buttons, 19 in the phone tab bar, 20 in the sidebar and icon Buttons, 14 in chips and rows. An icon takes the colour of the text beside it.
-- Names: `alert`, `back`, `check`, `check-all`, `clock`, `close`, `download`, `downloaded`, `drive`, `external`, `eye`, `eye-off`, `forward`, `home`, `key`, `library`, `link`, `lock`, `monitor`, `moon`, `more`, `more-vertical`, `offline`, `pages`, `play`, `plug`, `plus`, `refresh`, `rows`, `search`, `server`, `settings`, `sidebar`, `sign-out`, `skip-back`, `skip-forward`, `sort-az`, `sort-down`, `sort-up`, `star`, `sun`, `swap`, `trash`, `updates`, `user`, `user-plus`.
+- Names: `alert`, `back`, `calendar`, `check`, `check-all`, `chevron`, `clock`, `close`, `download`, `downloaded`, `drive`, `external`, `eye`, `eye-off`, `filter`, `forward`, `home`, `key`, `library`, `link`, `lock`, `monitor`, `moon`, `more`, `more-vertical`, `offline`, `pages`, `play`, `plug`, `plus`, `refresh`, `rows`, `search`, `server`, `settings`, `sidebar`, `sign-out`, `skip-back`, `skip-forward`, `sort-az`, `sort-down`, `sort-up`, `star`, `sun`, `swap`, `trash`, `updates`, `user`, `user-plus`.
 - `play` leads every reading action. `check` means read, `check-all` read up to here, `downloaded` saved on this device, `rows` all chapters of a series. `more` and `more-vertical` open every menu.
 - A new icon: a 24 unit grid with 2 units of margin, strokes at least 1.7 wide, a taper on one-stroke shapes, cut-outs at least 1.5 wide, nothing outline-only.
 - **Symbols** (`<Symbol name>`, `assets/Symbols`) mark states, never an icon or emoji: `silence` (nothing here), `flash` (new), `sweat` (no match), `vein` (failed), `glint` (done), `asleep` (offline).
@@ -197,9 +197,9 @@ Every component of the design system, and where it is in the app. The previews i
 
 | Design system | In the app | Notes |
 | --- | --- | --- |
-| AppNav | `AppNav` in `src/components/AppNav.tsx` | Sidebar on wide screens (folds to a 70px rail); on phones and tablets in portrait, a floating tab bar (see below). Home, Library, Updates, Settings. The Updates Stamp counts chapters from the last 7 days. |
+| AppNav | `AppNav` in `src/components/AppNav.tsx` | Sidebar on wide screens (folds to a 70px rail); on phones and tablets in portrait, a floating tab bar (see below). Home, Library, Calendar, Settings. The Calendar Stamp counts chapters from the last 7 days. |
 | Badge | `ui/badge.tsx` | `outline`, `wash`, `solid`, `success`, `destructive`, `onart` (over a cover), `adult` (18+). |
-| Balloon | `ui/balloon.tsx`, `useToast()` | The app's own voice: "You are offline" in Library, and the short note after an action, "Added to your library." with a stamped Seal, or "Removed from your library. Your place is kept." |
+| Balloon | `ui/balloon.tsx`, `useToast()`, `useAppToast()` in `src/components/Toast.tsx` | The app's own voice: "You are offline" in Library, and the short note after an action, "Added to your library." with a stamped Seal, or "Removed from your library. Your place is kept." |
 | Bookmark | `Bookmark` in `src/components/SeriesCard.tsx` | The page the reader stopped on, with the Obi. The artwork opens the series page (all chapters, with an "All chapters" pill); the Obi opens the page itself. |
 | Button | `ui/button.tsx` (`Button`, `IconButton`) | Variants `default` (ink), `read` (seal, reading actions only), `destructive`, `outline`, `secondary`, `ghost`, `link`; sizes `sm`, `default`, `lg`, `icon`. `busy` shows the Loader. |
 | CaptionBox | `ui/caption-box.tsx` | Ink label boxes heading days and volumes, in place of uppercase labels. |
@@ -232,7 +232,7 @@ Every component of the design system, and where it is in the app. The previews i
 | ScreenLibrary, ScreenLibraryWide | `src/app/(tabs)/library.tsx` | See [Screens](screens.md). |
 | ScreenSeries | `src/app/series/[id].tsx` | |
 | ScreenReader | `src/app/read/[id].tsx`, `src/components/reader/` | |
-| ScreenUpdates | `src/app/(tabs)/updates.tsx` | Without the Issue. |
+| ScreenUpdates | `src/app/(tabs)/calendar.tsx` | The Arrived list of the Calendar, without the Issue. |
 
 Other pieces of screens that the design system does not name: `UpdateRow` (an updated chapter), `DeviceSheet` and `SavingBand` (what is saved on this device, and the band above the tab bar while chapters save), `Tags`, `Related` and `Links` on the series page, `Loading` and `ErrorView` in `states.tsx`, and the Home `Row` with its "See more" link in `src/app/(tabs)/index.tsx`.
 
@@ -243,6 +243,11 @@ These are changes the owner asked for after the design was made.
 - **No reading week.** The Issue, the week tally at the end of a chapter and the week number are gone. The app does not keep score of how much you read.
 - **Floating tab bar on phones.** The design's tab bar is a band that runs off both edges. The app's bar floats instead: a pill with a hairline edge, slightly see-through over the page (blurred on the web), inset from the screen's edges and capped at 520px on tablets. The page runs underneath it, and each screen leaves room at its end so nothing hides behind it. The active item is a solid ink pill. The SavingBand floats above it in the same way.
 - **Home is rows of covers.** Continue reading, then "New on your shelf" (new chapters of your library, when you have any), "Just released" (new chapters on the server), Discover, Short reads and Read again. Each row has a "See more" link to a full page of that row (`src/app/more/[kind].tsx`), or to the right place in Library and Updates.
+- **Calendar instead of Updates** (1.1.0). The fourth place is Calendar (its own `calendar` icon): what is coming, from ManhuaScraper's release calendar, and what arrived, the old Updates list. See [Screens](screens.md#calendar).
+- **Settings as pages** (1.1.0). The design's one long page of Cards became a menu of pages (menu rows: icon, name, a line, `chevron` icon), with the admin Cards under their own Admin menu. The Cards themselves are unchanged.
+- **Sort and filter Sheets in Library** (1.1.0). The design's sort Segmented became a Button opening a Sheet of six sorts, plus a Filters Sheet of FilterChips (`filter` icon); filters that are on show as filled FilterChips under the toolbar.
+- **Pull to refresh on the web** (1.1.0). The apps use the platform's RefreshControl; on phones in the browser `Refresh.web.tsx` draws a round popover balloon with a keyline edge, the `refresh` icon turning as you pull, then the Loader.
+- **Balloons from anywhere** (1.1.0). `useAppToast()` shows a Balloon above the tab bar on whatever screen is open, so an answer that comes later (an ask for a series, the 18+ switch) is still said.
 - **Artwork only in Continue reading.** The Bookmark and ContinueCards show the series artwork, not the page you stopped on, and the artwork opens the series with all its chapters.
 - **Links land in the right place.** A link to Library or Updates says which scope to open (My library or Everything) and can carry a search; the search on Home opens Library on Everything with the field focused. Helpers are in `src/lib/links.ts`.
 - **The browser bar takes the page colour.** `app-shell` (black) stays for the splash and the reader; on the web the theme colour is `background`, so the browser's bar merges with the page in Paper.

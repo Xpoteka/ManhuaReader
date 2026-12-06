@@ -1,14 +1,95 @@
 import type { SeriesCard } from './api';
 
-export type LibrarySort = 'title' | 'recent' | 'unread';
+/** How the Library is sorted. Each has its natural order; `reverse` flips it. */
+export type LibrarySort = 'title' | 'released' | 'recent' | 'unread' | 'chapters' | 'added';
+/** Reading state: anything, with unread chapters, not started, started and not finished, all read. */
+export type ReadState = 'any' | 'unread' | 'new' | 'reading' | 'finished';
+/** When the newest chapter arrived. */
+export type ReleasedWithin = 'any' | 'day' | 'week' | 'month';
 
-/** Search, "unread only" and sorting of a library grid (the server sends it A to Z). */
-export function sortSeries(list: SeriesCard[], sort: LibrarySort, query: string, unreadOnly: boolean): SeriesCard[] {
+export type LibraryFilters = { read: ReadState; released: ReleasedWithin; status: string[]; types: string[]; genres: string[] };
+export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters };
+
+export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [] };
+export const DEFAULT_VIEW: LibraryView = { sort: 'title', reverse: false, filters: NO_FILTERS };
+
+export const SORTS: { value: LibrarySort; label: string; line: string }[] = [
+  { value: 'title', label: 'A to Z', line: 'Title' },
+  { value: 'released', label: 'Just released', line: 'Newest chapter first' },
+  { value: 'recent', label: 'Last read', line: 'What you read last first' },
+  { value: 'unread', label: 'Most unread', line: 'Most chapters waiting first' },
+  { value: 'chapters', label: 'Most chapters', line: 'Longest first' },
+  { value: 'added', label: 'New on the server', line: 'Latest arrivals first' },
+];
+
+const DAY = 86_400_000;
+const WITHIN: Record<Exclude<ReleasedWithin, 'any'>, number> = { day: DAY, week: 7 * DAY, month: 30 * DAY };
+
+const readStateOf = (s: SeriesCard): Exclude<ReadState, 'any' | 'unread'> => (s.chapters > 0 && s.unread === 0 ? 'finished' : s.read > 0 ? 'reading' : 'new');
+
+/** How many filters are on (each list counts once). */
+export function activeFilters(f: LibraryFilters): number {
+  return (f.read !== 'any' ? 1 : 0) + (f.released !== 'any' ? 1 : 0) + (f.status.length ? 1 : 0) + (f.types.length ? 1 : 0) + (f.genres.length ? 1 : 0);
+}
+
+/** A series passes when it matches every filter that is on; within a list (genres, ...) any one value is enough. */
+export function matches(s: SeriesCard, f: LibraryFilters, now = Date.now()): boolean {
+  if (f.read === 'unread' && !(s.unread > 0)) return false;
+  if (f.read !== 'any' && f.read !== 'unread' && readStateOf(s) !== f.read) return false;
+  if (f.released !== 'any') {
+    const at = s.updated_at ? Date.parse(s.updated_at) : NaN;
+    if (!(now - at <= WITHIN[f.released])) return false;
+  }
+  if (f.status.length && !f.status.includes(normal(s.status))) return false;
+  if (f.types.length && !f.types.includes(normal(s.type))) return false;
+  if (f.genres.length && !s.genres.some((g) => f.genres.includes(g))) return false;
+  return true;
+}
+
+const normal = (v: string | null | undefined) => (v ?? '').trim().toLowerCase() || 'unknown';
+
+/** "ongoing" -> "Ongoing", "manhwa" -> "Manhwa". */
+export const labelOf = (v: string) => (v === 'unknown' ? 'Not known' : v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' '));
+
+/** The values a list of series has for status, type and genre, most common first, with their counts. */
+export function filterChoices(list: SeriesCard[]): { status: [string, number][]; types: [string, number][]; genres: [string, number][] } {
+  const count = (pick: (s: SeriesCard) => string[]) => {
+    const m = new Map<string, number>();
+    for (const s of list) for (const v of pick(s)) m.set(v, (m.get(v) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  };
+  return {
+    status: count((s) => [normal(s.status)]),
+    types: count((s) => [normal(s.type)]),
+    genres: count((s) => s.genres),
+  };
+}
+
+/** Search, filters and sorting of a library grid (the server sends it A to Z). */
+export function applyView(list: SeriesCard[], view: LibraryView, query = '', now = Date.now()): SeriesCard[] {
   const q = query.trim().toLowerCase();
-  let out = list.filter((s) => (!q || s.title.toLowerCase().includes(q)) && (!unreadOnly || s.unread > 0));
-  if (sort === 'recent') out = [...out].sort((a, b) => (b.last_read_at ?? '').localeCompare(a.last_read_at ?? ''));
-  if (sort === 'unread') out = [...out].sort((a, b) => b.unread - a.unread);
-  return out;
+  const out = list.filter((s) => (!q || s.title.toLowerCase().includes(q)) && matches(s, view.filters, now));
+  const by = (key: (s: SeriesCard) => string | number) => (a: SeriesCard, b: SeriesCard) => {
+    const x = key(a);
+    const y = key(b);
+    return x < y ? 1 : x > y ? -1 : 0; // biggest or newest first; ties keep A to Z
+  };
+  const cmp: Record<LibrarySort, ((a: SeriesCard, b: SeriesCard) => number) | null> = {
+    title: null,
+    released: by((s) => s.updated_at ?? ''),
+    recent: by((s) => s.last_read_at ?? ''),
+    unread: by((s) => s.unread),
+    chapters: by((s) => s.chapters),
+    added: by((s) => s.added_at ?? ''),
+  };
+  const sorter = cmp[view.sort];
+  const sorted = sorter ? [...out].sort(sorter) : out;
+  return view.reverse ? [...sorted].reverse() : sorted;
+}
+
+/** The older call: search, "unread only" and a sort. */
+export function sortSeries(list: SeriesCard[], sort: LibrarySort, query: string, unreadOnly: boolean): SeriesCard[] {
+  return applyView(list, { sort, reverse: false, filters: { ...NO_FILTERS, read: unreadOnly ? 'unread' : 'any' } }, query);
 }
 
 /**

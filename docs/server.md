@@ -84,7 +84,7 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `PUT`, `DELETE` | `/api/shelf/{series_id}` | Add a series to the account's library, or take it out. |
 | `GET` | `/api/continue?limit=20` | Series read most recently with something left to read. |
 | `GET` | `/api/week?since=` | Chapters the account finished since `since` (an ISO date; default 7 days back, at most 35 days): `{"since", "read": [{"chapter_id", "series_id", "completed_at"}]}`. `400` on a bad date. The app no longer shows a reading week (0.7.0); the endpoint stays for other clients. |
-| `GET` | `/api/updates?limit=50&scope=server` | Chapters that arrived most recently (`scope=mine`: of the account's library), with their progress. |
+| `GET` | `/api/updates?limit=50&scope=server&per_series=false` | Chapters that arrived most recently (`scope=mine`: of the account's library), with their progress. `per_series=true`: one row per series, its newest chapter, newest series first. |
 | `GET` | `/api/series/{id}` | The card plus description, artwork, tags, cast, staff, related series, links, `metadata` (`pending` until the first look-up, `off`) and `chapter_list` with progress. |
 | `GET` | `/api/series/{id}/cover`, `/api/series/{id}/art/{name}` | The cover file (else the first page); artwork from the metadata sites (`poster`, `banner`, `character-N`, `staff-N`, `relation-N`), kept on disk. |
 | `GET` | `/api/series/{id}/scraper` | `{"connected", "series"}`: what ManhuaScraper says about it (`missing`, `queued`, `downloading`, `forecast` with the next chapter); `series` is null when not connected or unknown there. |
@@ -103,7 +103,7 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `POST` | `/api/requests` | `{"indexer_id", "title", "cover", "year", "type", "adult", "note"}` (`201`). An admin's own request is added to ManhuaScraper at once. `409` asked already, `403` 18+ for an account without 18+, `503` ManhuaScraper not connected. |
 | `PUT` | `/api/requests/{id}` | Admins: `{"status": "approved"}` adds it to ManhuaScraper (monitor all), `{"status": "denied", "note"}`. |
 | `DELETE` | `/api/requests/{id}` | Take a request back (admins: any). |
-| `GET` | `/api/calendar?start=&end=` | ManhuaScraper's release calendar with `series_id` here; series not in the library (or 18+) are left out for those who hide 18+. `{"connected": false}` without ManhuaScraper. |
+| `GET` | `/api/calendar?start=&end=&scope=server` | ManhuaScraper's release calendar with `series_id` here; series not in the library (or 18+) are left out for those who hide 18+; `scope=mine` keeps only the account's library. `{"connected": false}` without ManhuaScraper. |
 
 ### Lists (AniList, MyAnimeList; 0.9.0)
 

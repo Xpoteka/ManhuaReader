@@ -5,9 +5,10 @@
  */
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
+import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Refresh } from '@/components/Refresh';
 import { host, useTabBarSpace } from '@/components/AppNav';
 import { SectionTitle } from '@/components/PageHeader';
 import { Bookmark, ContinueCard, placeIn, SeriesTile, Strip } from '@/components/SeriesCard';
@@ -22,9 +23,9 @@ import { dayLabel } from '@/lib/dates';
 import { useDownloads } from '@/lib/downloads';
 import { discover, greeting, homeLine, newSeriesOf, readAgain, seriesOf, shortReads } from '@/lib/home';
 import { WIDE_SCREEN } from '@/lib/layout';
-import { libraryHref, moreHref, updatesHref } from '@/lib/links';
+import { libraryHref, moreHref } from '@/lib/links';
+import { useMe } from '@/lib/me';
 import { useSession } from '@/lib/session';
-import { useColors } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 
@@ -69,8 +70,7 @@ function Row({
   const [w, setW] = useState(0);
   if (!items.length) return null;
   const fit = Math.max(1, Math.floor((w + TILE_GAP) / (tileW + TILE_GAP)));
-  const tiles = (list: typeof items) =>
-    list.map((x) => <SeriesTile key={x.key} s={x.s} width={tileW} subtitle={x.subtitle} stamp={false} />);
+  const tiles = (list: typeof items) => list.map((x) => <SeriesTile key={x.key} s={x.s} width={tileW} subtitle={x.subtitle} stamp={false} />);
   return (
     <View className="gap-2" testID={testID}>
       <SectionTitle
@@ -125,7 +125,6 @@ function HomeSkeleton({ wide }: { wide: boolean }) {
 }
 
 export default function Home() {
-  const c = useColors();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const wide = width >= WIDE_SCREEN;
@@ -134,14 +133,17 @@ export default function Home() {
   const downloads = useDownloads();
   const [search, setSearch] = useState('');
   const [banner, setBanner] = useState<{ series: number; url: string | null } | null>(null);
-  const { data, error, loading, refreshing, reload } = useApi('home', async (api) => {
-    const [all, cont, mine, server] = await Promise.all([
+  const { adultKey } = useMe();
+  const { data, error, loading, refreshing, reload } = useApi(`home-${adultKey}`, async (api) => {
+    // the rows take the newest chapter of each series, so one big download doesn't fill a row by itself
+    const [all, cont, mine, mineRow, server] = await Promise.all([
       api.library('server'),
       api.continueReading(12),
       api.updates(40, 'mine'),
-      api.updates(60, 'server'),
+      api.updates(30, 'mine', true),
+      api.updates(40, 'server', true),
     ]);
-    return { all, cont, mine, server };
+    return { all, cont, mine, mineRow, server };
   });
 
   // The Bookmark shows the series' artwork: its banner when it has one.
@@ -163,7 +165,7 @@ export default function Home() {
     const shelf = data.all.filter((s) => s.in_library);
     const byId = new Map(data.all.map((s) => [s.id, s]));
     const card = (u: Update) => byId.get(u.series_id);
-    const onShelf = seriesOf(data.mine).filter((u) => card(u));
+    const onShelf = seriesOf(data.mineRow).filter((u) => card(u));
     const shown = new Set(onShelf.map((u) => u.series_id));
     // Just released: everything new on the server, less what "New on your shelf" already shows.
     const released = seriesOf(data.server).filter((u) => card(u) && !shown.has(u.series_id));
@@ -312,7 +314,7 @@ export default function Home() {
       {...row}
       title="New on your shelf"
       items={fromUpdates(derived.onShelf)}
-      onMore={() => router.navigate(updatesHref('mine'))}
+      onMore={() => router.navigate(libraryHref({ scope: 'mine', sort: 'released' }))}
       testID="new-on-shelf"
     />
   );
@@ -322,7 +324,7 @@ export default function Home() {
       title="Just released"
       note="New chapters on your server"
       items={fromUpdates(derived.released)}
-      onMore={() => router.navigate(updatesHref('server'))}
+      onMore={() => router.navigate(libraryHref({ scope: 'server', sort: 'released' }))}
       testID="just-released"
     />
   );
@@ -337,10 +339,24 @@ export default function Home() {
     />
   );
   const short = (
-    <Row {...row} title="Short reads" note="Under 10 chapters" items={fromSeries(derived.short)} onMore={() => router.navigate(moreHref('short-reads'))} testID="short-reads" />
+    <Row
+      {...row}
+      title="Short reads"
+      note="Under 10 chapters"
+      items={fromSeries(derived.short)}
+      onMore={() => router.navigate(moreHref('short-reads'))}
+      testID="short-reads"
+    />
   );
   const again = (
-    <Row {...row} title="Read again" note="Finished on your shelf" items={fromSeries(derived.again)} onMore={() => router.navigate(moreHref('read-again'))} testID="read-again" />
+    <Row
+      {...row}
+      title="Read again"
+      note="Finished on your shelf"
+      items={fromSeries(derived.again)}
+      onMore={() => router.navigate(moreHref('read-again'))}
+      testID="read-again"
+    />
   );
 
   let bottom: ReactNode;
@@ -385,7 +401,7 @@ export default function Home() {
       testID="home"
       className="flex-1 bg-background"
       contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: barSpace + 40, gap: 28 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}>
+      refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}>
       {header}
       {top}
       {bottom}

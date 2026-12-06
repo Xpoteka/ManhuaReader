@@ -1,19 +1,22 @@
 /**
  * The Library: one page for the reader's own shelf ("My library") and everything on the server. Seals mark
- * what is on the shelf. Offline, it shows what is saved on this device.
+ * what is on the shelf. Search, six sorts (Just released among them) and filters (reading state, newest
+ * chapter, status, type, genres), kept on this device. Offline, it shows what is saved on this device.
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, RefreshControl, TextInput, View } from 'react-native';
+import { FlatList, TextInput, View } from 'react-native';
 
+import { Refresh } from '@/components/Refresh';
 import { host, useTabBarSpace } from '@/components/AppNav';
+import { AdultChip } from '@/components/AdultSwitch';
 import { useDeviceSheet } from '@/components/DeviceSheet';
+import { ActiveFilters, FilterSheet, SortSheet } from '@/components/LibraryFilters';
 import { PageHeader } from '@/components/PageHeader';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { Balloon, useToast } from '@/components/ui/balloon';
-import { Button } from '@/components/ui/button';
-import type { IconName } from '@/components/ui/icon';
+import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FilterChip, Segmented } from '@/components/ui/segmented';
 import { SealMark } from '@/components/ui/seal';
@@ -21,54 +24,55 @@ import { Text } from '@/components/ui/text';
 import type { SeriesCard } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
 import { useShelfGrid } from '@/lib/useShelfGrid';
-import { type LibrarySort, sortSeries, withInLibrary } from '@/lib/library';
+import { activeFilters, applyView, type LibraryFilters, type LibrarySort, NO_FILTERS, SORTS, withInLibrary } from '@/lib/library';
 import { linkStamp } from '@/lib/links';
+import { useMe } from '@/lib/me';
 import { groupBySeries } from '@/lib/offline-types';
+import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
-import { useColors } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 
 type Scope = 'mine' | 'server';
 
-export const SORT_OPTIONS: { value: LibrarySort; label: string; icon: IconName; testID: string }[] = [
-  { value: 'title', label: 'A–Z', icon: 'sort-az', testID: 'sort-title' },
-  { value: 'recent', label: 'Recent', icon: 'clock', testID: 'sort-recent' },
-  { value: 'unread', label: 'Most unread', icon: 'eye', testID: 'sort-unread' },
-];
-
 export default function Library() {
-  const c = useColors();
   const { account } = useSession();
+  const { me, adultKey } = useMe();
+  const { prefs, update } = usePrefs();
+  const view = prefs.libraryView;
+  const setView = (patch: Partial<typeof view>) => update({ libraryView: { ...view, ...patch } });
+  const setFilters = (filters: LibraryFilters) => setView({ filters });
+  const [sheet, setSheet] = useState<'sort' | 'filters' | null>(null);
   const shelf = useShelf();
   const downloads = useDownloads();
   const device = useDeviceSheet();
   const grid = useShelfGrid();
-  const params = useLocalSearchParams<{ q?: string; scope?: Scope; focus?: string; t?: string }>();
-  const [query, setQuery] = useState(params.q ?? '');
-  const [scope, setScope] = useState<Scope | null>(params.scope ?? null);
+  const params = useLocalSearchParams<{ q?: string; scope?: Scope; focus?: string; sort?: LibrarySort; t?: string }>();
   const search = useRef<ComponentRef<typeof TextInput>>(null);
   const [toast, say] = useToast();
   const barSpace = useTabBarSpace();
-  // A link (Home's search, "See everything") says what to show: the scope, a search, the search field focused.
-  // Library stays open as a tab, so each link carries a fresh stamp `t` and is applied once.
+  // A link (Home's search, "See more") says what to show: the scope, a search, the search field focused.
+  // Library stays open as a tab, so each link carries a fresh stamp `t`. What the reader picks or types
+  // afterwards is kept with the stamp it was made under, so the next link wins over it again.
   const stamp = linkStamp(params);
-  const [seen, setSeen] = useState(stamp);
-  if (stamp !== seen) {
-    setSeen(stamp);
-    if (params.scope) setScope(params.scope);
-    setQuery(params.q ?? '');
-  }
+  const [picked, setPicked] = useState<{ stamp?: string; scope: Scope } | null>(null);
+  const scope: Scope | null = picked && (picked.stamp === stamp || !params.scope) ? picked.scope : (params.scope ?? null);
+  const setScope = (v: Scope) => setPicked({ stamp, scope: v });
+  const [typed, setTyped] = useState<{ stamp?: string; q: string } | null>(null);
+  const query = typed && typed.stamp === stamp ? typed.q : (params.q ?? '');
+  const setQuery = (q: string) => setTyped({ stamp, q });
+  // "See more" on Home's rows: newest chapter first, nothing filtered away (kept on this device, so applied once per link)
+  const wantsSort = params.sort && SORTS.some((o) => o.value === params.sort) ? params.sort : null;
+  useEffect(() => {
+    if (wantsSort) update({ libraryView: { sort: wantsSort, reverse: false, filters: NO_FILTERS } });
+  }, [stamp, wantsSort, update]);
   const wantsFocus = !!params.focus;
   useEffect(() => {
     if (wantsFocus) search.current?.focus();
   }, [stamp, wantsFocus]);
-  const [sort, setSort] = useState<LibrarySort>('title');
-  const [unreadOnly, setUnreadOnly] = useState(false);
   const [onDevice, setOnDevice] = useState(false);
-  const { data, error, loading, refreshing, reload, setData } = useApi('library', (client) => client.library('server'));
-  const me = useApi('me', (client) => client.me());
-  const canAsk = !!me.data?.scraper;
+  const { data, error, loading, refreshing, reload, setData } = useApi(`library-${adultKey}`, (client) => client.library('server'));
+  const canAsk = !!me?.scraper;
 
   const savedBySeries = useMemo(() => {
     const m = new Map<number, number>();
@@ -103,12 +107,14 @@ export default function Library() {
   const all = useMemo(() => (offline ? offlineCards : (data ?? [])), [offline, offlineCards, data]);
   const shelfCount = all.filter((s) => s.in_library).length;
   const shownScope: Scope = scope ?? (shelfCount > 0 ? 'mine' : 'server');
-  const shown = useMemo(() => {
-    let list = sortSeries(all, sort, query, unreadOnly);
+  // what the filters choose from: this scope, on this device when that chip is on
+  const pool = useMemo(() => {
+    let list = all;
     if (shownScope === 'mine' && !offline) list = list.filter((s) => s.in_library);
     if (onDevice || offline) list = list.filter((s) => savedBySeries.has(s.id));
     return list;
-  }, [all, sort, query, unreadOnly, shownScope, onDevice, offline, savedBySeries]);
+  }, [all, shownScope, onDevice, offline, savedBySeries]);
+  const shown = useMemo(() => applyView(pool, view, query), [pool, view, query]);
 
   if (loading) return <Loading />;
   if (error && !data && !offline) return <ErrorView message={error} onRetry={() => reload()} />;
@@ -123,12 +129,19 @@ export default function Library() {
 
   const where = grid.wide ? host(account?.server) || 'the server' : 'the server';
   const line = offline ? `Offline, ${savedBySeries.size} series on this device` : `${shelfCount} on your shelf, ${all.length} on ${where}`;
-  const nextSort = () => setSort(SORT_OPTIONS[(SORT_OPTIONS.findIndex((o) => o.value === sort) + 1) % SORT_OPTIONS.length].value);
-  const sortNow = SORT_OPTIONS.find((o) => o.value === sort)!;
+  const sortNow = SORTS.find((o) => o.value === view.sort) ?? SORTS[0];
+  const unreadOnly = view.filters.read === 'unread';
+  const filterCount = activeFilters(view.filters) - (unreadOnly ? 1 : 0);
+  const askFor = (q: string) => router.push({ pathname: '/requests', params: q ? { q } : {} });
 
   const chips = (
     <>
-      <FilterChip testID="unread-only" label="Unread only" active={unreadOnly} onPress={() => setUnreadOnly(!unreadOnly)} />
+      <FilterChip
+        testID="unread-only"
+        label="Unread only"
+        active={unreadOnly}
+        onPress={() => setFilters({ ...view.filters, read: unreadOnly ? 'any' : 'unread' })}
+      />
       {downloads.supported ? (
         <FilterChip
           testID="on-device"
@@ -138,6 +151,7 @@ export default function Library() {
           onPress={() => (offline ? device.open() : setOnDevice(!onDevice))}
         />
       ) : null}
+      {!offline ? <AdultChip /> : null}
     </>
   );
 
@@ -156,9 +170,7 @@ export default function Library() {
                   <Input ref={search} testID="search" icon="search" value={query} onChangeText={setQuery} placeholder="Search everything" autoCorrect={false} />
                 </View>
               ) : null}
-              {canAsk ? (
-                <Button testID="ask-for-series" title="Ask for a series" icon="plus" variant="outline" size="sm" onPress={() => router.push('/requests')} />
-              ) : null}
+              {canAsk ? <Button testID="ask-for-series" title="Ask for a series" icon="plus" variant="outline" size="sm" onPress={() => askFor('')} /> : null}
             </>
           ) : null
         }
@@ -185,22 +197,35 @@ export default function Library() {
           ]}
         />
         <View className="flex-1" />
-        {grid.wide ? (
-          <Segmented label="Sort" value={sort} onChange={setSort} options={SORT_OPTIONS} />
-        ) : (
+        <View className="flex-row items-center">
           <Button
             variant="ghost"
             size="sm"
             icon="sort-az"
             title={sortNow.label}
             testID="sort"
-            onPress={nextSort}
+            onPress={() => setSheet('sort')}
             accessibilityLabel={`Sort: ${sortNow.label}`}
           />
-        )}
+          <IconButton
+            testID="sort-direction"
+            icon={view.reverse ? 'sort-up' : 'sort-down'}
+            label={view.reverse ? 'Sorted the other way round' : 'Turn the order round'}
+            onPress={() => setView({ reverse: !view.reverse })}
+          />
+        </View>
+        <Button
+          testID="filters"
+          variant={filterCount ? 'default' : 'outline'}
+          size="sm"
+          icon="filter"
+          title={filterCount ? `Filters, ${filterCount}` : 'Filters'}
+          onPress={() => setSheet('filters')}
+        />
         {grid.wide ? chips : null}
       </View>
       {!grid.wide ? <View className="flex-row flex-wrap gap-2">{chips}</View> : null}
+      <ActiveFilters filters={view.filters} onChange={setFilters} />
       {shelf.error ? (
         <Text className="text-destructive" variant="ui">
           {shelf.error}
@@ -234,7 +259,21 @@ export default function Library() {
           ) : all.length === 0 ? (
             <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
           ) : (
-            <Empty symbol="sweat" stock="tamago" title="No series match" text="Try another search, or turn off a filter." />
+            <Empty
+              testID="no-match"
+              symbol="sweat"
+              stock="tamago"
+              title="No series match"
+              text={canAsk && query.trim() ? 'Try another search, turn off a filter, or ask for it.' : 'Try another search, or turn off a filter.'}>
+              <View className="flex-row flex-wrap justify-center gap-2">
+                {activeFilters(view.filters) ? (
+                  <Button testID="no-match-clear" variant="outline" title="Clear filters" onPress={() => setFilters(NO_FILTERS)} />
+                ) : null}
+                {canAsk && query.trim() ? (
+                  <Button testID="no-match-ask" icon="plus" title={`Ask for ${query.trim()}`} onPress={() => askFor(query.trim())} />
+                ) : null}
+              </View>
+            </Empty>
           )
         }
         renderItem={({ item }) => {
@@ -251,7 +290,16 @@ export default function Library() {
             />
           );
         }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}
+        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
+      />
+      <SortSheet visible={sheet === 'sort'} view={view} onChange={(sort, reverse) => setView({ sort, reverse })} onClose={() => setSheet(null)} />
+      <FilterSheet
+        visible={sheet === 'filters'}
+        filters={view.filters}
+        series={pool}
+        shown={shown.length}
+        onChange={setFilters}
+        onClose={() => setSheet(null)}
       />
       {toast && !offline ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: barSpace + 16 }} pointerEvents="none">

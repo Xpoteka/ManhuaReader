@@ -360,6 +360,31 @@ describe('reading progress and my library', () => {
     assert.equal(ups[0].cover, '/api/series/3/cover');
     assert.equal(ups[0].series_title, 'Tower of Tests');
   });
+  test('updates per series: the newest chapter of each, and cards say when chapters arrived', async () => {
+    const { reader } = await twoUsers(r);
+    const ups = (await r.call('GET', '/api/updates?per_series=true&limit=50', { token: reader })).body as {
+      series_id: number;
+      downloaded_at: string;
+      id: number;
+    }[];
+    const ids = ups.map((u) => u.series_id);
+    assert.ok(ids.length >= 2);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.ok(!ids.includes(1)); // 18+ hidden
+    const sorted = [...ups].sort((a, b) => b.downloaded_at.localeCompare(a.downloaded_at));
+    assert.deepEqual(
+      ups.map((u) => u.series_id),
+      sorted.map((u) => u.series_id),
+    );
+    const all = (await r.call('GET', '/api/updates?limit=200', { token: reader })).body as { series_id: number; id: number }[];
+    assert.ok(all.length > ups.length);
+    const cards = (await r.call('GET', '/api/library', { token: reader })).body as { id: number; updated_at: string | null; added_at: string }[];
+    for (const u of ups) assert.equal(cards.find((c) => c.id === u.series_id)?.updated_at, u.downloaded_at);
+    assert.ok(cards.every((c) => typeof c.added_at === 'string'));
+    await r.call('PUT', '/api/shelf/4', { token: reader });
+    const mine = (await r.call('GET', '/api/updates?per_series=true&scope=mine', { token: reader })).body as { series_id: number }[];
+    assert.ok(mine.every((u) => u.series_id === 4));
+  });
 });
 
 describe('18+ per account', () => {

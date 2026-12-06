@@ -5,9 +5,10 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Refresh } from '@/components/Refresh';
 import { Cover, useCoverUri } from '@/components/Cover';
 import { SavingBand } from '@/components/DeviceSheet';
 import { placeIn } from '@/components/SeriesCard';
@@ -483,7 +484,7 @@ export default function SeriesScreen() {
         keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
         contentContainerStyle={{ paddingBottom: insets.bottom + 72 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}
+        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
         renderItem={({ item }) => {
           const inner = { paddingHorizontal: pad } as const;
           if (item.kind === 'volume') {

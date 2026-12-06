@@ -82,6 +82,10 @@ export type SeriesCard = {
   unread: number;
   last_read_at: string | null;
   latest_chapter: number | null;
+  /** When the series was first found on the server (1.1.0). */
+  added_at?: string;
+  /** When its newest chapter arrived (1.1.0). */
+  updated_at?: string | null;
   next: ChapterBrief | null;
   /** In the user's own library (ManhuaScraper 2.4.0+; missing on older servers). */
   in_library?: boolean;
@@ -327,13 +331,29 @@ export type Discovered = {
 
 export type CalendarEntry = {
   title: string;
-  kind: string;
+  /** released (came out), known (a date the site gave), estimate (from the series' rhythm), late (owed). */
+  kind: 'released' | 'known' | 'estimate' | 'late' | string;
   at: string;
   status: string;
   numbers?: number[];
+  confidence?: 'high' | 'medium' | 'low' | string;
+  due?: boolean;
+  overdue_days?: number | null;
+  downloaded?: number;
   series_id: number | null;
   scraper_series_id: number;
   cover: string | null;
+};
+
+export type WatchItem = {
+  title: string;
+  status: 'delayed' | 'hiatus' | string;
+  series_id: number | null;
+  scraper_series_id: number;
+  cover: string | null;
+  overdue_days?: number | null;
+  last_release_at?: string | null;
+  next_chapter?: number | null;
 };
 
 export type ReleaseCalendar = {
@@ -342,7 +362,8 @@ export type ReleaseCalendar = {
   end?: string;
   now?: string;
   entries: CalendarEntry[];
-  watch: (CalendarEntry & { overdue_days?: number | null })[];
+  /** Series that are late (delayed) or on a break (hiatus). */
+  watch: WatchItem[];
 };
 
 /** The list sites a reader can link (ManhuaReader 0.9.0 and later). */
@@ -634,8 +655,9 @@ export class Client {
     return this.request(`/api/continue?limit=${limit}`);
   }
 
-  updates(limit = 50, scope: Scope = 'server'): Promise<Update[]> {
-    return this.request(`/api/updates?limit=${limit}&scope=${scope}`);
+  /** New chapters, newest first. `perSeries`: only the newest chapter of each series (1.1.0; older servers send every chapter). */
+  updates(limit = 50, scope: Scope = 'server', perSeries = false): Promise<Update[]> {
+    return this.request(`/api/updates?limit=${limit}&scope=${scope}${perSeries ? '&per_series=true' : ''}`);
   }
 
   series(id: number): Promise<SeriesDetail> {
@@ -764,8 +786,9 @@ export class Client {
     return this.request(`/api/requests/${id}`, { method: 'DELETE' });
   }
 
-  calendar(start?: string, end?: string): Promise<ReleaseCalendar> {
-    const q = [start ? `start=${start}` : '', end ? `end=${end}` : ''].filter(Boolean).join('&');
+  /** ManhuaScraper's release calendar, linked to the series here; `scope` mine: only my library (1.1.0). */
+  calendar(start?: string, end?: string, scope: Scope = 'server'): Promise<ReleaseCalendar> {
+    const q = [start ? `start=${start}` : '', end ? `end=${end}` : '', scope === 'mine' ? 'scope=mine' : ''].filter(Boolean).join('&');
     return this.request(`/api/calendar${q ? `?${q}` : ''}`);
   }
 

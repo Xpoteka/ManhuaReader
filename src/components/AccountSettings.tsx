@@ -2,7 +2,7 @@
  * The signed-in account in Settings: who you are, whether to show 18+ series (when an admin allows
  * it), and a new password. Accounts live on the ManhuaReader server.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { View } from 'react-native';
 
 import { Avatar } from '@/components/AppNav';
@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
 import type { Me } from '@/lib/api';
+import { useMe } from '@/lib/me';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -19,22 +20,16 @@ const MIN_PASSWORD = 8;
 
 type AdultChoice = 'server' | 'show' | 'hide';
 
-const choiceOf = (me: Me): AdultChoice =>
-  me.show_adult_choice === true ? 'show' : me.show_adult_choice === false ? 'hide' : 'server';
+const choiceOf = (me: Me): AdultChoice => (me.show_adult_choice === true ? 'show' : me.show_adult_choice === false ? 'hide' : 'server');
 
 export function AccountSettings() {
   const { account, client, signOut, updateToken, handleError } = useSession();
-  const [me, setMe] = useState<Me | null>(null);
+  const { me, setMe, setShowAdult } = useMe();
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [current, setCurrent] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-
-  const load = useCallback(() => {
-    client?.me().then(setMe).catch(() => setMe(null));
-  }, [client]);
-  useEffect(load, [load]);
 
   const accounts = !!me;
 
@@ -42,8 +37,7 @@ export function AccountSettings() {
     if (!client || !me) return;
     setMessage(null);
     try {
-      const next = await client.updateMe(choice === 'server' ? { reset_show_adult: true } : { show_adult: choice === 'show' });
-      setMe(next);
+      await setShowAdult(choice === 'server' ? null : choice === 'show');
     } catch (e) {
       setMessage({ text: handleError(e), error: true });
     }

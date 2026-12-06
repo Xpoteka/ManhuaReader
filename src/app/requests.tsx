@@ -1,15 +1,20 @@
 /**
  * Ask for a series (1.0.0): search MangaUpdates, ask, and see what happened to the asks. Admins say yes
  * or no; ManhuaScraper then downloads it into the library. Only there when ManhuaScraper is connected.
+ *
+ * Asking is optimistic (1.1.0): the result shows as asked at once and the reader can go on; a Balloon says
+ * how it went when the server answers, on whatever screen is open by then. If it failed, the ask is undone.
  */
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Refresh } from '@/components/Refresh';
 import { PageHeader, SectionTitle } from '@/components/PageHeader';
 import { Empty, ErrorView, Loading } from '@/components/states';
+import { useAppToast } from '@/components/Toast';
 import { Badge } from '@/components/ui/badge';
 import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -30,7 +35,11 @@ export default function Requests() {
   const { client, account, handleError } = useSession();
   const admin = account?.role === 'admin';
   const { data, error, loading, refreshing, reload } = useApi('requests', (cl) => cl.requests());
-  const [q, setQ] = useState('');
+  const say = useAppToast();
+  const params = useLocalSearchParams<{ q?: string }>();
+  const [q, setQ] = useState(params.q ?? '');
+  // asks on their way to the server, by MangaUpdates id
+  const [asking, setAsking] = useState<Set<string>>(new Set());
   const [found, setFound] = useState<Discovered[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
@@ -57,12 +66,45 @@ export default function Requests() {
       setFound(await client!.discover(q.trim()));
     });
 
-  const ask = (d: Discovered) =>
-    run(`ask-${d.indexer_id}`, async () => {
-      const r = await client!.requestSeries({ indexer_id: d.indexer_id, title: d.title, cover: d.cover, year: d.year, type: d.type, adult: d.adult });
-      setFound((list) => (list ?? []).map((x) => (x.indexer_id === d.indexer_id ? { ...x, request: { id: r.id, status: r.status, mine: true } } : x)));
-      return r.status === 'approved' ? `${d.title} is added. Chapters show up as they download.` : `Asked for ${d.title}. An admin says yes or no.`;
+  // Coming from the Library's search with a title: look it up at once.
+  const searched = useRef(false);
+  useEffect(() => {
+    if (searched.current || !client || !params.q || (params.q ?? '').trim().length < 2) return;
+    searched.current = true;
+    void search();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, params.q]);
+
+  const mark = (id: string, request: Discovered['request']) => setFound((list) => (list ?? []).map((x) => (x.indexer_id === id ? { ...x, request } : x)));
+  const setAsk = (id: string, on: boolean) =>
+    setAsking((cur) => {
+      const next = new Set(cur);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
     });
+
+  /** Shows the ask as made at once; the Balloon says later whether it worked, and a failed ask is undone. */
+  function ask(d: Discovered) {
+    setNote(null);
+    setAsk(d.indexer_id, true);
+    mark(d.indexer_id, { id: -1, status: admin ? 'approved' : 'pending', mine: true });
+    client!
+      .requestSeries({ indexer_id: d.indexer_id, title: d.title, cover: d.cover, year: d.year, type: d.type, adult: d.adult })
+      .then((r) => {
+        mark(d.indexer_id, { id: r.id, status: r.status, mine: true });
+        say(r.status === 'approved' ? `${d.title} is added. Chapters show up as they download.` : `Asked for ${d.title}. An admin says yes or no.`, {
+          seal: true,
+          testID: 'request-toast',
+        });
+        void reload();
+      })
+      .catch((e) => {
+        mark(d.indexer_id, d.request);
+        say(`${d.title} was not ${admin ? 'added' : 'asked for'}. ${handleError(e)}`, { symbol: 'sweat', testID: 'request-toast', ms: 5000 });
+      })
+      .finally(() => setAsk(d.indexer_id, false));
+  }
 
   if (loading) return <Loading label="Opening requests" />;
   if (error && !data) return <ErrorView title="Requests did not load" message={error} onRetry={() => reload()} />;
@@ -75,7 +117,7 @@ export default function Requests() {
     <ScrollView
       contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
       className="flex-1 bg-background"
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void reload(true)} />}>
+      refreshControl={<Refresh refreshing={refreshing} onRefresh={() => void reload(true)} />}>
       <View className="mx-auto w-full max-w-[760px] gap-5 px-4">
         <PageHeader
           title="Ask for a series"
@@ -126,16 +168,13 @@ export default function Requests() {
                     {d.series_id ? (
                       <Button title="Open" variant="outline" size="sm" onPress={() => router.push(`/series/${d.series_id}`)} />
                     ) : d.request ? (
-                      <Badge variant={STATUS[d.request.status].variant} label={STATUS[d.request.status].label} />
-                    ) : (
-                      <Button
-                        testID={`ask-${d.indexer_id}`}
-                        title={admin ? 'Add' : 'Ask'}
-                        icon="plus"
-                        size="sm"
-                        busy={busy === `ask-${d.indexer_id}`}
-                        onPress={() => void ask(d)}
+                      <Badge
+                        testID={`asked-${d.indexer_id}`}
+                        variant={asking.has(d.indexer_id) ? 'wash' : STATUS[d.request.status].variant}
+                        label={asking.has(d.indexer_id) ? (admin ? 'Adding' : 'Asked') : STATUS[d.request.status].label}
                       />
+                    ) : (
+                      <Button testID={`ask-${d.indexer_id}`} title={admin ? 'Add' : 'Ask'} icon="plus" size="sm" onPress={() => ask(d)} />
                     )}
                   </View>
                 ))}
