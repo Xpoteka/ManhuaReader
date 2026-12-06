@@ -1,19 +1,29 @@
 /**
- * A series: the SeriesHeader (banner, cover, facts) crossed by the Obi that opens the next page, the
- * library Seal, "Keep on this device", what it is about, and the chapters by volume.
+ * A series: a top bar with Back and the menu, the SeriesHeader (banner, cover, title, facts, the library
+ * Seal), the Obi that opens the next page, then two tabs: the chapters by volume (first), and About (what it
+ * is about, tags, rating, "Keep on this device", cast, staff, related series, links, details).
  */
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Platform, Pressable, RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FlatList,
+  Platform,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Cover, useCoverUri } from '@/components/Cover';
 import { SavingBand } from '@/components/DeviceSheet';
 import { placeIn } from '@/components/SeriesCard';
-import { Links, People, Related, Tags } from '@/components/SeriesExtras';
+import { SeriesAbout } from '@/components/SeriesAbout';
 import { MatchSheet, ScraperLine } from '@/components/SeriesAdmin';
-import { SeriesLists } from '@/components/SeriesLists';
 import { Sheet, SheetAction, useConfirm } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -24,14 +34,13 @@ import { Loader } from '@/components/ui/loader';
 import { Obi } from '@/components/ui/obi';
 import { Balloon, useToast } from '@/components/ui/balloon';
 import { SealMark } from '@/components/ui/seal';
+import { Segmented } from '@/components/ui/segmented';
 import { UnreadDot } from '@/components/ui/stamp';
-import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
 import { DotRow, ToneFade } from '@/components/ui/tone';
 import type { ChapterItem, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
-import { mainCastFirst, publishedRange, scoreLabel, staffByName, volumeLabel } from '@/lib/metadata';
-import { formatBytes } from '@/lib/offline-types';
+import { publishedRange, scoreLabel, volumeLabel } from '@/lib/metadata';
 import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
@@ -60,7 +69,12 @@ function shortDate(iso: string | null): string | null {
   });
 }
 
-type Row = { kind: 'volume'; key: string; label: string } | { kind: 'chapter'; key: string; ch: ChapterItem };
+type Row =
+  | { kind: 'tabs' | 'about' | 'scraper' | 'empty'; key: string }
+  | { kind: 'volume'; key: string; label: string }
+  | { kind: 'chapter'; key: string; ch: ChapterItem };
+
+type Tab = 'chapters' | 'about';
 
 export default function SeriesScreen() {
   const c = useColors();
@@ -77,7 +91,11 @@ export default function SeriesScreen() {
   const { data, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => cl.series(seriesId));
   const art = useCoverUri(seriesId, data?.poster);
   const [newestFirst, setNewestFirst] = useState(true);
-  const [expanded, setExpanded] = useState(false);
+  const [tab, setTab] = useState<Tab>('chapters');
+  const [scrolled, setScrolled] = useState(false);
+  const listRef = useRef<FlatList<Row>>(null);
+  const scrollY = useRef(0);
+  const headerH = useRef(0);
   const [menu, setMenu] = useState<{
     title: string;
     actions: SheetAction[];
@@ -125,6 +143,33 @@ export default function SeriesScreen() {
   }, [kept, data, client]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+  // Sizes: phones get a taller banner than before (the bar no longer sits on it) and more room around everything.
+  const wide = width >= 760;
+  // Wide: one centred column, as wide as the chapter list (936 at most), with 32 at the least on each side.
+  const pad = wide ? Math.max(32, (width - 936) / 2) : 20;
+  const bannerH = wide ? 240 : 176;
+  const coverW = wide ? 176 : 116;
+  const overlap = wide ? 132 : 96; // how far the cover reaches up into the banner
+  // The bar shows the series title once the page's own title has scrolled away.
+  const titleGone = wide ? bannerH + 70 : bannerH - overlap + coverW * 1.5 + 60;
+
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const y = e.nativeEvent.contentOffset.y;
+      scrollY.current = y;
+      const gone = y > titleGone;
+      setScrolled((was) => (was === gone ? was : gone));
+    },
+    [titleGone],
+  );
+
+  // A new tab starts at its top: when the tabs are stuck under the bar, scroll back to where they stick.
+  const switchTab = useCallback((t: Tab) => {
+    setTab(t);
+    const top = headerH.current;
+    if (top && scrollY.current > top) requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: top, animated: false }));
+  }, []);
 
   if (loading) return <Loading label="Opening the series" />;
   if (error && !data) return <ErrorView title="The series did not load" message={error} onRetry={() => reload()} />;
@@ -271,7 +316,12 @@ export default function SeriesScreen() {
           },
     );
     if (account?.role === 'admin') {
-      actions.push({ label: 'Fix match and 18+', icon: 'search', testID: 'fix-match', onPress: () => setMatching(true) });
+      actions.push({
+        label: 'Fix match and 18+',
+        icon: 'search',
+        testID: 'fix-match',
+        onPress: () => setMatching(true),
+      });
     }
     setMenu({ title: s.title, actions });
   }
@@ -283,7 +333,6 @@ export default function SeriesScreen() {
         meta: placeIn(current) ?? (s.read === 0 ? `${s.chapters} ${s.chapters === 1 ? 'chapter' : 'chapters'}` : undefined),
       }
     : null;
-  const wide = width >= 760;
   const status = s.status && s.status !== 'unknown' ? s.status[0].toUpperCase() + s.status.slice(1) : null;
   const people = [...new Set([...s.authors, ...s.artists])];
   const score = scoreLabel({
@@ -295,173 +344,153 @@ export default function SeriesScreen() {
     end_date: s.end_date ?? null,
     status: s.status,
   });
-  const cast = mainCastFirst(s.characters).map((p) => ({
-    name: p.name,
-    sub: p.role,
-    person: p,
-  }));
-  const staffList = staffByName(s.staff);
-  const staff = staffList.some((x) => x.person.image)
-    ? staffList.map((x) => ({
-        name: x.name,
-        sub: x.roles.join(', ') || null,
-        person: x.person,
-      }))
-    : [];
   const altTitle = s.alt_titles.find((t) => t && t !== s.title);
   const savedHere = Object.values(downloads.index).filter((e) => e.seriesId === s.id);
   const savedBytes = savedHere.reduce((n, e) => n + e.bytes, 0);
-  // Wide: one centred column, as wide as the chapter list (936 at most), with 32 at the least on each side.
-  const pad = wide ? Math.max(32, (width - 936) / 2) : 16;
-  const bannerH = wide ? 220 : 132;
-  const coverW = wide ? 176 : 112;
   const bannerUri = s.banner ? client.imageUrl(s.banner) : art.uri;
 
-  const header = (
-    <View className="gap-5 pb-2">
-      {/* SeriesHeader */}
-      <View>
-        <View style={{ height: bannerH }} className="overflow-hidden bg-muted" testID={s.banner ? 'banner' : undefined}>
-          {bannerUri ? (
-            <Image
-              source={{
-                uri: bannerUri,
-                cacheKey: s.banner ? client.url(s.banner) : art.cacheKey,
-              }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-            />
-          ) : null}
-          <ToneFade color={c.bg} />
-        </View>
-        <View
-          className="flex-row items-end"
-          style={{
-            marginTop: wide ? -120 : -72,
-            paddingHorizontal: pad,
-            gap: wide ? 20 : 12,
-          }}>
-          <Cover seriesId={s.id} poster={s.poster} title={s.title} style={{ width: coverW }} />
-          <View className="min-w-0 flex-1 flex-row flex-wrap gap-1.5" style={{ paddingBottom: obi ? 44 + 12 : 4 }}>
-            {s.type ? <Badge label={s.type} /> : null}
-            {status ? <Badge label={status} /> : null}
-            {published ? <Badge label={published} /> : s.year ? <Badge label={s.year} /> : null}
-            {score ? (
-              <Badge testID="score">
-                <Icon name="star" size={12} />
-                <Text>{score}</Text>
-              </Badge>
-            ) : null}
-            {s.adult ? <Badge variant="adult" label="18+" /> : null}
-          </View>
-        </View>
-        {obi ? (
-          <View style={{ marginTop: -44 }}>
-            <Obi
-              testID="read-next"
-              label={obi.label}
-              meta={obi.meta}
-              flush
-              style={{ paddingHorizontal: pad }}
-              onPress={() => router.push(`/read/${next!.id}`)}
-            />
-          </View>
-        ) : s.chapters ? (
-          <View style={{ marginTop: 12, paddingHorizontal: pad }}>
-            <Obi testID="read-again" quiet label="All read. Read again" onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
-          </View>
+  const titleBlock = (
+    <View className="gap-1.5">
+      <Text variant={wide ? 'title-xl' : 'title'} testID="series-title">
+        {s.title}
+      </Text>
+      {altTitle ? (
+        <Text numberOfLines={1} variant="muted">
+          {altTitle}
+        </Text>
+      ) : null}
+      {people.length ? (
+        <Text variant="muted" numberOfLines={2}>
+          {people.join(', ')}
+        </Text>
+      ) : null}
+    </View>
+  );
+
+  const badges = (
+    <View className="flex-row flex-wrap gap-1.5">
+      {s.type ? <Badge label={s.type} /> : null}
+      {status ? <Badge label={status} /> : null}
+      {published ? <Badge label={published} /> : s.year ? <Badge label={s.year} /> : null}
+      {score ? (
+        <Badge testID="score">
+          <Icon name="star" size={12} />
+          <Text>{score}</Text>
+        </Badge>
+      ) : null}
+      {s.adult ? <Badge variant="adult" label="18+" /> : null}
+    </View>
+  );
+
+  const libraryRow = (
+    <View className="gap-2">
+      <View className="flex-row flex-wrap items-center gap-x-3 gap-y-2">
+        {typeof s.in_library === 'boolean' ? (
+          <Button
+            testID="toggle-library"
+            variant="outline"
+            size="sm"
+            busy={shelf.pending === s.id}
+            onPress={() => void toggleLibrary()}
+            accessibilityLabel={s.in_library ? `${s.title} is in my library. Remove it` : `Add ${s.title} to my library`}>
+            {s.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
+            <Text>{s.in_library ? 'In my library' : 'Add to library'}</Text>
+          </Button>
         ) : null}
+        <Text variant="caption" className="text-muted-foreground" testID="series-facts">
+          {s.chapters} {s.chapters === 1 ? 'chapter' : 'chapters'}
+          {s.total_chapters > s.chapters ? ` of ${s.total_chapters}` : ''}, {s.unread} unread
+        </Text>
       </View>
+      {shelf.error ? (
+        <Text variant="ui" className="text-destructive">
+          {shelf.error}
+        </Text>
+      ) : null}
+    </View>
+  );
 
-      <View className="gap-4" style={{ paddingHorizontal: pad }}>
-        <View className="gap-1">
-          <Text variant={wide ? 'title-xl' : 'title'} testID="series-title">
-            {s.title}
-          </Text>
-          {altTitle ? (
-            <Text numberOfLines={1} variant="muted">
-              {altTitle}
-            </Text>
-          ) : null}
-          {people.length ? <Text variant="muted">{people.join(', ')}</Text> : null}
+  // SeriesHeader. The banner is shown whole: Back and the menu live in the bar above it, never on the art.
+  // The cover reaches up into the banner; what stands beside it starts below the banner, so nothing sits on the artwork.
+  const header = (
+    <View testID="series-header" onLayout={(e) => (headerH.current = e.nativeEvent.layout.height)}>
+      <View style={{ height: bannerH }} className="overflow-hidden bg-muted" testID={s.banner ? 'banner' : undefined}>
+        {bannerUri ? (
+          <Image
+            source={{
+              uri: bannerUri,
+              cacheKey: s.banner ? client.url(s.banner) : art.cacheKey,
+            }}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+          />
+        ) : null}
+        <ToneFade color={c.bg} />
+      </View>
+      <View
+        className="flex-row"
+        style={{
+          marginTop: -overlap,
+          paddingHorizontal: pad,
+          gap: wide ? 28 : 16,
+        }}>
+        <Cover seriesId={s.id} poster={s.poster} title={s.title} style={{ width: coverW }} />
+        <View
+          className="min-w-0 flex-1"
+          style={{
+            paddingTop: overlap + (wide ? 20 : 14),
+            gap: wide ? 16 : 10,
+          }}>
+          {wide ? titleBlock : null}
+          {badges}
+          {wide ? libraryRow : null}
         </View>
-
-        <View className="flex-row flex-wrap items-center gap-3">
-          {typeof s.in_library === 'boolean' ? (
-            <Button
-              testID="toggle-library"
-              variant="outline"
-              size="sm"
-              busy={shelf.pending === s.id}
-              onPress={() => void toggleLibrary()}
-              accessibilityLabel={s.in_library ? `${s.title} is in my library. Remove it` : `Add ${s.title} to my library`}>
-              {s.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
-              <Text>{s.in_library ? 'In my library' : 'Add to library'}</Text>
-            </Button>
-          ) : null}
-          <Text variant="caption" className="text-muted-foreground" testID="series-facts">
-            {s.chapters} {s.chapters === 1 ? 'chapter' : 'chapters'}
-            {s.total_chapters > s.chapters ? ` of ${s.total_chapters}` : ''}, {s.unread} unread
-          </Text>
+      </View>
+      {!wide ? (
+        <View className="gap-5 pt-6" style={{ paddingHorizontal: pad }}>
+          {titleBlock}
+          {libraryRow}
         </View>
-        {shelf.error ? (
-          <Text variant="ui" className="text-destructive">
-            {shelf.error}
-          </Text>
-        ) : null}
-        <ScraperLine seriesId={s.id} />
-        <SeriesLists key={s.id} seriesId={s.id} title={s.title} rating={s.my_rating} />
+      ) : null}
+      {notice ? (
+        <Text variant="ui" className="pt-4 text-destructive" style={{ paddingHorizontal: pad }}>
+          {notice}
+        </Text>
+      ) : null}
+      {obi ? (
+        <Obi
+          testID="read-next"
+          label={obi.label}
+          meta={obi.meta}
+          flush
+          className="mt-7"
+          style={{ paddingHorizontal: pad }}
+          onPress={() => router.push(`/read/${next!.id}`)}
+        />
+      ) : s.chapters ? (
+        <View className="mt-7" style={{ paddingHorizontal: pad }}>
+          <Obi testID="read-again" quiet label="All read. Read again" onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
+        </View>
+      ) : null}
+    </View>
+  );
 
-        {downloads.supported ? (
-          <View className="flex-row items-center gap-4 rounded-lg border border-border bg-card px-4 py-3">
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text variant="ui-strong">Keep on this device</Text>
-              <Text variant="caption" className="text-muted-foreground">
-                {kept ? 'New chapters are saved as they arrive.' : 'Save new chapters as they arrive.'}
-                {savedHere.length ? ` ${savedHere.length} saved, ${formatBytes(savedBytes)}.` : ''}
-              </Text>
-            </View>
-            <Switch
-              testID="keep-on-device"
-              label="Keep on this device"
-              value={kept}
-              onValueChange={(v) => update({ keep: { ...prefs.keep, [String(s.id)]: v } })}
-            />
-          </View>
-        ) : null}
-
-        {s.description ? (
-          <View className="items-start gap-1">
-            <Text numberOfLines={expanded ? undefined : 4}>{s.description}</Text>
-            {s.description.length > 180 ? (
-              <Button variant="link" size="sm" title={expanded ? 'Show less' : 'Show more'} onPress={() => setExpanded(!expanded)} />
-            ) : null}
-          </View>
-        ) : null}
-
-        <Tags tags={s.tags} genres={s.genres} />
-        {pending ? (
-          <View className="flex-row items-center gap-2">
-            <Loader />
-            <Text variant="caption" className="text-muted-foreground">
-              Looking up artwork, cast and tags
-            </Text>
-          </View>
-        ) : null}
-        <People title="Cast" people={cast} testID="characters" />
-        <People title="Staff" people={staff} testID="staff" />
-        <Related relations={s.relations} />
-        <Links links={s.links} />
-        {notice ? (
-          <Text variant="ui" className="text-destructive">
-            {notice}
-          </Text>
-        ) : null}
-
-        <View className="mt-2 flex-row items-center gap-3">
-          <Text variant="heading">Chapters</Text>
-          {busy ? <Loader /> : null}
-          <View className="flex-1" />
+  // The two parts of the page, in a bar that stays under the top bar while the page scrolls.
+  const tabs = (
+    <View className="bg-background" style={{ paddingHorizontal: pad }}>
+      <View className="flex-row items-center gap-3 border-b-hairline border-border pb-3 pt-5">
+        <Segmented
+          value={tab}
+          onChange={switchTab}
+          label="Chapters or about the series"
+          options={[
+            { value: 'chapters', label: 'Chapters', testID: 'tab-chapters' },
+            { value: 'about', label: 'About', testID: 'tab-about' },
+          ]}
+        />
+        {busy ? <Loader /> : null}
+        <View className="flex-1" />
+        {tab === 'chapters' && s.chapters > 1 ? (
           <Button
             testID="sort-chapters"
             variant="ghost"
@@ -470,40 +499,100 @@ export default function SeriesScreen() {
             icon={newestFirst ? 'sort-down' : 'sort-up'}
             onPress={() => setNewestFirst(!newestFirst)}
           />
-        </View>
+        ) : null}
       </View>
     </View>
   );
 
+  const items: Row[] =
+    tab === 'about'
+      ? [
+          { kind: 'tabs', key: 'tabs' },
+          { kind: 'about', key: 'about' },
+        ]
+      : [{ kind: 'tabs', key: 'tabs' }, { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
+
   return (
     <View className="flex-1 bg-background">
+      {/* The top bar: on the page's own paper, above the banner, so it never covers the artwork. */}
+      <View style={{ paddingTop: insets.top }} className={cn('z-10 bg-background', scrolled && 'border-b-hairline border-border')}>
+        <View className="h-14 flex-row items-center gap-3" style={{ paddingHorizontal: wide ? 20 : 12 }}>
+          <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="series-back" />
+          <View className="min-w-0 flex-1">
+            {scrolled ? (
+              <Text variant="subheading" numberOfLines={1} className={wide ? 'text-center' : ''} testID="series-bar-title">
+                {s.title}
+              </Text>
+            ) : null}
+          </View>
+          <IconButton icon="more-vertical" label="Series actions" onPress={seriesMenu} variant="outline" testID="series-menu" />
+        </View>
+      </View>
       <FlatList
+        ref={listRef}
         testID="chapters"
-        data={rows}
+        data={items}
         keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 72 }}
+        stickyHeaderIndices={[1]}
+        onScroll={onScroll}
+        scrollEventThrottle={32}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}
         renderItem={({ item }) => {
           const inner = { paddingHorizontal: pad } as const;
+          if (item.kind === 'tabs') return tabs;
+          if (item.kind === 'about')
+            return (
+              <View style={inner}>
+                <SeriesAbout
+                  s={s}
+                  wide={wide}
+                  pending={pending}
+                  keep={{
+                    supported: downloads.supported,
+                    kept,
+                    saved: savedHere.length,
+                    bytes: savedBytes,
+                    onChange: (v) => update({ keep: { ...prefs.keep, [String(s.id)]: v } }),
+                  }}
+                />
+              </View>
+            );
+          if (item.kind === 'scraper')
+            return (
+              <View style={inner} className="pt-3">
+                <ScraperLine seriesId={s.id} />
+              </View>
+            );
+          if (item.kind === 'empty')
+            return (
+              <View style={inner} className="py-10">
+                <Text variant="muted" className="text-center">
+                  No chapters in the library yet.
+                </Text>
+              </View>
+            );
           if (item.kind === 'volume') {
             return (
-              <View style={inner} className="mb-1 mt-4">
+              <View style={inner} className="mb-1 mt-6">
                 <CaptionBox>{item.label}</CaptionBox>
               </View>
             );
           }
+          if (item.kind !== 'chapter') return null;
           const { ch } = item;
           const read = !!ch.progress?.completed;
           const place = placeText(ch);
           const isCurrent = !!place;
           const dl = downloads.supported ? downloads.stateOf(ch.id) : 'none';
           const date = shortDate(ch.published_at);
+          const named = !!ch.title && ch.title !== ch.label; // phones put the name on its own line
           return (
             <View style={inner}>
               <View
                 className={cn(
-                  'min-h-[52px] flex-row items-center gap-3 py-2 pl-2 pr-1',
+                  'min-h-[60px] flex-row items-center gap-3 py-2.5 pl-2 pr-1',
                   isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
                 )}>
                 <Pressable
@@ -517,13 +606,18 @@ export default function SeriesScreen() {
                   <View className="min-w-0 shrink gap-0.5">
                     <Text numberOfLines={1} variant={read ? 'ui' : 'ui-strong'} className={read ? 'text-muted-foreground' : ''}>
                       {ch.label}
-                      {ch.title && ch.title !== ch.label ? (
+                      {wide && named ? (
                         <Text variant="ui" className="text-muted-foreground">
                           {' '}
                           {ch.title}
                         </Text>
                       ) : null}
                     </Text>
+                    {!wide && named ? (
+                      <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                        {ch.title}
+                      </Text>
+                    ) : null}
                     {place ? (
                       <Text variant="caption-strong" className="text-seal-ink">
                         {place}
@@ -545,7 +639,7 @@ export default function SeriesScreen() {
                 <IconButton
                   icon="more"
                   size="sm"
-                  className="h-8 w-8 px-0"
+                  className="h-9 w-9 px-0"
                   label={`Actions for ${ch.label}`}
                   onPress={() => chapterMenu(ch)}
                   testID={`chapter-menu-${ch.id}`}
@@ -555,10 +649,6 @@ export default function SeriesScreen() {
           );
         }}
       />
-      <View className="absolute left-0 right-0 flex-row items-center justify-between px-3" style={{ top: insets.top + 12 }}>
-        <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="series-back" />
-        <IconButton icon="more-vertical" label="Series actions" onPress={seriesMenu} variant="outline" testID="series-menu" />
-      </View>
       <View className="absolute bottom-0 left-0 right-0">
         {toast ? (
           <View className="items-start px-4 pb-4" pointerEvents="none">

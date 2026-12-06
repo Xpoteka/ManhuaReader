@@ -222,7 +222,7 @@ Every component of the design system, and where it is in the app. The previews i
 | Seal, SealMark | `ui/seal.tsx` | On a tile, dashed and empty when the series isn't in My library, stamped when it is. |
 | Segmented | `ui/segmented.tsx` | One choice of a few; the chosen cell is solid ink. |
 | Separator | `Separator` in `ui/misc.tsx` | The hairline between rows. |
-| SeriesHeader | the header of `src/app/series/[id].tsx` | Banner fading into the page with `ToneFade`, the cover, the title, Back and the actions menu. |
+| SeriesHeader | the header of `src/app/series/[id].tsx` | Banner fading into the page with `ToneFade`, the cover, the title. Back and the actions menu are in a top bar above the banner (1.1.0), not on it. |
 | SeriesTile | `SeriesTile` in `src/components/SeriesCard.tsx` | A cover on the shelf, with its Stamp or Seal. |
 | Sheet | `Sheet`, `useConfirm` in `src/components/Sheet.tsx` | Bottom sheets and the yes or no dialog, over the `scrim`. |
 | Skeleton | `Skeleton` in `ui/misc.tsx` | Tone dots, never a shimmer. |
@@ -230,7 +230,7 @@ Every component of the design system, and where it is in the app. The previews i
 | Switch | `ui/switch.tsx` | One switch for every platform. |
 | Symbol | `ui/symbol.tsx` | See Assets. |
 | ScreenLibrary, ScreenLibraryWide | `src/app/(tabs)/library.tsx` | See [Screens](screens.md). |
-| ScreenSeries | `src/app/series/[id].tsx` | |
+| ScreenSeries | `src/app/series/[id].tsx` | Split into Chapters and About tabs (1.1.0); see [Screens](screens.md). |
 | ScreenReader | `src/app/read/[id].tsx`, `src/components/reader/` | |
 | ScreenUpdates | `src/app/(tabs)/updates.tsx` | Without the Issue. |
 
@@ -246,3 +246,4 @@ These are changes the owner asked for after the design was made.
 - **Artwork only in Continue reading.** The Bookmark and ContinueCards show the series artwork, not the page you stopped on, and the artwork opens the series with all its chapters.
 - **Links land in the right place.** A link to Library or Updates says which scope to open (My library or Everything) and can carry a search; the search on Home opens Library on Everything with the field focused. Helpers are in `src/lib/links.ts`.
 - **The browser bar takes the page colour.** `app-shell` (black) stays for the splash and the reader; on the web the theme colour is `background`, so the browser's bar merges with the page in Paper.
+- **A roomier series page (1.1.0).** Back and the menu sit in a top bar above the banner instead of on it, so the artwork is never covered; the bar shows the title once it scrolls away. The page is split into the Segmented Chapters and About, which sticks under the bar; the chapters come first. The Obi no longer crosses the cover: it runs across the page under the title and library row. Phones get a taller banner (176px), 20px sides and chapter names on their own line.
