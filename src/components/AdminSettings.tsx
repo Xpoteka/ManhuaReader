@@ -3,7 +3,7 @@
  * ManhuaScraper 2.x kept) and the accounts. Everything is kept on the ManhuaReader server.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Linking, View } from 'react-native';
 
 import { SettingRow, SettingsCard } from '@/components/SettingsCard';
 import { useConfirm } from '@/components/Sheet';
@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import type { Role, ServerSettings, UserRow } from '@/lib/api';
+import type { ListService, Role, ServerSettings, UserRow } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -35,6 +35,7 @@ export function AdminSettings() {
   return (
     <>
       <ScraperSettings />
+      <ListSitesSettings />
       <UsersSettings />
     </>
   );
@@ -155,6 +156,145 @@ function ScraperSettings() {
         description={s?.last_import ? `Last: ${importText(s.last_import)}` : 'Accounts, reading progress and libraries kept by ManhuaScraper 2.1 to 2.4. Safe to repeat.'}>
         <Button testID="scraper-import" title="Import" icon="download" variant="outline" size="sm" busy={busy === 'import'} onPress={() => void importNow()} />
       </SettingRow>
+    </SettingsCard>
+  );
+}
+
+const SITES: { service: ListService; name: string; where: string; steps: string; secret: 'required' | 'optional' }[] = [
+  {
+    service: 'anilist',
+    name: 'AniList',
+    where: 'https://anilist.co/settings/developer',
+    steps: 'On AniList, Settings, Developer, create a client with this redirect URL. Paste its ID and secret.',
+    secret: 'required',
+  },
+  {
+    service: 'mal',
+    name: 'MyAnimeList',
+    where: 'https://myanimelist.net/apiconfig',
+    steps: 'On MyAnimeList, Account settings, API, create an ID (app type "web") with this redirect URL. Paste its Client ID, and its secret if it shows one.',
+    secret: 'optional',
+  },
+];
+
+/**
+ * Admins register ManhuaReader once on AniList and MyAnimeList; then every reader can link their own
+ * account from Settings, Lists. The sites send readers back to the redirect URL, so it must be an
+ * address their browsers reach.
+ */
+function ListSitesSettings() {
+  const { client, handleError } = useSession();
+  const [s, setS] = useState<ServerSettings | null>(null);
+  const [ids, setIds] = useState<Record<ListService, string>>({ anilist: '', mal: '' });
+  const [secrets, setSecrets] = useState<Record<ListService, string>>({ anilist: '', mal: '' });
+  const [publicUrl, setPublicUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<Note>(null);
+
+  const take = useCallback((x: ServerSettings) => {
+    setS(x);
+    setIds({ anilist: x.lists?.anilist.client_id ?? '', mal: x.lists?.mal.client_id ?? '' });
+    setSecrets({ anilist: '', mal: '' });
+    setPublicUrl(x.public_url ?? '');
+  }, []);
+
+  useEffect(() => {
+    client
+      ?.settings()
+      .then(take)
+      .catch((e) => setNote({ text: handleError(e), error: true }));
+  }, [client, handleError, take]);
+
+  if (s && !s.lists) return null; // a server before 0.9.0
+
+  async function save() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const next = await client!.updateSettings({
+        public_url: publicUrl,
+        anilist_client_id: ids.anilist,
+        mal_client_id: ids.mal,
+        ...(secrets.anilist.trim() ? { anilist_client_secret: secrets.anilist.trim() } : {}),
+        ...(secrets.mal.trim() ? { mal_client_secret: secrets.mal.trim() } : {}),
+      });
+      take(next);
+      setNote({ text: 'Saved. Readers link their accounts in Settings, Lists.', error: false });
+    } catch (e) {
+      setNote({ text: handleError(e), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SettingsCard
+      title="List sites"
+      testID="list-sites-settings"
+      description="Lets every reader sync their own AniList or MyAnimeList. Register ManhuaReader once on each site. Readers sign in on the site itself; no passwords are kept here.">
+      {SITES.map((site) => {
+        const cur = s?.lists?.[site.service];
+        return (
+          <View key={site.service} className="gap-2.5 border-b-hairline border-border py-3">
+            <View className="flex-row flex-wrap items-center gap-2">
+              <Text variant="ui-strong">{site.name}</Text>
+              {cur?.ready ? (
+                <Badge variant="success">
+                  <Icon name="check" size={12} className="text-success" />
+                  <Text>Ready</Text>
+                </Badge>
+              ) : null}
+              <View className="flex-1" />
+              <Button title="Open the site" icon="external" variant="link" size="sm" onPress={() => void Linking.openURL(site.where)} />
+            </View>
+            <Text variant="caption" className="text-muted-foreground">
+              {site.steps}
+            </Text>
+            <Text testID={`redirect-${site.service}`} variant="caption-strong" selectable className="rounded-sm bg-muted px-2 py-1.5">
+              {cur?.redirect_url ?? ''}
+            </Text>
+            <Input
+              testID={`${site.service}-client-id`}
+              icon="key"
+              value={ids[site.service]}
+              onChangeText={(v) => setIds((x) => ({ ...x, [site.service]: v }))}
+              placeholder={`${site.name} client ID`}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Input
+              testID={`${site.service}-client-secret`}
+              icon="lock"
+              value={secrets[site.service]}
+              onChangeText={(v) => setSecrets((x) => ({ ...x, [site.service]: v }))}
+              placeholder={cur?.client_secret_set ? 'Secret set. Paste a new one to replace it' : site.secret === 'required' ? 'Client secret' : 'Client secret, if it has one'}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+            />
+          </View>
+        );
+      })}
+      <View className="gap-2.5 pt-3">
+        <Text variant="ui-strong">Address readers use</Text>
+        <Text variant="caption" className="text-muted-foreground">
+          The redirect URLs above use it. Leave empty to use the address you have open now.
+        </Text>
+        <Input
+          testID="public-url"
+          icon="link"
+          value={publicUrl}
+          onChangeText={setPublicUrl}
+          placeholder="http://10.10.10.47:8788"
+          autoCapitalize="none"
+          autoCorrect={false}
+          inputMode="url"
+        />
+        <View className="flex-row">
+          <Button testID="list-sites-save" title="Save" size="sm" busy={busy} onPress={() => void save()} />
+        </View>
+        <NoteText note={note} testID="list-sites-message" />
+      </View>
     </SettingsCard>
   );
 }

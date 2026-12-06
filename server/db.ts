@@ -54,6 +54,54 @@ const MIGRATIONS: string[] = [
    CREATE INDEX progress_completed ON progress(user_id, completed_at);`,
   // 3: 0.8.0. Where in the page the reader is (0 to 1 of its height), so long pages reopen at the exact spot.
   `ALTER TABLE progress ADD COLUMN page_offset REAL;`,
+  // 4: 0.9.0. Each account's own AniList / MyAnimeList link, what is on those lists, and the reader's ratings.
+  `CREATE TABLE trackers (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     service TEXT NOT NULL,
+     remote_user_id TEXT,
+     remote_name TEXT,
+     access_token TEXT NOT NULL,
+     refresh_token TEXT,
+     expires_at TEXT,
+     import_statuses TEXT NOT NULL DEFAULT 'reading,planning,completed,paused',
+     sync_progress INTEGER NOT NULL DEFAULT 1,
+     sync_ratings INTEGER NOT NULL DEFAULT 1,
+     add_to_list INTEGER NOT NULL DEFAULT 1,
+     linked_at TEXT NOT NULL,
+     last_sync_at TEXT,
+     last_error TEXT,
+     last_summary TEXT,
+     PRIMARY KEY (user_id, service)
+   );
+   CREATE TABLE tracker_entries (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     service TEXT NOT NULL,
+     remote_id INTEGER NOT NULL,
+     series_id INTEGER,
+     matched_by TEXT,
+     title TEXT NOT NULL,
+     alt_titles TEXT NOT NULL DEFAULT '[]',
+     cover TEXT,
+     total_chapters INTEGER,
+     status TEXT,
+     progress INTEGER NOT NULL DEFAULT 0,
+     score INTEGER,
+     local_score INTEGER,
+     imported INTEGER NOT NULL DEFAULT 0,
+     synced_at TEXT,
+     PRIMARY KEY (user_id, service, remote_id)
+   );
+   CREATE INDEX tracker_entries_series ON tracker_entries(user_id, series_id);
+   CREATE TABLE ratings (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     series_id INTEGER NOT NULL,
+     score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 100),
+     updated_at TEXT NOT NULL,
+     PRIMARY KEY (user_id, series_id)
+   );`,
+  // 5: 0.9.0. 18+ series can be left out of a list's sync; which entries are 18+.
+  `ALTER TABLE trackers ADD COLUMN sync_adult INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE tracker_entries ADD COLUMN adult INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export type Db = DatabaseSync;

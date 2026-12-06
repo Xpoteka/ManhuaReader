@@ -24,6 +24,7 @@ ManhuaReader has its own server: accounts, reading progress, everyone's library 
   - The mode can be set per series.
   - At the end of a chapter: it is stamped read, with the next chapter or "You're caught up"; the screen stays on while reading (apps).
 - **Accounts**: everyone has their own sign-in, progress and library. Admins add readers and decide who may see 18+ series.
+- **AniList and MyAnimeList**: each reader links their own lists. Saved series come into your library, and chapters read and ratings (out of 10, on each series page) sync both ways. See [AniList and MyAnimeList](docs/lists.md).
 - **Progress sync**: the page you're on is saved on the ManhuaReader server, so you can stop on your phone and continue on your computer. Progress made offline is sent when you're back online.
 - **Saved on this device** (Android and iOS): save chapters, a series' unread chapters or all of them, or keep a series' new chapters as they arrive, and read without a connection. Finished chapters can tidy themselves away after a week.
 - **18+ content** per account: only for accounts an admin allows, and each chooses to show or hide it.
@@ -45,6 +46,7 @@ See [Installation](docs/install.md):
 
 - [Installation](docs/install.md)
 - [Using the reader](docs/usage.md)
+- [AniList and MyAnimeList](docs/lists.md): linking lists, what syncs, setting the sites up
 - [Screens](docs/screens.md) and the [design system](docs/design-system.md)
 - [Android](docs/android.md)
 - [iOS and TestFlight](docs/ios-testflight.md)

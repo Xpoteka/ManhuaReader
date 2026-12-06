@@ -6,6 +6,7 @@ import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { AccountSettings } from '@/components/AccountSettings';
 import { AdminSettings } from '@/components/AdminSettings';
+import { ListsSettings } from '@/components/ListsSettings';
 import { host, useTabBarSpace } from '@/components/AppNav';
 import { useDeviceSheet } from '@/components/DeviceSheet';
 import { PageHeader } from '@/components/PageHeader';
@@ -155,6 +156,7 @@ export default function Settings() {
   const right = (
     <View className="gap-6">
       <AccountSettings />
+      <ListsSettings />
       {admin ? <AdminSettings /> : null}
       {onDevice}
       {server}

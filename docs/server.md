@@ -10,7 +10,10 @@ It keeps everything about readers:
 | `sessions` | One per signed-in device: the SHA-256 of a random token, the device, when it ends (a year). |
 | `progress` | Per account and chapter: page, `page_offset` (how far into the page, 0 to 1), pages, completed, when, and `completed_at`: when it was first finished. |
 | `shelf` | Per account: the series in their library ("My library"). |
-| `settings` | ManhuaScraper's address and API key, the 18+ default, the last import. |
+| `settings` | ManhuaScraper's address and API key, the 18+ default, the last import, the public address and the AniList / MyAnimeList client ids and secrets. |
+| `trackers` | Per account and list site (0.9.0): the account's name there, its sign-in tokens, what to sync, the last sync. |
+| `tracker_entries` | What each linked list held at the last sync: status, chapters read, score, and the series it matched here. Lets a sync tell which side changed. |
+| `ratings` | Per account and series: their rating, 1 to 100 (shown out of 10). |
 
 Series, chapters, pages and artwork come from ManhuaScraper's read-only content API (`/api/content/*`, ManhuaScraper 3.0.0+) with its API key. ManhuaScraper's library list is reused for 15 seconds. Chapter and series ids are ManhuaScraper's.
 
@@ -44,6 +47,23 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `GET` | `/api/chapters/{id}/pages/{index}`, `/api/chapters/{id}/file` | A page image, the CBZ. |
 | `PUT` | `/api/progress/{chapter_id}` | `{"page", "offset", "pages", "completed"}`. `offset` (0.8.0): how far into the page the top of the screen is, 0 to 1; it comes back in `progress.offset`. With `offset`, only `completed: true` finishes the chapter (the top of a long last page is not its end); without it (older apps), reaching the last page does. Reading a finished chapter again keeps it read. |
 | `POST` | `/api/progress` | Mark read or unread: `{"chapter_ids": [..], "read": true}` or `{"series_id", "up_to"}`. |
+| `PUT` | `/api/series/{id}/rating` | `{"score": 1..100}` or `{"score": null}`: the account's rating (0.9.0). It also comes back as `my_rating` on `/api/series/{id}`. |
+
+### Lists (AniList, MyAnimeList; 0.9.0)
+
+See [AniList and MyAnimeList](lists.md). `{site}` is `anilist` or `mal`.
+
+| Method | Path | What |
+| --- | --- | --- |
+| `GET` | `/api/lists` | Each site: `available` (an admin set it up), `linked`, `account`, `last_sync_at`, `last_error`, `last_summary`, `entries`, `unmatched`, `import_statuses`, `sync_progress`, `sync_ratings`, `add_to_list`. |
+| `POST` | `/api/lists/{site}/link` | `{"web": true}` → `{"url"}`: the site's sign-in page. It sends the browser back to `/api/lists/{site}/callback` (no sign-in needed; a one-time state names the account), which links the account and syncs, then shows a page saying so (`web`: redirects to `/settings?list={site}&linked=1`). `409` when no admin set the site up. |
+| `PUT` | `/api/lists/{site}` | Any of `import_statuses` (`reading`, `planning`, `completed`, `paused`, `dropped`), `sync_progress`, `sync_ratings`, `add_to_list`, `sync_adult` (`false`: 18+ series are left out both ways; their entries are not counted or listed). |
+| `DELETE` | `/api/lists/{site}` | Unlinks: forgets the tokens and what the list held. |
+| `POST` | `/api/lists/{site}/sync` | Syncs now; returns the site plus `summary` (`added`, `listed`, `read_here`, `read_there`, `rated_here`, `rated_there`, `matched`, `unmatched`, `skipped_adult`). `409` when the sign-in ended. |
+| `GET` | `/api/lists/{site}/entries?only=unmatched` | What is on the list, with `series_id` (`null`: not on this server) and `matched_by` (`id`, `title`, `manual`). |
+| `GET` | `/api/lists/{site}/search?q=` | Search the site (to pick an entry by hand). |
+| `GET` | `/api/series/{id}/lists` | `{"rating", "lists": [{"service", "linked", "remote_id", "url", "matched_by", "on_list", "status", "progress", "score", "total_chapters", "adult_off"}]}`. `adult_off`: an 18+ series on a list with 18+ switched off. |
+| `PUT` | `/api/series/{id}/lists/{site}` | `{"remote_id": 105398}` picks the entry for the series; `{"remote_id": null}`: it isn't on that site. |
 
 18+ series, chapters, tags and related series are left out for accounts that don't see 18+ (not allowed, their own choice, or the server default).
 
@@ -56,7 +76,7 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `PUT` | `/api/users/{id}` | Any of `username`, `password` (signs their devices out), `role`, `allow_adult`. There is always an admin. |
 | `POST` | `/api/users/{id}/logout` | Signs the account out everywhere. |
 | `DELETE` | `/api/users/{id}` | Removes the account with its progress and library (not yourself, not the last admin). |
-| `GET`, `PUT` | `/api/settings` | `scraper_url`, `scraper_api_key` (write only: answers say `scraper_api_key_set` and the last 4 characters), `show_adult_default`, `last_import`. |
+| `GET`, `PUT` | `/api/settings` | `scraper_url`, `scraper_api_key` (write only: answers say `scraper_api_key_set` and the last 4 characters), `show_adult_default`, `last_import`, `public_url`, `anilist_client_id`, `anilist_client_secret`, `mal_client_id`, `mal_client_secret` (secrets write only). Answers have `lists.{site}`: `client_id`, `client_secret_set`, `ready`, `redirect_url`. |
 | `POST` | `/api/settings/test` | Checks the connection: ManhuaScraper's version and how many series it has. |
 | `POST` | `/api/settings/import` | Imports ManhuaScraper 2.x's accounts, progress and libraries from `/api/content/reader-export`. Accounts are matched by name (an existing one is kept as it is), newer progress wins, nothing is duplicated. |
 

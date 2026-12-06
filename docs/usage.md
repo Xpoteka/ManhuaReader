@@ -37,6 +37,11 @@ The red band across the page starts or continues where you are: the chapter in p
 - **⋮** at the top: mark all as read or unread (it asks first), save unread or all chapters to this device (apps), add to or remove from My library.
 - **Keep on this device** (apps) saves new chapters of the series as they arrive.
 - **Newest first / Oldest first** switches the order.
+- **Your rating**: tap 1 to 10. With AniList or MyAnimeList linked, the page also shows what each list says (status, chapter, score); **Change** picks another entry when the match is wrong.
+
+## Lists (AniList, MyAnimeList)
+
+In **Settings › Lists**, link your own AniList or MyAnimeList: you sign in on the site itself. Series saved there come into your library, and chapters read and ratings sync both ways, every hour and right after you read. Choose which statuses to bring over, and switch progress, ratings, 18+ series or adding your library to the list on or off. See [AniList and MyAnimeList](lists.md); an admin sets the sites up once.
 
 ## Reader
 

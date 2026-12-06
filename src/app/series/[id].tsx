@@ -12,6 +12,7 @@ import { Cover, useCoverUri } from '@/components/Cover';
 import { SavingBand } from '@/components/DeviceSheet';
 import { placeIn } from '@/components/SeriesCard';
 import { Links, People, Related, Tags } from '@/components/SeriesExtras';
+import { SeriesLists } from '@/components/SeriesLists';
 import { Sheet, SheetAction, useConfirm } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -405,6 +406,7 @@ export default function SeriesScreen() {
             {shelf.error}
           </Text>
         ) : null}
+        <SeriesLists key={s.id} seriesId={s.id} title={s.title} rating={s.my_rating} />
 
         {downloads.supported ? (
           <View className="flex-row items-center gap-4 rounded-lg border border-border bg-card px-4 py-3">

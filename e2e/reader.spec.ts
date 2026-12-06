@@ -482,3 +482,40 @@ test("each user's reading progress is their own", async ({ page }) => {
   await (await onServer(page, 'Tower of Tests')).click();
   await expect(page.getByTestId('read-next')).toContainText('Chapter 1'); // alice starts at the beginning
 });
+
+test('lists: an admin sets up AniList, readers see where to link it, and a series can be rated', async ({ page }) => {
+  await api('/api/settings', { method: 'PUT', body: { anilist_client_id: '', mal_client_id: '' } });
+  const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
+  await api(`/api/series/${tower.id}/rating`, { method: 'PUT', body: { score: null } });
+  await signIn(page);
+  await tab(page, 'settings').click();
+  // Nothing set up yet: readers are told an admin does it first
+  await expect(page.getByTestId('lists-settings')).toContainText('An admin sets this up first');
+  await expect(page.getByTestId('redirect-anilist')).toHaveText('http://localhost:8788/api/lists/anilist/callback');
+  await expect(async () => {
+    await page.getByTestId('anilist-client-id').fill('12345');
+    await page.getByTestId('anilist-client-secret').fill('secret-from-anilist');
+    await expect(page.getByTestId('anilist-client-id')).toHaveValue('12345', { timeout: 500 });
+  }).toPass();
+  await page.getByTestId('list-sites-save').click();
+  await expect(page.getByTestId('list-sites-message')).toContainText('Saved');
+  await expect(page.getByTestId('anilist-client-secret')).toHaveAttribute('placeholder', /Secret set/);
+  expect((await api('/api/settings')).lists.anilist.ready).toBe(true);
+  // The reader's own Lists card now offers AniList (signing in happens on anilist.co)
+  await page.reload();
+  await expect(page.getByTestId('list-anilist-status')).toHaveText('Not linked');
+  await expect(page.getByTestId('list-anilist-link')).toBeEnabled();
+  await expect(page.getByTestId('list-mal-status')).toHaveText('Not set up on this server yet');
+
+  // Rating a series, out of 10
+  await page.goto(`/series/${tower.id}`);
+  await expect(page.getByTestId('my-rating')).toHaveText('Not rated');
+  await page.getByTestId('rate-8').click();
+  await expect(page.getByTestId('my-rating')).toHaveText('8 out of 10');
+  await expect.poll(async () => (await api(`/api/series/${tower.id}`)).my_rating).toBe(80);
+  await page.reload();
+  await expect(page.getByTestId('my-rating')).toHaveText('8 out of 10');
+  await page.getByTestId('clear-rating').click();
+  await expect(page.getByTestId('my-rating')).toHaveText('Not rated');
+  await api('/api/settings', { method: 'PUT', body: { anilist_client_id: '' } });
+});

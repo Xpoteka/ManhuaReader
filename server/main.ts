@@ -30,7 +30,10 @@ const app = createApp({
   webRoot: resolve(process.env.MANHUAREADER_WEB ?? join(root, 'dist')),
   scraperUrl: process.env.MANHUASCRAPER_URL ?? '',
   scraperApiKey: process.env.MANHUASCRAPER_API_KEY ?? '',
+  // Every linked AniList and MyAnimeList, once an hour (and a minute after starting).
+  listSyncEveryMs: 60 * 60_000,
 });
+setTimeout(() => void app.lists.syncAll(), 60_000).unref();
 
 const server = createServer((req, res) => void app.handle(req, res));
 server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
@@ -39,6 +42,7 @@ server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, () => {
     server.close();
+    app.close();
     db.close();
     process.exit(0);
   });

@@ -127,6 +127,8 @@ export type SeriesMetadata = {
 
 export type SeriesDetail = SeriesCard &
   Partial<SeriesMetadata> & {
+    /** The reader's own rating, 1 to 100 (shown out of 10), or null. ManhuaReader 0.9.0 and later. */
+    my_rating?: number | null;
     description: string | null;
     authors: string[];
     artists: string[];
@@ -229,6 +231,13 @@ export type MeUpdated = Me & { token?: string };
 
 export type ImportSummary = { at: string; users_added: string[]; users_matched: string[]; progress: number; shelf: number };
 
+/** The list sites a reader can link (ManhuaReader 0.9.0 and later). */
+export type ListService = 'anilist' | 'mal';
+export type ListStatus = 'reading' | 'planning' | 'completed' | 'paused' | 'dropped';
+
+/** An admin registers ManhuaReader once on each site; the secret itself is never sent back. */
+export type ListSiteSettings = { client_id: string; client_secret_set: boolean; ready: boolean; redirect_url: string };
+
 /** Server settings (admins). The API key itself is never sent back. */
 export type ServerSettings = {
   scraper_url: string;
@@ -236,7 +245,110 @@ export type ServerSettings = {
   scraper_api_key_hint: string | null;
   show_adult_default: boolean;
   last_import: ImportSummary | null;
+  /** The address readers open ManhuaReader at, for the list sites' way back ('' = the one in use). */
+  public_url?: string;
+  lists?: Record<ListService, ListSiteSettings>;
 };
+
+export type SettingsUpdate = {
+  scraper_url?: string;
+  scraper_api_key?: string;
+  show_adult_default?: boolean;
+  public_url?: string;
+  anilist_client_id?: string;
+  anilist_client_secret?: string;
+  mal_client_id?: string;
+  mal_client_secret?: string;
+};
+
+export type ListSyncSummary = {
+  at: string;
+  entries: number;
+  matched: number;
+  unmatched: number;
+  added: number;
+  listed: number;
+  read_here: number;
+  read_there: number;
+  rated_here: number;
+  rated_there: number;
+  /** 18+ entries left alone (18+ switched off for this list). */
+  skipped_adult?: number;
+};
+
+/** One list site for the signed-in reader: linked or not, and how it syncs. */
+export type ListLink = {
+  service: ListService;
+  name: string;
+  /** An admin has set the site up on this server. */
+  available: boolean;
+  linked: boolean;
+  /** The reader's name on the site. */
+  account: string | null;
+  linked_at: string | null;
+  last_sync_at: string | null;
+  last_error: string | null;
+  last_summary: ListSyncSummary | null;
+  entries: number;
+  /** Entries on the list that aren't on this server. */
+  unmatched: number;
+  import_statuses: ListStatus[];
+  sync_progress: boolean;
+  sync_ratings: boolean;
+  add_to_list: boolean;
+  /** Off: 18+ series are left out of this list's sync, both ways. */
+  sync_adult?: boolean;
+};
+
+export type ListEntry = {
+  remote_id: number;
+  title: string;
+  cover: string | null;
+  url: string;
+  status: ListStatus | null;
+  progress: number;
+  score: number | null;
+  total_chapters: number | null;
+  series_id: number | null;
+  series_title: string | null;
+  matched_by: string | null;
+};
+
+/** A search result on a list site. */
+export type ListMedia = {
+  remote_id: number;
+  title: string;
+  alt_titles: string[];
+  cover: string | null;
+  total_chapters: number | null;
+  status: ListStatus | null;
+  progress: number;
+  score: number | null;
+  year?: number | null;
+  format?: string | null;
+};
+
+/** What one list says about a series. */
+export type SeriesListInfo = {
+  service: ListService;
+  name: string;
+  available: boolean;
+  linked: boolean;
+  remote_id: number | null;
+  url: string | null;
+  /** "id", "title", "manual", or "none" (the reader said it isn't on this site). */
+  matched_by: string | null;
+  on_list: boolean;
+  title: string | null;
+  status: ListStatus | null;
+  progress: number | null;
+  score: number | null;
+  total_chapters: number | null;
+  /** An 18+ series and the reader left 18+ out of this list: nothing syncs for it. */
+  adult_off?: boolean;
+};
+
+export type SeriesLists = { rating: number | null; lists: SeriesListInfo[] };
 
 export class ApiError extends Error {
   constructor(
@@ -453,13 +565,61 @@ export class Client {
     return this.request('/api/settings');
   }
 
-  updateSettings(body: { scraper_url?: string; scraper_api_key?: string; show_adult_default?: boolean }): Promise<ServerSettings> {
+  updateSettings(body: SettingsUpdate): Promise<ServerSettings> {
     return this.request('/api/settings', { method: 'PUT', body });
   }
 
   /** Checks the connection to ManhuaScraper. */
   testScraper(): Promise<{ ok: boolean; app: string; version: string; series: number }> {
     return this.request('/api/settings/test', { method: 'POST' });
+  }
+
+  // ---------------------------------------------------------------- the reader's own lists (0.9.0)
+
+  lists(): Promise<ListLink[]> {
+    return this.request('/api/lists');
+  }
+
+  /** The site's sign-in page to send the reader to. `web`: come back to /settings in this browser. */
+  linkList(service: ListService, web: boolean): Promise<{ url: string }> {
+    return this.request(`/api/lists/${service}/link`, { method: 'POST', body: { web } });
+  }
+
+  unlinkList(service: ListService): Promise<ListLink> {
+    return this.request(`/api/lists/${service}`, { method: 'DELETE' });
+  }
+
+  updateList(
+    service: ListService,
+    body: { import_statuses?: ListStatus[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean; sync_adult?: boolean },
+  ): Promise<ListLink> {
+    return this.request(`/api/lists/${service}`, { method: 'PUT', body });
+  }
+
+  syncList(service: ListService): Promise<ListLink & { summary: ListSyncSummary }> {
+    return this.request(`/api/lists/${service}/sync`, { method: 'POST' });
+  }
+
+  listEntries(service: ListService, only?: 'matched' | 'unmatched'): Promise<ListEntry[]> {
+    return this.request(`/api/lists/${service}/entries${only ? `?only=${only}` : ''}`);
+  }
+
+  searchList(service: ListService, q: string): Promise<ListMedia[]> {
+    return this.request(`/api/lists/${service}/search?q=${encodeURIComponent(q)}`);
+  }
+
+  seriesLists(seriesId: number): Promise<SeriesLists> {
+    return this.request(`/api/series/${seriesId}/lists`);
+  }
+
+  /** Picks the entry on a list for a series; null: it isn't on that site. */
+  matchSeries(seriesId: number, service: ListService, remoteId: number | null): Promise<SeriesLists> {
+    return this.request(`/api/series/${seriesId}/lists/${service}`, { method: 'PUT', body: { remote_id: remoteId } });
+  }
+
+  /** The reader's rating, 1 to 100 (null clears it). */
+  rate(seriesId: number, score: number | null): Promise<{ series_id: number; rating: number | null }> {
+    return this.request(`/api/series/${seriesId}/rating`, { method: 'PUT', body: { score } });
   }
 
   /** Brings over the accounts, progress and libraries ManhuaScraper 2.x kept (safe to repeat). */
