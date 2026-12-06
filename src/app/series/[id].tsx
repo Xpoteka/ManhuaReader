@@ -6,19 +6,10 @@
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  FlatList,
-  Platform,
-  Pressable,
-  RefreshControl,
-  StyleSheet,
-  useWindowDimensions,
-  View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-} from 'react-native';
+import { FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Refresh } from '@/components/Refresh';
 import { Cover, useCoverUri } from '@/components/Cover';
 import { SavingBand } from '@/components/DeviceSheet';
 import { placeIn } from '@/components/SeriesCard';
@@ -538,7 +529,7 @@ export default function SeriesScreen() {
         onScroll={onScroll}
         scrollEventThrottle={32}
         contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}
+        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
         renderItem={({ item }) => {
           const inner = { paddingHorizontal: pad } as const;
           if (item.kind === 'tabs') return tabs;

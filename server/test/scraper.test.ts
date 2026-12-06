@@ -87,6 +87,17 @@ describe('the connection', () => {
       [3, 1, null],
     );
     assert.equal((await r.call('GET', '/api/calendar?start=soon', { token: admin })).status, 400);
+    // only my library
+    const none = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31&scope=mine', { token: admin });
+    assert.deepEqual(none.body.entries, []);
+    await r.call('PUT', '/api/shelf/3', { token: admin });
+    const mine = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31&scope=mine', { token: admin });
+    assert.deepEqual(
+      mine.body.entries.map((e: { series_id: number | null }) => e.series_id),
+      [3],
+    );
+    assert.equal(mine.body.watch.length, 1);
+    assert.equal((await r.call('GET', '/api/calendar?scope=friends', { token: admin })).status, 400);
   });
 });
 

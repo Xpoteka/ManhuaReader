@@ -5,6 +5,7 @@
  * On phones the tab bar floats over the page instead of closing it off: an inset capsule of translucent paper
  * with a hairline edge, so the page runs on underneath it. Screens leave room for it with useTabBarSpace().
  */
+import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
@@ -15,6 +16,7 @@ import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
+import { AdultRow } from './AdultSwitch';
 import { SavingBand } from './DeviceSheet';
 import { Icon, type IconName } from './ui/icon';
 import { Mark } from './ui/mark';
@@ -26,7 +28,7 @@ type Item = { name: string; label: string; icon: IconName };
 export const NAV_ITEMS: Item[] = [
   { name: 'index', label: 'Home', icon: 'home' },
   { name: 'library', label: 'Library', icon: 'library' },
-  { name: 'updates', label: 'Updates', icon: 'updates' },
+  { name: 'calendar', label: 'Calendar', icon: 'calendar' },
 ];
 const SETTINGS: Item = { name: 'settings', label: 'Settings', icon: 'settings' };
 
@@ -46,7 +48,7 @@ export function host(server: string | undefined): string {
   return server.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
-/** Unread chapters that arrived in my library in the last 7 days: the Stamp beside Updates. Checked when the tab changes. */
+/** Unread chapters that arrived in my library in the last 7 days: the Stamp beside Calendar. Checked when the tab changes. */
 function useNewCount(tab: string | undefined): number {
   const { client } = useSession();
   const [count, setCount] = useState(0);
@@ -86,14 +88,16 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
     const route = state.routes.find((r) => r.name === name);
     if (!route) return;
     const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
-    if (current !== name && !event.defaultPrevented) navigateToTab(route.key);
+    if (event.defaultPrevented) return;
+    if (current !== name) navigateToTab(route.key);
+    else if (name === 'settings') router.dismissTo('/settings'); // Settings again: back to its menu
   };
 
   if (wide) {
     const folded = prefs.railFolded;
     const item = (i: Item) => {
       const active = current === i.name;
-      const count = i.name === 'updates' ? fresh : 0;
+      const count = i.name === 'calendar' ? fresh : 0;
       return (
         <Pressable
           key={i.name}
@@ -157,16 +161,19 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
             <Avatar name={account?.username} />
           </View>
         ) : (
-          <View className="flex-row items-center gap-3 rounded-lg border border-border bg-card p-2.5">
-            <Avatar name={account?.username} />
-            <View className="min-w-0 flex-1">
-              <Text numberOfLines={1} variant="ui-strong">
-                {account?.username ?? 'Reader'}
-              </Text>
-              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
-                Signed in
-              </Text>
+          <View className="gap-2.5 rounded-lg border border-border bg-card p-2.5">
+            <View className="flex-row items-center gap-3">
+              <Avatar name={account?.username} />
+              <View className="min-w-0 flex-1">
+                <Text numberOfLines={1} variant="ui-strong">
+                  {account?.username ?? 'Reader'}
+                </Text>
+                <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                  Signed in
+                </Text>
+              </View>
             </View>
+            <AdultRow compact />
           </View>
         )}
       </View>
@@ -199,7 +206,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
               className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
               <View>
                 <Icon name={i.icon} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
-                {i.name === 'updates' && fresh ? (
+                {i.name === 'calendar' && fresh ? (
                   <View className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')} />
                 ) : null}
               </View>

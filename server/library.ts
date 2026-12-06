@@ -48,6 +48,10 @@ export type Series = {
   genres: string[];
   adult: boolean;
   latest_chapter: number | null;
+  /** When the series folder was first found. */
+  added_at: string;
+  /** When its newest chapter arrived (null without chapters). */
+  updated_at: string | null;
   chapter_list: Chapter[];
 };
 
@@ -805,9 +809,10 @@ export class Library {
     if (this.cache?.key === key) return this.cache;
     const rows = this.db.prepare('SELECT * FROM lib_series WHERE gone_at IS NULL').all() as SeriesRow[];
     const chapters = this.db
-      .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count FROM lib_chapters WHERE gone_at IS NULL')
-      .all() as Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count'>[];
+      .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count, added_at FROM lib_chapters WHERE gone_at IS NULL')
+      .all() as Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count' | 'added_at'>[];
     const bySeries = new Map<number, Chapter[]>();
+    const newest = new Map<number, string>();
     const chapterSeries = new Map<number, number>();
     const files = new Map<number, string>();
     for (const c of chapters) {
@@ -823,6 +828,7 @@ export class Library {
       });
       files.set(c.id, c.file);
       bySeries.set(c.series_id, list);
+      if (c.added_at > (newest.get(c.series_id) ?? '')) newest.set(c.series_id, c.added_at);
       chapterSeries.set(c.id, c.series_id);
     }
     const series: Series[] = rows.map((r) => {
@@ -847,6 +853,8 @@ export class Library {
               .filter(Boolean),
         adult,
         latest_chapter: facts?.latest_chapter ?? (typeof side?.latest_chapter === 'number' ? side.latest_chapter : null),
+        added_at: r.added_at,
+        updated_at: newest.get(r.id) ?? null,
         chapter_list: list,
       };
     });
@@ -918,6 +926,34 @@ export class Library {
       const c = s?.chapter_list.find((x) => x.id === r.id);
       if (!s || !c) continue;
       out.push({ ...c, series_id: s.id, series_title: s.title, adult: s.adult, cover: s.cover, poster: s.poster, downloaded_at: r.added_at });
+    }
+    return out;
+  }
+
+  /**
+   * The newest chapter of each series, the series whose chapters arrived last first. A series that got
+   * fifty chapters at once is one entry, so a big download doesn't crowd out the rest.
+   */
+  latestPerSeries(limit: number, seriesIds?: number[]): Update[] {
+    const where = seriesIds ? `AND c.series_id IN (${seriesIds.map(() => '?').join(',') || 'NULL'})` : '';
+    const rows = this.db
+      .prepare(
+        `SELECT c.series_id, MAX(c.added_at) AS at FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+         WHERE c.gone_at IS NULL AND s.gone_at IS NULL ${where} GROUP BY c.series_id ORDER BY at DESC, c.series_id DESC LIMIT ?`,
+      )
+      .all(...(seriesIds ?? []), limit) as { series_id: number; at: string }[];
+    const out: Update[] = [];
+    for (const r of rows) {
+      const s = this.seriesById(r.series_id);
+      const ids = new Set(
+        (
+          this.db.prepare('SELECT id FROM lib_chapters WHERE series_id = ? AND added_at = ? AND gone_at IS NULL').all(r.series_id, r.at) as { id: number }[]
+        ).map((x) => x.id),
+      );
+      // the highest numbered of the chapters that came last
+      const c = s ? [...s.chapter_list].reverse().find((x) => ids.has(x.id)) : undefined;
+      if (!s || !c) continue;
+      out.push({ ...c, series_id: s.id, series_title: s.title, adult: s.adult, cover: s.cover, poster: s.poster, downloaded_at: r.at });
     }
     return out;
   }

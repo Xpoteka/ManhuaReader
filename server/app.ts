@@ -513,7 +513,11 @@ export function createApp(opts: AppOptions) {
     const shelf = shelfIds(db, ctx.user.id);
     if (scope === 'mine' && !shelf.size) return [];
     const hide = hides(ctx.user);
-    const ups = library.updates(hide ? Math.min(500, limit * 3) : limit, scope === 'mine' ? [...shelf] : undefined);
+    // per_series: the newest chapter of each series instead of every chapter (Home's rows)
+    const perSeries = ctx.url.searchParams.get('per_series') === 'true';
+    const ids = scope === 'mine' ? [...shelf] : undefined;
+    const want = hide ? Math.min(500, limit * 3) : limit;
+    const ups = perSeries ? library.latestPerSeries(want, ids) : library.updates(want, ids);
     const shown = ups.filter((u) => !(hide && u.adult)).slice(0, limit);
     const progress = progressMap(db, ctx.user.id, [...new Set(shown.map((u) => u.series_id))]);
     return shown.map((u) => ({
@@ -778,6 +782,10 @@ export function createApp(opts: AppOptions) {
   /** ManhuaScraper's release calendar, linked to the series here; 18+ (or unknown) series left out for those who hide 18+. */
   router.get('/api/calendar', 'user', async (ctx) => {
     if (!scraper.configured) return { connected: false, entries: [], watch: [] };
+    // scope=mine: only series on the reader's shelf
+    const scope = ctx.url.searchParams.get('scope') ?? 'server';
+    if (scope !== 'server' && scope !== 'mine') throw new HttpError(400, 'scope is server or mine');
+    const shelf = scope === 'mine' ? shelfIds(db, ctx.user.id) : null;
     const today = new Date();
     const start = ctx.url.searchParams.get('start') ?? new Date(today.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
     const end = ctx.url.searchParams.get('end') ?? new Date(today.getTime() + 28 * 86_400_000).toISOString().slice(0, 10);
@@ -796,6 +804,7 @@ export function createApp(opts: AppOptions) {
         const sid = typeof e.series_id === 'number' ? (byScraper.get(e.series_id) ?? null) : null;
         const s = sid !== null ? library.seriesById(sid) : null;
         if (hide && (!s || s.adult)) return [];
+        if (shelf && (!s || !shelf.has(s.id))) return [];
         const { series_id: scraperId, ...rest } = e;
         return [{ ...rest, scraper_series_id: scraperId, series_id: s?.id ?? null, cover: s ? s.cover : null }];
       });
@@ -875,7 +884,7 @@ export function createApp(opts: AppOptions) {
       if (!(e instanceof HttpError)) console.error(e);
     }
     if (web) {
-      ctx.res.writeHead(302, { Location: `/settings?list=${k}&linked=${ok ? 1 : 0}`, 'Cache-Control': 'no-store' });
+      ctx.res.writeHead(302, { Location: `/settings/lists?list=${k}&linked=${ok ? 1 : 0}`, 'Cache-Control': 'no-store' });
       ctx.res.end();
       return HANDLED;
     }

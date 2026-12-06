@@ -56,7 +56,7 @@ function countText(st: LibraryStatus): string {
  * The library folders ManhuaReader reads itself, the scan, metadata, and the series it could not
  * match. ManhuaScraper is not needed for any of it; its manhua.json files only make it faster and surer.
  */
-function LibrarySettings() {
+export function LibrarySettings() {
   const { client, handleError } = useSession();
   const [st, setSt] = useState<LibraryStatus | null>(null);
   const [s, setS] = useState<ServerSettings | null>(null);
@@ -238,7 +238,7 @@ function LibrarySettings() {
 }
 
 /** ManhuaScraper, optional: requests for new series, what is still downloading, the release calendar. */
-function ScraperSettings() {
+export function ScraperSettings() {
   const { client, handleError } = useSession();
   const [s, setS] = useState<ServerSettings | null>(null);
   const [url, setUrl] = useState('');
@@ -357,7 +357,7 @@ const SITES: { service: ListService; name: string; where: string; steps: string;
  * account from Settings, Lists. The sites send readers back to the redirect URL, so it must be an
  * address their browsers reach.
  */
-function ListSitesSettings() {
+export function ListSitesSettings() {
   const { client, handleError } = useSession();
   const [s, setS] = useState<ServerSettings | null>(null);
   const [ids, setIds] = useState<Record<ListService, string>>({ anilist: '', mal: '' });
@@ -480,7 +480,7 @@ function ListSitesSettings() {
   );
 }
 
-function UsersSettings() {
+export function UsersSettings() {
   const { client, handleError } = useSession();
   const [users, setUsers] = useState<UserRow[] | null>(null);
   const [note, setNote] = useState<Note>(null);

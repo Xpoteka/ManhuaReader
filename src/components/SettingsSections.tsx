@@ -1,47 +1,29 @@
-/** Settings: reading, appearance, the account, this device, and (admins) the server. One hairline Card per subject. */
+/**
+ * The parts of Settings kept on this device or about it: reading, appearance, chapters saved on this
+ * device, and the server and app versions. Each is a hairline Card on its own settings page.
+ */
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
-import { useEffect, useState } from 'react';
-import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
+import { useState } from 'react';
+import { Platform, View } from 'react-native';
 
-import { AccountSettings } from '@/components/AccountSettings';
-import { AdminSettings } from '@/components/AdminSettings';
-import { ListsSettings } from '@/components/ListsSettings';
-import { host, useTabBarSpace } from '@/components/AppNav';
+import { host } from '@/components/AppNav';
 import { useDeviceSheet } from '@/components/DeviceSheet';
-import { PageHeader } from '@/components/PageHeader';
 import { SettingRow, SettingsCard } from '@/components/SettingsCard';
 import { Button } from '@/components/ui/button';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
 import { useDownloads } from '@/lib/downloads';
-import { WIDE_SCREEN } from '@/lib/layout';
+import { useMe } from '@/lib/me';
 import { formatBytes } from '@/lib/offline-types';
 import { DEFAULT_PREFS, usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 
-export default function Settings() {
-  const { account, client } = useSession();
+export function ReadingSettings() {
   const { prefs, update } = usePrefs();
-  const downloads = useDownloads();
-  const device = useDeviceSheet();
-  const { width } = useWindowDimensions();
-  const wide = width >= WIDE_SCREEN;
-  const barSpace = useTabBarSpace();
-  const [serverVersion, setServerVersion] = useState<string | null>(null);
-  const [cleared, setCleared] = useState(false);
-
-  useEffect(() => {
-    client?.me().then((m) => setServerVersion(m.version)).catch(() => setServerVersion(null));
-  }, [client]);
-
   const own = Object.keys(prefs.seriesMode).length;
-  const saved = Object.values(downloads.index);
-  const savedBytes = saved.reduce((n, e) => n + e.bytes, 0);
-  const admin = account?.role === 'admin';
-
-  const reading = (
+  return (
     <SettingsCard title="Reading" description="The reading mode can also be set for one series, from the reader.">
       <SettingRow title="Reading mode" below>
         <Segmented
@@ -98,8 +80,11 @@ export default function Settings() {
       </SettingRow>
     </SettingsCard>
   );
+}
 
-  const appearance = (
+export function AppearanceSettings() {
+  const { prefs, update } = usePrefs();
+  return (
     <SettingsCard title="Appearance">
       <SettingRow title="Theme" description="Paper is light, Night is black. The reader is always black." below last>
         <Segmented
@@ -115,83 +100,52 @@ export default function Settings() {
       </SettingRow>
     </SettingsCard>
   );
+}
 
-  const onDevice = downloads.supported ? (
+/** Saved chapters (apps only; null on the web). */
+export function DeviceSettings() {
+  const { prefs, update } = usePrefs();
+  const downloads = useDownloads();
+  const device = useDeviceSheet();
+  if (!downloads.supported) return null;
+  const saved = Object.values(downloads.index);
+  const savedBytes = saved.reduce((n, e) => n + e.bytes, 0);
+  return (
     <SettingsCard title="On this device" description="Chapters saved for reading without a connection.">
-      <SettingRow title="Saved chapters" description={saved.length ? `${saved.length} ${saved.length === 1 ? 'chapter' : 'chapters'}, ${formatBytes(savedBytes)}` : 'Nothing saved yet'}>
+      <SettingRow
+        title="Saved chapters"
+        description={saved.length ? `${saved.length} ${saved.length === 1 ? 'chapter' : 'chapters'}, ${formatBytes(savedBytes)}` : 'Nothing saved yet'}>
         <Button title="Manage" variant="outline" size="sm" onPress={device.open} testID="manage-saved" />
       </SettingRow>
       <SettingRow title="Tidy up after reading" description="A chapter leaves this device a week after you finish it." last>
         <Switch label="Tidy up after reading" value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
       </SettingRow>
     </SettingsCard>
-  ) : null;
-
-  const server = (
-    <SettingsCard title="Server">
-      <SettingRow title="ManhuaReader server" description={host(account?.server)} last={Platform.OS === 'web'}>
-        <Text variant="caption" className="text-muted-foreground">
-          {serverVersion ? `v${serverVersion}` : ''}
-        </Text>
-      </SettingRow>
-      {Platform.OS !== 'web' ? (
-        <SettingRow title="Image cache" description={cleared ? 'Cleared.' : 'Pages and covers kept for faster loading. Saved chapters stay.'} last>
-          <Button
-            title="Clear"
-            variant="outline"
-            size="sm"
-            onPress={() => void Image.clearDiskCache().then(() => setCleared(true))}
-          />
-        </SettingRow>
-      ) : null}
-    </SettingsCard>
   );
+}
 
-  const left = (
-    <View className="gap-6">
-      {reading}
-      {appearance}
-    </View>
-  );
-  const right = (
-    <View className="gap-6">
-      <AccountSettings />
-      <ListsSettings />
-      {admin ? <AdminSettings /> : null}
-      {onDevice}
-      {server}
-    </View>
-  );
-
+export function AboutSettings() {
+  const { account } = useSession();
+  const { me } = useMe();
+  const serverVersion = me?.version ?? null;
+  const [cleared, setCleared] = useState(false);
   return (
-    <ScrollView
-      testID="settings"
-      className="flex-1 bg-background"
-      contentContainerStyle={{ paddingHorizontal: wide ? 32 : 16, paddingBottom: barSpace + 40, gap: 24, maxWidth: wide ? 1100 : 680, width: '100%', alignSelf: 'center' }}>
-      <PageHeader
-        title="Settings"
-        testID="page-title"
-        description={
-          admin
-            ? 'Kept on this device. Your progress and your library are kept on the server, and admins set it up below.'
-            : 'Kept on this device. Your reading progress and your library are kept on the server.'
-        }
-        className="pb-0"
-      />
-      {wide ? (
-        <View className="flex-row items-start gap-6">
-          <View className="flex-1">{left}</View>
-          <View className="flex-1">{right}</View>
-        </View>
-      ) : (
-        <>
-          {left}
-          {right}
-        </>
-      )}
-      <Text variant="caption" className="text-center text-muted-foreground">
+    <View className="gap-6">
+      <SettingsCard title="Server">
+        <SettingRow title="ManhuaReader server" description={host(account?.server)} last={Platform.OS === 'web'}>
+          <Text variant="caption" className="text-muted-foreground">
+            {serverVersion ? `v${serverVersion}` : ''}
+          </Text>
+        </SettingRow>
+        {Platform.OS !== 'web' ? (
+          <SettingRow title="Image cache" description={cleared ? 'Cleared.' : 'Pages and covers kept for faster loading. Saved chapters stay.'} last>
+            <Button title="Clear" variant="outline" size="sm" onPress={() => void Image.clearDiskCache().then(() => setCleared(true))} />
+          </SettingRow>
+        ) : null}
+      </SettingsCard>
+      <Text variant="caption" className="text-center text-muted-foreground" testID="app-version">
         ManhuaReader {Constants.expoConfig?.version ?? ''}
       </Text>
-    </ScrollView>
+    </View>
   );
 }

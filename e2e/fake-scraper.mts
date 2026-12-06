@@ -18,7 +18,39 @@ createServer((req, res) => {
   if (req.headers['x-api-key'] !== KEY) return json(401, { detail: 'Log in first' });
   if (url.pathname === '/api/status') return json(200, { version: '4.0.0' });
   if (url.pathname === '/api/calendar')
-    return json(200, { start: url.searchParams.get('start'), end: url.searchParams.get('end'), entries: [], watch: [], counts: {} });
+    return json(200, {
+      start: url.searchParams.get('start'),
+      end: url.searchParams.get('end'),
+      now: new Date().toISOString(),
+      entries: [
+        // Tower of Tests (ManhuaScraper's series 1): chapter 4 expected in two days
+        {
+          series_id: 1,
+          title: 'Tower of Tests',
+          monitored: true,
+          status: 'on_schedule',
+          kind: 'estimate',
+          at: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+          numbers: [4],
+          confidence: 'high',
+        },
+        // a series this ManhuaReader doesn't have
+        {
+          series_id: 99,
+          title: 'Not Here Yet',
+          monitored: true,
+          status: 'on_schedule',
+          kind: 'known',
+          at: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+          numbers: [1],
+          confidence: 'high',
+        },
+      ],
+      watch: [
+        { series_id: 2, title: 'Paged Saga', status: 'hiatus', overdue_days: null, last_release_at: new Date(Date.now() - 90 * 86_400_000).toISOString() },
+      ],
+      counts: {},
+    });
   if (url.pathname === '/api/series' && req.method === 'POST') {
     added.push(100 + added.length);
     return json(201, { id: added[added.length - 1] });

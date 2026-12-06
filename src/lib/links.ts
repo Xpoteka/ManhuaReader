@@ -7,16 +7,18 @@ import type { Href } from 'expo-router';
 export type LibraryScope = 'mine' | 'server';
 export type MoreKind = 'discover' | 'new-series' | 'short-reads' | 'read-again';
 
-export function libraryHref(opts: { scope?: LibraryScope; q?: string; focus?: boolean } = {}): Href {
+export function libraryHref(opts: { scope?: LibraryScope; q?: string; focus?: boolean; sort?: 'released' } = {}): Href {
   const params: Record<string, string> = { t: String(Date.now()) };
+  if (opts.sort) params.sort = opts.sort;
   if (opts.scope) params.scope = opts.scope;
   if (opts.q !== undefined) params.q = opts.q;
   if (opts.focus) params.focus = '1';
   return { pathname: '/library', params };
 }
 
-export function updatesHref(scope: LibraryScope): Href {
-  return { pathname: '/updates', params: { scope, t: String(Date.now()) } };
+/** The Calendar: what came out (`arrived`) or what is coming (`coming`), for my library or everything. */
+export function calendarHref(scope: LibraryScope, view?: 'arrived' | 'coming'): Href {
+  return { pathname: '/calendar', params: { scope, ...(view ? { view } : {}), t: String(Date.now()) } };
 }
 
 export function moreHref(kind: MoreKind): Href {

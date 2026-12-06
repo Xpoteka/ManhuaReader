@@ -74,6 +74,15 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
     scrollStartRef.current = onScrollStart;
   }, [onScrollStart]);
 
+  // a restore's late check must not report a place after this reader is gone (switched to paged mode)
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const restore = useCallback(() => {
     const { tops: t, heights: h } = geometry.current;
     const y = scrollFor(t, h, place.current.index, place.current.offset);
@@ -82,7 +91,7 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
     // The list may never get there (the strip is shorter, or it is there already and sends no event),
     // or the reader scrolled meanwhile: soon, whatever is on screen is the place.
     setTimeout(() => {
-      if (restoring.current !== y) return;
+      if (!mounted.current || restoring.current !== y) return;
       restoring.current = null;
       scrollY.current = seenY.current;
       if (Math.abs(seenY.current - y) > 40) scrollStartRef.current(); // the reader scrolled meanwhile
@@ -151,10 +160,7 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
     [height, tops],
   );
 
-  const getItemLayout = useCallback(
-    (_: unknown, index: number) => ({ length: heights[index] + gap, offset: tops[index], index }),
-    [heights, tops, gap],
-  );
+  const getItemLayout = useCallback((_: unknown, index: number) => ({ length: heights[index] + gap, offset: tops[index], index }), [heights, tops, gap]);
 
   return (
     <FlatList
@@ -199,4 +205,3 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
     />
   );
 });
-

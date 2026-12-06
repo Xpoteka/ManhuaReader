@@ -102,7 +102,7 @@ describe('linking', () => {
     assert.equal(url.searchParams.get('code_challenge_method'), 'plain');
     assert.ok(url.searchParams.get('code_challenge')!.length >= 43);
     assert.equal(back.status, 302);
-    assert.equal(back.headers.get('location'), '/settings?list=mal&linked=1');
+    assert.equal(back.headers.get('location'), '/settings/lists?list=mal&linked=1');
     assert.equal((await lists()).find((x) => x.service === 'mal').account, 'alice_mal');
   });
 

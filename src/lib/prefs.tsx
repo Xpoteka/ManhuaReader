@@ -1,6 +1,7 @@
 /** Reader settings, kept on this device. The reading mode can also be set per series. */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
+import { DEFAULT_VIEW, type LibraryView } from './library';
 import { load, save } from './store';
 
 export type ReadingMode = 'vertical' | 'paged';
@@ -28,6 +29,8 @@ export type Prefs = {
   keep: Record<string, boolean>;
   /** "Tidy up after reading": a saved chapter leaves this device a week after it was finished. */
   tidyUp: boolean;
+  /** The Library's sort and filters. */
+  libraryView: LibraryView;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -42,6 +45,7 @@ export const DEFAULT_PREFS: Prefs = {
   railFolded: false,
   keep: {},
   tidyUp: false,
+  libraryView: DEFAULT_VIEW,
 };
 
 const KEY = 'manhuareader.prefs';
@@ -62,7 +66,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     load<Prefs>(KEY, DEFAULT_PREFS).then((p) => {
-      setPrefs({ ...DEFAULT_PREFS, ...p });
+      setPrefs({ ...DEFAULT_PREFS, ...p, libraryView: { ...DEFAULT_VIEW, ...p.libraryView, filters: { ...DEFAULT_VIEW.filters, ...p.libraryView?.filters } } });
       setLoaded(true);
     });
   }, []);
@@ -77,19 +81,16 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 
   const modeFor = useCallback((id: number) => prefs.seriesMode[String(id)] ?? prefs.mode, [prefs]);
 
-  const setSeriesMode = useCallback(
-    (id: number, mode: ReadingMode | null) => {
-      setPrefs((old) => {
-        const seriesMode = { ...old.seriesMode };
-        if (mode === null) delete seriesMode[String(id)];
-        else seriesMode[String(id)] = mode;
-        const next = { ...old, seriesMode };
-        void save(KEY, next);
-        return next;
-      });
-    },
-    [],
-  );
+  const setSeriesMode = useCallback((id: number, mode: ReadingMode | null) => {
+    setPrefs((old) => {
+      const seriesMode = { ...old.seriesMode };
+      if (mode === null) delete seriesMode[String(id)];
+      else seriesMode[String(id)] = mode;
+      const next = { ...old, seriesMode };
+      void save(KEY, next);
+      return next;
+    });
+  }, []);
 
   const value = useMemo(() => ({ prefs, loaded, update, modeFor, setSeriesMode }), [prefs, loaded, update, modeFor, setSeriesMode]);
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;

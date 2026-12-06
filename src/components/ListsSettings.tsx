@@ -21,7 +21,8 @@ import { cn } from '@/lib/utils';
 
 type Note = { text: string; error: boolean } | null;
 
-export function ListsSettings() {
+/** `always`: on its own page, say so when there is nothing to link, instead of showing nothing. */
+export function ListsSettings({ always }: { always?: boolean } = {}) {
   const { client, handleError } = useSession();
   const params = useLocalSearchParams<{ list?: string; linked?: string }>();
   const [links, setLinks] = useState<ListLink[] | null>(null);
@@ -41,7 +42,7 @@ export function ListsSettings() {
   }, [client]);
   useEffect(load, [load]);
 
-  // Back from the site's sign-in page: in the browser the server sends us to /settings?list=…; apps just come back.
+  // Back from the site's sign-in page: in the browser the server sends us to /settings/lists?list=…; apps just come back.
   const backFrom = params.list === 'anilist' || params.list === 'mal' ? params.list : null;
   const backNote: Note = backFrom
     ? params.linked === '1'
@@ -66,12 +67,13 @@ export function ListsSettings() {
 
   if (!links || !links.length || !links.some((l) => l.available || l.linked)) {
     // Nothing to link yet: say so once, so readers know to ask.
-    if (!links?.length) return null;
+    if (!links) return null;
+    if (!links.length && !always) return null;
     return (
       <SettingsCard
         title="Lists"
         testID="lists-settings"
-        description="Sync your AniList or MyAnimeList: saved series, chapters read and ratings. An admin sets this up first in Settings, List sites.">
+        description="Sync your AniList or MyAnimeList: saved series, chapters read and ratings. An admin sets this up first in Settings, Admin, List sites.">
         <View />
       </SettingsCard>
     );
@@ -239,8 +241,15 @@ export function ListsSettings() {
                 />
               </SettingRow>
               {l.sync_adult !== undefined ? (
-                <SettingRow title="18+ series" description="Off: 18+ series stay out of the sync, both ways. They don't come into your library, and their progress and ratings stay where they are.">
-                  <Switch testID={`list-${l.service}-adult`} label="Sync 18+ series" value={l.sync_adult} onValueChange={(v) => void change(l, { sync_adult: v })} />
+                <SettingRow
+                  title="18+ series"
+                  description="Off: 18+ series stay out of the sync, both ways. They don't come into your library, and their progress and ratings stay where they are.">
+                  <Switch
+                    testID={`list-${l.service}-adult`}
+                    label="Sync 18+ series"
+                    value={l.sync_adult}
+                    onValueChange={(v) => void change(l, { sync_adult: v })}
+                  />
                 </SettingRow>
               ) : null}
               <SettingRow title={`Add my library to ${l.name}`} description="Series you add here, or start reading, go on the list too." last>

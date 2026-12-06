@@ -2,19 +2,22 @@
 
 How the [design system](design-system.md) goes together on each screen. Each section links the design picture (in [docs/design/](design/)) and, where there is one, the app as built (in [docs/screenshots/](screenshots/), taken from the web build with the test library, so covers are plain colours).
 
-There are four places, in the sidebar on wide screens and in the tab bar on phones: **Home**, **Library**, **Updates** and **Settings**. Series pages and the reader open over them.
+There are four places, in the sidebar on wide screens and in the tab bar on phones: **Home**, **Library**, **Calendar** and **Settings**. Series pages and the reader open over them.
 
 | | Phone | Computer |
 | --- | --- | --- |
 | Home | ![Home on a phone](screenshots/phone-home.png) | ![Home on a computer](screenshots/desktop-home.png) |
 | Library | ![Library on a phone](screenshots/phone-library.png) | ![Library on a computer](screenshots/desktop-library.png) |
+| Library filters | ![Filters on a phone](screenshots/phone-library-filters.png) | ![Sorted, filtered on a computer](screenshots/desktop-library-filtered.png) |
+| Calendar | ![Calendar on a phone](screenshots/phone-calendar-coming.png) | ![Calendar on a computer](screenshots/desktop-calendar-coming.png) |
+| Settings | ![Settings on a phone](screenshots/phone-settings.png) | ![Settings, Admin, Users on a computer](screenshots/desktop-settings-admin-users.png) |
 
 ## Navigation
 
 Design: [Main](design/Main.png), [HomeRail](design/HomeRail.png), [HomePhone](design/HomePhone.png).
 
-- **Wide (900px and up)**: a 248px sidebar with the mark, the app's name and the server, then Home, Library, Updates (with a Stamp counting new chapters), Settings at the bottom and the signed-in account. The button beside the name folds it to a 70px rail of icons, remembered on the device.
-- **Phone and tablet in portrait**: a tab bar with the same four places, floating over the page instead of sitting in a separate band: a rounded pill with a hairline edge, slightly see-through (blurred on the web), inset from the edges of the screen and at most 520px wide. The page runs under it and leaves room at its end. The active place is a solid ink pill; Updates carries a seal dot when something is new. While chapters are being saved, the SavingBand floats above it ("Saving Salt & Thunder, Chapter 41, 2 more waiting") and opens the device sheet.
+- **Wide (900px and up)**: a 248px sidebar with the mark, the app's name and the server, then Home, Library, Calendar (with a Stamp counting new chapters), Settings at the bottom and the signed-in account with the quick **Show 18+ series** switch (only for accounts allowed 18+). The button beside the name folds it to a 70px rail of icons, remembered on the device.
+- **Phone and tablet in portrait**: a tab bar with the same four places, floating over the page instead of sitting in a separate band: a rounded pill with a hairline edge, slightly see-through (blurred on the web), inset from the edges of the screen and at most 520px wide. The page runs under it and leaves room at its end. The active place is a solid ink pill; Calendar carries a seal dot when something is new. Tapping Settings while in it goes back to its menu. While chapters are being saved, the SavingBand floats above it ("Saving Salt & Thunder, Chapter 41, 2 more waiting") and opens the device sheet.
 
 ## Home
 
@@ -26,8 +29,8 @@ Design: [Main](design/Main.png), [HomePhone](design/HomePhone.png), [HomeTablet]
    - **All read**: the glint Symbol on a wakaba panel, "All read", and "New chapters show up here as your server downloads them."
    - **First day** (nothing on the shelf, nothing read): the title is "Welcome" and the line counts the series on the server. "Start here" is a Bookmark with the newest series and "Start Chapter 1".
 3. Rows of covers, each only when it has something, each with a heading, a short line and **See more**:
-   - **New on your shelf**: the newest chapters of series in your library. See more opens Updates on My library.
-   - **Just released**: the newest chapters on the whole server. See more opens Updates on Everything. When your shelf has no new chapters, this row is the only one with chapters.
+   - **New on your shelf**: the newest chapter of each series in your library that got some. See more opens Library on My library, sorted **Just released**.
+   - **Just released**: the newest chapter of each series on the whole server, up to 40 series (one series that got fifty chapters at once is one cover). See more opens Library on Everything, sorted **Just released**. When your shelf has no new chapters, this row is the only one with chapters.
    - **Discover** ("Start something new" when everything is read): series not on your shelf, closest to the genres you read. On the first day it is **New on your server**, the latest arrivals.
    - **Short reads**: under 10 chapters, not started.
    - **Read again**: finished series on your shelf.
@@ -44,16 +47,22 @@ My library and the server library are one screen now:
 
 1. PageHeader "Library" with "7 on your shelf, 12 on the server" (the server's address on wide screens). Search ("Search everything") on the right on wide screens, under the title on phones.
 2. Segmented **My library** / **Everything**. It opens on My library when the shelf has something, otherwise on Everything. A link can choose: **See more** under New on your shelf opens My library, Home's search opens Everything.
-3. Sort: a Segmented A–Z / Recent / Most unread on wide screens, one Button that turns through them on phones. FilterChips **Unread only** and, in the apps, **On this device**.
+3. Sort: a ghost Button with the sort's name opens a Sheet of six orders (**A to Z**, **Just released** (newest chapter first), **Last read**, **Most unread**, **Most chapters**, **New on the server**); choosing the same one again, or the arrow beside the Button, turns it round. **Filters** opens a Sheet: reading state (Any, Unread chapters, Not started, Reading, All read), newest chapter (Any time, Last 24 hours, This week, This month), and status, type and genres with counts, only those the library has. Different kinds must all match; within one kind any value does. The Button turns ink and counts what is on ("Filters, 2"); each filter on shows as a filled FilterChip under the toolbar that turns it off. Sort and filters are kept on this device. FilterChips **Unread only**, in the apps **On this device**, and **18+** (only for accounts allowed 18+): shows or hides 18+ series for this account at once, with a Balloon.
+   **Ask for a series** (with ManhuaScraper connected) opens the request page. A search that finds nothing offers **Ask for** the words typed, which opens it with that search done, and **Clear filters** when filters are on.
 4. The shelf of SeriesTiles, three columns on a phone and more as the width allows (covers at least 104px wide, 128px on wide screens). A tile has the unread Stamp, the 18+ Badge, a progress pill, and the Seal in its lower right corner: stamped when the series is on the shelf, dashed and empty when it isn't (on the web, only under the pointer). Tapping the Seal adds or removes the series, and a Balloon at the bottom says so: "Added to your library." or "Removed from your library. Your place is kept." A green tick before the second line means chapters are saved on this device.
 
 With nothing on the shelf: Empty with the silence Symbol, "Nothing on your shelf yet", and **Show everything**. When no series matches: the sweat Symbol, "No series match". Offline (apps): only what is saved on this device, with the asleep Balloon "You are offline. Showing what is on this device."
 
-## Updates
+## Calendar
 
-Design: [Updates](design/Updates.png), [UpdatesWide](design/UpdatesWide.png), [NightUpdates](design/NightUpdates.png). In the app: `src/app/(tabs)/updates.tsx`.
+Design: [Updates](design/Updates.png), [UpdatesWide](design/UpdatesWide.png), [NightUpdates](design/NightUpdates.png) for the day list. In the app: `src/app/(tabs)/calendar.tsx`, `src/lib/calendar.ts`. Calendar took the place of Updates in 1.2.0; old `/updates` links open its Arrived list.
 
-PageHeader "Updates", "New chapters as your server downloads them." Then the Segmented scope (My library, Everything), opened on the scope a link asks for, and the chapters by day, each day headed by a CaptionBox ("Today", "Yesterday", then the date written out, "Thursday 3 December"). Unread rows carry the seal dot; read ones the check and `muted-foreground`. The design's Issue (the reading week) is left out: the app does not count how much you read.
+PageHeader "Calendar". Two Segmented controls: **Coming up** / **Arrived** (only with ManhuaScraper connected; without it the page is Arrived alone), and **My library** / **Everything**.
+
+- **Coming up**: ManhuaScraper's release calendar for the next five weeks as an agenda. First **Late** (series whose next chapter is overdue: "Chapter 61, 3 days late"), then each day from Today, Tomorrow, then the date written out, each a CaptionBox with the series expected that day, their chapters and a Badge: a date the site gave ("Free at 18:00", solid), or a guess from the series' rhythm ("Likely", "Maybe", "A guess"; "Due now" once its day has come). Last **On a break**, series on hiatus with their last chapter. A row opens the series when it is on this server.
+- **Arrived**: the chapters this server got, one CaptionBox per day ("Today", "Yesterday", "Thursday 3 December"), as Updates was. Unread rows carry the seal dot; read ones the check and `muted-foreground`.
+
+The design's Issue (the reading week) is left out: the app does not count how much you read.
 
 ## Series
 
@@ -88,16 +97,19 @@ Design: [Reader](design/Reader.png), [ReaderMenu](design/ReaderMenu.png), [Reade
 
 ## Settings
 
-Design: [Settings](design/Settings.png), [SettingsWide](design/SettingsWide.png), [SettingsAdmin](design/SettingsAdmin.png). In the app: `src/app/(tabs)/settings.tsx`.
+Design: [Settings](design/Settings.png), [SettingsWide](design/SettingsWide.png), [SettingsAdmin](design/SettingsAdmin.png). In the app: `src/app/(tabs)/settings/` (one file per page), `src/components/SettingsNav.tsx` (menu and page frame), `SettingsSections.tsx`, `AccountSettings.tsx`, `AdminSettings.tsx`, `ListsSettings.tsx`.
 
-Hairline Cards, one per subject, in two columns on wide screens and one centred column (at most 680px) on phones and tablets in portrait. Rows put a Switch or Button on the right and Segmented controls below the words; a destructive Button sits last in its Card.
+Since 1.2.0 Settings is a menu of pages. On phones the menu fills the screen and a page opens over it with Back; tapping Settings in the tab bar again goes back to the menu. On wide screens the menu stays in a 340px column and the page shows beside it (Account first).
 
+The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then **You**: the account (avatar, name, role), **Reading**, **Appearance**, **Lists**, **On this device** (apps); then **Server**: **Admin** (admins) and **About**. Each row has an icon, a line saying what is set now, and a chevron. Each page holds the hairline Cards it had before:
+
+- **Account**: who is signed in, Sign out, 18+ (Server default, Show, Hide) and changing the password.
 - **Reading**: reading mode, page direction, space between pages, page width on large screens, tapping the edges, keeping the screen on (apps), and resetting per-series modes.
 - **Appearance**: System, Paper or Night.
-- **Account**: who is signed in, Sign out, 18+ (Server default, Show, Hide) and changing the password.
-- **Library**, **ManhuaScraper (optional)** and **Users** (admins): the library folders (add, remove, read now, counts), details look-ups on or off, the 18+ default, the webhook address and secret for ManhuaScraper, the series that need a match; the optional ManhuaScraper connection (address, API key, Test, with a Connected badge); and accounts (add, edit, sign out everywhere, remove).
-- **On this device** (apps): saved chapters with **Manage**, which opens the device sheet, and **Tidy up after reading**: a chapter leaves the device a week after you finish it.
-- **Server**: the ManhuaReader server and its version, and clearing the image cache (apps).
+- **Lists**: the reader's AniList and MyAnimeList (or a line saying an admin sets them up first).
+- **On this device** (apps): saved chapters with **Manage**, and **Tidy up after reading**.
+- **About**: the ManhuaReader server and its version, clearing the image cache (apps), the app's version.
+- **Admin**, a menu of its own: **Library folders** (add, remove, read now, counts, details look-ups, the 18+ default, the webhook for ManhuaScraper, series that need a match), **ManhuaScraper** (optional connection), **List sites**, **Users**, and **Requests** when ManhuaScraper is connected. Each opens its own page with Back to Admin.
 
 ## Saved on this device (apps)
 

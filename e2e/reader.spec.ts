@@ -34,8 +34,15 @@ async function signIn(page: Page, username = 'reader', password = 'reader-pass')
   await expect(page.getByTestId('page-title').first()).toHaveText(/^(Good (morning|afternoon|evening)|Welcome)$/);
 }
 
-/** A place in the sidebar or bottom bar: index (Home), library, updates, settings. */
+/** A place in the sidebar or bottom bar: index (Home), library, calendar, settings. */
 const tab = (page: Page, name: string) => page.getByTestId(`nav-${name}`);
+/** A settings page: Settings, then the subject (account, reading, lists, admin ...), and below Admin its page (library, scraper, list-sites, users). */
+async function settings(page: Page, key: string, adminPage?: string) {
+  await tab(page, 'settings').click();
+  await tab(page, 'settings').click(); // Settings keeps its last page; a second press goes back to its menu
+  await page.getByTestId(`settings-${key}`).click();
+  if (adminPage) await page.getByTestId(`settings-${adminPage}`).click();
+}
 /** Library, showing my shelf ("mine") or everything on the server ("server"). */
 async function library(page: Page, scope: 'mine' | 'server') {
   await tab(page, 'library').click();
@@ -59,8 +66,9 @@ test('reading progress from before 1.0 kept its place after the upgrade', async 
   await signIn(page);
   await library(page, 'mine');
   await expect(tile(page, 'Paged Saga')).toBeVisible();
-  await tab(page, 'settings').click();
+  await settings(page, 'account');
   await expect(page.getByTestId('account-settings')).toContainText('Admin');
+  await settings(page, 'admin', 'library');
   await expect(page.getByTestId('library-status')).toContainText('4 series, 8 chapters');
 });
 
@@ -85,9 +93,10 @@ test('a wrong password is refused with a message', async ({ page }) => {
 test('an admin checks the optional ManhuaScraper and adds a user in Settings', async ({ page }) => {
   for (const u of await api('/api/users')) if (u.username === 'bob') await api(`/api/users/${u.id}`, { method: 'DELETE' });
   await signIn(page);
-  await tab(page, 'settings').click();
+  await settings(page, 'admin', 'scraper');
   await page.getByTestId('scraper-test').click();
   await expect(page.getByTestId('scraper-message')).toContainText('Connected to ManhuaScraper 4.0.0');
+  await settings(page, 'admin', 'users');
   await expect(async () => {
     await page.getByTestId('new-user-name').fill('bob');
     await page.getByTestId('new-user-password').fill('bob-password');
@@ -96,7 +105,7 @@ test('an admin checks the optional ManhuaScraper and adds a user in Settings', a
   await page.getByTestId('add-user').click();
   await expect(page.getByTestId('users-message')).toContainText('bob can now sign in');
   await expect(page.getByTestId('user-bob')).toBeVisible();
-  await tab(page, 'settings').click();
+  await settings(page, 'account');
   await page.getByTestId('sign-out').click();
   await signIn(page, 'bob', 'bob-password');
 });
@@ -378,13 +387,15 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await expect(page.getByTestId('new-on-shelf')).toContainText('Tower of Tests');
   await expect(page.getByTestId('just-released')).toContainText('Paged Saga');
   await expect(page.getByTestId('just-released')).not.toContainText('Tower of Tests');
-  // See more on "Just released" opens Updates on Everything
+  // See more on "Just released" opens Library on Everything, newest chapter first
   await page.getByTestId('just-released-more').click();
-  await expect(page.getByTestId('updates-server')).toHaveAttribute('aria-selected', 'true');
-  // "New on your shelf": See more opens Updates on My library
+  await expect(page.getByTestId('scope-server')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('sort')).toContainText('Just released');
+  // "New on your shelf": See more opens My library, newest chapter first
   await tab(page, 'index').click();
   await page.getByTestId('new-on-shelf-more').click();
-  await expect(page.getByTestId('updates-mine')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('scope-mine')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('sort')).toContainText('Just released');
 
   // Home's search looks through everything, even after Library was left on My library
   await library(page, 'mine');
@@ -435,13 +446,70 @@ test('an empty shelf: a welcome on Home, and Library points to everything', asyn
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
 });
 
-test('updates list and signing out', async ({ page }) => {
+test('calendar: what is coming for my library or everything, what arrived, and signing out', async ({ page }) => {
   await signIn(page);
-  await page.getByTestId('nav-updates').click();
-  await expect(page.getByTestId('updates')).toContainText('Tower of Tests');
-  await page.getByTestId('nav-settings').click();
+  await tab(page, 'calendar').click();
+  // ManhuaScraper is connected: Coming up first, on My library
+  await expect(page.getByTestId('calendar-coming')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('calendar')).toContainText('Tower of Tests');
+  await expect(page.getByTestId('calendar')).toContainText('Chapter 4');
+  await expect(page.getByTestId('calendar')).toContainText('On a break');
+  await expect(page.getByTestId('calendar')).not.toContainText('Not Here Yet'); // not in my library
+  await page.getByTestId('calendar-server').click();
+  await expect(page.getByTestId('calendar')).toContainText('Not Here Yet');
+  // Arrived: the chapters this server read, by day
+  await page.getByTestId('calendar-arrived').click();
+  await expect(page.getByTestId('calendar')).toContainText('Paged Saga');
+  // the old Updates address lands there too
+  await page.goto('/updates?scope=mine');
+  await expect(page.getByTestId('calendar-arrived')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('calendar-mine')).toHaveAttribute('aria-selected', 'true');
+  await settings(page, 'account');
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('sign-in')).toBeVisible();
+});
+
+test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
+  const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
+  await api('/api/progress', { method: 'POST', body: { series_id: tower.id } }); // all read
+  await signIn(page);
+  await library(page, 'server');
+  await expect(tile(page, 'Night Garden')).toBeVisible();
+  // the quick switch hides 18+ at once, and says so
+  await page.getByTestId('adult-chip').click();
+  await expect(page.getByTestId('adult-toast')).toHaveText('18+ series are hidden.');
+  await expect(tile(page, 'Night Garden')).toHaveCount(0);
+  expect((await api('/api/me')).show_adult).toBe(false);
+  await page.getByTestId('adult-chip').click();
+  await expect(tile(page, 'Night Garden')).toBeVisible();
+  // filters: only what is all read
+  await page.getByTestId('filters').click();
+  await page.getByTestId('filter-read-finished').click();
+  await page.getByTestId('filters-done').click();
+  await expect(tile(page, 'Tower of Tests')).toBeVisible();
+  await expect(tile(page, 'Paged Saga')).toHaveCount(0);
+  await expect(page.getByTestId('filters')).toContainText('Filters, 1');
+  // the chip under the toolbar turns it off again
+  await page.getByTestId('active-read').click();
+  await expect(tile(page, 'Paged Saga')).toBeVisible();
+  // sort: most chapters first, then the other way round
+  await page.getByTestId('sort').click();
+  await page.getByTestId('sort-chapters').click();
+  await expect(page.getByTestId('sort')).toContainText('Most chapters');
+  const titles = () =>
+    page
+      .getByTestId('library')
+      .locator('[data-testid^="series-"]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  await expect.poll(async () => (await titles())[0]).toBe('Tower of Tests');
+  await page.getByTestId('sort-direction').click();
+  await expect.poll(async () => (await titles()).at(-1)).toBe('Tower of Tests');
+  // the choice is kept on this device
+  await page.reload();
+  await page.getByTestId('scope-server').click();
+  await expect(page.getByTestId('sort')).toContainText('Most chapters');
+  await page.getByTestId('sort').click();
+  await page.getByTestId('sort-title').click();
 });
 
 // ------------------------------------------------------------------ several users
@@ -457,7 +525,7 @@ test('a second user: own account, 18+ only when allowed, own password', async ({
   await signIn(page, 'alice', 'alice-pass');
   await expect(await onServer(page, 'Tower of Tests')).toBeVisible();
   await expect(tile(page, 'Night Garden')).toHaveCount(0); // 18+ not allowed, though the server default shows it
-  await tab(page, 'settings').click();
+  await settings(page, 'account');
   await expect(page.getByTestId('account-name')).toHaveText('alice');
   await expect(page.getByTestId('account-settings')).toContainText('Reader');
   await expect(page.getByTestId('account-settings')).toContainText('An admin can allow them');
@@ -469,13 +537,13 @@ test('a second user: own account, 18+ only when allowed, own password', async ({
   await expect(page.getByTestId('account-settings')).toContainText('Hidden now');
   await expect(await onServer(page, 'Tower of Tests')).toBeVisible();
   await expect(tile(page, 'Night Garden')).toHaveCount(0);
-  await tab(page, 'settings').click();
+  await settings(page, 'account');
   await page.getByTestId('adult-server').click();
   await expect(page.getByTestId('account-settings')).toContainText('Shown now');
   await expect(await onServer(page, 'Night Garden')).toBeVisible();
 
   // a new password keeps this device signed in
-  await tab(page, 'settings').click();
+  await settings(page, 'account');
   // the screen may still settle right after switching tabs: fill until the fields keep their text
   await expect(async () => {
     await page.getByTestId('current-password').fill('alice-pass');
@@ -486,7 +554,7 @@ test('a second user: own account, 18+ only when allowed, own password', async ({
   await page.getByTestId('change-password').click();
   await expect(page.getByTestId('account-message')).toContainText('Password changed');
   await expect(await onServer(page, 'Tower of Tests')).toBeVisible();
-  await tab(page, 'settings').click();
+  await settings(page, 'account');
   await page.getByTestId('sign-out').click();
   await signIn(page, 'alice', 'alice-new-pass');
 });
@@ -506,9 +574,10 @@ test('lists: an admin sets up AniList, readers see where to link it, and a serie
   const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
   await api(`/api/series/${tower.id}/rating`, { method: 'PUT', body: { score: null } });
   await signIn(page);
-  await tab(page, 'settings').click();
+  await settings(page, 'lists');
   // Nothing set up yet: readers are told an admin does it first
   await expect(page.getByTestId('lists-settings')).toContainText('An admin sets this up first');
+  await settings(page, 'admin', 'list-sites');
   await expect(page.getByTestId('redirect-anilist')).toHaveText('http://localhost:8788/api/lists/anilist/callback');
   await expect(async () => {
     await page.getByTestId('anilist-client-id').fill('12345');
@@ -520,7 +589,7 @@ test('lists: an admin sets up AniList, readers see where to link it, and a serie
   await expect(page.getByTestId('anilist-client-secret')).toHaveAttribute('placeholder', /Secret set/);
   expect((await api('/api/settings')).lists.anilist.ready).toBe(true);
   // The reader's own Lists card now offers AniList (signing in happens on anilist.co)
-  await page.reload();
+  await settings(page, 'lists');
   await expect(page.getByTestId('list-anilist-status')).toHaveText('Not linked');
   await expect(page.getByTestId('list-anilist-link')).toBeEnabled();
   await expect(page.getByTestId('list-mal-status')).toHaveText('Not set up on this server yet');

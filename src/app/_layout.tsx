@@ -9,8 +9,10 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DeviceSheetProvider } from '@/components/DeviceSheet';
+import { ToastProvider } from '@/components/Toast';
 import { DownloadsProvider } from '@/lib/downloads';
 import { useKeepOnDevice } from '@/lib/keep';
+import { MeProvider } from '@/lib/me';
 import { PrefsProvider, usePrefs } from '@/lib/prefs';
 import { SessionProvider, useSession } from '@/lib/session';
 import { useColors, useSyncColorScheme } from '@/lib/theme';
@@ -62,6 +64,7 @@ function Navigation() {
           <Stack.Screen name="series/[id]" options={{ title: '', headerShown: false }} />
           <Stack.Screen name="more/[kind]" options={{ title: '', headerShown: false }} />
           <Stack.Screen name="requests" options={{ title: 'Ask for a series', headerShown: false }} />
+          <Stack.Screen name="updates" options={{ headerShown: false }} />
           <Stack.Screen name="read/[id]" options={{ headerShown: false, animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={status !== 'signedIn'}>
@@ -77,13 +80,17 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <SessionProvider>
-          <PrefsProvider>
-            <DownloadsProvider>
-              <DeviceSheetProvider>
-                <Navigation />
-              </DeviceSheetProvider>
-            </DownloadsProvider>
-          </PrefsProvider>
+          <MeProvider>
+            <PrefsProvider>
+              <DownloadsProvider>
+                <DeviceSheetProvider>
+                  <ToastProvider>
+                    <Navigation />
+                  </ToastProvider>
+                </DeviceSheetProvider>
+              </DownloadsProvider>
+            </PrefsProvider>
+          </MeProvider>
         </SessionProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>

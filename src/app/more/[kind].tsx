@@ -3,9 +3,10 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
-import { FlatList, RefreshControl, View } from 'react-native';
+import { FlatList, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Refresh } from '@/components/Refresh';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { Balloon, useToast } from '@/components/ui/balloon';
@@ -18,7 +19,6 @@ import { withInLibrary } from '@/lib/library';
 import type { MoreKind } from '@/lib/links';
 import { useShelf } from '@/lib/shelf';
 import { useShelfGrid } from '@/lib/useShelfGrid';
-import { useColors } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 
 const KINDS: Record<MoreKind, { title: string; line: string }> = {
@@ -38,14 +38,16 @@ export function pick(kind: MoreKind, all: SeriesCard[], updates: Parameters<type
     case 'new-series':
       return newSeriesOf(all, updates, ALL);
     case 'short-reads':
-      return shortReads(all.filter((s) => !s.in_library), ALL);
+      return shortReads(
+        all.filter((s) => !s.in_library),
+        ALL,
+      );
     case 'read-again':
       return readAgain(shelf, ALL);
   }
 }
 
 export default function More() {
-  const c = useColors();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ kind: string }>();
   const kind = (params.kind in KINDS ? params.kind : 'discover') as MoreKind;
@@ -96,10 +98,8 @@ export default function More() {
           </View>
         }
         ListEmptyComponent={<Empty title="Nothing here yet" text="Come back when your server has downloaded more." />}
-        renderItem={({ item }) => (
-          <SeriesTile s={item} width={grid.tile} onToggleLibrary={(s) => void toggle(s)} pending={shelf.pending === item.id} />
-        )}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}
+        renderItem={({ item }) => <SeriesTile s={item} width={grid.tile} onToggleLibrary={(s) => void toggle(s)} pending={shelf.pending === item.id} />}
+        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
       />
       {toast ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: insets.bottom + 16 }} pointerEvents="none">
