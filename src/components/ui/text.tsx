@@ -25,6 +25,7 @@ const textVariants = cva(cn('text-foreground', Platform.select({ web: 'select-te
       caption: 'font-sans text-xs leading-4',
       'caption-strong': 'font-strong text-xs leading-4',
       stamp: 'font-heading text-[13px] leading-[18px]',
+      nombre: 'font-strong text-[11px] leading-[14px] tabular-nums',
     },
   },
   defaultVariants: { variant: 'body' },

@@ -101,20 +101,29 @@ export function placeIn(next: Card['next']): string | null {
   return p.pages ? `page ${p.page + 1} of ${p.pages}` : `page ${p.page + 1}`;
 }
 
-/** A card for a series being read: small cover, the chapter and the place in it, a thin progress bar. */
+/**
+ * A card for a series being read: small cover, the chapter and the place in it, a thin progress bar.
+ * The cover opens the series (all its chapters), the rest goes on reading.
+ */
 export function ContinueCard({ s, width }: { s: Card; width?: number }) {
   const next = s.next;
   const place = placeIn(next);
   const inChapter = next?.progress && !next.progress.completed && next.progress.pages ? (next.progress.page + 1) / next.progress.pages : 0;
   return (
-    <Link href={next ? `/read/${next.id}` : `/series/${s.id}`} asChild>
-      <Pressable
-        testID={`continue-${s.id}`}
-        accessibilityLabel={`Continue ${s.title}`}
-        style={width ? { width } : undefined}
-        className={cn('flex-row gap-3 rounded-lg border-rule border-keyline bg-card p-2.5', Platform.select({ web: 'hover:bg-accent' }))}>
-        <Cover seriesId={s.id} poster={s.poster} style={{ width: 56 }} small />
-        <View className="min-w-0 flex-1 justify-between gap-2 py-0.5">
+    <View
+      testID={`continue-${s.id}`}
+      style={width ? { width } : undefined}
+      className="flex-row gap-3 rounded-lg border-rule border-keyline bg-card p-2.5">
+      <Link href={`/series/${s.id}`} asChild>
+        <Pressable testID={`continue-${s.id}-series`} accessibilityLabel={`Open ${s.title}, all chapters`} className={cn('rounded-sm', HOVER_LIFT)}>
+          <Cover seriesId={s.id} poster={s.poster} style={{ width: 56 }} small />
+        </Pressable>
+      </Link>
+      <Link href={next ? `/read/${next.id}` : `/series/${s.id}`} asChild>
+        <Pressable
+          testID={`continue-${s.id}-read`}
+          accessibilityLabel={`Continue ${s.title}`}
+          className={cn('min-w-0 flex-1 justify-between gap-2 rounded-md py-0.5', Platform.select({ web: 'hover:opacity-80' }))}>
           <View className="gap-0.5">
             <Text numberOfLines={1} variant="ui-strong">
               {s.title}
@@ -125,51 +134,56 @@ export function ContinueCard({ s, width }: { s: Card; width?: number }) {
             </Text>
           </View>
           <Progress variant="thin" value={inChapter} />
-        </View>
-      </Pressable>
-    </Link>
+        </Pressable>
+      </Link>
+    </View>
   );
 }
 
 /**
- * The Bookmark: the page where the reader stopped (cropped from the top), the series named in an onart
- * CaptionBox, and the Obi that opens it closing the panel.
+ * The Bookmark: the series' artwork (its banner, or its cover cropped from the top), the series named in an
+ * onart CaptionBox, and the Obi that opens the chapter closing the panel. The artwork and "All chapters" open
+ * the series page; the Obi goes on reading.
  */
 export function Bookmark({
   s,
-  page,
+  art,
   label,
   meta,
   href,
   testID,
 }: {
   s: Pick<Card, 'id' | 'title' | 'poster'>;
-  /** URL of the page image; the cover when missing. */
-  page?: string | null;
+  /** URL of the series' banner; the cover when missing. */
+  art?: string | null;
   label: string;
   meta?: string;
   href: `/read/${number}` | `/series/${number}`;
   testID?: string;
 }) {
   const { uri, cacheKey } = useCoverUri(s.id, s.poster);
-  const src = page ?? uri;
+  const src = art ?? uri;
   return (
     <View testID={testID} className="overflow-hidden rounded-lg border-rule border-keyline bg-card">
-      <Link href={href} asChild>
-        <Pressable accessibilityLabel={`${label}, ${s.title}`} className="aspect-video overflow-hidden bg-muted">
+      <Link href={`/series/${s.id}`} asChild>
+        <Pressable testID={testID ? `${testID}-series` : undefined} accessibilityLabel={`Open ${s.title}, all chapters`} className="aspect-video overflow-hidden bg-muted">
           <BlankCover seriesId={s.id} />
           {src ? (
             <Image
-              source={{ uri: src, cacheKey: page ? undefined : cacheKey }}
+              source={{ uri: src, cacheKey: art ? undefined : cacheKey }}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
-              contentPosition="top"
+              contentPosition={art ? 'center' : 'top'}
               transition={150}
               accessibilityIgnoresInvertColors
             />
           ) : null}
-          <View className="absolute bottom-2 left-2">
+          <View className="absolute bottom-2 left-2 right-2 flex-row items-end justify-between gap-2">
             <CaptionBox onart>{s.title}</CaptionBox>
+            <View className="flex-row items-center gap-1.5 rounded-md border-rule border-keyline bg-background px-2.5 py-1.5">
+              <Icon name="rows" size={14} />
+              <Text variant="caption-strong">All chapters</Text>
+            </View>
           </View>
         </Pressable>
       </Link>

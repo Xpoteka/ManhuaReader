@@ -35,6 +35,8 @@ module.exports = {
           foreground: c('on-stock'),
         },
         reader: { DEFAULT: c('reader'), chrome: c('reader-chrome'), foreground: c('reader-foreground'), muted: c('reader-muted') },
+        scrim: c('scrim'),
+        'app-shell': c('app-shell'),
       },
       borderRadius: { sm: '6px', md: '12px', lg: '16px', xl: '24px' },
       borderWidth: { hairline: '1px', rule: '1.5px', heavy: '3px' },

@@ -1,0 +1,1036 @@
+{
+  "manifestVersion": 3,
+  "name": "ManhuaReader — Ink & Seal",
+  "namespace": "ManhuaReader",
+  "files": [
+    "assets/AppIcons/README.md",
+    "assets/Icons/README.md",
+    "assets/Icons/icons.json",
+    "assets/Logos/README.md",
+    "assets/Symbols/README.md",
+    "assets/Tones/README.md",
+    "components/AppNav/README.md",
+    "components/Badge/README.md",
+    "components/Balloon/README.md",
+    "components/Bookmark/README.md",
+    "components/Button/README.md",
+    "components/CaptionBox/README.md",
+    "components/Card/README.md",
+    "components/Cast/README.md",
+    "components/ChapterRow/README.md",
+    "components/ContinueCard/README.md",
+    "components/Empty/README.md",
+    "components/EndCard/README.md",
+    "components/FilterChip/README.md",
+    "components/Icon/README.md",
+    "components/Input/README.md",
+    "components/Issue/README.md",
+    "components/Loader/README.md",
+    "components/Obi/README.md",
+    "components/PageHeader/README.md",
+    "components/Progress/README.md",
+    "components/ReaderBar/README.md",
+    "components/ScreenLibrary/README.md",
+    "components/ScreenLibraryWide/README.md",
+    "components/ScreenReader/README.md",
+    "components/ScreenSeries/README.md",
+    "components/ScreenUpdates/README.md",
+    "components/Seal/README.md",
+    "components/Segmented/README.md",
+    "components/Separator/README.md",
+    "components/SeriesHeader/README.md",
+    "components/SeriesTile/README.md",
+    "components/Sheet/README.md",
+    "components/Skeleton/README.md",
+    "components/Stamp/README.md",
+    "components/Switch/README.md",
+    "components/Symbol/README.md",
+    "components/bundle.css",
+    "components/bundle.js",
+    "components/index.d.ts",
+    "fonts/MochiyPopOne-Regular.ttf",
+    "fonts/RoundedMplus1c-Bold.ttf",
+    "fonts/RoundedMplus1c-ExtraBold.ttf",
+    "fonts/RoundedMplus1c-Medium.ttf",
+    "fonts/RoundedMplus1c-Regular.ttf",
+    "guide/01-screens.md",
+    "guide/02-adopting.md",
+    "tokens.css"
+  ],
+  "libraries": [],
+  "components": [
+    {
+      "name": "AppNav",
+      "group": "Navigation",
+      "summary": "The app's navigation: a sidebar on computers and tablets, a bar along the bottom on phones."
+    },
+    {
+      "name": "Badge",
+      "group": "Labels",
+      "summary": "A small rounded label for one fact about a series or an account."
+    },
+    {
+      "name": "Balloon",
+      "group": "Surfaces",
+      "summary": "The app speaking: a speech balloon for a toast or a hint."
+    },
+    {
+      "name": "Bookmark",
+      "group": "Library",
+      "summary": "The top of the library: the page the reader stopped on, as a ruled panel with the Obi beneath it."
+    },
+    {
+      "name": "Button",
+      "group": "Actions",
+      "summary": "A pressable rounded rectangle with a label, an optional icon in front and the three-dot Loader while it is busy."
+    },
+    {
+      "name": "CaptionBox",
+      "group": "Labels",
+      "summary": "A small box of solid ink with a few words in it: the narration box of a page, used as a group heading."
+    },
+    {
+      "name": "Card",
+      "group": "Surfaces",
+      "summary": "A sheet laid on the page that groups one subject in settings, or asks one question."
+    },
+    {
+      "name": "Cast",
+      "group": "Series",
+      "summary": "Characters and staff as a row of small portrait panels, like the cast page at the front of a volume."
+    },
+    {
+      "name": "ChapterRow",
+      "group": "Series",
+      "summary": "One line of a table of contents: a chapter, where the reader is in it, its date and its actions."
+    },
+    {
+      "name": "ContinueCard",
+      "group": "Library",
+      "summary": "A compact card for a series the reader is part-way through: small cover, chapter and place, progress."
+    },
+    {
+      "name": "Empty",
+      "group": "States",
+      "summary": "A screen with nothing to list, or something that went wrong: a blank panel on a stock with one Symbol, a heading, one sentence and one action."
+    },
+    {
+      "name": "EndCard",
+      "group": "Reader",
+      "summary": "What the reader sees after the last page of a chapter."
+    },
+    {
+      "name": "FilterChip",
+      "group": "Actions",
+      "summary": "A rounded toggle for one filter, filled in ink with a tick when it is on."
+    },
+    {
+      "name": "Icon",
+      "group": "Icons",
+      "summary": "One of the app's own 44 icons: a solid, single-colour drawing on a 24 unit grid, round at every corner, with inked strokes."
+    },
+    {
+      "name": "Input",
+      "group": "Forms",
+      "summary": "A 44px single-line text field, with room for an icon inside its left edge."
+    },
+    {
+      "name": "Issue",
+      "group": "Library",
+      "summary": "The header of Updates: this week's new chapters as an issue of a weekly magazine, printed on tinted newsprint."
+    },
+    {
+      "name": "Loader",
+      "group": "States",
+      "summary": "Three dots growing from left to right and beating in turn: the dots of the logo as the busy sign."
+    },
+    {
+      "name": "Obi",
+      "group": "Actions",
+      "summary": "The band that opens a page: a full-width strip in seal red, named after the paper belt around a volume."
+    },
+    {
+      "name": "PageHeader",
+      "group": "Navigation",
+      "summary": "The title of a main screen in the display face, one line beneath it, and room for an action at the right."
+    },
+    {
+      "name": "Progress",
+      "group": "Reader's marks",
+      "summary": "How far through: a solid seal bar with round ends on a dotted track."
+    },
+    {
+      "name": "ReaderBar",
+      "group": "Reader",
+      "summary": "The reader's chrome: a title bar above the page and a page bar below it, the same in both themes."
+    },
+    {
+      "name": "ScreenLibrary",
+      "group": "Screens",
+      "summary": "My library on a phone: the Bookmark first, then search, sort and the shelf."
+    },
+    {
+      "name": "ScreenLibraryWide",
+      "group": "Screens",
+      "summary": "My library on a computer: the sidebar, the Bookmark with the other open series beside it, and a seven-column shelf."
+    },
+    {
+      "name": "ScreenReader",
+      "group": "Screens",
+      "summary": "The reader on a phone: the ReaderBar over a page, and the EndCard after the last one."
+    },
+    {
+      "name": "ScreenSeries",
+      "group": "Screens",
+      "summary": "A series on a phone: the SeriesHeader with its Obi, the synopsis, the Cast and the chapter list."
+    },
+    {
+      "name": "ScreenUpdates",
+      "group": "Screens",
+      "summary": "Updates on a phone: the week's Issue, then new chapters by day."
+    },
+    {
+      "name": "Seal",
+      "group": "Reader's marks",
+      "summary": "The collector's seal: the mark that a series is in the reader's library, and the button that puts it there."
+    },
+    {
+      "name": "Segmented",
+      "group": "Actions",
+      "summary": "One choice of a few, as joined cells in a ruled, rounded box with the chosen one filled in ink."
+    },
+    {
+      "name": "Separator",
+      "group": "Surfaces",
+      "summary": "A rule: a hairline between rows, or a keyline to close a section."
+    },
+    {
+      "name": "SeriesHeader",
+      "group": "Series",
+      "summary": "The top of a series screen: the banner dissolving into the page as tone, the cover, the Obi across both, then the title."
+    },
+    {
+      "name": "SeriesTile",
+      "group": "Library",
+      "summary": "A cover on the shelf with the reader's marks on it, and its title and one line beneath."
+    },
+    {
+      "name": "Sheet",
+      "group": "Surfaces",
+      "summary": "A list of actions rising from the bottom of a phone, or a ruled menu on a wide screen."
+    },
+    {
+      "name": "Skeleton",
+      "group": "States",
+      "summary": "A block of drifting tone standing in for content that is loading."
+    },
+    {
+      "name": "Stamp",
+      "group": "Reader's marks",
+      "summary": "The unread count, stamped in seal red on the corner of a cover."
+    },
+    {
+      "name": "Switch",
+      "group": "Actions",
+      "summary": "An on or off setting: a ruled pill with a round knob, filled in ink when on."
+    },
+    {
+      "name": "Symbol",
+      "group": "States",
+      "summary": "Six marks from the medium's own vocabulary that say how things are, drawn with a 3px line that is round at every end and join."
+    }
+  ],
+  "assetGroups": [
+    {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "mark.svg",
+        "lockup.svg",
+        "lockup-night.svg",
+        "wordmark-ink.svg",
+        "wordmark-paper.svg",
+        "glyph-seal.svg",
+        "glyph-ink.svg",
+        "glyph-paper.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Logos/mark.svg",
+          "id": "3549dbfb04a9609774985c7100dd9809"
+        },
+        {
+          "path": "assets/Logos/lockup.svg",
+          "id": "32babb5c3c84fb2d67a119e5d61e1770"
+        },
+        {
+          "path": "assets/Logos/lockup-night.svg",
+          "id": "f5e43772b0161e07054769c9bc31adac"
+        },
+        {
+          "path": "assets/Logos/wordmark-ink.svg",
+          "id": "8328b894c6dd6eff0d51496805ee669a"
+        },
+        {
+          "path": "assets/Logos/wordmark-paper.svg",
+          "id": "b544b3a57f67642b3fbee878d39451df"
+        },
+        {
+          "path": "assets/Logos/glyph-seal.svg",
+          "id": "bdb2f8aadae15099ef26850c7da6c17a"
+        },
+        {
+          "path": "assets/Logos/glyph-ink.svg",
+          "id": "5b331edc6be2bd4bf9be8c5b0a873dcb"
+        },
+        {
+          "path": "assets/Logos/glyph-paper.svg",
+          "id": "17d2963552a5e434e37de1c1affe7d0f"
+        }
+      ]
+    },
+    {
+      "name": "AppIcons",
+      "order": [
+        "icon.png",
+        "android-icon-foreground.png",
+        "android-icon-background.png",
+        "android-icon-monochrome.png",
+        "splash-icon.png",
+        "favicon.png"
+      ],
+      "files": [
+        {
+          "path": "assets/AppIcons/icon.png",
+          "id": "240ad09088fd18c3a79d33cd97b876f6"
+        },
+        {
+          "path": "assets/AppIcons/android-icon-foreground.png",
+          "id": "95d511fd7027fce61661e732eb8249a6"
+        },
+        {
+          "path": "assets/AppIcons/android-icon-background.png",
+          "id": "edd9aa36e93af475971cea50cc435665"
+        },
+        {
+          "path": "assets/AppIcons/android-icon-monochrome.png",
+          "id": "8b0a185fea1028f8605721bff0a6318e"
+        },
+        {
+          "path": "assets/AppIcons/splash-icon.png",
+          "id": "1d8ca42bb7aa7270586dda4cf56eaf2e"
+        },
+        {
+          "path": "assets/AppIcons/favicon.png",
+          "id": "bc0381b75900ec845124a0140bbe1ca0"
+        }
+      ]
+    },
+    {
+      "name": "Icons",
+      "tile": "s",
+      "order": [
+        "back.svg",
+        "forward.svg",
+        "swap.svg",
+        "sort-down.svg",
+        "sort-up.svg",
+        "sort-az.svg",
+        "search.svg",
+        "more.svg",
+        "more-vertical.svg",
+        "close.svg",
+        "plus.svg",
+        "check.svg",
+        "check-all.svg",
+        "external.svg",
+        "refresh.svg",
+        "library.svg",
+        "server.svg",
+        "updates.svg",
+        "download.svg",
+        "downloaded.svg",
+        "offline.svg",
+        "drive.svg",
+        "settings.svg",
+        "play.svg",
+        "skip-back.svg",
+        "skip-forward.svg",
+        "pages.svg",
+        "rows.svg",
+        "eye.svg",
+        "eye-off.svg",
+        "star.svg",
+        "clock.svg",
+        "alert.svg",
+        "trash.svg",
+        "user.svg",
+        "user-plus.svg",
+        "sign-out.svg",
+        "lock.svg",
+        "key.svg",
+        "link.svg",
+        "plug.svg",
+        "sun.svg",
+        "moon.svg",
+        "monitor.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Icons/back.svg",
+          "id": "3afbfb94779be9bf86051eeffb6b2872"
+        },
+        {
+          "path": "assets/Icons/forward.svg",
+          "id": "657c3f3dc795014681823a1d99119570"
+        },
+        {
+          "path": "assets/Icons/swap.svg",
+          "id": "7fbee717fe800728910ef0ff1c58fdf9"
+        },
+        {
+          "path": "assets/Icons/sort-down.svg",
+          "id": "3b526ddb155f016160a259f00a047d80"
+        },
+        {
+          "path": "assets/Icons/sort-up.svg",
+          "id": "937b57291855f1c9514c4d6061ce3a23"
+        },
+        {
+          "path": "assets/Icons/sort-az.svg",
+          "id": "3737849c60c68777667ea0f1dbc1c5b7"
+        },
+        {
+          "path": "assets/Icons/search.svg",
+          "id": "5df92926cb98abd3b7f4dd6ead07d698"
+        },
+        {
+          "path": "assets/Icons/more.svg",
+          "id": "a15a8f8d5b0f39a28a8854ff76673a3c"
+        },
+        {
+          "path": "assets/Icons/more-vertical.svg",
+          "id": "e256f59d42e38cb36f1822fac5660d97"
+        },
+        {
+          "path": "assets/Icons/close.svg",
+          "id": "dd0ed53f28d2afe3d5e40f60e325a1c1"
+        },
+        {
+          "path": "assets/Icons/plus.svg",
+          "id": "b3ca757df906ef886d08d61c3cf25098"
+        },
+        {
+          "path": "assets/Icons/check.svg",
+          "id": "998fd9402307807b708d7189bc0a644f"
+        },
+        {
+          "path": "assets/Icons/check-all.svg",
+          "id": "0e6e2c10168367bb960c87bc5803bb5a"
+        },
+        {
+          "path": "assets/Icons/external.svg",
+          "id": "81bb5b1fa6316af488ddf5e49a8012ed"
+        },
+        {
+          "path": "assets/Icons/refresh.svg",
+          "id": "13088de123e670bae927f451b950fccc"
+        },
+        {
+          "path": "assets/Icons/library.svg",
+          "id": "c4e50fa1cfd33880dbf35b94a395ff8b"
+        },
+        {
+          "path": "assets/Icons/server.svg",
+          "id": "dd67c18936caa0e84a175824beaf8c7a"
+        },
+        {
+          "path": "assets/Icons/updates.svg",
+          "id": "ae166962c2d2eea3bd02ace5db189c8a"
+        },
+        {
+          "path": "assets/Icons/download.svg",
+          "id": "def29251314392ad0ca7454d68898627"
+        },
+        {
+          "path": "assets/Icons/downloaded.svg",
+          "id": "647c66aaf7489d1442b43f5c1da4c0b6"
+        },
+        {
+          "path": "assets/Icons/offline.svg",
+          "id": "c283f6dde6e2823fa511d834e2770f66"
+        },
+        {
+          "path": "assets/Icons/drive.svg",
+          "id": "df51432af11620f58a53e897c8f07817"
+        },
+        {
+          "path": "assets/Icons/settings.svg",
+          "id": "108ad2dea562fd1875337926bfed15f5"
+        },
+        {
+          "path": "assets/Icons/play.svg",
+          "id": "a9458309350a466011573ac2fa404d5c"
+        },
+        {
+          "path": "assets/Icons/skip-back.svg",
+          "id": "7957794a7b9d69ae0157d0238d55b231"
+        },
+        {
+          "path": "assets/Icons/skip-forward.svg",
+          "id": "20779d02ed291c65903fe3337e27fdf5"
+        },
+        {
+          "path": "assets/Icons/pages.svg",
+          "id": "5a65fcc45c7667636d7562b3156a0482"
+        },
+        {
+          "path": "assets/Icons/rows.svg",
+          "id": "a5756a0e4fa35934b84184c8196e1fb0"
+        },
+        {
+          "path": "assets/Icons/eye.svg",
+          "id": "53d972659b9be45a2b1e143620a1133b"
+        },
+        {
+          "path": "assets/Icons/eye-off.svg",
+          "id": "2c41c8bc3bd1276a12035b93aedaec0f"
+        },
+        {
+          "path": "assets/Icons/star.svg",
+          "id": "976ab122d04ca00bae4e44db6739dad1"
+        },
+        {
+          "path": "assets/Icons/clock.svg",
+          "id": "46919c20f3a285edd979875953b24bac"
+        },
+        {
+          "path": "assets/Icons/alert.svg",
+          "id": "d6ffd87008fc2416ba0c35a649462ed8"
+        },
+        {
+          "path": "assets/Icons/trash.svg",
+          "id": "535b26b1346de83f3869a839d809cc72"
+        },
+        {
+          "path": "assets/Icons/user.svg",
+          "id": "f8a0e3be02879f6c3981dad6990087f1"
+        },
+        {
+          "path": "assets/Icons/user-plus.svg",
+          "id": "457905693ad2f96ddd4e63c0a692d39a"
+        },
+        {
+          "path": "assets/Icons/sign-out.svg",
+          "id": "6592cc23440883b997c8d29ef5281c5c"
+        },
+        {
+          "path": "assets/Icons/lock.svg",
+          "id": "2a95c84787521254b5494706f3aa60ad"
+        },
+        {
+          "path": "assets/Icons/key.svg",
+          "id": "3dbd9d79f9ce3ea038bed23ded3e7a14"
+        },
+        {
+          "path": "assets/Icons/link.svg",
+          "id": "4665c6c4b531e1876a45b2d3ed506049"
+        },
+        {
+          "path": "assets/Icons/plug.svg",
+          "id": "279a4f15a543746b808e6925bd43c4ae"
+        },
+        {
+          "path": "assets/Icons/sun.svg",
+          "id": "e379faa9e846b04fb1b4373e8aed596b"
+        },
+        {
+          "path": "assets/Icons/moon.svg",
+          "id": "7b3da169d307a279e4ff83988fa09957"
+        },
+        {
+          "path": "assets/Icons/monitor.svg",
+          "id": "bb47913c5779f67f67be996dabe09a26"
+        }
+      ]
+    },
+    {
+      "name": "Symbols",
+      "tile": "s",
+      "order": [
+        "silence.svg",
+        "flash.svg",
+        "sweat.svg",
+        "vein.svg",
+        "glint.svg",
+        "asleep.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Symbols/silence.svg",
+          "id": "94ec00f335632dc3447aa11d20bbe288"
+        },
+        {
+          "path": "assets/Symbols/flash.svg",
+          "id": "57645e274ff21b409e925825519cea21"
+        },
+        {
+          "path": "assets/Symbols/sweat.svg",
+          "id": "10ad1f4e4d647e56812b345cc90fc6f7"
+        },
+        {
+          "path": "assets/Symbols/vein.svg",
+          "id": "9626e17162ff72c86d2a88acced4bcc6"
+        },
+        {
+          "path": "assets/Symbols/glint.svg",
+          "id": "5864ed13750d1d4bba3699cbf39742ad"
+        },
+        {
+          "path": "assets/Symbols/asleep.svg",
+          "id": "af87f6f810ff1e1bb5a74acb7e649826"
+        }
+      ]
+    },
+    {
+      "name": "Tones",
+      "order": [
+        "tone-1.svg",
+        "tone-2.svg",
+        "tone-3.svg",
+        "tone-fade.svg"
+      ],
+      "files": [
+        {
+          "path": "assets/Tones/tone-1.svg",
+          "id": "406e8c4d97f5aa22e181857edd0d611b"
+        },
+        {
+          "path": "assets/Tones/tone-2.svg",
+          "id": "4378277c443f740a4e1006ec63056834"
+        },
+        {
+          "path": "assets/Tones/tone-3.svg",
+          "id": "6e50c5cac505e1c0324471dad7c5820f"
+        },
+        {
+          "path": "assets/Tones/tone-fade.svg",
+          "id": "adef3518d3edc03015d06cdebacd84bd"
+        }
+      ]
+    }
+  ],
+  "storage": {
+    "files": {
+      "assets/AppIcons/android-icon-background.png": {
+        "store": "blob",
+        "id": "edd9aa36e93af475971cea50cc435665",
+        "bytes": 4549,
+        "type": "image/png"
+      },
+      "assets/AppIcons/android-icon-foreground.png": {
+        "store": "blob",
+        "id": "95d511fd7027fce61661e732eb8249a6",
+        "bytes": 16579,
+        "type": "image/png"
+      },
+      "assets/AppIcons/android-icon-monochrome.png": {
+        "store": "blob",
+        "id": "8b0a185fea1028f8605721bff0a6318e",
+        "bytes": 16579,
+        "type": "image/png"
+      },
+      "assets/AppIcons/favicon.png": {
+        "store": "blob",
+        "id": "bc0381b75900ec845124a0140bbe1ca0",
+        "bytes": 2253,
+        "type": "image/png"
+      },
+      "assets/AppIcons/icon.png": {
+        "store": "blob",
+        "id": "240ad09088fd18c3a79d33cd97b876f6",
+        "bytes": 26189,
+        "type": "image/png"
+      },
+      "assets/AppIcons/splash-icon.png": {
+        "store": "blob",
+        "id": "1d8ca42bb7aa7270586dda4cf56eaf2e",
+        "bytes": 14779,
+        "type": "image/png"
+      },
+      "assets/Icons/alert.svg": {
+        "store": "blob",
+        "id": "d6ffd87008fc2416ba0c35a649462ed8",
+        "bytes": 492,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/back.svg": {
+        "store": "blob",
+        "id": "3afbfb94779be9bf86051eeffb6b2872",
+        "bytes": 459,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/check-all.svg": {
+        "store": "blob",
+        "id": "0e6e2c10168367bb960c87bc5803bb5a",
+        "bytes": 568,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/check.svg": {
+        "store": "blob",
+        "id": "998fd9402307807b708d7189bc0a644f",
+        "bytes": 369,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/clock.svg": {
+        "store": "blob",
+        "id": "46919c20f3a285edd979875953b24bac",
+        "bytes": 465,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/close.svg": {
+        "store": "blob",
+        "id": "dd0ed53f28d2afe3d5e40f60e325a1c1",
+        "bytes": 489,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/download.svg": {
+        "store": "blob",
+        "id": "def29251314392ad0ca7454d68898627",
+        "bytes": 691,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/downloaded.svg": {
+        "store": "blob",
+        "id": "647c66aaf7489d1442b43f5c1da4c0b6",
+        "bytes": 481,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/drive.svg": {
+        "store": "blob",
+        "id": "df51432af11620f58a53e897c8f07817",
+        "bytes": 891,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/external.svg": {
+        "store": "blob",
+        "id": "81bb5b1fa6316af488ddf5e49a8012ed",
+        "bytes": 807,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/eye-off.svg": {
+        "store": "blob",
+        "id": "2c41c8bc3bd1276a12035b93aedaec0f",
+        "bytes": 698,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/eye.svg": {
+        "store": "blob",
+        "id": "53d972659b9be45a2b1e143620a1133b",
+        "bytes": 550,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/forward.svg": {
+        "store": "blob",
+        "id": "657c3f3dc795014681823a1d99119570",
+        "bytes": 469,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/key.svg": {
+        "store": "blob",
+        "id": "3dbd9d79f9ce3ea038bed23ded3e7a14",
+        "bytes": 574,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/library.svg": {
+        "store": "blob",
+        "id": "c4e50fa1cfd33880dbf35b94a395ff8b",
+        "bytes": 1186,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/link.svg": {
+        "store": "blob",
+        "id": "4665c6c4b531e1876a45b2d3ed506049",
+        "bytes": 989,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/lock.svg": {
+        "store": "blob",
+        "id": "2a95c84787521254b5494706f3aa60ad",
+        "bytes": 602,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/monitor.svg": {
+        "store": "blob",
+        "id": "bb47913c5779f67f67be996dabe09a26",
+        "bytes": 612,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/moon.svg": {
+        "store": "blob",
+        "id": "7b3da169d307a279e4ff83988fa09957",
+        "bytes": 574,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/more-vertical.svg": {
+        "store": "blob",
+        "id": "e256f59d42e38cb36f1822fac5660d97",
+        "bytes": 470,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/more.svg": {
+        "store": "blob",
+        "id": "a15a8f8d5b0f39a28a8854ff76673a3c",
+        "bytes": 446,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/offline.svg": {
+        "store": "blob",
+        "id": "c283f6dde6e2823fa511d834e2770f66",
+        "bytes": 617,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/pages.svg": {
+        "store": "blob",
+        "id": "5a65fcc45c7667636d7562b3156a0482",
+        "bytes": 1155,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/play.svg": {
+        "store": "blob",
+        "id": "a9458309350a466011573ac2fa404d5c",
+        "bytes": 308,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/plug.svg": {
+        "store": "blob",
+        "id": "279a4f15a543746b808e6925bd43c4ae",
+        "bytes": 658,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/plus.svg": {
+        "store": "blob",
+        "id": "b3ca757df906ef886d08d61c3cf25098",
+        "bytes": 499,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/refresh.svg": {
+        "store": "blob",
+        "id": "13088de123e670bae927f451b950fccc",
+        "bytes": 581,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/rows.svg": {
+        "store": "blob",
+        "id": "a5756a0e4fa35934b84184c8196e1fb0",
+        "bytes": 621,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/search.svg": {
+        "store": "blob",
+        "id": "5df92926cb98abd3b7f4dd6ead07d698",
+        "bytes": 490,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/server.svg": {
+        "store": "blob",
+        "id": "dd67c18936caa0e84a175824beaf8c7a",
+        "bytes": 925,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/settings.svg": {
+        "store": "blob",
+        "id": "108ad2dea562fd1875337926bfed15f5",
+        "bytes": 1585,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/sign-out.svg": {
+        "store": "blob",
+        "id": "6592cc23440883b997c8d29ef5281c5c",
+        "bytes": 738,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/skip-back.svg": {
+        "store": "blob",
+        "id": "7957794a7b9d69ae0157d0238d55b231",
+        "bytes": 464,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/skip-forward.svg": {
+        "store": "blob",
+        "id": "20779d02ed291c65903fe3337e27fdf5",
+        "bytes": 470,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/sort-az.svg": {
+        "store": "blob",
+        "id": "3737849c60c68777667ea0f1dbc1c5b7",
+        "bytes": 1566,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/sort-down.svg": {
+        "store": "blob",
+        "id": "3b526ddb155f016160a259f00a047d80",
+        "bytes": 893,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/sort-up.svg": {
+        "store": "blob",
+        "id": "937b57291855f1c9514c4d6061ce3a23",
+        "bytes": 881,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/star.svg": {
+        "store": "blob",
+        "id": "976ab122d04ca00bae4e44db6739dad1",
+        "bytes": 619,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/sun.svg": {
+        "store": "blob",
+        "id": "e379faa9e846b04fb1b4373e8aed596b",
+        "bytes": 1426,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/swap.svg": {
+        "store": "blob",
+        "id": "7fbee717fe800728910ef0ff1c58fdf9",
+        "bytes": 705,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/trash.svg": {
+        "store": "blob",
+        "id": "535b26b1346de83f3869a839d809cc72",
+        "bytes": 870,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/updates.svg": {
+        "store": "blob",
+        "id": "ae166962c2d2eea3bd02ace5db189c8a",
+        "bytes": 1063,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/user-plus.svg": {
+        "store": "blob",
+        "id": "457905693ad2f96ddd4e63c0a692d39a",
+        "bytes": 725,
+        "type": "image/svg+xml"
+      },
+      "assets/Icons/user.svg": {
+        "store": "blob",
+        "id": "f8a0e3be02879f6c3981dad6990087f1",
+        "bytes": 399,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/glyph-ink.svg": {
+        "store": "blob",
+        "id": "5b331edc6be2bd4bf9be8c5b0a873dcb",
+        "bytes": 3663,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/glyph-paper.svg": {
+        "store": "blob",
+        "id": "17d2963552a5e434e37de1c1affe7d0f",
+        "bytes": 3667,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/glyph-seal.svg": {
+        "store": "blob",
+        "id": "bdb2f8aadae15099ef26850c7da6c17a",
+        "bytes": 3673,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/lockup-night.svg": {
+        "store": "blob",
+        "id": "f5e43772b0161e07054769c9bc31adac",
+        "bytes": 13042,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/lockup.svg": {
+        "store": "blob",
+        "id": "32babb5c3c84fb2d67a119e5d61e1770",
+        "bytes": 13042,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/mark.svg": {
+        "store": "blob",
+        "id": "3549dbfb04a9609774985c7100dd9809",
+        "bytes": 3137,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/wordmark-ink.svg": {
+        "store": "blob",
+        "id": "8328b894c6dd6eff0d51496805ee669a",
+        "bytes": 10508,
+        "type": "image/svg+xml"
+      },
+      "assets/Logos/wordmark-paper.svg": {
+        "store": "blob",
+        "id": "b544b3a57f67642b3fbee878d39451df",
+        "bytes": 10508,
+        "type": "image/svg+xml"
+      },
+      "assets/Symbols/asleep.svg": {
+        "store": "blob",
+        "id": "af87f6f810ff1e1bb5a74acb7e649826",
+        "bytes": 524,
+        "type": "image/svg+xml"
+      },
+      "assets/Symbols/flash.svg": {
+        "store": "blob",
+        "id": "57645e274ff21b409e925825519cea21",
+        "bytes": 689,
+        "type": "image/svg+xml"
+      },
+      "assets/Symbols/glint.svg": {
+        "store": "blob",
+        "id": "5864ed13750d1d4bba3699cbf39742ad",
+        "bytes": 491,
+        "type": "image/svg+xml"
+      },
+      "assets/Symbols/silence.svg": {
+        "store": "blob",
+        "id": "94ec00f335632dc3447aa11d20bbe288",
+        "bytes": 505,
+        "type": "image/svg+xml"
+      },
+      "assets/Symbols/sweat.svg": {
+        "store": "blob",
+        "id": "10ad1f4e4d647e56812b345cc90fc6f7",
+        "bytes": 425,
+        "type": "image/svg+xml"
+      },
+      "assets/Symbols/vein.svg": {
+        "store": "blob",
+        "id": "9626e17162ff72c86d2a88acced4bcc6",
+        "bytes": 334,
+        "type": "image/svg+xml"
+      },
+      "assets/Tones/tone-1.svg": {
+        "store": "blob",
+        "id": "406e8c4d97f5aa22e181857edd0d611b",
+        "bytes": 410,
+        "type": "image/svg+xml"
+      },
+      "assets/Tones/tone-2.svg": {
+        "store": "blob",
+        "id": "4378277c443f740a4e1006ec63056834",
+        "bytes": 410,
+        "type": "image/svg+xml"
+      },
+      "assets/Tones/tone-3.svg": {
+        "store": "blob",
+        "id": "6e50c5cac505e1c0324471dad7c5820f",
+        "bytes": 410,
+        "type": "image/svg+xml"
+      },
+      "assets/Tones/tone-fade.svg": {
+        "store": "blob",
+        "id": "adef3518d3edc03015d06cdebacd84bd",
+        "bytes": 13202,
+        "type": "image/svg+xml"
+      }
+    },
+    "blobBytesUsed": 190708
+  }
+}

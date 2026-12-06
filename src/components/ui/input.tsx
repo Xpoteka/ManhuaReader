@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ComponentRef, type Ref } from 'react';
 import { Platform, TextInput, View, type TextInputProps } from 'react-native';
 
 import { cn } from '@/lib/utils';
@@ -7,6 +7,7 @@ import { Icon, type IconName } from './icon';
 import { Text } from './text';
 
 type InputProps = TextInputProps & {
+  ref?: Ref<ComponentRef<typeof TextInput>>;
   className?: string;
   icon?: IconName;
   containerClassName?: string;

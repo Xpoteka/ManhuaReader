@@ -2,7 +2,21 @@
 
 ManhuaReader is printed like the thing it holds: ink on paper, grey made of screentone dots, and one red seal that marks what belongs to the reader. It is also soft and a little loud. Every corner is rounded, titles are set in a bouncy round display face, and the icons are the app's own, inked rather than ruled.
 
-This page is the system as the app builds it. [Screens](screens.md) shows how the pieces go together on each screen, with the design pictures in [docs/design/](design/).
+This page is the system as the app builds it: every token, component and asset of the owner's design, where each one lives in the code, and where the app now differs from the design. [Screens](screens.md) shows how the pieces go together on each screen.
+
+## The source
+
+The design system package is kept whole in [docs/design-system/](design-system/), as the owner made it:
+
+| What | Where |
+| --- | --- |
+| The system in words | [README.md](design-system/README.md) |
+| How the screens are built, and how to adopt it in the app | [guide/01-screens.md](design-system/guide/01-screens.md), [guide/02-adopting.md](design-system/guide/02-adopting.md) |
+| Every token with both theme values and its use | [tokens.json](design-system/tokens.json), [tokens.css](design-system/tokens.css), [api/tokens.md](design-system/api/tokens.md) |
+| Each component: what it is for, its props, a live preview | `components/<Name>/README.md`, `components/<Name>/preview.html` (open it in a browser), `api/components/<Name>.md` |
+| Assets | `assets/AppIcons`, `assets/Icons`, `assets/Logos`, `assets/Symbols`, `assets/Tones`, each with a README |
+
+The fonts are not copied twice: `tokens.css` points at `assets/fonts/` in the repository. The pictures of each screen from the UX boards are in [docs/design/](design/).
 
 ## Four rules
 
@@ -11,74 +25,140 @@ This page is the system as the app builds it. [Screens](screens.md) shows how th
 3. **Grey is screentone.** Loading, empty panels, scrims, progress tracks and the fade of a banner into the page are dots (`Tone`, `DotRow`, `ToneFade`), never a smooth gradient or a blur. The flat `muted` is only for where a pattern cannot be drawn.
 4. **Round every corner, and let size pick the radius.** `rounded-sm` for labels, `rounded-md` for controls and covers, `rounded-lg` for panels, `rounded-xl` where the interface meets the edge of the device or speaks, `rounded-full` for dots and pills. A square corner appears only where a band runs off the screen (the Obi, the tab bar, the reader's bars). Only the reader's marks (Stamp, Seal, avatar) tilt.
 
-## Where it lives
+## Where it lives in the code
 
 | What | Where |
 | --- | --- |
-| Colour tokens, both themes | `src/global.css` (HSL without `hsl()`), used as Tailwind classes: `bg-background`, `text-seal-ink`, `border-keyline` ... |
+| Colour tokens, both themes | `src/global.css` (HSL without `hsl()`), used as Tailwind classes: `bg-background`, `text-seal-ink`, `border-keyline`, `bg-[hsl(var(--scrim)/0.45)]` ... |
 | The same colours as values (navigation, SVG, the reader) | `src/lib/theme.ts`: `useColors()`, `readerColors`, `stockFor(id)`, `lift()` |
 | Radii, line weights, fonts as classes | `tailwind.config.js` |
 | Class merging | `cn()` in `src/lib/utils.ts`: tailwind-merge extended with our `border-hairline/rule/heavy` widths and `font-display/sans/body/strong/heading` families. Without that, `border-rule` and `border-keyline` look like the same group and one is dropped. |
-| Fonts | `assets/fonts/`, loaded in `src/app/_layout.tsx` before the splash screen hides |
+| Type styles | `<Text variant>` in `src/components/ui/text.tsx`, one variant per type style below |
+| Fonts | `assets/fonts/` (with `OFL.txt`), loaded in `src/app/_layout.tsx` before the splash screen hides |
 | Icons, logo, Symbols | `src/components/ui/icons.json`, `mark-paths.ts`, `symbol-paths.ts`, drawn with react-native-svg |
+| Screentone | `src/components/ui/tone.tsx`: `Tone` (the `mr-tone-1` to `mr-tone-3` patterns), `DotRow`, `ToneFade` (`mr-tonefade`) |
+| App icons, splash | `assets/images/` (the same files as `assets/AppIcons`), `app.json` |
+| Browser tab icon, home screen icon, web manifest | `public/icon.svg` (the mark), `public/apple-touch-icon.png`, `public/icon-192.png`, `public/icon-512.png`, `public/manifest.webmanifest`, linked from `public/index.html` |
 | Components | `src/components/ui/` (primitives) and `src/components/` (pieces of screens) |
 
-## Colour
+## Tokens
 
-Two themes, chosen in **Settings › Appearance** (System, Paper, Night). **Paper** is the page; **Night** sets `background` to solid black so an OLED screen switches off behind the pages. Every token has a value in both.
+Two themes, chosen in **Settings › Appearance** (System, Paper, Night). **Paper** is the page; **Night** sets `background` to solid black so an OLED screen switches off behind the pages. Every token has a value in both. The tables are made from `tokens.json`; `src/global.css` holds the same colours as HSL.
 
-| Token | Use |
-| --- | --- |
-| `background`, `foreground` | The page and its text. |
-| `card`, `popover`, `sidebar` | Quiet panels, sheets and menus, the sidebar. Text on them is `foreground`. |
-| `muted`, `muted-foreground` | Flat grey only where dots can't be drawn; secondary text (counts, dates, read chapters, placeholders). |
-| `primary`, `primary-foreground` | Solid ink, the heaviest thing on a page: default Buttons, the chosen Segmented cell, the active nav item, CaptionBoxes. |
-| `seal`, `seal-foreground` | The reader's red: Stamps, Seals, the Obi, progress. Text on it is `seal-foreground`. |
-| `seal-ink` | The seal as text or a thin line on the page ("page 9 of 24"). |
-| `seal-wash` | Behind the one chapter the reader is in the middle of. |
-| `destructive` | Removing and failures, always with a word or Symbol beside it. Darker than `seal` in Paper, lighter in Night, so they differ in lightness, not only hue. |
-| `success` | Finished things that are not about reading: saved on this device. |
-| `keyline` | Rules every cover, page image and pressable control. |
-| `input`, `border` | A text field at rest; the hairline between rows and around quiet Cards. |
-| `ring` | Focus: a solid 2px ring, 2px outside the control. |
-| `tone`, `tone-strong` | The colour of screentone dots. |
-| `stock-sakura`, `stock-tamago`, `stock-wakaba`, `stock-sora`, `on-stock` | Tinted newsprint, one per block: the week card (Issue), blank covers, the panel of an Empty state. Never a page background. |
-| `reader`, `reader-chrome`, `reader-foreground`, `reader-muted` | The reader, the same in both themes. Nothing in the reader follows the theme. |
+### Colour tokens
 
-Every text pair above holds at least 4.5:1 in both themes; `keyline`, `input` and `ring` hold 3:1 on `background` and `card`.
+| Token | Paper | Night | Use |
+| --- | --- | --- | --- |
+| `background` | `#fbfaf6` | `#000000` | Paper: the page behind every screen. Night edition: solid black, so OLED pixels switch off behind the pages. |
+| `foreground` | `#1a1817` | `#f4f1ea` | Ink: text and icons on `background`, `card`, `muted` and `sidebar`. |
+| `card` | `#ffffff` | `#121211` | A fresh sheet laid on the page: panels, settings groups, the bookmark panel, dialogs. |
+| `card-foreground` | `#1a1817` | `#f4f1ea` | Text on `card`. |
+| `popover` | `#ffffff` | `#1a1a18` | Sheets, menus and balloons that float above the page. |
+| `popover-foreground` | `#1a1817` | `#f4f1ea` | Text on `popover`. |
+| `primary` | `#1a1817` | `#f4f1ea` | Solid ink, the heaviest thing on the page: default buttons, the selected segment, the active nav item, caption boxes. Never red. |
+| `primary-foreground` | `#fbfaf6` | `#0c0b0a` | Text and icons on `primary`. |
+| `secondary` | `#efede6` | `#1e1d1b` | A flat wash for secondary buttons and quiet fills, where a screentone pattern cannot be drawn. |
+| `secondary-foreground` | `#1a1817` | `#f4f1ea` | Text on `secondary`. |
+| `muted` | `#efede6` | `#1e1d1b` | Wash: tracks, hover fills, skeleton base. The flat stand-in for screentone. |
+| `muted-foreground` | `#625d55` | `#a39e94` | Toned-down text: subtitles, counts, dates, read chapters, placeholders. Reads on `background`, `card`, `muted`, `sidebar` and `popover`. |
+| `accent` | `#efede6` | `#1e1d1b` | Hover and pressed fill on rows, ghost and outline buttons. |
+| `accent-foreground` | `#1a1817` | `#f4f1ea` | Text on `accent`. |
+| `seal` | `#d3381c` | `#d3381c` | The collector's seal, the one colour in the interface. Only for what is the reader's own: the logo, unread stamps, the in-library seal, reading progress and the action that opens a page (the obi). Never for decoration, links, errors or generic buttons. |
+| `seal-foreground` | `#ffffff` | `#ffffff` | Text and marks on a `seal` fill. |
+| `seal-ink` | `#c02e13` | `#ff7a5c` | The seal colour as text, icon or thin line on `background`, `card`, `muted` and `seal-wash`: "page 2 of 4", the unread dot's label, a progress percentage. |
+| `seal-wash` | `#fbe5dd` | `#35130b` | Faint seal tint behind the row or chapter the reader is in the middle of. |
+| `destructive` | `#a3162e` | `#ff8597` | Removing things and failures: text, icons and the destructive button fill. Darker and bluer than `seal` in Paper, lighter and pinker in Night, so the two are told apart by lightness as well as hue. |
+| `destructive-foreground` | `#ffffff` | `#1c0509` | Text on a `destructive` fill. |
+| `success` | `#1f6b43` | `#7fd1a0` | Done states that are not about reading: downloaded, saved, online. |
+| `success-foreground` | `#ffffff` | `#06140c` | Text on a `success` fill. |
+| `border` | `#dedad0` | `#2a2927` | Hairlines: rules between rows, quiet panel edges. Decorative only; a control's edge uses `input` or `keyline`. |
+| `input` | `#8a857b` | `#6b675f` | The edge of a text field at rest. A line, never a text colour: it holds 3:1 against the page and against a card. |
+| `keyline` | `#1a1817` | `#6b675f` | The ruled panel border: around every cover and page image, the focused field, the tab bar's top edge. Ink in Paper; a mid grey in Night so a shelf of covers does not glare. |
+| `ring` | `#1a1817` | `#f4f1ea` | Keyboard focus: a solid 2px ring in this colour, 2px outside the control. |
+| `tone` | `#cbc7bc` | `#3a3835` | Screentone dots: hover, skeletons, tracks and the scrim are dot patterns in this colour over the surface beneath (classes `mr-tone-1` to `mr-tone-3`). |
+| `tone-strong` | `#918c82` | `#6b675f` | Denser tone: placeholder covers, disabled fills, the dashed outline of an empty stamp. |
+| `sidebar` | `#f3f1ea` | `#0b0b0a` | The sidebar on computers and tablets: the book's edge, a shade off the page. |
+| `sidebar-foreground` | `#2b2826` | `#e7e3da` | Text and icons in the sidebar. |
+| `stock-sakura` | `#f7d9d6` | `#4a2a2c` | Tinted newsprint, pink. The four stocks are for the weekly issue header in Updates, placeholder covers and blank panels in empty states; one stock per block, never as a page background. |
+| `stock-tamago` | `#f4e6a9` | `#463c16` | Tinted newsprint, yellow. |
+| `stock-wakaba` | `#d6e8ce` | `#25402b` | Tinted newsprint, green. |
+| `stock-sora` | `#cfe3ee` | `#1f3a4a` | Tinted newsprint, blue. |
+| `on-stock` | `#1a1817` | `#f4f1ea` | Text and marks on any `stock-*` fill. |
+| `reader` | `#000000` | `#000000` | Behind the pages in the reader, in both themes. |
+| `reader-chrome` | `#141413` | `#141413` | The reader's top and bottom bars and the end card, in both themes. |
+| `reader-foreground` | `#f4f1ea` | `#f4f1ea` | Text and icons on `reader-chrome` and `reader`. |
+| `reader-muted` | `#a39e94` | `#a39e94` | Secondary text on `reader-chrome`. |
+| `scrim` | `#000000` | `#000000` | Behind sheets and dialogs at 45%, with `mr-tone-3` dots over it. |
+| `app-shell` | `#000000` | `#000000` | Splash screen, web theme colour and status bar behind the reader (app.json). |
 
-## Type
+### Type styles
 
-Two families, both round, both under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`), bundled as Latin-only cuts:
+| Style | Family | Size / line | Weight | Use |
+| --- | --- | --- | --- | --- |
+| `display` | display | 56 / 80 | 400 | The loud moments only: "To be continued" on the end card, the issue number in Updates, the sign-in screen. One per screen at most. |
+| `title-xl` | display | 36 / 52 | 400 | Series title on wide screens. |
+| `title` | display | 28 / 40 | 400 | Screen titles and the series title on phones. |
+| `heading` | sans | 20 / 26 | 800 | Section headings inside a screen: Chapters, Cast, All series. |
+| `subheading` | sans | 16 / 22 | 700 | Panel, sheet and dialog titles; the obi's label. |
+| `body` | sans | 16 / 26 | 400 | Synopsis and any text longer than two lines. Keep lines under 70 characters. |
+| `ui` | sans | 14 / 20 | 500 | Controls, list rows, descriptions under a title. |
+| `ui-strong` | sans | 14 / 20 | 700 | Button labels, tile titles, unread chapter names. |
+| `caption` | sans | 12 / 16 | 500 | Tile subtitles, dates, metadata. |
+| `caption-strong` | sans | 12 / 16 | 700 | Caption boxes, tags, tab bar labels. |
+| `stamp` | sans | 13 / 18 | 800 | The count inside a Stamp, and the 18+ mark. Numerals under 24px are set in this family, not in the display face. |
+| `nombre` | sans | 11 / 14 | 700 | Page numbers in the reader. Digits are tabular. |
 
-- **Mochiy Pop One** (`font-display`) is the loud voice: screen titles, series titles, the app's name, the title on a blank cover, the avatar's initial, "To be continued" on the end of a chapter and the week number. Never a sentence, never under 14px, at most one display-size line per screen. Its 9 reads like a q at small sizes, so numerals under 24px are never in it.
-- **M PLUS Rounded 1c** is everything else, one family per weight because Android can't pick a weight from one family: `font-body` (Regular), `font-sans` (Medium), `font-strong` (Bold), `font-heading` (ExtraBold). Its digits are tabular, so counts and dates align on the right.
+### Spacing
 
-`<Text variant>` in `src/components/ui/text.tsx`:
-
-| Variant | Face, size / line | For |
+| Token | Value | Use |
 | --- | --- | --- |
-| `display` | display 56 / 80 | The week number |
-| `title-xl` | display 36 / 52 | Series title on wide screens, sign-in |
-| `title` | display 28 / 40 | Screen titles |
-| `heading` | ExtraBold 20 / 26 | Sections inside a screen |
-| `subheading` | Bold 16 / 22 | Panel titles, the Obi |
-| `body` (default) | Regular 16 / 26 | The synopsis, text |
-| `ui`, `ui-strong` | Medium / Bold 14 / 20 | Controls and rows |
-| `muted` | Medium 14 / 20, `muted-foreground` | Lines under titles |
-| `caption`, `caption-strong` | Medium / Bold 12 / 16 | Metadata |
-| `stamp` | ExtraBold 13 / 18 | The count in a Stamp, 18+ |
+| `space-0-5` | 2px | Title to subtitle under a cover (gap-0.5). |
+| `space-1` | 4px | Inside tags and caption boxes; cover to its 18+ tag (gap-1). |
+| `space-1-5` | 6px | Icon to label in chips and small buttons; how far a stamp breaks out of its cover (gap-1.5). |
+| `space-2` | 8px | The gutter: between covers, between panels, icon to label in buttons (gap-2). |
+| `space-3` | 12px | Between a cover and its row text; field padding (gap-3, px-3). |
+| `space-4` | 16px | Phone page margin; button padding; between rows of covers (px-4, gap-4). |
+| `space-5` | 20px | Panel padding (p-5). |
+| `space-6` | 24px | Tablet page margin; between sections (px-6, gap-6). |
+| `space-8` | 32px | Desktop page margin; empty-state padding (px-8). |
+| `space-12` | 48px | Before a new screen section on wide screens. |
+| `space-16` | 64px | Around an empty state. |
 
-The display face reaches 0.84 em above the baseline and 0.28 em below, so its variants keep a tall line height (1.43 times the size) or Android clips the tops. Titles in Chinese, Japanese or Korean fall back to the platform's own gothic.
+### Radius
 
-## Space, line and shape
+| Token | Value | Use |
+| --- | --- | --- |
+| `radius-sm` | 6px | Small things: Badges, CaptionBoxes, the 18+ mark, covers under 60px wide, skeleton bars. |
+| `radius-md` | 12px | Controls and covers: Buttons, fields, chips, the Segmented box, covers on the shelf, cast portraits, sheet rows, nav items. |
+| `radius-lg` | 16px | Panels: Cards, the Bookmark, the Issue, ContinueCards, the panel of an Empty state. |
+| `radius-xl` | 24px | Where the interface meets the device's own corners, and where the app speaks: the top of a bottom sheet, dialogs, Balloons. |
+| `radius-full` | 9999px | Anything that is a dot or a pill: Stamps, the unread dot, Loader dots, avatars, the Switch, the ends of a Progress bar, the tab bar's highlight. |
 
-- A 4px grid. Covers sit `gap-2` apart, rows of covers `gap-4`. Page margins: 16 on phones, 24 on tablets, 32 on computers.
-- Radii (`tailwind.config.js`): `sm` 6px (Badges, CaptionBoxes, covers under 60px), `md` 12px (Buttons, fields, chips, Segmented, shelf covers, cast portraits, highlighted rows), `lg` 16px (Cards, the Bookmark, the Issue, ContinueCards, Empty panels), `xl` 24px (the top of a Sheet, dialogs, Balloons), `full` (Stamps, dots, avatars, the Switch, Progress ends, the tab bar's highlight).
-- Nest corners: a panel's radius is the radius of what it holds plus the padding between them.
-- Line weights: `border-hairline` 1px between rows, `border-rule` 1.5px for ruled edges and controls, `border-heavy` 3px for the one rule that needs weight.
-- One shadow: `lift()`, a hard 3px offset in `keyline` with no blur, under things lifted off the page (menus, Balloons, a cover under the pointer); 1px when pressed. Nothing else casts a shadow.
-- Only the reader's marks break a panel's edge: a Stamp overlaps the corner of its cover.
+### Line weights
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `stroke-hairline` | 1px | Rules between rows and quiet panel edges, in `border`. |
+| `stroke-keyline` | 1.5px | The ruled panel border, in `keyline`; control edges, in `input`. |
+| `stroke-heavy` | 3px | The active tab's bar and the rule under a screen title on wide screens. |
+
+### Shadows
+
+| Token | Paper | Night | Use |
+| --- | --- | --- | --- |
+| `shadow-lift` | `3px 3px 0 0 #1a1817` | `3px 3px 0 0 #6b675f` | A sheet lifted off the page: menus, balloons, a cover under the pointer or finger. Hard offset, no blur; nothing else casts a shadow. |
+| `shadow-press` | `1px 1px 0 0 #1a1817` | `1px 1px 0 0 #6b675f` | The same sheet as it is pressed back down. |
+
+
+How the app uses them:
+
+- Every colour above is a Tailwind colour of the same name (`bg-card`, `text-muted-foreground`, `border-input`, `bg-scrim`, `bg-app-shell`).
+- The type styles are `<Text variant="...">` with the same names. The app adds one more, `muted` (the `ui` style in `muted-foreground`), for the line under a title. `nombre` sets the reader's small page number.
+- Spacing is Tailwind's 4px scale: `space-2` is `gap-2` / `p-2`, `space-0-5` is `gap-0.5`.
+- Radii are `rounded-sm`, `rounded-md`, `rounded-lg`, `rounded-xl`, `rounded-full`. Line weights are `border-hairline` (1px), `border-rule` (1.5px) and `border-heavy` (3px).
+- The two shadows are `lift()` and `lift(true)` from `src/lib/theme.ts` (React Native has no box-shadow class that works on every platform).
+- `scrim` is the dark layer behind sheets and dialogs, at 45% with tone dots over it (`Sheet.tsx`). `app-shell` is the splash screen and the app's own background colour in `app.json`, which shows behind the reader's status bar. On the web the browser's own bar takes the page colour instead, so it merges with the page.
+- Display-face styles keep their tall line height (1.43 times the size) or Android clips the tops of the letters. Titles in Chinese, Japanese or Korean fall back to the platform's own gothic.
 
 ## Motion
 
@@ -91,14 +171,16 @@ Things move only in answer to an action. A press moves 1px down and right. A cov
 - A banner fades into the page with `ToneFade`. With no banner, the cover is cropped to fill it, never blurred.
 - People are 4:5 portrait panels, not circles.
 
-## Icons, Symbols and the logo
+## Assets
 
-- **Icons** are the app's own set of 46 in `src/components/ui/icons.json`, drawn by `<Icon name>`. They are solid, one colour and round at every corner; one-stroke shapes (arrows, ticks, the cross) swell where the pen lands. Never mix in Lucide, Material or another set (Lucide is gone from the app). Sizes: 18 by default, 16 in small Buttons, 20 in the tab bar and icon Buttons, 14 in chips and rows. An icon takes the colour of the text beside it.
+- **Icons** are the app's own set in `src/components/ui/icons.json`, drawn by `<Icon name>`: the 44 icons of `assets/Icons`, plus `home` and `sidebar`, which the app needs for its Home tab and the sidebar toggle. They are solid, one colour and round at every corner; one-stroke shapes (arrows, ticks, the cross) swell where the pen lands. Never mix in Lucide, Material or another set. Sizes: 18 by default, 16 in small Buttons, 19 in the phone tab bar, 20 in the sidebar and icon Buttons, 14 in chips and rows. An icon takes the colour of the text beside it.
 - Names: `alert`, `back`, `check`, `check-all`, `clock`, `close`, `download`, `downloaded`, `drive`, `external`, `eye`, `eye-off`, `forward`, `home`, `key`, `library`, `link`, `lock`, `monitor`, `moon`, `more`, `more-vertical`, `offline`, `pages`, `play`, `plug`, `plus`, `refresh`, `rows`, `search`, `server`, `settings`, `sidebar`, `sign-out`, `skip-back`, `skip-forward`, `sort-az`, `sort-down`, `sort-up`, `star`, `sun`, `swap`, `trash`, `updates`, `user`, `user-plus`.
-- `play` leads every reading action. `check` means read, `check-all` read up to here, `downloaded` saved on this device. `more` and `more-vertical` open every menu.
+- `play` leads every reading action. `check` means read, `check-all` read up to here, `downloaded` saved on this device, `rows` all chapters of a series. `more` and `more-vertical` open every menu.
 - A new icon: a 24 unit grid with 2 units of margin, strokes at least 1.7 wide, a taper on one-stroke shapes, cut-outs at least 1.5 wide, nothing outline-only.
-- **Symbols** (`<Symbol name>`) mark states, never an icon or emoji: `silence` (nothing here), `flash` (new), `sweat` (no match), `vein` (failed), `glint` (done), `asleep` (offline).
-- **The logo** (`<Mark>`) is the character 漫, shared by manga, manhwa and manhua, cut as three tone dots and three stacked panels, white on a `seal` square. Not below 20px, never recoloured or tilted. The name is one word, ManhuaReader, in the display face. The app icons in `assets/images/` are the same mark.
+- **Symbols** (`<Symbol name>`, `assets/Symbols`) mark states, never an icon or emoji: `silence` (nothing here), `flash` (new), `sweat` (no match), `vein` (failed), `glint` (done), `asleep` (offline).
+- **The logo** (`<Mark>`, `assets/Logos/mark.svg`) is the character 漫, shared by manga, manhwa and manhua, cut as three tone dots and three stacked panels, white on a `seal` square. Not below 20px, never recoloured or tilted. The glyph alone comes in ink, paper and seal (`glyph-*.svg`); the name is one word, ManhuaReader, in the display face (`wordmark-*.svg`, `lockup*.svg`).
+- **App icons** (`assets/AppIcons`) are the files in the app's `assets/images/`, byte for byte: the iOS icon, Android's adaptive foreground, background and monochrome layers, the favicon and the splash mark. The browser tab uses the SVG mark, with PNGs for the iPhone and iPad home screen.
+- **Tones** (`assets/Tones`) are reference swatches. In the app the dots are drawn, not loaded: `Tone` with `level` 1 to 3, and `ToneFade` under a banner.
 
 ## Voice
 
@@ -111,39 +193,56 @@ Things move only in answer to an action. A press moves 1px down and right. A cov
 
 ## Components
 
-Primitives in `src/components/ui/`:
+Every component of the design system, and where it is in the app. The previews in `docs/design-system/components/<Name>/preview.html` show each one in both themes.
 
-| Component | File | What |
+| Design system | In the app | Notes |
 | --- | --- | --- |
-| Text | `text.tsx` | The type scale above. |
-| Icon | `icon.tsx` | The app's icons. |
-| Mark, Symbol | `mark.tsx`, `symbol.tsx` | The logo; the six state Symbols. |
-| Tone, DotRow, ToneFade | `tone.tsx` | Screentone fills, a row of dots (progress tracks, chapter leaders), a banner's fade into the page. They wrap their SVG in a clipping View so they never spill out of their parent. |
-| Button, IconButton | `button.tsx` | Variants `default` (ink), `read` (seal, for reading actions), `destructive`, `outline`, `secondary`, `ghost`, `link`; sizes `sm`, `default`, `lg`, `icon`. `busy` shows the Loader. |
-| Badge | `badge.tsx` | `outline` (tags, facts), `wash`, `solid`, `success`, `destructive`, `onart` (over a cover), `adult` (18+). |
-| Input | `input.tsx` | With a label, a leading icon, an error line and the focus ring. |
-| Segmented | `segmented.tsx` | One choice of a few, with icons; the chosen cell is solid ink. |
-| Switch | `switch.tsx` | One switch for every platform. |
-| Card | `card.tsx` | A hairline panel; `ruled` gives it a keyline edge. |
-| Stamp, UnreadDot | `stamp.tsx` | The tilted seal-red count of unread chapters; the seal dot of an unread row. |
-| Seal, SealMark | `seal.tsx` | On a tile, dashed and empty when the series isn't in My library, stamped when it is. On the web the empty Seal shows on hover. |
-| Obi | `obi.tsx` | The seal band that opens a page: "Continue Chapter 4, page 9 of 24". `quiet` is the ink "Read again" band; `flush` runs it edge to edge. |
-| CaptionBox | `caption-box.tsx` | Ink label boxes heading days and volumes, in place of uppercase labels. |
-| Balloon | `balloon.tsx` | A speech balloon: the app's own voice, such as the asleep "You are offline" note in Library. |
-| Loader | `loader.tsx` | Three dots beating in turn. |
-| Separator, Skeleton, Progress, Label | `misc.tsx` | Skeletons are tone dots; Progress is a seal fill on a dotted track. |
+| AppNav | `AppNav` in `src/components/AppNav.tsx` | Sidebar on wide screens (folds to a 70px rail); on phones and tablets in portrait, a floating tab bar (see below). Home, Library, Updates, Settings. The Updates Stamp counts chapters from the last 7 days. |
+| Badge | `ui/badge.tsx` | `outline`, `wash`, `solid`, `success`, `destructive`, `onart` (over a cover), `adult` (18+). |
+| Balloon | `ui/balloon.tsx`, `useToast()` | The app's own voice: "You are offline" in Library, and the short note after an action, "Added to your library." with a stamped Seal, or "Removed from your library. Your place is kept." |
+| Bookmark | `Bookmark` in `src/components/SeriesCard.tsx` | The page the reader stopped on, with the Obi. The artwork opens the series page (all chapters, with an "All chapters" pill); the Obi opens the page itself. |
+| Button | `ui/button.tsx` (`Button`, `IconButton`) | Variants `default` (ink), `read` (seal, reading actions only), `destructive`, `outline`, `secondary`, `ghost`, `link`; sizes `sm`, `default`, `lg`, `icon`. `busy` shows the Loader. |
+| CaptionBox | `ui/caption-box.tsx` | Ink label boxes heading days and volumes, in place of uppercase labels. |
+| Card | `ui/card.tsx`, `SettingsCard` | A hairline panel; `ruled` gives it a keyline edge. |
+| Cast | `People` in `src/components/SeriesExtras.tsx` | 4:5 portrait panels for cast and staff. |
+| ChapterRow | the chapter list in `src/app/series/[id].tsx`, `DeviceSheet.tsx` | Unread rows carry the seal dot, read rows `check` in `muted-foreground`, the one in progress sits on `seal-wash`. |
+| ContinueCard | `ContinueCard` in `src/components/SeriesCard.tsx` | Artwork only: the cover opens the series, the title and progress open the chapter. |
+| Cover | `Cover`, `BlankCover` in `src/components/Cover.tsx` | 2:3, keyline, a blank stock cover with no artwork. |
+| Empty | `Empty` in `src/components/states.tsx` | A Symbol on a stock panel, a line and an action. |
+| EndCard | `EndCard` in `src/app/read/[id].tsx` | "To be continued" or "You're caught up", with the next chapter. |
+| FilterChip | `FilterChip` in `ui/segmented.tsx` | "Unread only", "Not in my library", "In my library". |
+| Icon | `ui/icon.tsx` | See Assets. |
+| Input | `ui/input.tsx` | Label, leading icon, error line, focus ring; takes a `ref` so a link can focus the search field. |
+| Issue | not used | The week as an issue (week number and chapters read per day). Removed at the owner's request: the app does not count how much you read. |
+| Loader | `ui/loader.tsx` | Three dots beating in turn on one shared clock. |
+| Obi | `ui/obi.tsx` | The seal band that opens a page; `quiet` is the ink "Read again" band. |
+| PageHeader | `PageHeader`, `SectionTitle` in `src/components/PageHeader.tsx` | A screen's title with one line under it; a section heading with an action on the right. |
+| Progress | `Progress` in `ui/misc.tsx` | A seal fill on a dotted track. |
+| ReaderBar | the top and bottom bars in `src/app/read/[id].tsx` (`ChromeButton`) | On `reader-chrome`; hidden until a tap in the middle of the page. |
+| Seal, SealMark | `ui/seal.tsx` | On a tile, dashed and empty when the series isn't in My library, stamped when it is. |
+| Segmented | `ui/segmented.tsx` | One choice of a few; the chosen cell is solid ink. |
+| Separator | `Separator` in `ui/misc.tsx` | The hairline between rows. |
+| SeriesHeader | the header of `src/app/series/[id].tsx` | Banner fading into the page with `ToneFade`, the cover, the title, Back and the actions menu. |
+| SeriesTile | `SeriesTile` in `src/components/SeriesCard.tsx` | A cover on the shelf, with its Stamp or Seal. |
+| Sheet | `Sheet`, `useConfirm` in `src/components/Sheet.tsx` | Bottom sheets and the yes or no dialog, over the `scrim`. |
+| Skeleton | `Skeleton` in `ui/misc.tsx` | Tone dots, never a shimmer. |
+| Stamp | `Stamp`, `UnreadDot` in `ui/stamp.tsx` | The tilted seal-red count of unread chapters. |
+| Switch | `ui/switch.tsx` | One switch for every platform. |
+| Symbol | `ui/symbol.tsx` | See Assets. |
+| ScreenLibrary, ScreenLibraryWide | `src/app/(tabs)/library.tsx` | See [Screens](screens.md). |
+| ScreenSeries | `src/app/series/[id].tsx` | |
+| ScreenReader | `src/app/read/[id].tsx`, `src/components/reader/` | |
+| ScreenUpdates | `src/app/(tabs)/updates.tsx` | Without the Issue. |
 
-Pieces of screens in `src/components/`:
+Other pieces of screens that the design system does not name: `UpdateRow` (an updated chapter), `DeviceSheet` and `SavingBand` (what is saved on this device, and the band above the tab bar while chapters save), `Tags`, `Related` and `Links` on the series page, `Loading` and `ErrorView` in `states.tsx`, and the Home `Row` with its "See more" link in `src/app/(tabs)/index.tsx`.
 
-| Component | File | What |
-| --- | --- | --- |
-| AppNav | `AppNav.tsx` | Sidebar on wide screens (folds to a 70px rail), bottom tab bar on phones: Home, Library, Updates, and Settings. The Updates Stamp counts new chapters. |
-| PageHeader, SectionTitle | `PageHeader.tsx` | A screen's title with one line under it, and a section heading with an action on the right. |
-| Cover, BlankCover | `Cover.tsx` | Covers, with the blank stock cover when there is no artwork. |
-| SeriesTile, ContinueCard, Bookmark, UpdateRow | `SeriesCard.tsx` | A cover on the shelf; a part-read series; the page the reader stopped on, with the Obi; an updated chapter. |
-| Issue | `WeekCard.tsx` | The week as an issue: the week number, a line, and a dot per day stamped with the chapters read. Its stock turns with the week. |
-| SettingsCard, SettingRow | `SettingsCard.tsx` | Settings panels and their rows. |
-| Sheet, useConfirm | `Sheet.tsx` | Bottom sheets of actions and the yes or no dialog. |
-| DeviceSheet, SavingBand | `DeviceSheet.tsx` | What is saved on this device, and the band above the tab bar while chapters save. |
-| Tags, People, Related, Links | `SeriesExtras.tsx` | The series page's metadata. |
-| Loading, Empty, ErrorView | `states.tsx` | A Loader; a Symbol on a stock panel with a line and an action; a failure with the vein Symbol and Try again. |
+## Where the app differs from the design
+
+These are changes the owner asked for after the design was made.
+
+- **No reading week.** The Issue, the week tally at the end of a chapter and the week number are gone. The app does not keep score of how much you read.
+- **Floating tab bar on phones.** The design's tab bar is a band that runs off both edges. The app's bar floats instead: a pill with a hairline edge, slightly see-through over the page (blurred on the web), inset from the screen's edges and capped at 520px on tablets. The page runs underneath it, and each screen leaves room at its end so nothing hides behind it. The active item is a solid ink pill. The SavingBand floats above it in the same way.
+- **Home is rows of covers.** Continue reading, then "New on your shelf" (new chapters of your library, when you have any), "Just released" (new chapters on the server), Discover, Short reads and Read again. Each row has a "See more" link to a full page of that row (`src/app/more/[kind].tsx`), or to the right place in Library and Updates.
+- **Artwork only in Continue reading.** The Bookmark and ContinueCards show the series artwork, not the page you stopped on, and the artwork opens the series with all its chapters.
+- **Links land in the right place.** A link to Library or Updates says which scope to open (My library or Everything) and can carry a search; the search on Home opens Library on Everything with the field focused. Helpers are in `src/lib/links.ts`.
+- **The browser bar takes the page colour.** `app-shell` (black) stays for the splash and the reader; on the web the theme colour is `background`, so the browser's bar merges with the page in Paper.

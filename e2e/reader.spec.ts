@@ -113,10 +113,10 @@ test('read a webtoon chapter to the end, go on to the next, progress syncs', asy
   // scroll to the end of the chapter
   await page.getByTestId('next-chapter').scrollIntoViewIfNeeded();
   await expect(page.getByTestId('page-indicator-small')).toHaveText('4 / 4');
-  // the end card: the chapter is stamped, and so is this week
+  // the end card: the chapter is read, and there is a next one (no reading-week tally since 0.7.0)
   await expect(page.getByTestId('end-card')).toContainText('Chapter 1, read');
   await expect(page.getByTestId('end-card')).toContainText('To be continued');
-  await expect(page.getByTestId('week-tally')).toContainText('this week');
+  await expect(page.getByTestId('week-tally')).toHaveCount(0);
   const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
   const ch2 = (await api(`/api/series/${tower.id}`)).chapter_list[1].id;
   await page.getByTestId('next-chapter').click();
@@ -171,7 +171,7 @@ test('mark read from the chapter menu and continue reading', async ({ page }) =>
   await expect(page.getByTestId('read-next')).toContainText('Chapter 3');
   await page.getByTestId('series-back').click();
   await library(page, 'mine');
-  await expect(page.getByTestId(`series-${s.id}`)).toContainText('1 unread');
+  await expect(page.getByTestId('library').getByTestId(`series-${s.id}`)).toContainText('1 unread');
 });
 
 test('mark a whole series as read, after saying yes', async ({ page }) => {
@@ -221,7 +221,69 @@ test('my library and the server library are separate; series can be added and re
   await expect(page.getByTestId('toggle-library')).toHaveText(/In my library/);
   await page.getByTestId('toggle-library').click();
   await expect(page.getByTestId('toggle-library')).toHaveText(/Add to library/);
+  await expect(page.getByTestId('series-toast')).toHaveText('Removed from your library. Your place is kept.');
   await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).not.toContain(paged.id);
+});
+
+test('Home: rows lead to the right place, and the artwork opens all chapters', async ({ page }, info) => {
+  const all = await api('/api/library');
+  const tower = all.find((x: { title: string }) => x.title === 'Tower of Tests');
+  const paged = all.find((x: { title: string }) => x.title === 'Paged Saga');
+  await api(`/api/shelf/${tower.id}`, { method: 'PUT' });
+  await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
+  const ch2 = (await api(`/api/series/${tower.id}`)).chapter_list[1].id;
+  await api(`/api/progress/${ch2}`, { method: 'PUT', body: { page: 1, completed: false } }); // part read, so Home has a Bookmark
+  await signIn(page);
+  await expect(page.getByTestId('week')).toHaveCount(0); // no reading-week tally
+
+  // "New on your shelf" has the series in my library; "Just released" the rest of the server
+  await expect(page.getByTestId('new-on-shelf')).toContainText('Tower of Tests');
+  await expect(page.getByTestId('just-released')).toContainText('Paged Saga');
+  await expect(page.getByTestId('just-released')).not.toContainText('Tower of Tests');
+  // See more on "Just released" opens Updates on Everything
+  await page.getByTestId('just-released-more').click();
+  await expect(page.getByTestId('updates-server')).toHaveAttribute('aria-selected', 'true');
+  // "New on your shelf": See more opens Updates on My library
+  await tab(page, 'index').click();
+  await page.getByTestId('new-on-shelf-more').click();
+  await expect(page.getByTestId('updates-mine')).toHaveAttribute('aria-selected', 'true');
+
+  // Home's search looks through everything, even after Library was left on My library
+  await library(page, 'mine');
+  await tab(page, 'index').click();
+  if (info.project.name === 'desktop') {
+    // right after the tab switch the field can drop a fill, so type until it holds the words
+    await expect(async () => {
+      await page.getByTestId('home-search').fill('Paged');
+      await expect(page.getByTestId('home-search')).toHaveValue('Paged', { timeout: 500 });
+    }).toPass();
+    await page.getByTestId('home-search').press('Enter');
+    await expect(page.getByTestId('search').first()).toHaveValue('Paged');
+    await expect(tile(page, 'Paged Saga')).toBeVisible();
+  } else {
+    await page.getByTestId('home-search').click();
+    await expect(page.getByTestId('search').first()).toBeFocused();
+  }
+  await expect(page.getByTestId('scope-server')).toHaveAttribute('aria-selected', 'true');
+
+  // the Bookmark's artwork opens the series with all its chapters, the Obi the page itself
+  await tab(page, 'index').click();
+  await page.getByTestId('bookmark-series').click();
+  await expect(page.getByTestId('series-title')).toBeVisible();
+});
+
+test('See more opens the whole list, where a series can be added', async ({ page }) => {
+  const paged = (await api('/api/library')).find((x: { title: string }) => x.title === 'Paged Saga');
+  await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
+  await signIn(page);
+  await page.getByTestId('discover-more').click();
+  await expect(page.getByTestId('more-discover')).toBeVisible();
+  await expect(page.getByTestId('page-title').last()).toHaveText('Discover');
+  await page.getByTestId('more-discover').getByTestId(`toggle-library-${paged.id}`).click();
+  await expect(page.getByTestId('more-toast')).toHaveText('Added to your library.');
+  await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).toContain(paged.id);
+  await page.getByTestId('more-back').click();
+  await expect(page.getByTestId('home')).toBeVisible();
 });
 
 test('an empty shelf: a welcome on Home, and Library points to everything', async ({ page }) => {
@@ -237,7 +299,6 @@ test('an empty shelf: a welcome on Home, and Library points to everything', asyn
 
 test('updates list and signing out', async ({ page }) => {
   await signIn(page);
-  await expect(page.getByTestId('week')).toContainText(/Week \d+/);
   await page.getByTestId('nav-updates').click();
   await expect(page.getByTestId('updates')).toContainText('Tower of Tests');
   await page.getByTestId('nav-settings').click();

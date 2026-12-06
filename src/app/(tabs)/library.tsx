@@ -3,24 +3,26 @@
  * what is on the shelf. Offline, it shows what is saved on this device.
  */
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { FlatList, RefreshControl, useWindowDimensions, View } from 'react-native';
+import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, RefreshControl, TextInput, View } from 'react-native';
 
-import { host } from '@/components/AppNav';
+import { host, useTabBarSpace } from '@/components/AppNav';
 import { useDeviceSheet } from '@/components/DeviceSheet';
 import { PageHeader } from '@/components/PageHeader';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
-import { Balloon } from '@/components/ui/balloon';
+import { Balloon, useToast } from '@/components/ui/balloon';
 import { Button } from '@/components/ui/button';
 import type { IconName } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { FilterChip, Segmented } from '@/components/ui/segmented';
+import { SealMark } from '@/components/ui/seal';
 import { Text } from '@/components/ui/text';
 import type { SeriesCard } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
-import { WIDE_SCREEN } from '@/lib/layout';
+import { useShelfGrid } from '@/lib/useShelfGrid';
 import { type LibrarySort, sortSeries, withInLibrary } from '@/lib/library';
+import { linkStamp } from '@/lib/links';
 import { groupBySeries } from '@/lib/offline-types';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
@@ -35,19 +37,6 @@ export const SORT_OPTIONS: { value: LibrarySort; label: string; icon: IconName; 
   { value: 'unread', label: 'Most unread', icon: 'eye', testID: 'sort-unread' },
 ];
 
-/** Shelf geometry: covers at least 104px wide on phones, about 128px on wide screens. */
-export function useShelfGrid(gap = 12) {
-  const { width: screen } = useWindowDimensions();
-  const [measured, setMeasured] = useState(0);
-  const wide = screen >= WIDE_SCREEN;
-  const padding = wide ? 32 : 16;
-  const content = (measured || (wide ? screen - 248 : screen)) - padding * 2;
-  const min = content < 600 ? 104 : 128;
-  const cols = Math.max(3, Math.floor((content + gap) / (min + gap)));
-  const tile = Math.floor((content - gap * (cols - 1)) / cols);
-  return { cols, tile, gap, padding, wide, onLayout: (w: number) => setMeasured(Math.round(w)) };
-}
-
 export default function Library() {
   const c = useColors();
   const { account } = useSession();
@@ -55,16 +44,26 @@ export default function Library() {
   const downloads = useDownloads();
   const device = useDeviceSheet();
   const grid = useShelfGrid();
-  const params = useLocalSearchParams<{ q?: string }>();
+  const params = useLocalSearchParams<{ q?: string; scope?: Scope; focus?: string; t?: string }>();
   const [query, setQuery] = useState(params.q ?? '');
-  // a search from Home arrives as ?q=
-  const [seenQ, setSeenQ] = useState(params.q);
-  if (params.q !== seenQ) {
-    setSeenQ(params.q);
-    if (params.q !== undefined) setQuery(params.q);
+  const [scope, setScope] = useState<Scope | null>(params.scope ?? null);
+  const search = useRef<ComponentRef<typeof TextInput>>(null);
+  const [toast, say] = useToast();
+  const barSpace = useTabBarSpace();
+  // A link (Home's search, "See everything") says what to show: the scope, a search, the search field focused.
+  // Library stays open as a tab, so each link carries a fresh stamp `t` and is applied once.
+  const stamp = linkStamp(params);
+  const [seen, setSeen] = useState(stamp);
+  if (stamp !== seen) {
+    setSeen(stamp);
+    if (params.scope) setScope(params.scope);
+    setQuery(params.q ?? '');
   }
+  const wantsFocus = !!params.focus;
+  useEffect(() => {
+    if (wantsFocus) search.current?.focus();
+  }, [stamp, wantsFocus]);
   const [sort, setSort] = useState<LibrarySort>('title');
-  const [scope, setScope] = useState<Scope | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [onDevice, setOnDevice] = useState(false);
   const { data, error, loading, refreshing, reload, setData } = useApi('library', (client) => client.library('server'));
@@ -117,6 +116,7 @@ export default function Library() {
     setData((cur) => (cur ? withInLibrary(cur, s.id, want) : cur));
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) setData((cur) => (cur ? withInLibrary(cur, s.id, !want) : cur));
+    else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
   }
 
   const where = grid.wide ? host(account?.server) || 'the server' : 'the server';
@@ -151,13 +151,14 @@ export default function Library() {
         right={
           grid.wide ? (
             <View style={{ width: 300 }}>
-              <Input testID="search" icon="search" value={query} onChangeText={setQuery} placeholder="Search everything" autoCorrect={false} />
+              <Input ref={search} testID="search" icon="search" value={query} onChangeText={setQuery} placeholder="Search everything" autoCorrect={false} />
             </View>
           ) : null
         }
       />
       {!grid.wide ? (
         <Input
+          ref={search}
           testID="search"
           icon="search"
           value={query}
@@ -204,7 +205,7 @@ export default function Library() {
         data={shown}
         numColumns={grid.cols}
         keyExtractor={(s) => String(s.id)}
-        contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: 96 }}
+        contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: barSpace + 40 }}
         columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
         ListHeaderComponent={header}
         ListEmptyComponent={
@@ -237,8 +238,15 @@ export default function Library() {
         }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => reload(true)} tintColor={c.text} />}
       />
+      {toast && !offline ? (
+        <View className="absolute left-4 right-4 items-start" style={{ bottom: barSpace + 16 }} pointerEvents="none">
+          <Balloon toast tail="none" lead={<SealMark size={24} flat />} testID="library-toast">
+            {toast}
+          </Balloon>
+        </View>
+      ) : null}
       {offline ? (
-        <View className="absolute bottom-4 left-4 right-4 items-start" pointerEvents="none">
+        <View className="absolute left-4 right-4 items-start" style={{ bottom: barSpace + 16 }} pointerEvents="none">
           <Balloon toast symbol="asleep" testID="offline-balloon">
             You are offline. Showing what is on this device.
           </Balloon>

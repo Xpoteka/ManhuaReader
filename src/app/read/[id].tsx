@@ -10,14 +10,12 @@ import { PagedReader } from '@/components/reader/PagedReader';
 import { ReaderHandle, VerticalReader } from '@/components/reader/VerticalReader';
 import { ErrorView, Loading } from '@/components/states';
 import { SealMark } from '@/components/ui/seal';
-import { Stamp } from '@/components/ui/stamp';
 import { DotRow } from '@/components/ui/tone';
 import { Button } from '@/components/ui/button';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import type { ChapterDetail, Page, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
-import { startOfWeek } from '@/lib/home';
 import { startPage, Zone } from '@/lib/layout';
 import { offlineChapter } from '@/lib/offline';
 import { usePrefs } from '@/lib/prefs';
@@ -76,19 +74,17 @@ function standing(series: SeriesDetail | null, chapterId: number) {
 
 /**
  * The EndCard: after the last page. The chapter is stamped read, its place in the series as dots, then
- * "To be continued" and the next chapter, or "You're caught up". The tally counts this week's chapters.
+ * "To be continued" and the next chapter, or "You're caught up".
  */
 function EndCard({
   chapter,
   series,
-  tally,
   onNext,
   onClose,
   bottom,
 }: {
   chapter: ChapterDetail;
   series: SeriesDetail | null;
-  tally: number | null;
   onNext: () => void;
   onClose: () => void;
   bottom: number;
@@ -132,14 +128,6 @@ function EndCard({
           <Button testID="next-chapter" size="lg" variant="read" title={`Next: ${chapter.next!.label}`} icon="play" onPress={onNext} />
         )}
       </View>
-      {tally !== null ? (
-        <View className="flex-row items-center gap-2" testID="week-tally">
-          <Stamp size="sm" count={tally} className="border-reader" label={`${tally} this week`} />
-          <Text variant="ui" className="text-reader-muted">
-            {tally === 1 ? 'chapter' : 'chapters'} this week
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -161,7 +149,6 @@ function Reader({ chapterId }: { chapterId: number }) {
   const [page, setPage] = useState(0);
   const [chrome, setChrome] = useState(true);
   const [series, setSeries] = useState<SeriesDetail | null>(null);
-  const [tally, setTally] = useState<number | null>(null);
   const [endShown, setEndShown] = useState(false);
   const downloads = useDownloads();
   const reader = useRef<ReaderHandle>(null);
@@ -206,7 +193,7 @@ function Reader({ chapterId }: { chapterId: number }) {
     saver.record(chapter.id, page, chapter.pages.length);
   }, [chapter, page, saver]);
 
-  // The last page: the chapter is finished. Fetch what the end card shows (the series, the week's tally).
+  // The last page: the chapter is finished. Fetch what the end card shows (where it stands in the series).
   const atEnd = !!chapter && chapter.pages.length > 0 && page >= chapter.pages.length - 1;
   const { markFinished } = downloads;
   useEffect(() => {
@@ -214,10 +201,6 @@ function Reader({ chapterId }: { chapterId: number }) {
     markFinished(chapter.id);
     let live = true;
     client.series(chapter.series_id).then((s) => live && setSeries(s)).catch(() => {});
-    client
-      .week(startOfWeek())
-      .then((w) => live && setTally(w.read.length + (w.read.some((r) => r.chapter_id === chapter.id) ? 0 : 1)))
-      .catch(() => {});
     return () => {
       live = false;
     };
@@ -334,7 +317,6 @@ function Reader({ chapterId }: { chapterId: number }) {
     <EndCard
       chapter={chapter}
       series={series}
-      tally={tally}
       bottom={insets.bottom}
       onNext={() => chapter.next && void openChapter(chapter.next.id)}
       onClose={() => void close()}
@@ -392,7 +374,7 @@ function Reader({ chapterId }: { chapterId: number }) {
           pointerEvents="none"
           className="absolute rounded-full bg-black/60 px-2.5 py-0.5"
           style={{ bottom: 8 + insets.bottom, [prefs.direction === 'rtl' && mode === 'paged' ? 'left' : 'right']: 12 }}>
-          <Text variant="caption-strong" className="text-reader-foreground" testID="page-indicator-small">
+          <Text variant="nombre" className="text-reader-foreground" testID="page-indicator-small">
             {page + 1} / {n}
           </Text>
         </View>

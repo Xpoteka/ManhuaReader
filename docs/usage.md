@@ -2,13 +2,15 @@
 
 ## Home
 
-Home opens where you left off: the page you stopped on, with **Continue Chapter N** across it, and your other part-read series beside or under it. Below that:
+Home opens where you left off: the artwork of the series you read last, with **Continue Chapter N** across it, and your other part-read series beside or under it. Tap the artwork (or **All chapters**) to open the series with all its chapters; tap **Continue** to go straight back to the page.
 
-- **This week**: a dot per day, stamped with how many chapters you finished that day. Finishing a chapter in the reader stamps it.
-- **New in your library**: the newest chapters of the series on your shelf, with **All updates**.
-- Something to read next from your server: **Discover** (close to the genres you read), **New on your server**, **Short reads**, **Start something new** and **Read again**.
+Below that come rows of covers, each with **See more**:
 
-When you have read everything, Home says so; on your first day it welcomes you and picks a series to start with. Search at the top opens Library with what you typed.
+- **New on your shelf**: the newest chapters of the series in your library. See more opens Updates on My library.
+- **Just released**: the newest chapters on the whole server. See more opens Updates on Everything.
+- Something to read next from your server: **Discover** (close to the genres you read), **Short reads** and **Read again**. See more opens the whole list, where the Seal on each cover adds it to your library.
+
+When you have read everything, Home says so; on your first day it welcomes you and picks a series to start with. Search at the top opens Library on **Everything** with what you typed.
 
 ## Library
 
@@ -19,11 +21,11 @@ Library holds both your shelf and everything on the server. **My library** / **E
 
 Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread only** hides series you've finished, and **On this device** (apps) shows only what is saved. A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf keeps its chapters on the server and your reading progress.
 
-On a computer or tablet Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone they are in the bar at the bottom. Pull down (apps) to refresh.
+On a computer or a tablet held sideways, Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone or a tablet held upright they are in the bar floating at the bottom. Pull down (apps) to refresh.
 
 ## Updates
 
-The newest downloaded chapters, by day, for your library or everything, under how many arrived this week.
+The newest downloaded chapters, by day, for your library or everything.
 
 ## Series
 
@@ -48,7 +50,7 @@ The red band across the page starts or continues where you are: the chapter in p
 
 **Vertical / Paged** in the menu switches the mode for this series only. The default for other series is in **Settings › Reading**, as are the page direction (right to left for Japanese manga), the space between pages and the page width on large screens.
 
-Reaching the last page marks a chapter read, stamps it in your week and shows what comes next: **To be continued** with the next chapter, or **You're caught up**. Your place is saved on the ManhuaReader server a moment after each page, and when you leave the reader or the app.
+Reaching the last page marks a chapter read and shows what comes next: **To be continued** with the next chapter, or **You're caught up**. Your place is saved on the ManhuaReader server a moment after each page, and when you leave the reader or the app.
 
 ## Saved on this device (Android and iOS)
 

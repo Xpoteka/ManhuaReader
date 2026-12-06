@@ -44,6 +44,8 @@
     --reader-chrome: 60.0 2.6% 7.6%;
     --reader-foreground: 42.0 31.3% 93.7%;
     --reader-muted: 40.0 7.5% 61.0%;
+    --scrim: 0.0 0.0% 0.0%;
+    --app-shell: 0.0 0.0% 0.0%;
   }
 
   .dark:root {
@@ -86,6 +88,8 @@
     --reader-chrome: 60.0 2.6% 7.6%;
     --reader-foreground: 42.0 31.3% 93.7%;
     --reader-muted: 40.0 7.5% 61.0%;
+    --scrim: 0.0 0.0% 0.0%;
+    --app-shell: 0.0 0.0% 0.0%;
   }
 }
 
