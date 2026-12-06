@@ -14,9 +14,9 @@ import { DotRow } from '@/components/ui/tone';
 import { Button } from '@/components/ui/button';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
-import type { ChapterDetail, Page, SeriesDetail } from '@/lib/api';
+import type { ChapterDetail, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
-import { startPage, Zone } from '@/lib/layout';
+import { endOf, itemOf, Place, startPlace, StripItem, stripItems } from '@/lib/layout';
 import { offlineChapter } from '@/lib/offline';
 import { usePrefs } from '@/lib/prefs';
 import { ProgressSaver } from '@/lib/progress';
@@ -60,39 +60,45 @@ function ChromeButton({
   );
 }
 
-/** Where this chapter stands in its series, for the end card. */
-function standing(series: SeriesDetail | null, chapterId: number) {
+/** Where this chapter stands in its series, for the end card. `finished`: chapters read to the end in this reader. */
+function standing(series: SeriesDetail | null, chapterId: number, finished: ReadonlySet<number>) {
   if (!series) return null;
   const list = series.chapter_list;
   const at = list.findIndex((c) => c.id === chapterId);
   if (at < 0) return null;
-  const read = list.filter((c, i) => i === at || c.progress?.completed).length;
+  const done = (c: { id: number; progress: { completed: boolean } | null }, i: number) => i === at || finished.has(c.id) || !!c.progress?.completed;
+  const read = list.filter(done).length;
   const from = Math.max(0, Math.min(at - 5, list.length - 10));
-  const dots = list.slice(from, from + 10).map((c, i) => from + i === at || !!c.progress?.completed);
+  const dots = list.slice(from, from + 10).map((c, i) => done(c, from + i));
   return { read, total: list.length, title: series.title, dots };
 }
 
 /**
  * The EndCard: after the last page. The chapter is stamped read, its place in the series as dots, then
  * "To be continued" and the next chapter, or "You're caught up".
+ * The next chapter follows right after the card: scrolling or turning on simply goes on.
  */
 function EndCard({
   chapter,
   series,
+  finished,
+  mode,
   onNext,
   onClose,
   bottom,
 }: {
   chapter: ChapterDetail;
   series: SeriesDetail | null;
+  finished: ReadonlySet<number>;
+  mode: 'vertical' | 'paged';
   onNext: () => void;
   onClose: () => void;
   bottom: number;
 }) {
-  const st = standing(series, chapter.id);
+  const st = standing(series, chapter.id, finished);
   const caughtUp = !chapter.next;
   return (
-    <View testID="end-card" className="items-start gap-4 bg-reader px-6 pt-8" style={{ paddingBottom: 48 + bottom }}>
+    <View testID="end-card" className="items-start gap-4 bg-reader px-6 pt-8" style={{ paddingBottom: 32 + bottom }}>
       <View className="w-full max-w-[420px] flex-row items-center gap-4">
         <SealMark size={56} className="border-reader" />
         <View className="min-w-0 flex-1 gap-0.5">
@@ -125,7 +131,12 @@ function EndCard({
             </Button>
           </>
         ) : (
-          <Button testID="next-chapter" size="lg" variant="read" title={`Next: ${chapter.next!.label}`} icon="play" onPress={onNext} />
+          <>
+            <Button testID="next-chapter" size="lg" variant="read" title={`Next: ${chapter.next!.label}`} icon="play" onPress={onNext} />
+            <Text variant="ui" className="text-reader-muted">
+              {mode === 'vertical' ? 'Or keep scrolling, it follows right here' : 'Or keep turning, it follows right here'}
+            </Text>
+          </>
         )}
       </View>
     </View>
@@ -134,51 +145,76 @@ function EndCard({
 
 export default function ReaderRoute() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  // a new chapter is a fresh reader (Next chapter replaces the route with another id)
-  return <Reader key={id} chapterId={Number(id)} />;
+  const asked = Number(id);
+  // A chapter opened from outside (a link, Next chapter in the bar) is a fresh reader. A chapter the
+  // reader scrolled or turned into by itself only changes the address, so reading goes on undisturbed.
+  const [opened, setOpened] = useState({ root: asked, followed: [asked] });
+  if (!opened.followed.includes(asked)) setOpened({ root: asked, followed: [asked] });
+  const follow = useCallback((chapterId: number) => {
+    setOpened((o) => (o.followed.includes(chapterId) ? o : { ...o, followed: [...o.followed, chapterId] }));
+    router.setParams({ id: String(chapterId) });
+  }, []);
+  return <Reader key={opened.root} chapterId={opened.root} onFollow={follow} />;
 }
 
-function Reader({ chapterId }: { chapterId: number }) {
+/** A chapter open in the reader, and whether it comes from this device (downloaded) or the server. */
+type Seg = { chapter: ChapterDetail; offline: boolean };
+
+/** The height of an end card in the vertical strip (it is drawn at this size, so the strip knows it in advance). */
+const END_HEIGHT = 420;
+
+function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapterId: number) => void }) {
   const { client, handleError } = useSession();
   const { prefs, modeFor, setSeriesMode, update } = usePrefs();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [chapter, setChapter] = useState<ChapterDetail | null>(null);
-  const [offline, setOffline] = useState(false);
+  const [segs, setSegs] = useState<Seg[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [page, setPage] = useState(0);
+  /** Where the reader opens (again after switching mode or direction): an item and how far into it. */
+  const [start, setStart] = useState<{ index: number; offset: number } | null>(null);
+  /** The chapter and page being read, for the header and the page number. */
+  const [cur, setCur] = useState({ seg: 0, page: 0 });
   const [chrome, setChrome] = useState(true);
   const [series, setSeries] = useState<SeriesDetail | null>(null);
-  const [endShown, setEndShown] = useState(false);
+  const [finished, setFinished] = useState<ReadonlySet<number>>(new Set());
+  const [nextState, setNextState] = useState<'idle' | 'loading' | 'failed'>('idle');
   const downloads = useDownloads();
   const reader = useRef<ReaderHandle>(null);
   const saver = useMemo(() => (client ? new ProgressSaver(client) : null), [client]);
+  const items = useMemo(() => stripItems(segs.map((s) => s.chapter)), [segs]);
+  const place = useRef<Place | null>(null);
+  const done = useRef(new Set<number>());
 
   // ---------------------------------------------------------------- load
 
+  /** A chapter from this device when it was downloaded, else from the server. */
+  const fetchChapter = useCallback(
+    async (id: number): Promise<Seg> => {
+      const local = await offlineChapter(id);
+      if (local) return { chapter: local, offline: true };
+      return { chapter: await client!.chapter(id), offline: false };
+    },
+    [client],
+  );
+
   const load = useCallback(async () => {
-    const show = (ch: ChapterDetail) => {
-      setPage(startPage(ch.progress?.page, ch.pages.length, ch.progress?.completed));
-      setChapter(ch);
-    };
-    const local = await offlineChapter(chapterId);
-    if (local) {
-      setOffline(true);
-      show(local);
-      // fresher progress and neighbours from the server when it is reachable
-      client
-        ?.chapter(chapterId)
-        .then((remote) => setChapter((cur) => (cur ? { ...cur, progress: remote.progress, prev: remote.prev, next: remote.next } : cur)))
-        .catch(() => {});
-      return;
-    }
     try {
-      setOffline(false);
-      show(await client!.chapter(chapterId));
+      const seg = await fetchChapter(chapterId);
+      const at = startPlace(seg.chapter.progress, seg.chapter.pages.length);
+      setSegs([seg]);
+      setCur({ seg: 0, page: at.page });
+      setStart({ index: at.page, offset: at.offset });
+      if (seg.offline) {
+        // fresher neighbours from the server when it is reachable
+        client
+          ?.chapter(chapterId)
+          .then((remote) => setSegs((s) => s.map((x, i) => (i === 0 ? { ...x, chapter: { ...x.chapter, progress: remote.progress, prev: remote.prev, next: remote.next } } : x))))
+          .catch(() => {});
+      }
     } catch (e) {
       setError(handleError(e));
     }
-  }, [chapterId, client, handleError]);
+  }, [chapterId, client, fetchChapter, handleError]);
 
   useEffect(() => {
     // load() only sets state after awaiting the chapter (from storage or the server)
@@ -186,25 +222,75 @@ function Reader({ chapterId }: { chapterId: number }) {
     void load();
   }, [load]);
 
+  /** Seamless reading: the next chapter joins the strip once the reader nears the end of the last one. */
+  const loadingNext = useRef(false);
+  const loadNext = useCallback(async () => {
+    const last = segs[segs.length - 1]?.chapter;
+    // after a failure the end card's Next button opens the chapter instead; no retrying on every scroll
+    if (!last?.next || loadingNext.current || nextState === 'failed') return;
+    loadingNext.current = true;
+    setNextState('loading');
+    try {
+      const seg = await fetchChapter(last.next.id);
+      setSegs((s) => (s[s.length - 1]?.chapter.id === last.id ? [...s, seg] : s));
+      setNextState('idle');
+    } catch {
+      setNextState('failed');
+    } finally {
+      loadingNext.current = false;
+    }
+  }, [segs, nextState, fetchChapter]);
+
   // ---------------------------------------------------------------- progress
 
-  useEffect(() => {
-    if (!chapter || !saver) return;
-    saver.record(chapter.id, page, chapter.pages.length);
-  }, [chapter, page, saver]);
-
-  // The last page: the chapter is finished. Fetch what the end card shows (where it stands in the series).
-  const atEnd = !!chapter && chapter.pages.length > 0 && page >= chapter.pages.length - 1;
+  /** A chapter read to its end: saved as finished, and the end card gets the series (where it stands). */
   const { markFinished } = downloads;
+  const finish = useCallback(
+    (seg: Seg) => {
+      const ch = seg.chapter;
+      if (done.current.has(ch.id)) return;
+      done.current.add(ch.id);
+      setFinished(new Set(done.current));
+      saver?.record(ch.id, Math.max(0, ch.pages.length - 1), ch.pages.length, true, 1);
+      markFinished(ch.id);
+      if (!client) return;
+      if (!series) client.series(ch.series_id).then(setSeries).catch(() => {});
+    },
+    [client, saver, series, markFinished],
+  );
+
+  const onPlace = useCallback(
+    (p: Place) => {
+      place.current = p;
+      const it = items[p.index];
+      const reading = items[p.reading];
+      if (!it || !reading) return;
+      // the page being read, for the page number (the end card counts as the chapter's last page)
+      const rSeg = segs[reading.seg];
+      const rPage = reading.kind === 'page' ? reading.page : rSeg.chapter.pages.length - 1;
+      setCur((c) => (c.seg === reading.seg && c.page === rPage ? c : { seg: reading.seg, page: rPage }));
+      // saved: the page at the top of the screen and how far into it
+      const seg = segs[it.seg];
+      const n = seg.chapter.pages.length;
+      if (it.kind === 'page') saver?.record(seg.chapter.id, it.page, n, undefined, p.offset);
+      else saver?.record(seg.chapter.id, n - 1, n, undefined, 1);
+      // every chapter whose last page was seen to its end is finished
+      segs.forEach((s, i) => {
+        const end = endOf(items, i);
+        if (end > 0 && p.seen >= end - 1) finish(s);
+      });
+      // close to the end of the last chapter: fetch the next one
+      const lastEnd = endOf(items, segs.length - 1);
+      if (lastEnd - p.reading <= 3) void loadNext();
+    },
+    [items, segs, saver, finish, loadNext],
+  );
+
+  // the chapter being read is in the address, so reloading the page opens it
+  const curId = segs[cur.seg]?.chapter.id;
   useEffect(() => {
-    if (!atEnd || !chapter || !client) return;
-    markFinished(chapter.id);
-    let live = true;
-    client.series(chapter.series_id).then((s) => live && setSeries(s)).catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [atEnd, chapter, client, markFinished]);
+    if (curId !== undefined && (curId !== chapterId || segs.length > 1)) onFollow(curId);
+  }, [curId, chapterId, segs.length, onFollow]);
 
   useEffect(() => {
     if (!saver) return;
@@ -229,15 +315,20 @@ function Reader({ chapterId }: { chapterId: number }) {
   }, [prefs.keepAwake]);
 
   const source = useCallback(
-    (p: Page) => (offline ? { uri: p.url } : { uri: client!.imageUrl(p.url), cacheKey: client!.url(p.url) }),
-    [offline, client],
+    (it: StripItem & { kind: 'page' }) =>
+      segs[it.seg]?.offline ? { uri: it.data.url } : { uri: client!.imageUrl(it.data.url), cacheKey: client!.url(it.data.url) },
+    [segs, client],
   );
 
+  const readingItem = segs.length ? itemOf(items, cur.seg, cur.page) : 0;
   useEffect(() => {
-    if (!chapter || offline || !client) return;
-    const ahead = chapter.pages.slice(page + 1, page + 4).map((p) => client.imageUrl(p.url));
+    if (!client) return;
+    const ahead = items
+      .slice(readingItem + 1, readingItem + 5)
+      .filter((it): it is StripItem & { kind: 'page' } => it.kind === 'page' && !segs[it.seg]?.offline)
+      .map((it) => client.imageUrl(it.data.url));
     if (ahead.length) void Image.prefetch(ahead, 'disk').catch(() => {});
-  }, [chapter, page, offline, client]);
+  }, [items, readingItem, segs, client]);
 
   // ---------------------------------------------------------------- navigation
 
@@ -251,25 +342,35 @@ function Reader({ chapterId }: { chapterId: number }) {
 
   const close = useCallback(async () => {
     await saver?.flush();
+    const ch = segs[cur.seg]?.chapter ?? segs[0]?.chapter;
     if (router.canGoBack()) router.back();
-    else if (chapter) router.replace(`/series/${chapter.series_id}`);
+    else if (ch) router.replace(`/series/${ch.series_id}`);
     else router.replace('/');
-  }, [saver, chapter]);
+  }, [saver, segs, cur.seg]);
 
-  const onTap = useCallback((zone: Zone) => {
-    if (zone === 'menu') setChrome((v) => !v);
-    else reader.current?.go(zone);
-  }, []);
-
-  const onEdge = useCallback(
-    (dir: 'prev' | 'next') => {
-      const target = dir === 'next' ? chapter?.next : chapter?.prev;
-      if (target) void openChapter(target.id);
-      else if (dir === 'next') setEndShown(true);
-      else setChrome(true);
+  /** Next on an end card: jump to the next chapter's first page when it is already here. */
+  const goNext = useCallback(
+    (seg: number) => {
+      const next = segs[seg]?.chapter.next;
+      if (!next) return;
+      if (segs[seg + 1]?.chapter.id === next.id) reader.current?.toItem(itemOf(items, seg + 1, 0));
+      else void openChapter(next.id);
     },
-    [chapter, openChapter],
+    [segs, items, openChapter],
   );
+
+  const toggleChrome = useCallback(() => setChrome((v) => !v), []);
+  const hideChrome = useCallback(() => setChrome(false), []);
+  const onEdge = useCallback(() => setChrome(true), []);
+
+  const chapter = segs[cur.seg]?.chapter ?? null;
+  const mode = chapter ? modeFor(chapter.series_id) : prefs.mode;
+
+  /** Switching mode or direction opens the other reader at the same place. */
+  const reopenHere = useCallback(() => {
+    const p = place.current;
+    if (p) setStart({ index: p.index, offset: p.offset });
+  }, []);
 
   // keyboard on the web and with hardware keyboards on tablets
   useEffect(() => {
@@ -278,7 +379,7 @@ function Reader({ chapterId }: { chapterId: number }) {
       const rtl = prefs.direction === 'rtl';
       if (e.key === 'Escape') void close();
       else if (e.key === 'm') setChrome((v) => !v);
-      else if (modeFor(chapter?.series_id ?? -1) === 'paged') {
+      else if (mode === 'paged') {
         if (e.key === 'ArrowRight') reader.current?.go(rtl ? 'prev' : 'next');
         else if (e.key === 'ArrowLeft') reader.current?.go(rtl ? 'next' : 'prev');
         else return;
@@ -288,7 +389,37 @@ function Reader({ chapterId }: { chapterId: number }) {
     };
     globalThis.addEventListener('keydown', onKey);
     return () => globalThis.removeEventListener('keydown', onKey);
-  }, [prefs.direction, modeFor, chapter, close, openChapter]);
+  }, [prefs.direction, mode, chapter, close, openChapter]);
+
+  const renderEnd = useCallback(
+    (it: StripItem & { kind: 'end' }) => {
+      const seg = segs[it.seg];
+      const last = !seg.chapter.next;
+      return (
+        <View style={mode === 'vertical' ? { flex: 1 } : undefined}>
+          <EndCard
+            chapter={seg.chapter}
+            series={series}
+            finished={finished}
+            mode={mode}
+            bottom={last && mode === 'vertical' ? insets.bottom : 0}
+            onNext={() => goNext(it.seg)}
+            onClose={() => void close()}
+          />
+          {!last && it.seg === segs.length - 1 && nextState === 'failed' ? (
+            <Text variant="ui" className="px-6 text-reader-muted" testID="next-failed">
+              The next chapter did not load here. Next opens it on its own.
+            </Text>
+          ) : null}
+        </View>
+      );
+    },
+    [segs, series, finished, mode, insets.bottom, goNext, close, nextState],
+  );
+  const endHeight = useCallback(
+    (it: StripItem & { kind: 'end' }) => END_HEIGHT + (segs[it.seg]?.chapter.next ? 0 : insets.bottom),
+    [segs, insets.bottom],
+  );
 
   // ---------------------------------------------------------------- render
 
@@ -307,67 +438,53 @@ function Reader({ chapterId }: { chapterId: number }) {
       </View>
     );
   }
-  if (!chapter) return <Loading label="Opening chapter" />;
+  if (!chapter || !start) return <Loading label="Opening chapter" />;
 
-  const mode = modeFor(chapter.series_id);
   const n = chapter.pages.length;
+  const page = Math.min(cur.page, Math.max(0, n - 1));
   const wideBar = width >= 640;
-
-  const footer = (
-    <EndCard
-      chapter={chapter}
-      series={series}
-      bottom={insets.bottom}
-      onNext={() => chapter.next && void openChapter(chapter.next.id)}
-      onClose={() => void close()}
-    />
-  );
 
   return (
     <View style={{ flex: 1, backgroundColor: readerColors.bg }} testID="reader">
       <StatusBar hidden={!chrome} style="light" />
-      {n === 0 ? (
+      {segs[0].chapter.pages.length === 0 ? (
         <ErrorView message="This chapter has no pages." />
       ) : mode === 'vertical' ? (
         <VerticalReader
-          key={`v-${chapter.id}`}
+          key={`v-${start.index}-${start.offset}`}
           ref={reader}
-          pages={chapter.pages}
+          items={items}
           source={source}
           width={width}
           height={height}
           maxWidth={prefs.maxWidth}
           gap={prefs.gap}
-          start={page}
-          tapToTurn={prefs.tapToTurn}
-          onPage={setPage}
-          onTap={onTap}
-          onScrollStart={() => setChrome(false)}
-          footer={footer}
+          start={start}
+          endHeight={endHeight}
+          renderEnd={renderEnd}
+          onPlace={onPlace}
+          onTap={toggleChrome}
+          onScrollStart={hideChrome}
         />
       ) : (
         <PagedReader
-          key={`p-${chapter.id}-${prefs.direction}`}
+          key={`p-${prefs.direction}-${start.index}-${start.offset}`}
           ref={reader}
-          pages={chapter.pages}
+          items={items}
           source={source}
           width={width}
           height={height}
+          maxWidth={prefs.maxWidth}
           rtl={prefs.direction === 'rtl'}
-          start={page}
+          start={start}
           tapToTurn={prefs.tapToTurn}
-          onPage={setPage}
-          onTap={onTap}
+          renderEnd={renderEnd}
+          onPlace={onPlace}
+          onTap={toggleChrome}
           onEdge={onEdge}
-          onScrollStart={() => setChrome(false)}
+          onScrollStart={hideChrome}
         />
       )}
-
-      {endShown && mode === 'paged' ? (
-        <Pressable className="absolute inset-0 justify-end bg-black/70" onPress={() => setEndShown(false)} accessibilityLabel="Back to the page">
-          {footer}
-        </Pressable>
-      ) : null}
 
       {!chrome ? (
         <View
@@ -390,7 +507,7 @@ function Reader({ chapterId }: { chapterId: number }) {
               </Text>
               <Text numberOfLines={1} variant="caption" className="text-reader-muted">
                 {chapter.title && chapter.title !== chapter.label ? `${chapter.label}, ${chapter.title}` : chapter.label}
-                {offline ? ', on this device' : ''}
+                {segs[cur.seg]?.offline ? ', on this device' : ''}
               </Text>
             </Pressable>
           </View>
@@ -426,7 +543,10 @@ function Reader({ chapterId }: { chapterId: number }) {
               icon={mode === 'vertical' ? 'rows' : 'pages'}
               label={mode === 'vertical' ? 'Vertical, switch to paged' : 'Paged, switch to vertical'}
               text={wideBar ? (mode === 'vertical' ? 'Vertical' : 'Paged') : undefined}
-              onPress={() => setSeriesMode(chapter.series_id, mode === 'vertical' ? 'paged' : 'vertical')}
+              onPress={() => {
+                reopenHere();
+                setSeriesMode(chapter.series_id, mode === 'vertical' ? 'paged' : 'vertical');
+              }}
             />
             {mode === 'paged' ? (
               <ChromeButton
@@ -434,7 +554,10 @@ function Reader({ chapterId }: { chapterId: number }) {
                 icon="swap"
                 label={prefs.direction === 'ltr' ? 'Left to right, change direction' : 'Right to left, change direction'}
                 text={wideBar ? (prefs.direction === 'ltr' ? 'Left to right' : 'Right to left') : undefined}
-                onPress={() => update({ direction: prefs.direction === 'ltr' ? 'rtl' : 'ltr' })}
+                onPress={() => {
+                  reopenHere();
+                  update({ direction: prefs.direction === 'ltr' ? 'rtl' : 'ltr' });
+                }}
               />
             ) : null}
           </View>

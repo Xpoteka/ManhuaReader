@@ -42,11 +42,13 @@ The red band across the page starts or continues where you are: the chapter in p
 
 | Action | How |
 | --- | --- |
-| Show or hide the menu | Tap the middle of the screen (or press `m`) |
-| Turn a page / scroll a screen | Tap the left or right edge, or swipe (paged) |
-| Previous or next chapter | ⏮ ⏭ in the menu, the button at the end of a chapter, or ← → in vertical mode on a computer |
-| Pages on a computer | ← → in paged mode, scroll or arrow keys in vertical mode |
+| Show or hide the menu | Vertical: tap anywhere. Paged: tap the middle of the screen (or press `m`) |
+| Turn a page | Paged: swipe, tap the left or right edge, the mouse wheel, or ← → on a computer. Vertical: just scroll (the edges do nothing there) |
+| Go on to the next chapter | Keep scrolling or turning: after the end card comes the next chapter, in the same reader |
+| Previous or next chapter | ⏮ ⏭ in the menu, the button on the end card, or ← → in vertical mode on a computer |
 | Close | ← in the menu (or `Esc`) |
+
+The reader remembers the exact spot, not just the page: how far into a long page you were. Open the chapter again, on any device, and the same line is at the top of the screen. In paged mode, a page much longer than the screen (a webtoon strip) is shown wide and scrolls inside the page; turning first scrolls through it, then goes to the next page.
 
 **Vertical / Paged** in the menu switches the mode for this series only. The default for other series is in **Settings › Reading**, as are the page direction (right to left for Japanese manga), the space between pages and the page width on large screens.
 

@@ -16,7 +16,7 @@ export type Prefs = {
   gap: number;
   /** Vertical mode on wide screens: page width limit, in points (0 = full width). */
   maxWidth: number;
-  /** Tapping the left or right edge turns the page (paged) or scrolls a screen (vertical). */
+  /** Paged mode: tapping the left or right edge turns the page. (Vertical mode scrolls; a tap there only shows the menu.) */
   tapToTurn: boolean;
   keepAwake: boolean;
   theme: ThemeChoice;

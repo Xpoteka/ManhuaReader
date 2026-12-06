@@ -1,24 +1,54 @@
-import { fitContain, gridColumns, offsets, pageAt, pageHeight, startPage, tapZone } from '../layout';
+import { endOf, fitContain, gridColumns, isTall, itemAt, itemOf, offsets, pageHeight, placeIn, scrollFor, startPage, startPlace, stripItems, tapZone } from '../layout';
 
 test('page heights follow the image ratio, with a fallback', () => {
   expect(pageHeight({ width: 800, height: 2000 }, 400)).toBe(1000);
   expect(pageHeight({ width: null, height: null }, 400)).toBe(580);
 });
 
-test('offsets and the page on screen', () => {
-  const tops = offsets([1000, 500, 800], 10);
+test('offsets, the place on screen and back', () => {
+  const heights = [1000, 500, 800];
+  const tops = offsets(heights, 10);
   expect(tops).toEqual([0, 1010, 1520, 2320]);
-  expect(pageAt(tops, 0, 600)).toBe(0);
-  expect(pageAt(tops, 900, 600)).toBe(1); // a third of the screen into page 2
-  expect(pageAt(tops, 1300, 600)).toBe(1); // page 3 is not a third of the way down yet
-  expect(pageAt(tops, 1400, 600)).toBe(2);
-  expect(pageAt(tops, 1720, 600)).toBe(2); // the bottom: the last page
-  expect(pageAt([0], 0, 600)).toBe(0);
+  expect(placeIn(tops, heights, 0, 600)).toEqual({ index: 0, offset: 0, reading: 0, seen: -1 });
+  // 90% into page 1 at the top; a third of the screen down is page 2; the end of page 1 is on screen
+  expect(placeIn(tops, heights, 900, 600)).toEqual({ index: 0, offset: 0.9, reading: 1, seen: 0 });
+  expect(placeIn(tops, heights, 1300, 600)).toEqual({ index: 1, offset: 0.58, reading: 1, seen: 1 });
+  expect(placeIn(tops, heights, 1720, 600)).toEqual({ index: 2, offset: 0.25, reading: 2, seen: 2 }); // the bottom
+  // the place gives the same scroll position back, also on a screen of another width (heights scale)
+  expect(scrollFor(tops, heights, 1, 0.58)).toBe(1300);
+  const wider = [2000, 1000, 1600];
+  expect(scrollFor(offsets(wider, 10), wider, 1, 0.58)).toBe(2010 + 580);
+  expect(scrollFor(tops, heights, 9, 0.5)).toBe(1920); // a place past the end: the last item
+  expect(itemAt([0], 0)).toBe(0);
 });
 
-test('short last page counts once the bottom is reached', () => {
-  const tops = offsets([1000, 1000, 100], 0);
-  expect(pageAt(tops, 1500, 600)).toBe(2);
+test('the strip: pages of each chapter, each followed by its end', () => {
+  const page = (i: number) => ({ index: i, width: 100, height: 200, url: `/p/${i}` });
+  const items = stripItems([
+    { id: 7, pages: [page(0), page(1)] },
+    { id: 8, pages: [page(0)] },
+  ]);
+  expect(items.map((it) => it.key)).toEqual(['7:0', '7:1', '7:end', '8:0', '8:end']);
+  expect(itemOf(items, 1, 0)).toBe(3);
+  expect(itemOf(items, 0, 5)).toBe(0); // no such page: the chapter's start
+  expect(endOf(items, 0)).toBe(2);
+  expect(endOf(items, 1)).toBe(4);
+});
+
+test('long pages scroll inside a page in paged mode, ordinary ones fit', () => {
+  expect(isTall({ width: 800, height: 1200 }, 800, 800)).toBe(false); // a manga page
+  expect(isTall({ width: 720, height: 1800 }, 412, 915)).toBe(false); // fits a phone well enough
+  expect(isTall({ width: 720, height: 1800 }, 800, 800)).toBe(true); // a sliver on a laptop
+  expect(isTall({ width: 600, height: 9000 }, 412, 915)).toBe(true);
+  expect(isTall({ width: null, height: null }, 412, 915)).toBe(false);
+});
+
+test('where a chapter opens', () => {
+  expect(startPlace({ page: 2, offset: 0.4 }, 5)).toEqual({ page: 2, offset: 0.4 });
+  expect(startPlace({ page: 2, offset: null }, 5)).toEqual({ page: 2, offset: 0 }); // saved by an older app
+  expect(startPlace({ page: 4, offset: 0.9, completed: true }, 5)).toEqual({ page: 0, offset: 0 }); // finished: from the start
+  expect(startPlace({ page: 9, offset: 0.5 }, 5)).toEqual({ page: 4, offset: 0 }); // fewer pages now
+  expect(startPlace(null, 5)).toEqual({ page: 0, offset: 0 });
 });
 
 test('tap zones, mirrored for right to left', () => {

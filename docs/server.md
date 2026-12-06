@@ -8,7 +8,7 @@ It keeps everything about readers:
 | --- | --- |
 | `users` | Accounts: user name (not case sensitive), password hash (PBKDF2-SHA256, 600,000 rounds, the same format as ManhuaScraper 2.x), role (`admin` or `reader`), `allow_adult` (set by an admin), `show_adult` (their own choice, `null` follows the server default), `imported_from` (their id in ManhuaScraper 2.x). |
 | `sessions` | One per signed-in device: the SHA-256 of a random token, the device, when it ends (a year). |
-| `progress` | Per account and chapter: page, pages, completed, when, and `completed_at`: when it was first finished. |
+| `progress` | Per account and chapter: page, `page_offset` (how far into the page, 0 to 1), pages, completed, when, and `completed_at`: when it was first finished. |
 | `shelf` | Per account: the series in their library ("My library"). |
 | `settings` | ManhuaScraper's address and API key, the 18+ default, the last import. |
 
@@ -42,7 +42,7 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `GET` | `/api/series/{id}/cover`, `/api/series/{id}/art/{name}` | Pictures, streamed from ManhuaScraper with its caching headers. |
 | `GET` | `/api/chapters/{id}` | Pages (`[{"index", "width", "height", "url"}]`), `prev`, `next`, `progress`. |
 | `GET` | `/api/chapters/{id}/pages/{index}`, `/api/chapters/{id}/file` | A page image, the CBZ. |
-| `PUT` | `/api/progress/{chapter_id}` | `{"page", "pages", "completed"}`. The last page marks the chapter read; reading it again keeps it read. |
+| `PUT` | `/api/progress/{chapter_id}` | `{"page", "offset", "pages", "completed"}`. `offset` (0.8.0): how far into the page the top of the screen is, 0 to 1; it comes back in `progress.offset`. With `offset`, only `completed: true` finishes the chapter (the top of a long last page is not its end); without it (older apps), reaching the last page does. Reading a finished chapter again keeps it read. |
 | `POST` | `/api/progress` | Mark read or unread: `{"chapter_ids": [..], "read": true}` or `{"series_id", "up_to"}`. |
 
 18+ series, chapters, tags and related series are left out for accounts that don't see 18+ (not allowed, their own choice, or the server default).

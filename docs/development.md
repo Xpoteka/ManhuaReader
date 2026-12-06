@@ -79,7 +79,7 @@ npm run test:server             # the server (node:test) against a fake ManhuaSc
 npm run build:web && npm run e2e   # browser tests on desktop and phone sizes
 ```
 
-The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start-scraper.sh`; `MANHUASCRAPER_PYTHON` picks the Python that has it) and the ManhuaReader server with the web build (`e2e/start-reader.sh`), then check the import of ManhuaScraper 2.x accounts and progress, sign in, Home, Library's two scopes and the Seal, read in both modes with the end of a chapter and the week, progress sync, marking (with the confirm dialog), 18+ per account, users in Settings and sign-out.
+The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start-scraper.sh`; `MANHUASCRAPER_PYTHON` picks the Python that has it) and the ManhuaReader server with the web build (`e2e/start-reader.sh`), then check the import of ManhuaScraper 2.x accounts and progress, sign in, Home, Library's two scopes and the Seal, read in both modes with the end of a chapter and the week, the exact place within a page, seamless reading into the next chapter, long pages in paged mode, swipes on a phone, progress sync, marking (with the confirm dialog), 18+ per account, users in Settings and sign-out.
 
 ## CI and releases
 
