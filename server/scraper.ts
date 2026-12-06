@@ -50,6 +50,15 @@ export type Update = Chapter & { series_id: number; series_title: string; adult:
 
 export type ScraperConfig = { url: string; apiKey: string };
 
+/** A series' ids on the list sites (ManhuaScraper 3.1.0's /api/content/ids). Null when unknown. */
+export type SeriesIds = {
+  id: number;
+  title: string;
+  alt_titles: string[];
+  adult: boolean;
+  ids: { anilist: number | null; mal: number | null; mangadex: string | null; mangaupdates: number | null };
+};
+
 /** A ManhuaScraper path ("/api/content/series/3/cover") as a path of this server ("/api/series/3/cover"). */
 export function localPath<T extends string | null | undefined>(path: T): T {
   if (typeof path !== 'string') return path;
@@ -74,6 +83,7 @@ export class Scraper {
   ttl: number;
   private library: Cached<Series[]> | null = null;
   private chapters = new Map<number, Cached<ChapterDetail>>();
+  private idList: Cached<SeriesIds[]> | null = null;
 
   constructor(config: () => ScraperConfig, ttl = 15_000) {
     this.config = config;
@@ -87,6 +97,7 @@ export class Scraper {
 
   forget(): void {
     this.library = null;
+    this.idList = null;
     this.chapters.clear();
   }
 
@@ -159,6 +170,28 @@ export class Scraper {
   async seriesOfChapter(chapterId: number): Promise<Series | null> {
     const find = (list: Series[]) => list.find((s) => s.chapter_list.some((c) => c.id === chapterId)) ?? null;
     return find(await this.allSeries()) ?? find(await this.allSeries(true));
+  }
+
+  /**
+   * Every series with its AniList, MyAnimeList, MangaDex and MangaUpdates ids, for matching readers'
+   * lists. ManhuaScraper 3.0.0 has no /ids: then titles only (ids null). Cached for a few minutes.
+   */
+  seriesIds(fresh = false): Promise<SeriesIds[]> {
+    const now = Date.now();
+    if (fresh || !this.idList || now - this.idList.at > Math.max(this.ttl, 300_000)) {
+      const value = this.json<SeriesIds[]>('/api/content/ids').catch(async (e) => {
+        if (!(e instanceof HttpError) || e.status !== 404) throw e;
+        return (await this.allSeries()).map((s) => ({
+          id: s.id, title: s.title, alt_titles: [], adult: s.adult,
+          ids: { anilist: null, mal: null, mangadex: null, mangaupdates: null },
+        }));
+      });
+      this.idList = { at: now, value };
+      value.catch(() => {
+        if (this.idList?.value === value) this.idList = null;
+      });
+    }
+    return this.idList.value;
   }
 
   seriesDetail(id: number): Promise<Record<string, unknown> & Series> {

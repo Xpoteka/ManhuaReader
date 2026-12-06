@@ -5,7 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { createApp } from '../app.ts';
 import { ITERATIONS } from '../auth.ts';
 import { openDb } from '../db.ts';
-import type { ReaderExport, Series } from '../scraper.ts';
+import type { ReaderExport, Series, SeriesIds } from '../scraper.ts';
+import type { TrackerUrls } from '../trackers.ts';
 
 ITERATIONS.value = 1000; // fast hashing in tests
 
@@ -24,13 +25,22 @@ export function library(): Series[] {
   ];
 }
 
-export type Fake = { url: string; calls: string[]; keys: string[]; series: Series[]; export: ReaderExport; close: () => Promise<void> };
+/** The list-site ids ManhuaScraper 3.1.0 knows: Tower of Tests is AniList 1003, Paged Saga is MyAnimeList 2002. Null: a 3.0.0 server (no /ids). */
+export function seriesIds(series: Series[]): SeriesIds[] {
+  return series.map((s) => ({
+    id: s.id, title: s.title, alt_titles: s.id === 2 ? ['Paged Story'] : [], adult: s.adult,
+    ids: { anilist: s.id === 3 ? 1003 : null, mal: s.id === 2 ? 2002 : null, mangadex: null, mangaupdates: null },
+  }));
+}
+
+export type Fake = { url: string; calls: string[]; keys: string[]; series: Series[]; ids: SeriesIds[] | null; export: ReaderExport; close: () => Promise<void> };
 
 export async function fakeScraper(): Promise<Fake> {
   const fake = {
     calls: [] as string[],
     keys: [] as string[],
     series: library(),
+    ids: null as SeriesIds[] | null,
     export: { app: 'ManhuaScraper', version: '3.0.0', users: [], progress: [], shelf: [] } as ReaderExport,
   };
   const server: Server = createServer((req, res) => {
@@ -46,6 +56,7 @@ export async function fakeScraper(): Promise<Fake> {
     let m: RegExpExecArray | null;
     if (p === '/api/content/server') return json(200, { app: 'ManhuaScraper', version: '3.0.0', api: 1 });
     if (p === '/api/content/reader-export') return json(200, fake.export);
+    if (p === '/api/content/ids') return fake.ids ? json(200, fake.ids) : json(404, { detail: 'Not Found' });
     if (p === '/api/content/series') {
       const all = url.searchParams.get('all') === 'true';
       return json(200, fake.series.filter((s) => all || s.chapter_list.length));
@@ -120,8 +131,11 @@ export type Reader = {
   close: () => Promise<void>;
 };
 
-export async function readerServer(scraper: Fake | null, opts: { webRoot?: string; apiKey?: string; dbPath?: string } = {}): Promise<Reader> {
-  const app = createApp({ db: openDb(opts.dbPath ?? ':memory:'), version: '0.5.0', webRoot: opts.webRoot ?? null, scraperUrl: scraper?.url ?? '', scraperApiKey: opts.apiKey ?? (scraper ? KEY : ''), cacheMs: 0 });
+export async function readerServer(scraper: Fake | null, opts: { webRoot?: string; apiKey?: string; dbPath?: string; trackerUrls?: TrackerUrls } = {}): Promise<Reader> {
+  const app = createApp({
+    db: openDb(opts.dbPath ?? ':memory:'), version: '0.5.0', webRoot: opts.webRoot ?? null, scraperUrl: scraper?.url ?? '',
+    scraperApiKey: opts.apiKey ?? (scraper ? KEY : ''), cacheMs: 0, trackerUrls: opts.trackerUrls, listPushDelayMs: 0,
+  });
   const server = createServer((req, res) => void app.handle(req, res));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -143,6 +157,7 @@ export async function readerServer(scraper: Fake | null, opts: { webRoot?: strin
     url, app, call,
     close: () => new Promise<void>((r) => {
       server.close(() => {
+        app.close();
         app.db.close();
         r();
       });

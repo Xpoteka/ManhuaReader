@@ -14,7 +14,9 @@ import { type Db, Settings } from './db.ts';
 import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
 import { importReaderState, type ImportSummary } from './importer.ts';
 import { brief, card, finishedSince, markRead, nextUp, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
+import { ListSync } from './listsync.ts';
 import { localPath, normalizeUrl, Scraper, type Series } from './scraper.ts';
+import { DEFAULT_URLS, services, SERVICES, STATUSES, type ServiceKey, type Status, type TrackerUrls } from './trackers.ts';
 
 export type AppOptions = {
   db: Db;
@@ -26,6 +28,12 @@ export type AppOptions = {
   scraperApiKey?: string;
   /** How long ManhuaScraper's library list is reused (ms). */
   cacheMs?: number;
+  /** AniList and MyAnimeList addresses (the tests stand in for them). */
+  trackerUrls?: TrackerUrls;
+  /** How often every linked list is synced (ms); 0: never on its own. */
+  listSyncEveryMs?: number;
+  /** Wait before a change goes to the lists (ms). */
+  listPushDelayMs?: number;
 };
 
 const CORS = {
@@ -66,6 +74,12 @@ export function createApp(opts: AppOptions) {
   const router = new Router();
   const showAdultDefault = () => settings.get('show_adult_default') === '1';
   const hides = (u: User) => hidesAdult(u, showAdultDefault());
+  const lists = new ListSync({ db, settings, scraper, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
+  let listTimer: ReturnType<typeof setInterval> | null = null;
+  if (opts.listSyncEveryMs) {
+    listTimer = setInterval(() => void lists.syncAll(), opts.listSyncEveryMs);
+    listTimer.unref?.();
+  }
 
   // ------------------------------------------------------------------ first start: import from ManhuaScraper 2.x
 
@@ -210,7 +224,19 @@ export function createApp(opts: AppOptions) {
     return { ok: true };
   });
 
-  function settingsJson() {
+  /** The address the list sites send readers back to: Settings' public address, or the one this request came to. */
+  function publicBase(req: IncomingMessage | null): string {
+    const set = settings.get('public_url');
+    if (set) return set;
+    if (!req) return '';
+    const fwd = (h: string) => String(req.headers[h] ?? '').split(',')[0].trim();
+    const proto = fwd('x-forwarded-proto') || 'http';
+    const host = fwd('x-forwarded-host') || req.headers.host || 'localhost';
+    return `${proto}://${host}`;
+  }
+  const redirectUrl = (req: IncomingMessage | null, k: ServiceKey) => `${publicBase(req)}/api/lists/${k}/callback`;
+
+  function settingsJson(req: IncomingMessage | null = null) {
     const c = scraperConfig();
     const summary = settings.get('import_summary');
     return {
@@ -219,10 +245,17 @@ export function createApp(opts: AppOptions) {
       scraper_api_key_hint: c.apiKey ? `…${c.apiKey.slice(-4)}` : null,
       show_adult_default: showAdultDefault(),
       last_import: summary ? (JSON.parse(summary) as ImportSummary) : null,
+      public_url: settings.get('public_url') ?? '',
+      lists: Object.fromEntries(
+        SERVICES.map((k) => {
+          const secret = settings.get(`${k}_client_secret`) ?? '';
+          return [k, { client_id: settings.get(`${k}_client_id`) ?? '', client_secret_set: !!secret, ready: !!lists.client(k), redirect_url: redirectUrl(req, k) }];
+        }),
+      ),
     };
   }
 
-  router.get('/api/settings', 'admin', () => settingsJson());
+  router.get('/api/settings', 'admin', (ctx) => settingsJson(ctx.req));
 
   router.put('/api/settings', 'admin', async (ctx) => {
     const body = await readJson(ctx.req);
@@ -233,7 +266,16 @@ export function createApp(opts: AppOptions) {
     const show = bool(body.show_adult_default, 'show_adult_default');
     if (show !== undefined) settings.set('show_adult_default', show ? '1' : '0');
     if (url !== undefined || key !== undefined) scraper.forget();
-    return settingsJson();
+    const pub = str(body.public_url, 'public_url', { optional: true });
+    if (pub !== undefined) settings.set('public_url', pub.trim() ? normalizeUrl(pub) : null);
+    for (const k of SERVICES) {
+      const id = str(body[`${k}_client_id`], `${k}_client_id`, { optional: true });
+      if (id !== undefined) settings.set(`${k}_client_id`, id.trim() || null);
+      const secret = str(body[`${k}_client_secret`], `${k}_client_secret`, { optional: true });
+      if (secret !== undefined && secret.trim()) settings.set(`${k}_client_secret`, secret.trim());
+      if (body[`${k}_client_secret`] === '' && id !== undefined && !id.trim()) settings.set(`${k}_client_secret`, null);
+    }
+    return settingsJson(ctx.req);
   });
 
   router.post('/api/settings/test', 'admin', async () => {
@@ -275,6 +317,7 @@ export function createApp(opts: AppOptions) {
     await seriesOr404(ctx.user, id);
     db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at) VALUES (?, ?, ?)').run(ctx.user.id, id, new Date().toISOString());
     const row = db.prepare('SELECT added_at FROM shelf WHERE user_id = ? AND series_id = ?').get(ctx.user.id, id) as { added_at: string };
+    lists.schedule(ctx.user.id, id, true);
     return { series_id: id, in_library: true, added_at: row.added_at };
   });
 
@@ -351,6 +394,7 @@ export function createApp(opts: AppOptions) {
     return {
       ...rest,
       ...card(d, progress, shelf),
+      my_rating: lists.rating(ctx.user.id, id),
       banner: localPath(banner as string | null),
       tags: ((tags as Tag[]) ?? []).filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
       characters: people(characters),
@@ -376,6 +420,170 @@ export function createApp(opts: AppOptions) {
     const v = ctx.url.searchParams.get('v');
     await scraper.pipe(`/api/content/series/${id}/art/${ctx.params.name}${v ? `?v=${encodeURIComponent(v)}` : ''}`, ctx.req, ctx.res);
     return HANDLED;
+  });
+
+  // ------------------------------------------------------------------ the reader's own lists (AniList, MyAnimeList) and ratings
+
+  const serviceOf = (ctx: Ctx): ServiceKey => lists.service(ctx.params.service).key;
+
+  function listJson(user: User, k: ServiceKey) {
+    const svc = lists.services[k];
+    const row = lists.link(user.id, k);
+    const counts = row
+      ? (db
+          .prepare('SELECT COUNT(*) AS entries, SUM(series_id IS NOT NULL) AS matched FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id > 0 AND status IS NOT NULL')
+          .get(user.id, k) as { entries: number; matched: number | null })
+      : null;
+    return {
+      service: k,
+      name: svc.name,
+      available: !!lists.client(k),
+      linked: !!row,
+      account: row?.remote_name ?? null,
+      linked_at: row?.linked_at ?? null,
+      last_sync_at: row?.last_sync_at ?? null,
+      last_error: row?.last_error ?? null,
+      last_summary: row?.last_summary ? JSON.parse(row.last_summary) : null,
+      entries: counts ? Number(counts.entries) : 0,
+      unmatched: counts ? Number(counts.entries) - Number(counts.matched ?? 0) : 0,
+      import_statuses: row ? row.import_statuses.split(',').filter(Boolean) : [...DEFAULT_IMPORT],
+      sync_progress: row ? !!row.sync_progress : true,
+      sync_ratings: row ? !!row.sync_ratings : true,
+      add_to_list: row ? !!row.add_to_list : true,
+    };
+  }
+  const DEFAULT_IMPORT: Status[] = ['reading', 'planning', 'completed', 'paused'];
+
+  router.get('/api/lists', 'user', (ctx) => SERVICES.map((k) => listJson(ctx.user, k)));
+
+  router.post('/api/lists/:service/link', 'user', async (ctx) => {
+    const k = serviceOf(ctx);
+    const body = await readJson(ctx.req);
+    return { url: lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true) };
+  });
+
+  // The list site sends the reader's browser back here; the state says whose account it is.
+  router.get('/api/lists/:service/callback', 'open', async (ctx) => {
+    const k = serviceOf(ctx);
+    const name = lists.services[k].name;
+    const q = ctx.url.searchParams;
+    let title: string;
+    let text: string;
+    let ok = false;
+    let web = false;
+    const pending = q.get('state') ?? '';
+    try {
+      if (q.get('error')) throw new HttpError(400, q.get('error') === 'access_denied' ? `You didn't allow ManhuaReader on ${name}.` : `${name} said: ${q.get('error_description') ?? q.get('error')}`);
+      const code = q.get('code');
+      if (!code) throw new HttpError(400, `${name} sent no code back.`);
+      const done = await lists.finish(k, code, pending);
+      web = done.web;
+      ok = true;
+      title = `${name} is linked`;
+      text = `Signed in as ${done.account.name}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.`;
+    } catch (e) {
+      title = `${name} isn't linked`;
+      text = e instanceof HttpError ? e.message : 'Something went wrong. Try again from ManhuaReader.';
+      if (!(e instanceof HttpError)) console.error(e);
+    }
+    if (web) {
+      ctx.res.writeHead(302, { Location: `/settings?list=${k}&linked=${ok ? 1 : 0}`, 'Cache-Control': 'no-store' });
+      ctx.res.end();
+      return HANDLED;
+    }
+    const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4efe6;color:#1d1b18;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
+main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381c' : '#6b6359'};font-size:28px}a{color:#d3381c}</style></head>
+<body><main><div class="mark">${ok ? '●' : '○'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="manhuareader://settings">Open ManhuaReader</a> · <a href="/settings">Open it here</a></p></main></body></html>`;
+    ctx.res.writeHead(ok ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    ctx.res.end(html);
+    return HANDLED;
+  });
+
+  router.delete('/api/lists/:service', 'user', (ctx) => {
+    const k = serviceOf(ctx);
+    lists.unlink(ctx.user.id, k);
+    return listJson(ctx.user, k);
+  });
+
+  router.put('/api/lists/:service', 'user', async (ctx) => {
+    const k = serviceOf(ctx);
+    const body = await readJson(ctx.req);
+    let statuses: Status[] | undefined;
+    if (body.import_statuses !== undefined) {
+      if (!Array.isArray(body.import_statuses)) throw new HttpError(400, `import_statuses is a list of ${STATUSES.join(', ')}`);
+      statuses = body.import_statuses as Status[];
+    }
+    lists.updateLink(ctx.user.id, k, {
+      import_statuses: statuses,
+      sync_progress: bool(body.sync_progress, 'sync_progress'),
+      sync_ratings: bool(body.sync_ratings, 'sync_ratings'),
+      add_to_list: bool(body.add_to_list, 'add_to_list'),
+    });
+    return listJson(ctx.user, k);
+  });
+
+  router.post('/api/lists/:service/sync', 'user', async (ctx) => {
+    const k = serviceOf(ctx);
+    const summary = await lists.sync(ctx.user.id, k);
+    return { ...listJson(ctx.user, k), summary };
+  });
+
+  /** What is on the list, and which series here each entry is (null: not on this server). */
+  router.get('/api/lists/:service/entries', 'user', async (ctx) => {
+    const k = serviceOf(ctx);
+    const only = ctx.url.searchParams.get('only');
+    const visible = new Map((await visibleSeries(ctx.user)).map((s) => [s.id, s]));
+    return lists
+      .entries(ctx.user.id, k)
+      .filter((e) => e.status !== null)
+      .filter((e) => (only === 'unmatched' ? e.series_id === null : only === 'matched' ? e.series_id !== null : true))
+      .filter((e) => e.series_id === null || visible.has(e.series_id))
+      .map((e) => ({
+        remote_id: e.remote_id,
+        title: e.title,
+        cover: e.cover,
+        url: lists.services[k].url(e.remote_id),
+        status: e.status,
+        progress: e.progress,
+        score: e.score,
+        total_chapters: e.total_chapters,
+        series_id: e.series_id,
+        series_title: e.series_id !== null ? (visible.get(e.series_id)?.title ?? null) : null,
+        matched_by: e.matched_by,
+      }));
+  });
+
+  router.get('/api/lists/:service/search', 'user', async (ctx) => {
+    const k = serviceOf(ctx);
+    return lists.search(ctx.user.id, k, ctx.url.searchParams.get('q') ?? '');
+  });
+
+  router.get('/api/series/:id/lists', 'user', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    await seriesOr404(ctx.user, id);
+    return { rating: lists.rating(ctx.user.id, id), lists: await lists.tracking(ctx.user.id, id) };
+  });
+
+  /** The reader picks the entry on a list for a series: `{"remote_id": 105398}`, or `null` for "not on this site". */
+  router.put('/api/series/:id/lists/:service', 'user', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    const k = serviceOf(ctx);
+    await seriesOr404(ctx.user, id);
+    const body = await readJson(ctx.req);
+    const rid = body.remote_id === null ? null : int(body.remote_id as number, 'remote_id', { min: 1 });
+    await lists.match(ctx.user.id, k, id, rid);
+    return { rating: lists.rating(ctx.user.id, id), lists: await lists.tracking(ctx.user.id, id) };
+  });
+
+  /** The reader's own rating, 1 to 100 (null: none). Goes to the linked lists too. */
+  router.put('/api/series/:id/rating', 'user', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    await seriesOr404(ctx.user, id);
+    const body = await readJson(ctx.req);
+    const score = body.score === null ? null : int(body.score as number, 'score', { min: 1, max: 100 });
+    return { series_id: id, rating: lists.setRating(ctx.user.id, id, score) };
   });
 
   // ------------------------------------------------------------------ chapters, pages, progress
@@ -437,7 +645,9 @@ export function createApp(opts: AppOptions) {
       }
       offset = body.offset;
     }
-    return progressJson(saveProgress(db, ctx.user.id, id, series.id, page, pages, completed, offset));
+    const saved = saveProgress(db, ctx.user.id, id, series.id, page, pages, completed, offset);
+    if (saved.completed) lists.schedule(ctx.user.id, series.id);
+    return progressJson(saved);
   });
 
   router.post('/api/progress', 'user', async (ctx) => {
@@ -454,7 +664,9 @@ export function createApp(opts: AppOptions) {
       for (const c of s.chapter_list) if (upTo === null || c.number <= upTo) ids.add(c.id);
     }
     for (const s of series) for (const c of s.chapter_list) if (ids.has(c.id)) picked.push({ id: c.id, series_id: s.id, pages: c.pages });
-    return { changed: markRead(db, ctx.user.id, picked, read) };
+    const changed = markRead(db, ctx.user.id, picked, read);
+    if (read) for (const sid of new Set(picked.map((c) => c.series_id))) lists.schedule(ctx.user.id, sid);
+    return { changed };
   });
 
   // ------------------------------------------------------------------ requests
@@ -536,5 +748,10 @@ export function createApp(opts: AppOptions) {
     }
   }
 
-  return { handle, accounts, settings, scraper, db };
+  function close(): void {
+    if (listTimer) clearInterval(listTimer);
+    lists.stop();
+  }
+
+  return { handle, accounts, settings, scraper, db, lists, close };
 }

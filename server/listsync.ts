@@ -1,0 +1,632 @@
+/**
+ * Each account's own AniList and MyAnimeList, kept in step with ManhuaReader (like Mihon's trackers):
+ *
+ * - **Saved series**: what is on the list (reading, planning, completed, paused by default) goes into
+ *   the reader's library here, once: a series taken out of the library is not put back. Series added to
+ *   the library here go onto the list as "planning" (or "reading" once started).
+ * - **Progress**: the number of the last chapter read. It only moves forward: whichever side is further
+ *   wins. Chapters read elsewhere are marked read here (only those ManhuaScraper has downloaded).
+ * - **Ratings**: 1 to 100 here; the side that changed since the last sync wins.
+ *
+ * `tracker_entries` keeps what each list held at the last sync, so a change on either side can be told
+ * apart from a change on the other. Series are matched with the ids ManhuaScraper knows (AniList and
+ * MyAnimeList ids, 3.1.0) or, failing that, by an exact title; the reader can pick by hand.
+ */
+import type { Db } from './db.ts';
+import { nowIso, type Settings } from './db.ts';
+import { HttpError } from './http.ts';
+import { markRead, progressMap, shelfIds, type Progress } from './reading.ts';
+import type { Scraper, Series, SeriesIds } from './scraper.ts';
+import {
+  type Account,
+  type Change,
+  type ClientConfig,
+  newState,
+  newVerifier,
+  type Remote,
+  type Service,
+  type ServiceKey,
+  SERVICES,
+  type Status,
+  STATUSES,
+  Unauthorized,
+} from './trackers.ts';
+
+export type TrackerRow = {
+  user_id: number;
+  service: ServiceKey;
+  remote_user_id: string | null;
+  remote_name: string | null;
+  access_token: string;
+  refresh_token: string | null;
+  expires_at: string | null;
+  import_statuses: string;
+  sync_progress: number;
+  sync_ratings: number;
+  add_to_list: number;
+  linked_at: string;
+  last_sync_at: string | null;
+  last_error: string | null;
+  last_summary: string | null;
+};
+
+export type EntryRow = {
+  user_id: number;
+  service: ServiceKey;
+  remote_id: number;
+  series_id: number | null;
+  /** "id" (ManhuaScraper knows the id), "title", "manual" (picked by the reader; series_id null: "not this one"). */
+  matched_by: string | null;
+  title: string;
+  alt_titles: string;
+  cover: string | null;
+  total_chapters: number | null;
+  /** Null: not (or no longer) on the list. */
+  status: Status | null;
+  progress: number;
+  score: number | null;
+  local_score: number | null;
+  imported: number;
+  synced_at: string | null;
+};
+
+export type Summary = {
+  at: string;
+  entries: number;
+  matched: number;
+  unmatched: number;
+  /** Put into the library here. */
+  added: number;
+  /** Put onto the list there. */
+  listed: number;
+  /** Chapters marked read here because the list was further. */
+  read_here: number;
+  /** Series whose progress went to the list. */
+  read_there: number;
+  rated_here: number;
+  rated_there: number;
+};
+
+type Pending = { userId: number; key: ServiceKey; verifier: string; redirect: string; web: boolean; at: number };
+
+const STATE_TTL = 15 * 60_000;
+
+/** Lower case, letters and digits only: "Solo Leveling!" and "solo-leveling" are the same title. */
+export function normalizeTitle(t: string): string {
+  return t.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** The number of the last chapter read, as the lists count it (12.5 counts as 12). */
+export function localProgress(series: Series | undefined, progress: Map<number, Progress>): number {
+  let best = 0;
+  for (const c of series?.chapter_list ?? []) if (progress.get(c.id)?.completed) best = Math.max(best, Math.floor(c.number));
+  return best;
+}
+
+type Index = { anilist: Map<number, number>; mal: Map<number, number>; titles: Map<string, Set<number>> };
+
+function buildIndex(list: SeriesIds[]): Index {
+  const idx: Index = { anilist: new Map(), mal: new Map(), titles: new Map() };
+  for (const s of list) {
+    if (s.ids.anilist) idx.anilist.set(s.ids.anilist, s.id);
+    if (s.ids.mal) idx.mal.set(s.ids.mal, s.id);
+    for (const t of [s.title, ...(s.alt_titles ?? [])]) {
+      const n = normalizeTitle(t ?? '');
+      if (n.length < 2) continue;
+      if (!idx.titles.has(n)) idx.titles.set(n, new Set());
+      idx.titles.get(n)!.add(s.id);
+    }
+  }
+  return idx;
+}
+
+function matchRemote(key: ServiceKey, r: Remote, idx: Index): { series_id: number; by: string } | null {
+  const byId = key === 'anilist' ? (idx.anilist.get(r.remote_id) ?? (r.mal_id ? idx.mal.get(r.mal_id) : undefined)) : idx.mal.get(r.remote_id);
+  if (byId !== undefined) return { series_id: byId, by: 'id' };
+  const hits = new Set<number>();
+  for (const t of [r.title, ...r.alt_titles]) for (const id of idx.titles.get(normalizeTitle(t)) ?? []) hits.add(id);
+  return hits.size === 1 ? { series_id: [...hits][0], by: 'title' } : null;
+}
+
+export type ListSyncOptions = {
+  db: Db;
+  settings: Settings;
+  scraper: Scraper;
+  services: Record<ServiceKey, Service>;
+  /** Wait before sending a change to the lists, so a burst of reading makes one call (ms). */
+  pushDelayMs?: number;
+};
+
+export class ListSync {
+  db: Db;
+  settings: Settings;
+  scraper: Scraper;
+  services: Record<ServiceKey, Service>;
+  pushDelayMs: number;
+  private states = new Map<string, Pending>();
+  private locks = new Map<string, Promise<unknown>>();
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private running = new Set<Promise<unknown>>();
+
+  constructor(o: ListSyncOptions) {
+    this.db = o.db;
+    this.settings = o.settings;
+    this.scraper = o.scraper;
+    this.services = o.services;
+    this.pushDelayMs = o.pushDelayMs ?? 5_000;
+  }
+
+  service(key: string): Service {
+    if (!(SERVICES as string[]).includes(key)) throw new HttpError(404, `No list site called ${key}`);
+    return this.services[key as ServiceKey];
+  }
+
+  /** The app an admin registered on the site, or null when there is none yet. */
+  client(key: ServiceKey): ClientConfig | null {
+    const clientId = (this.settings.get(`${key}_client_id`) ?? '').trim();
+    const clientSecret = (this.settings.get(`${key}_client_secret`) ?? '').trim();
+    if (!clientId || (key === 'anilist' && !clientSecret)) return null;
+    return { clientId, clientSecret };
+  }
+
+  link(userId: number, key: ServiceKey): TrackerRow | null {
+    return (this.db.prepare('SELECT * FROM trackers WHERE user_id = ? AND service = ?').get(userId, key) as TrackerRow | undefined) ?? null;
+  }
+
+  links(userId: number): TrackerRow[] {
+    return this.db.prepare('SELECT * FROM trackers WHERE user_id = ?').all(userId) as TrackerRow[];
+  }
+
+  /** What the list held at the last sync (without the "not on this site" markers). */
+  entries(userId: number, key: ServiceKey): EntryRow[] {
+    return this.db.prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id > 0 ORDER BY title COLLATE NOCASE').all(userId, key) as EntryRow[];
+  }
+
+  /** Series the reader said have no entry on this site (marker rows with the negative series id). */
+  notOnSite(userId: number, key: ServiceKey): Set<number> {
+    const rows = this.db.prepare('SELECT remote_id FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id < 0').all(userId, key) as { remote_id: number }[];
+    return new Set(rows.map((r) => -r.remote_id));
+  }
+
+  rating(userId: number, seriesId: number): number | null {
+    const r = this.db.prepare('SELECT score FROM ratings WHERE user_id = ? AND series_id = ?').get(userId, seriesId) as { score: number } | undefined;
+    return r?.score ?? null;
+  }
+
+  private writeRating(userId: number, seriesId: number, score: number | null): void {
+    if (score === null) this.db.prepare('DELETE FROM ratings WHERE user_id = ? AND series_id = ?').run(userId, seriesId);
+    else
+      this.db
+        .prepare('INSERT INTO ratings (user_id, series_id, score, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, series_id) DO UPDATE SET score = excluded.score, updated_at = excluded.updated_at')
+        .run(userId, seriesId, Math.min(100, Math.max(1, Math.round(score))), nowIso());
+  }
+
+  /** The reader's own rating (1 to 100, null clears it); it goes to the linked lists shortly. */
+  setRating(userId: number, seriesId: number, score: number | null): number | null {
+    this.writeRating(userId, seriesId, score);
+    this.schedule(userId, seriesId, true);
+    return this.rating(userId, seriesId);
+  }
+
+  // ---------------------------------------------------------------- linking
+
+  /** Where to send the reader to allow ManhuaReader in. */
+  start(userId: number, key: ServiceKey, redirect: string, web: boolean): string {
+    const c = this.client(key);
+    if (!c) throw new HttpError(409, `${this.services[key].name} isn't set up on this server yet. An admin adds it in Settings, Lists.`);
+    const now = Date.now();
+    for (const [k, v] of this.states) if (now - v.at > STATE_TTL) this.states.delete(k);
+    const state = newState();
+    const verifier = newVerifier();
+    this.states.set(state, { userId, key, verifier, redirect, web, at: now });
+    return this.services[key].authorizeUrl(c, redirect, state, verifier);
+  }
+
+  /** The site sent the reader back with a code: trade it for a token and link the account. */
+  async finish(key: ServiceKey, code: string, state: string): Promise<{ userId: number; account: Account; web: boolean }> {
+    const p = this.states.get(state);
+    if (!p || p.key !== key || Date.now() - p.at > STATE_TTL) throw new HttpError(400, 'This link has expired. Start again from ManhuaReader.');
+    this.states.delete(state);
+    const c = this.client(key);
+    if (!c) throw new HttpError(409, `${this.services[key].name} isn't set up on this server any more.`);
+    const svc = this.services[key];
+    let tokens;
+    try {
+      tokens = await svc.exchange(c, code, p.redirect, p.verifier);
+    } catch (e) {
+      if (e instanceof Unauthorized) throw new HttpError(400, `${svc.name} didn't accept the sign-in. Try again.`);
+      throw e;
+    }
+    const account = await svc.me(tokens.access_token);
+    const now = nowIso();
+    const old = this.link(p.userId, key);
+    if (old && old.remote_user_id !== account.id) this.db.prepare('DELETE FROM tracker_entries WHERE user_id = ? AND service = ?').run(p.userId, key);
+    this.db
+      .prepare(
+        `INSERT INTO trackers (user_id, service, remote_user_id, remote_name, access_token, refresh_token, expires_at, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, service) DO UPDATE SET remote_user_id = excluded.remote_user_id, remote_name = excluded.remote_name,
+           access_token = excluded.access_token, refresh_token = excluded.refresh_token, expires_at = excluded.expires_at, last_error = NULL`,
+      )
+      .run(p.userId, key, account.id, account.name, tokens.access_token, tokens.refresh_token, tokens.expires_at, now);
+    this.background(this.sync(p.userId, key));
+    return { userId: p.userId, account, web: p.web };
+  }
+
+  unlink(userId: number, key: ServiceKey): void {
+    this.db.prepare('DELETE FROM tracker_entries WHERE user_id = ? AND service = ?').run(userId, key);
+    this.db.prepare('DELETE FROM trackers WHERE user_id = ? AND service = ?').run(userId, key);
+  }
+
+  updateLink(userId: number, key: ServiceKey, o: { import_statuses?: Status[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean }): TrackerRow {
+    if (!this.link(userId, key)) throw new HttpError(404, `${this.services[key].name} isn't linked`);
+    if (o.import_statuses) {
+      const bad = o.import_statuses.filter((s) => !(STATUSES as readonly string[]).includes(s));
+      if (bad.length) throw new HttpError(400, `Unknown status: ${bad.join(', ')}`);
+      this.db.prepare('UPDATE trackers SET import_statuses = ? WHERE user_id = ? AND service = ?').run(o.import_statuses.join(','), userId, key);
+    }
+    for (const k of ['sync_progress', 'sync_ratings', 'add_to_list'] as const) {
+      if (o[k] !== undefined) this.db.prepare(`UPDATE trackers SET ${k} = ? WHERE user_id = ? AND service = ?`).run(o[k] ? 1 : 0, userId, key);
+    }
+    return this.link(userId, key)!;
+  }
+
+  /** Runs `fn` with a working token: refreshes it when it is about to end or the site refuses it. */
+  private async withToken<T>(row: TrackerRow, fn: (token: string) => Promise<T>): Promise<T> {
+    const svc = this.services[row.service];
+    const soon = row.expires_at && Date.parse(row.expires_at) - Date.now() < 86_400_000;
+    let token = row.access_token;
+    let refreshed = false;
+    const refresh = async () => {
+      const c = this.client(row.service);
+      const t = c && row.refresh_token ? await svc.refresh(c, row.refresh_token).catch((e) => (e instanceof Unauthorized ? null : Promise.reject(e))) : null;
+      if (!t) return false;
+      this.db
+        .prepare('UPDATE trackers SET access_token = ?, refresh_token = COALESCE(?, refresh_token), expires_at = ? WHERE user_id = ? AND service = ?')
+        .run(t.access_token, t.refresh_token, t.expires_at, row.user_id, row.service);
+      row.access_token = token = t.access_token;
+      if (t.refresh_token) row.refresh_token = t.refresh_token;
+      row.expires_at = t.expires_at;
+      refreshed = true;
+      return true;
+    };
+    if (soon && row.refresh_token) await refresh();
+    try {
+      return await fn(token);
+    } catch (e) {
+      if (!(e instanceof Unauthorized)) throw e;
+      if (!refreshed && (await refresh())) return fn(token);
+      const msg = `Your ${svc.name} sign-in has ended. Link it again.`;
+      this.db.prepare('UPDATE trackers SET last_error = ? WHERE user_id = ? AND service = ?').run(msg, row.user_id, row.service);
+      throw new HttpError(409, msg);
+    }
+  }
+
+  // ---------------------------------------------------------------- syncing
+
+  /** One thing at a time per account and site. */
+  private serial<T>(k: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(k) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tail = next.catch(() => undefined);
+    this.locks.set(k, tail);
+    void tail.then(() => {
+      if (this.locks.get(k) === tail) this.locks.delete(k);
+    });
+    return next;
+  }
+
+  private background(p: Promise<unknown>): void {
+    const q = p.catch((e) => {
+      if (!(e instanceof HttpError)) console.error('List sync:', e);
+    });
+    this.running.add(q);
+    void q.finally(() => this.running.delete(q));
+  }
+
+  /** Waits for every change on its way to the lists (tests). */
+  async idle(): Promise<void> {
+    for (const [k, t] of this.timers) {
+      clearTimeout(t);
+      this.timers.delete(k);
+      const [u, s, e] = k.split(':');
+      this.background(this.pushSeries(Number(u), Number(s), e === '1'));
+    }
+    while (this.running.size) await Promise.all([...this.running]);
+  }
+
+  stop(): void {
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+  }
+
+  /** Every linked account, one after the other (the hourly run). */
+  async syncAll(): Promise<void> {
+    const rows = this.db.prepare('SELECT user_id, service FROM trackers').all() as { user_id: number; service: ServiceKey }[];
+    for (const r of rows) await this.sync(r.user_id, r.service).catch(() => undefined);
+  }
+
+  sync(userId: number, key: ServiceKey): Promise<Summary> {
+    return this.serial(`${userId}:${key}`, async () => {
+      try {
+        const s = await this.syncNow(userId, key);
+        this.db.prepare('UPDATE trackers SET last_sync_at = ?, last_error = NULL, last_summary = ? WHERE user_id = ? AND service = ?').run(s.at, JSON.stringify(s), userId, key);
+        return s;
+      } catch (e) {
+        const msg = e instanceof HttpError ? e.message : 'Something went wrong';
+        if (!(e instanceof HttpError)) console.error('List sync:', e);
+        this.db.prepare('UPDATE trackers SET last_error = ? WHERE user_id = ? AND service = ?').run(msg, userId, key);
+        throw e;
+      }
+    });
+  }
+
+  private async syncNow(userId: number, key: ServiceKey): Promise<Summary> {
+    const row = this.link(userId, key);
+    if (!row) throw new HttpError(404, `${this.services[key].name} isn't linked`);
+    const svc = this.services[key];
+    const account = { id: row.remote_user_id ?? '', name: row.remote_name ?? '' };
+    const remote = await this.withToken(row, (t) => svc.list(t, account));
+    const [idList, all] = await Promise.all([this.scraper.seriesIds(), this.scraper.allSeries()]);
+    const idx = buildIndex(idList);
+    const byId = new Map(all.map((s) => [s.id, s]));
+    const statuses = new Set(row.import_statuses.split(',').filter(Boolean));
+    const shelf = shelfIds(this.db, userId);
+    let progress = progressMap(this.db, userId);
+    const old = new Map(this.entries(userId, key).map((e) => [e.remote_id, e]));
+    const sum: Summary = { at: nowIso(), entries: remote.length, matched: 0, unmatched: 0, added: 0, listed: 0, read_here: 0, read_there: 0, rated_here: 0, rated_there: 0 };
+    const notHere = this.notOnSite(userId, key);
+    const seen = new Set<number>();
+    const listed = new Set<number>();
+
+    for (const r of remote) {
+      seen.add(r.remote_id);
+      const before = old.get(r.remote_id);
+      let sid: number | null = null;
+      let by: string | null = null;
+      if (before?.matched_by === 'manual') [sid, by] = [before.series_id, 'manual'];
+      else {
+        const m = matchRemote(key, r, idx);
+        if (m) [sid, by] = [m.series_id, m.by];
+      }
+      if (sid !== null && by !== 'manual' && notHere.has(sid)) [sid, by] = [null, null]; // the reader said: not this one
+      if (sid !== null && !byId.has(sid)) [sid, by] = [null, null]; // deleted from ManhuaScraper
+      let imported = before?.imported ?? 0;
+      let local: number | null = null;
+      if (sid === null) sum.unmatched++;
+      else {
+        sum.matched++;
+        listed.add(sid);
+        // Saved series: into the library once.
+        if (!imported && r.status && statuses.has(r.status)) {
+          if (!shelf.has(sid)) {
+            this.db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at) VALUES (?, ?, ?)').run(userId, sid, nowIso());
+            shelf.add(sid);
+            sum.added++;
+          }
+          imported = 1;
+        } else if (!imported && shelf.has(sid)) imported = 1;
+
+        const change: Change = {};
+        const series = byId.get(sid);
+        let mine = localProgress(series, progress);
+        if (row.sync_progress) {
+          if (r.progress > mine && (!before?.synced_at || r.progress !== before.progress)) {
+            const picked = (series?.chapter_list ?? [])
+              .filter((c) => Math.floor(c.number) <= r.progress && !progress.get(c.id)?.completed)
+              .map((c) => ({ id: c.id, series_id: sid!, pages: c.pages }));
+            if (picked.length) {
+              markRead(this.db, userId, picked, true);
+              sum.read_here += picked.length;
+              progress = progressMap(this.db, userId);
+              mine = localProgress(series, progress);
+            }
+          } else if (mine > r.progress) {
+            Object.assign(change, progressChange(r, mine));
+          }
+        }
+        local = this.rating(userId, sid);
+        if (row.sync_ratings) {
+          const first = !before?.synced_at;
+          const remoteMoved = first ? local === null && r.score !== null : r.score !== before!.score;
+          const localMoved = first ? local !== null && svc.stored(local) !== r.score : local !== before!.local_score;
+          if (remoteMoved) {
+            this.writeRating(userId, sid, r.score);
+            local = this.rating(userId, sid);
+            sum.rated_here++;
+          } else if (localMoved && svc.stored(local) !== r.score) change.score = local;
+        }
+        if (Object.keys(change).length) {
+          const after = await this.withToken(row, (t) => svc.save(t, r.remote_id, change));
+          if (change.progress !== undefined) sum.read_there++;
+          if (change.score !== undefined) sum.rated_there++;
+          Object.assign(r, after);
+        }
+      }
+      this.saveEntry(userId, key, r, sid, by, imported, local);
+    }
+
+    // Gone from the list there: keep what we knew (so it isn't put back), without a status.
+    for (const e of old.values()) {
+      if (!seen.has(e.remote_id) && e.status !== null) {
+        this.db.prepare('UPDATE tracker_entries SET status = NULL, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?').run(sum.at, userId, key, e.remote_id);
+      }
+    }
+
+    // Series in the library here that the list has never had: onto the list.
+    if (row.add_to_list) {
+      const known = new Set((this.db.prepare('SELECT series_id FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id IS NOT NULL').all(userId, key) as { series_id: number }[]).map((x) => x.series_id));
+      for (const sid of shelf) {
+        if (listed.has(sid) || known.has(sid) || notHere.has(sid)) continue;
+        const rid = remoteIdFor(key, sid, idList);
+        if (!rid || old.has(rid)) continue;
+        if (await this.addToList(row, svc, sid, rid, byId.get(sid), progress)) sum.listed++;
+      }
+    }
+    return sum;
+  }
+
+  private saveEntry(userId: number, key: ServiceKey, r: Remote, sid: number | null, by: string | null, imported: number, local: number | null): void {
+    this.db
+      .prepare(
+        `INSERT INTO tracker_entries (user_id, service, remote_id, series_id, matched_by, title, alt_titles, cover, total_chapters, status, progress, score, local_score, imported, synced_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id, service, remote_id) DO UPDATE SET series_id = excluded.series_id, matched_by = excluded.matched_by, title = excluded.title,
+           alt_titles = excluded.alt_titles, cover = excluded.cover, total_chapters = excluded.total_chapters, status = excluded.status,
+           progress = excluded.progress, score = excluded.score, local_score = excluded.local_score, imported = excluded.imported, synced_at = excluded.synced_at`,
+      )
+      .run(userId, key, r.remote_id, sid, by, r.title, JSON.stringify(r.alt_titles), r.cover, r.total_chapters, r.status, r.progress, r.score, local, imported, nowIso());
+  }
+
+  /** Puts a series onto the list: "reading" once started, else "planning", with the reader's rating. */
+  private async addToList(row: TrackerRow, svc: Service, sid: number, rid: number, series: Series | undefined, progress: Map<number, Progress>): Promise<boolean> {
+    const current = await this.withToken(row, (t) => svc.get(t, rid));
+    if (!current) return false;
+    const mine = localProgress(series, progress);
+    const local = this.rating(row.user_id, sid);
+    if (current.status === null) {
+      const change: Change = { status: mine > 0 ? 'reading' : 'planning' };
+      if (mine > 0 && row.sync_progress) Object.assign(change, progressChange(current, mine));
+      if (local !== null && row.sync_ratings) change.score = local;
+      Object.assign(current, await this.withToken(row, (t) => svc.save(t, rid, change)));
+    }
+    const was = this.db.prepare('SELECT matched_by FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').get(row.user_id, row.service, rid) as { matched_by: string | null } | undefined;
+    this.saveEntry(row.user_id, row.service, current, sid, was?.matched_by === 'manual' ? 'manual' : 'id', 1, local);
+    return true;
+  }
+
+  /** After reading, rating or adding to the library: send what changed for one series, shortly. */
+  schedule(userId: number, seriesId: number, explicit = false): void {
+    if (!this.links(userId).length) return;
+    const k = `${userId}:${seriesId}:${explicit ? 1 : 0}`;
+    const t = this.timers.get(k);
+    if (t) clearTimeout(t);
+    const timer = setTimeout(() => {
+      this.timers.delete(k);
+      this.background(this.pushSeries(userId, seriesId, explicit));
+    }, this.pushDelayMs);
+    timer.unref?.();
+    this.timers.set(k, timer);
+  }
+
+  /** Sends one series' progress and rating to each linked list (adds it there when it isn't yet). */
+  async pushSeries(userId: number, seriesId: number, explicit = false): Promise<void> {
+    for (const row of this.links(userId)) {
+      await this.serial(`${userId}:${row.service}`, async () => {
+        const fresh = this.link(userId, row.service);
+        if (!fresh) return;
+        const svc = this.services[row.service];
+        const series = (await this.scraper.allSeries()).find((s) => s.id === seriesId);
+        const progress = progressMap(this.db, userId, [seriesId]);
+        const entry = this.db
+          .prepare("SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL, remote_id LIMIT 1")
+          .get(userId, row.service, seriesId) as EntryRow | undefined;
+        if (this.notOnSite(userId, row.service).has(seriesId)) return;
+        if (!entry || entry.status === null) {
+          const onShelf = shelfIds(this.db, userId).has(seriesId);
+          const mine = localProgress(series, progress);
+          // Onto the list: when the reader asked (library, rating) or started reading it.
+          if (!fresh.add_to_list || !(onShelf || mine > 0 || explicit)) return;
+          if (entry && !explicit && mine === 0) return; // taken off the list there: leave it off
+          const rid = entry?.remote_id ?? remoteIdFor(row.service, seriesId, await this.scraper.seriesIds());
+          if (rid) await this.addToList(fresh, svc, seriesId, rid, series, progress);
+          return;
+        }
+        const change: Change = {};
+        const mine = localProgress(series, progress);
+        if (fresh.sync_progress && mine > entry.progress) Object.assign(change, progressChange(entry, mine));
+        const local = this.rating(userId, seriesId);
+        if (fresh.sync_ratings && local !== entry.local_score && svc.stored(local) !== entry.score) change.score = local;
+        if (!Object.keys(change).length) {
+          if (local !== entry.local_score) this.db.prepare('UPDATE tracker_entries SET local_score = ? WHERE user_id = ? AND service = ? AND remote_id = ?').run(local, userId, row.service, entry.remote_id);
+          return;
+        }
+        const after = await this.withToken(fresh, (t) => svc.save(t, entry.remote_id, change));
+        this.db
+          .prepare('UPDATE tracker_entries SET status = ?, progress = ?, score = ?, local_score = ?, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?')
+          .run(after.status, after.progress, after.score, local, nowIso(), userId, row.service, entry.remote_id);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- one series
+
+  /** What each linked list says about a series. */
+  async tracking(userId: number, seriesId: number) {
+    const ids = (await this.scraper.seriesIds()).find((s) => s.id === seriesId);
+    return SERVICES.map((key) => {
+      const svc = this.services[key];
+      const row = this.link(userId, key);
+      const e = row
+        ? (this.db.prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL LIMIT 1').get(userId, key, seriesId) as EntryRow | undefined)
+        : undefined;
+      const none = row ? this.notOnSite(userId, key).has(seriesId) : false;
+      const known = ids && !none ? (key === 'anilist' ? ids.ids.anilist : ids.ids.mal) : null;
+      const remoteId = e?.remote_id ?? known ?? null;
+      return {
+        service: key,
+        name: svc.name,
+        available: !!this.client(key),
+        linked: !!row,
+        remote_id: remoteId,
+        url: remoteId ? svc.url(remoteId) : null,
+        matched_by: none ? 'none' : (e?.matched_by ?? (known ? 'id' : null)),
+        on_list: !!e?.status,
+        title: e?.title ?? null,
+        status: e?.status ?? null,
+        progress: e?.progress ?? null,
+        score: e?.score ?? null,
+        total_chapters: e?.total_chapters ?? null,
+      };
+    });
+  }
+
+  async search(userId: number, key: ServiceKey, query: string): Promise<Remote[]> {
+    const row = this.link(userId, key);
+    if (!row) throw new HttpError(404, `${this.services[key].name} isn't linked`);
+    const q = query.trim();
+    if (!q) return [];
+    return this.withToken(row, (t) => this.services[key].search(t, q));
+  }
+
+  /** The reader picked the entry for a series (or said there is none: remoteId null). */
+  async match(userId: number, key: ServiceKey, seriesId: number, remoteId: number | null): Promise<void> {
+    const row = this.link(userId, key);
+    if (!row) throw new HttpError(404, `${this.services[key].name} isn't linked`);
+    await this.serial(`${userId}:${key}`, async () => {
+      // Whatever pointed at this series before doesn't any more.
+      this.db.prepare("UPDATE tracker_entries SET series_id = NULL, matched_by = 'manual' WHERE user_id = ? AND service = ? AND series_id = ?").run(userId, key, seriesId);
+      this.db.prepare('DELETE FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').run(userId, key, -seriesId);
+      if (remoteId === null) {
+        // A marker row (negative id) so the ids ManhuaScraper knows aren't used for this series.
+        this.db
+          .prepare("INSERT INTO tracker_entries (user_id, service, remote_id, series_id, matched_by, title, synced_at) VALUES (?, ?, ?, NULL, 'manual', '', ?)")
+          .run(userId, key, -seriesId, nowIso());
+        return;
+      }
+      const r = await this.withToken(row, (t) => this.services[key].get(t, remoteId));
+      if (!r) throw new HttpError(404, `No such series on ${this.services[key].name}`);
+      const before = this.db.prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').get(userId, key, remoteId) as EntryRow | undefined;
+      // synced_at stays empty: the next push or sync treats it as first seen.
+      this.saveEntry(userId, key, r, seriesId, 'manual', before?.imported ?? 1, null);
+      this.db.prepare('UPDATE tracker_entries SET synced_at = NULL WHERE user_id = ? AND service = ? AND remote_id = ?').run(userId, key, remoteId);
+    });
+    if (remoteId === null) return;
+    await this.pushSeries(userId, seriesId, true);
+    this.background(this.sync(userId, key));
+  }
+}
+
+function remoteIdFor(key: ServiceKey, seriesId: number, list: SeriesIds[]): number | null {
+  const s = list.find((x) => x.id === seriesId);
+  if (!s) return null;
+  return key === 'anilist' ? s.ids.anilist : s.ids.mal;
+}
+
+/** Progress to send, and the status that goes with it: reading again, or completed at the last chapter. */
+function progressChange(r: { status: Status | null; total_chapters: number | null }, mine: number): Change {
+  const out: Change = { progress: mine };
+  if (r.total_chapters && mine >= r.total_chapters) {
+    if (r.status !== 'completed') out.status = 'completed';
+  } else if (r.status !== 'reading' && r.status !== 'completed') out.status = 'reading';
+  return out;
+}
