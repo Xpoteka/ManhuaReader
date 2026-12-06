@@ -99,6 +99,9 @@ const MIGRATIONS: string[] = [
      updated_at TEXT NOT NULL,
      PRIMARY KEY (user_id, series_id)
    );`,
+  // 5: 0.9.0. 18+ series can be left out of a list's sync; which entries are 18+.
+  `ALTER TABLE trackers ADD COLUMN sync_adult INTEGER NOT NULL DEFAULT 1;
+   ALTER TABLE tracker_entries ADD COLUMN adult INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export type Db = DatabaseSync;

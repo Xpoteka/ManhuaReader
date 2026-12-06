@@ -238,6 +238,11 @@ export function ListsSettings() {
                   onValueChange={(v) => void change(l, { sync_ratings: v })}
                 />
               </SettingRow>
+              {l.sync_adult !== undefined ? (
+                <SettingRow title="18+ series" description="Off: 18+ series stay out of the sync, both ways. They don't come into your library, and their progress and ratings stay where they are.">
+                  <Switch testID={`list-${l.service}-adult`} label="Sync 18+ series" value={l.sync_adult} onValueChange={(v) => void change(l, { sync_adult: v })} />
+                </SettingRow>
+              ) : null}
               <SettingRow title={`Add my library to ${l.name}`} description="Series you add here, or start reading, go on the list too." last>
                 <Switch
                   testID={`list-${l.service}-add`}

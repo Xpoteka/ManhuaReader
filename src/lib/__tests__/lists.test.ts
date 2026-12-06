@@ -14,6 +14,7 @@ test('what a sync did, in words', () => {
   expect(summaryText(summary, 'AniList')).toBe('Nothing new.');
   expect(summaryText({ ...summary, added: 3, read_here: 1, rated_there: 2 }, 'AniList')).toBe('Added 3 series to your library, marked 1 chapter read here, synced 2 ratings.');
   expect(summaryText({ ...summary, listed: 1 }, 'MyAnimeList')).toBe('Put 1 series on MyAnimeList.');
+  expect(summaryText({ ...summary, skipped_adult: 2 }, 'AniList')).toBe('Nothing new. Left out 2 18+ series.');
 });
 
 test('the line under each list', () => {
@@ -31,5 +32,6 @@ test('one list on a series page', () => {
   expect(entryLine({ ...i, on_list: false })).toBe('Not on your AniList list yet');
   expect(entryLine({ ...i, remote_id: null })).toBe('Not found on AniList');
   expect(entryLine({ ...i, matched_by: 'none' })).toBe('Not on AniList');
+  expect(entryLine({ ...i, adult_off: true })).toBe('18+, not synced with AniList');
   expect(statusLabel(null)).toBe('Not on the list');
 });

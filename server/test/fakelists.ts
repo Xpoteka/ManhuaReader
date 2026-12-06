@@ -4,9 +4,9 @@ import type { AddressInfo } from 'node:net';
 
 import type { TrackerUrls } from '../trackers.ts';
 
-export type AlMedia = { id: number; idMal: number | null; chapters: number | null; title: string; synonyms?: string[] };
+export type AlMedia = { id: number; idMal: number | null; chapters: number | null; title: string; synonyms?: string[]; adult?: boolean };
 export type AlEntry = { mediaId: number; status: string; progress: number; score: number };
-export type MalManga = { id: number; title: string; num_chapters: number; en?: string };
+export type MalManga = { id: number; title: string; num_chapters: number; en?: string; nsfw?: string };
 export type MalEntry = { id: number; status: string; num_chapters_read: number; score: number };
 
 export type FakeLists = {
@@ -33,6 +33,8 @@ export async function fakeLists(): Promise<FakeLists> {
         { id: 1002, idMal: 2002, chapters: null, title: 'Paged Saga' },
         { id: 1099, idMal: null, chapters: 40, title: 'Not Downloaded Anywhere' },
         { id: 1004, idMal: null, chapters: null, title: 'Waiting', synonyms: ['Still Waiting'] },
+        { id: 1001, idMal: 1111, chapters: 1, title: 'Night Garden' }, // 18+ in ManhuaScraper, not flagged on AniList
+        { id: 1666, idMal: null, chapters: 10, title: 'Spicy Elsewhere', adult: true }, // 18+ on AniList, not on the server
       ] as AlMedia[],
       list: [] as AlEntry[],
       token: 'al-token',
@@ -42,6 +44,7 @@ export async function fakeLists(): Promise<FakeLists> {
       manga: [
         { id: 2002, title: 'Paged Saga', num_chapters: 2 },
         { id: 3003, title: 'Tower of Tests', num_chapters: 3 },
+        { id: 1111, title: 'Night Garden', num_chapters: 1, nsfw: 'black' },
       ] as MalManga[],
       list: [] as MalEntry[],
       token: 'mal-token',
@@ -51,14 +54,14 @@ export async function fakeLists(): Promise<FakeLists> {
     },
   };
   const alMedia = (m: AlMedia) => ({
-    id: m.id, idMal: m.idMal, chapters: m.chapters, format: 'MANHWA', isAdult: false, startDate: { year: 2024 }, synonyms: m.synonyms ?? [],
+    id: m.id, idMal: m.idMal, chapters: m.chapters, format: 'MANHWA', isAdult: !!m.adult, startDate: { year: 2024 }, synonyms: m.synonyms ?? [],
     title: { romaji: m.title, english: m.title, native: null }, coverImage: { medium: `https://img/${m.id}.jpg` },
   });
   const alEntry = (id: number) => {
     const e = f.al.list.find((x) => x.mediaId === id);
     return e ? { status: e.status, progress: e.progress, score: e.score } : null;
   };
-  const malNode = (m: MalManga) => ({ id: m.id, title: m.title, num_chapters: m.num_chapters, alternative_titles: { en: m.en ?? '', synonyms: [] }, main_picture: { medium: `https://mal/${m.id}.jpg` } });
+  const malNode = (m: MalManga) => ({ id: m.id, title: m.title, num_chapters: m.num_chapters, nsfw: m.nsfw ?? 'white', alternative_titles: { en: m.en ?? '', synonyms: [] }, main_picture: { medium: `https://mal/${m.id}.jpg` } });
   const malStatus = (id: number) => {
     const e = f.mal.list.find((x) => x.id === id);
     return e ? { status: e.status, num_chapters_read: e.num_chapters_read, score: e.score } : undefined;

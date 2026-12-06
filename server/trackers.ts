@@ -30,6 +30,8 @@ export type Remote = {
   total_chapters: number | null;
   /** AniList knows the MyAnimeList id too. */
   mal_id?: number | null;
+  /** 18+ on the site (AniList's isAdult, MyAnimeList's "nsfw: black"). */
+  adult: boolean;
   status: Status | null;
   progress: number;
   score: number | null;
@@ -123,6 +125,7 @@ type AlMedia = {
   idMal: number | null;
   chapters: number | null;
   format: string | null;
+  isAdult?: boolean | null;
   startDate?: { year: number | null } | null;
   synonyms?: string[] | null;
   title: { romaji: string | null; english: string | null; native: string | null };
@@ -140,6 +143,7 @@ function alRemote(m: AlMedia, e: AlEntry | null | undefined): Remote {
     cover: m.coverImage?.medium ?? null,
     total_chapters: m.chapters ?? null,
     mal_id: m.idMal ?? null,
+    adult: !!m.isAdult,
     status: e?.status ? (AL_STATUS[e.status] ?? null) : null,
     progress: e?.progress ?? 0,
     score: e?.score ? e.score : null,
@@ -261,7 +265,7 @@ export function anilist(urls: TrackerUrls): Service {
 
 const MAL_STATUS: Record<string, Status> = { reading: 'reading', plan_to_read: 'planning', completed: 'completed', on_hold: 'paused', dropped: 'dropped' };
 const MAL_OUT: Record<Status, string> = { reading: 'reading', planning: 'plan_to_read', completed: 'completed', paused: 'on_hold', dropped: 'dropped' };
-const MAL_FIELDS = 'num_chapters,alternative_titles,media_type,start_date,my_list_status';
+const MAL_FIELDS = 'num_chapters,alternative_titles,media_type,start_date,nsfw,my_list_status';
 
 type MalNode = {
   id: number;
@@ -270,6 +274,8 @@ type MalNode = {
   alternative_titles?: { synonyms?: string[]; en?: string; ja?: string } | null;
   num_chapters?: number | null;
   media_type?: string | null;
+  /** "white" (safe), "gray" (maybe), "black" (18+). */
+  nsfw?: string | null;
   start_date?: string | null;
   my_list_status?: MalStatus | null;
 };
@@ -284,6 +290,7 @@ function malRemote(n: MalNode, s: MalStatus | null | undefined): Remote {
     alt_titles: [...new Set(names)],
     cover: n.main_picture?.medium ?? null,
     total_chapters: n.num_chapters || null,
+    adult: n.nsfw === 'black',
     status: s?.status ? (MAL_STATUS[s.status] ?? null) : null,
     progress: s?.num_chapters_read ?? 0,
     score: s?.score ? s.score * 10 : null,
@@ -346,7 +353,7 @@ export function myanimelist(urls: TrackerUrls): Service {
     },
     async list(tok) {
       const out: Remote[] = [];
-      let path: string | null = `/users/@me/mangalist?fields=list_status,num_chapters,alternative_titles&limit=1000&nsfw=true`;
+      let path: string | null = `/users/@me/mangalist?fields=list_status,num_chapters,alternative_titles,nsfw&limit=1000&nsfw=true`;
       for (let page = 0; path && page < 50; page++) {
         const d: { data: { node: MalNode; list_status: MalStatus }[]; paging?: { next?: string } } | null = await api(tok, path);
         if (!d) break;
