@@ -28,23 +28,40 @@ AniList and MyAnimeList let you sign in on their own page (OAuth), so ManhuaRead
 
 ## Setting it up (admins, once)
 
-Register ManhuaReader as an app on each site; then readers can link their own accounts. In ManhuaReader, open **Settings › List sites**: it shows the **redirect URL** to give each site. It is the address readers open ManhuaReader at plus `/api/lists/<site>/callback`, so it must be an address their browsers reach (for example `http://10.10.10.47:8788/api/lists/anilist/callback`). Set **Address readers use** if you open Settings from another address than readers do.
+Register ManhuaReader as an app on each site; then readers can link their own accounts. In ManhuaReader, open **Settings › Admin › List sites**: it shows the **redirect URL** to register on each site, and the site must get exactly that address, letter for letter (`http` or `https`, port, path, no slash added at the end). A site refuses the sign-in when they differ: MyAnimeList says *invalid_client, Client authentication failed*, AniList shows an error after you sign in.
+
+By default the redirect URL is the address readers open ManhuaReader at plus `/api/lists/<site>/callback`, for example `http://10.10.10.47:8788/api/lists/mal/callback`. **A home-network address is fine**: the site never calls your server, it only sends your browser there, and your browser reaches it at home. Set **Address readers use** if you open Settings from another address than readers do (a host name, a reverse proxy, https), so the redirect URL is always the same.
+
+### When the site can't send you back by itself
+
+Some setups can't use the server's own address: a site that won't take it, an app registered with another address (your own website, say), or readers away from home. Then put the address you registered in **Registered another address?** under the site. ManhuaReader sends that one, and after a reader allows ManhuaReader on the site, they land on that address with `?code=…` in it. Even if the page doesn't open, the address bar has what's needed: they copy the whole address into the box that **Settings › Lists** shows and tap **Finish linking**. The code alone works too.
+
+AniList also has its own copy-the-code page: register `https://anilist.co/api/v2/oauth/pin` as the redirect URL and tap **Use AniList's copy-the-code page instead**. After allowing, AniList shows a code to paste. With that page, an AniList client works even without a secret: AniList then shows the token itself (a long text starting with `eyJ`), which is pasted the same way.
 
 ### AniList
 
 1. Sign in on AniList and open **Settings › Developer** ([anilist.co/settings/developer](https://anilist.co/settings/developer)), **Create New Client**.
-2. Name: ManhuaReader. Redirect URL: the one Settings shows for AniList.
-3. Paste the client **ID** and **Secret** in **Settings › List sites › AniList** and save.
+2. Name: ManhuaReader. Redirect URL: the one Settings shows for AniList (or AniList's pin page, above).
+3. Paste the client **ID** and **Secret** in **Settings › Admin › List sites › AniList** and save.
 
 AniList sign-ins last a year; after that ManhuaReader asks the reader to link again.
 
 ### MyAnimeList
 
-1. Sign in on MyAnimeList and open **Account Settings › API** ([myanimelist.net/apiconfig](https://myanimelist.net/apiconfig)), **Create ID**.
-2. App type: **web**. App redirect URL: the one Settings shows for MyAnimeList. Fill in the other fields (name, description, homepage: your server's address is fine).
-3. Paste the **Client ID** (and the **Client Secret**, if it shows one) in **Settings › List sites › MyAnimeList** and save.
+1. Sign in on MyAnimeList and open **Account Settings › API** ([myanimelist.net/apiconfig](https://myanimelist.net/apiconfig)), **Create ID** (or **Edit** the one you have).
+2. App type: **web**. **App Redirect URL**: the one Settings shows for MyAnimeList, exactly. Homepage URL can be any whole address (`https://…`). Fill in the other fields.
+3. Paste the **Client ID** (and the **Client Secret**, if it shows one) in **Settings › Admin › List sites › MyAnimeList** and save.
 
-MyAnimeList sign-ins last a month and are renewed by themselves.
+A MyAnimeList account that signs in with Google (or Apple, or Facebook) links the same way: the sign-in happens on MyAnimeList's own page, which offers those buttons. ManhuaReader only gets the token afterwards. MyAnimeList sign-ins last a month and are renewed by themselves.
+
+### When linking fails
+
+| What you see | What to check |
+| --- | --- |
+| MyAnimeList: *invalid_client, Client authentication failed*, before any sign-in page | The App Redirect URL on MyAnimeList isn't exactly the redirect URL Settings shows. |
+| AniList: an error page after signing in | The same, for the AniList client's Redirect URL. |
+| *… answered 401: Client authentication failed* in ManhuaReader | Client ID or secret, or the redirect URL in Settings, doesn't match the site. |
+| *This link has expired* | More than 15 minutes passed, the code was already used, or the server restarted in between. Tap **Link** again. |
 
 ## Privacy
 

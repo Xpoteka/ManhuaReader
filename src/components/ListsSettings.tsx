@@ -11,6 +11,7 @@ import { SettingRow, SettingsCard } from '@/components/SettingsCard';
 import { SheetFrame, useConfirm } from '@/components/Sheet';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
+import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
@@ -33,6 +34,8 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     entries: ListEntry[] | null;
   } | null>(null);
   const [ask, dialog] = useConfirm();
+  // The site the reader went to allow ManhuaReader on, while they paste what it gave them.
+  const [pasting, setPasting] = useState<{ service: ListService; input: string } | null>(null);
 
   const load = useCallback(() => {
     client
@@ -95,16 +98,42 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     }
   }
 
-  const link = (s: ListService) =>
-    run(`link-${s}`, async () => {
-      const web = Platform.OS === 'web';
-      const { url } = await client!.linkList(s, web);
-      if (web) {
-        window.location.assign(url);
+  const link = (s: ListService) => {
+    const web = Platform.OS === 'web';
+    const paste = !!links.find((x) => x.service === s)?.paste;
+    // A tab opened right away, before the server answers, so the browser doesn't block it; this page keeps the paste box.
+    const tab = web && paste ? window.open('about:blank', '_blank') : null;
+    return run(`link-${s}`, async () => {
+      let start;
+      try {
+        start = await client!.linkList(s, web);
+      } catch (e) {
+        tab?.close();
+        throw e;
+      }
+      const name = start.paste ? links.find((x) => x.service === s)?.name : null;
+      if (start.paste) setPasting({ service: s, input: '' });
+      if (web && !start.paste) {
+        window.location.assign(start.url);
         return null;
       }
-      await Linking.openURL(url);
-      return 'Allow ManhuaReader on the page that opened, then come back here.';
+      if (tab) {
+        tab.opener = null;
+        tab.location.href = start.url;
+      } else await Linking.openURL(start.url);
+      return start.paste
+        ? `Allow ManhuaReader on ${name}, then copy the address of the page you land on, or the code it shows, and paste it below.`
+        : 'Allow ManhuaReader on the page that opened, then come back here.';
+    });
+  };
+
+  const finish = (s: ListService, input: string) =>
+    run(`finish-${s}`, async () => {
+      const l = await client!.finishList(s, input);
+      replace(l);
+      setPasting(null);
+      setTimeout(load, 2500); // the first sync runs in the background
+      return `${l.name} is linked as ${l.account}. Your list is coming over now.`;
     });
 
   const sync = (l: ListLink) =>
@@ -184,6 +213,44 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
               />
             )}
           </View>
+          {pasting?.service === l.service && !l.linked ? (
+            <View className="gap-2 pt-1" testID={`list-${l.service}-paste`}>
+              <Text variant="caption" className="text-muted-foreground">
+                After allowing ManhuaReader on {l.name}, copy the address of the page you land on (even if it does not open), or the code {l.name} shows.
+              </Text>
+              <Input
+                testID={`list-${l.service}-paste-input`}
+                icon="link"
+                value={pasting.input}
+                onChangeText={(v) => setPasting({ service: l.service, input: v })}
+                placeholder={l.service === 'anilist' ? 'Address, code or token' : 'Address or code'}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <View className="flex-row flex-wrap gap-2">
+                <Button
+                  testID={`list-${l.service}-finish`}
+                  title="Finish linking"
+                  size="sm"
+                  disabled={!pasting.input.trim()}
+                  busy={busy === `finish-${l.service}`}
+                  onPress={() => void finish(l.service, pasting.input)}
+                />
+                <Button title="Cancel" variant="ghost" size="sm" onPress={() => setPasting(null)} />
+              </View>
+            </View>
+          ) : null}
+          {!l.linked && l.paste && pasting?.service !== l.service && l.available ? (
+            <View className="flex-row">
+              <Button
+                testID={`list-${l.service}-have-code`}
+                title="I already have the address or code"
+                variant="link"
+                size="sm"
+                onPress={() => setPasting({ service: l.service, input: '' })}
+              />
+            </View>
+          ) : null}
           {l.linked && l.last_error ? (
             <View className="flex-row flex-wrap items-center gap-2">
               <Text variant="ui" className="text-destructive">

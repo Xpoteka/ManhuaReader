@@ -29,6 +29,8 @@ beforeEach(async () => {
   sites.mal.list = [];
   sites.mal.saves = [];
   sites.mal.token = 'mal-token';
+  sites.al.redirect = null;
+  sites.mal.redirect = null;
   r = await readerServer({ trackerUrls: sites.urls });
   ({ admin, reader: alice } = await twoUsers(r));
   const s = await r.call('PUT', '/api/settings', {
@@ -124,6 +126,112 @@ describe('linking', () => {
     const del = await r.call('DELETE', '/api/lists/anilist', { token: alice });
     assert.equal(del.body.linked, false);
     assert.equal((r.app.db.prepare('SELECT COUNT(*) AS n FROM tracker_entries').get() as { n: number }).n, 0);
+  });
+});
+
+describe('linking from a server only reachable at home', () => {
+  const linkedAs = async (k: string) => (await lists()).find((x) => x.service === k).account;
+
+  test('the redirect URL registered on the site is sent as is, and the reader pastes the address they land on', async () => {
+    sites.mal.redirect = 'https://xpoteka.me/';
+    const set = await r.call('PUT', '/api/settings', { token: admin, body: { mal_redirect_url: 'https://xpoteka.me/' } });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.equal(set.body.lists.mal.redirect_url, 'https://xpoteka.me/');
+    assert.equal(set.body.lists.mal.registered_url, 'https://xpoteka.me/');
+    assert.match(set.body.lists.mal.callback_url, /\/api\/lists\/mal\/callback$/);
+    assert.equal(set.body.lists.mal.paste, true);
+    assert.equal(set.body.lists.anilist.paste, false);
+
+    const start = await r.call('POST', '/api/lists/mal/link', { token: alice, body: {} });
+    assert.equal(start.body.paste, true);
+    const url = new URL(start.body.url);
+    assert.equal(url.searchParams.get('redirect_uri'), 'https://xpoteka.me/');
+    sites.mal.verifier = url.searchParams.get('code_challenge');
+    const landed = `https://xpoteka.me/?code=mal-code&state=${encodeURIComponent(url.searchParams.get('state')!)}`;
+    const done = await r.call('POST', '/api/lists/mal/finish', { token: alice, body: { input: `  ${landed}\n` } });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(done.body.linked, true);
+    assert.equal(await linkedAs('mal'), 'alice_mal');
+    await r.app.lists.idle();
+  });
+
+  test('the code alone is enough: it goes with the latest sign-in started', async () => {
+    const pin = `${sites.urls.anilistAuth}/pin`;
+    sites.al.redirect = pin;
+    await r.call('PUT', '/api/settings', { token: admin, body: { anilist_redirect_url: pin } });
+    await r.call('POST', '/api/lists/anilist/link', { token: alice, body: {} });
+    const start = await r.call('POST', '/api/lists/anilist/link', { token: alice, body: {} });
+    assert.equal(start.body.paste, true);
+    assert.equal(new URL(start.body.url).searchParams.get('redirect_uri'), pin);
+    // Someone else's sign-in is not used
+    assert.equal((await r.call('POST', '/api/lists/anilist/finish', { token: admin, body: { input: 'al-code' } })).status, 400);
+    const done = await r.call('POST', '/api/lists/anilist/finish', { token: alice, body: { input: 'al-code' } });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(await linkedAs('anilist'), 'alice_al');
+    await r.app.lists.idle();
+  });
+
+  test('AniList with only a client ID: its pin page shows the token, which is pasted', async () => {
+    sites.al.token = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl';
+    await r.call('PUT', '/api/settings', { token: admin, body: { anilist_client_id: '', anilist_client_secret: '' } }); // clears the secret too
+    let s = await r.call('PUT', '/api/settings', { token: admin, body: { anilist_client_id: '42' } });
+    assert.equal(s.body.lists.anilist.ready, false, 'no secret and no pin page: not ready');
+    s = await r.call('PUT', '/api/settings', { token: admin, body: { anilist_redirect_url: s.body.lists.anilist.pin_url } });
+    assert.equal(s.body.lists.anilist.ready, true);
+    const start = await r.call('POST', '/api/lists/anilist/link', { token: alice, body: {} });
+    const url = new URL(start.body.url);
+    assert.equal(url.searchParams.get('response_type'), 'token');
+    assert.equal(start.body.paste, true);
+    const bad = await r.call('POST', '/api/lists/anilist/finish', { token: alice, body: { input: 'eyJx.eyJy.wrong' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.detail, /didn't accept that token/);
+    const done = await r.call('POST', '/api/lists/anilist/finish', { token: alice, body: { input: sites.al.token } });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(await linkedAs('anilist'), 'alice_al');
+    const row = r.app.db.prepare("SELECT expires_at FROM trackers WHERE service = 'anilist'").get() as { expires_at: string };
+    assert.ok(Date.parse(row.expires_at) > Date.now() + 300 * 86_400_000, 'a year');
+    await r.app.lists.idle();
+  });
+
+  test('a redirect URL that is not a whole address is refused', async () => {
+    const bad = await r.call('PUT', '/api/settings', { token: admin, body: { mal_redirect_url: 'https:xpoteka.me' } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.detail, /isn't a whole web address/);
+    const cleared = await r.call('PUT', '/api/settings', { token: admin, body: { mal_redirect_url: '' } });
+    assert.equal(cleared.body.lists.mal.registered_url, '');
+    assert.equal(cleared.body.lists.mal.paste, false);
+  });
+
+  test('when the site refuses the redirect URL, the page says what to check', async () => {
+    sites.mal.redirect = 'https://somewhere.else/cb';
+    const start = await r.call('POST', '/api/lists/mal/link', { token: alice, body: {} });
+    const url = new URL(start.body.url);
+    sites.mal.verifier = url.searchParams.get('code_challenge');
+    const back = await fetch(`${r.url}/api/lists/mal/callback?code=mal-code&state=${encodeURIComponent(url.searchParams.get('state')!)}`);
+    assert.equal(back.status, 400);
+    const text = await back.text();
+    assert.match(text, /Client authentication failed/);
+    assert.match(text, /redirect URL there is exactly the one registered on MyAnimeList/);
+
+    sites.al.redirect = 'https://somewhere.else/cb';
+    const al = await r.call('POST', '/api/lists/anilist/link', { token: alice, body: {} });
+    const pasted = await r.call('POST', '/api/lists/anilist/finish', {
+      token: alice,
+      body: { input: `${new URL(al.body.url).searchParams.get('redirect_uri')}?code=al-code` },
+    });
+    assert.equal(pasted.status, 400);
+    assert.match(pasted.body.detail, /redirect_uri.*must be exactly the one registered on AniList/s);
+  });
+
+  test('pasting a refusal or an address without a code says so', async () => {
+    await r.call('POST', '/api/lists/mal/link', { token: alice, body: {} });
+    const no = await r.call('POST', '/api/lists/mal/finish', { token: alice, body: { input: 'https://xpoteka.me/?error=access_denied' } });
+    assert.match(no.body.detail, /didn't allow/);
+    const empty = await r.call('POST', '/api/lists/mal/finish', { token: alice, body: { input: '' } });
+    assert.equal(empty.status, 400);
+    const none = await r.call('POST', '/api/lists/mal/finish', { token: admin, body: { input: 'mal-code' } });
+    assert.equal(none.status, 400);
+    assert.match(none.body.detail, /expired or was started elsewhere/);
   });
 });
 

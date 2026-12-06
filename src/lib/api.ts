@@ -390,7 +390,24 @@ export type ListService = 'anilist' | 'mal';
 export type ListStatus = 'reading' | 'planning' | 'completed' | 'paused' | 'dropped';
 
 /** An admin registers ManhuaReader once on each site; the secret itself is never sent back. */
-export type ListSiteSettings = { client_id: string; client_secret_set: boolean; ready: boolean; redirect_url: string };
+export type ListSiteSettings = {
+  client_id: string;
+  client_secret_set: boolean;
+  ready: boolean;
+  /** The redirect URL sent to the site: the registered one when an admin saved it, else callback_url. */
+  redirect_url: string;
+  /** What the admin saved as registered on the site ('' = this server's own callback) (1.2.1). */
+  registered_url?: string;
+  /** This server's own way back (1.2.1). */
+  callback_url?: string;
+  /** AniList's page that shows the code to copy (null on MyAnimeList) (1.2.1). */
+  pin_url?: string | null;
+  /** Readers paste what the site gives them, because it can't send them back here by itself (1.2.1). */
+  paste?: boolean;
+};
+
+/** Where to send the reader to allow ManhuaReader; `paste`: they come back with an address or code to paste. */
+export type ListLinkStart = { url: string; paste?: boolean; redirect?: string };
 
 /** Server settings (admins). The API key itself is never sent back. */
 export type ServerSettings = {
@@ -416,8 +433,10 @@ export type SettingsUpdate = {
   public_url?: string;
   anilist_client_id?: string;
   anilist_client_secret?: string;
+  anilist_redirect_url?: string;
   mal_client_id?: string;
   mal_client_secret?: string;
+  mal_redirect_url?: string;
 };
 
 export type ListSyncSummary = {
@@ -441,6 +460,8 @@ export type ListLink = {
   name: string;
   /** An admin has set the site up on this server. */
   available: boolean;
+  /** The site can't send the reader back here by itself: they paste the address or code it gives them (1.2.1). */
+  paste?: boolean;
   linked: boolean;
   /** The reader's name on the site. */
   account: string | null;
@@ -824,8 +845,13 @@ export class Client {
   }
 
   /** The site's sign-in page to send the reader to. `web`: come back to /settings in this browser. */
-  linkList(service: ListService, web: boolean): Promise<{ url: string }> {
+  linkList(service: ListService, web: boolean): Promise<ListLinkStart> {
     return this.request(`/api/lists/${service}/link`, { method: 'POST', body: { web } });
+  }
+
+  /** Finishes a link with what the reader copied: the address the site sent them to, its code, or AniList's token. */
+  finishList(service: ListService, input: string): Promise<ListLink> {
+    return this.request(`/api/lists/${service}/finish`, { method: 'POST', body: { input } });
   }
 
   unlinkList(service: ListService): Promise<ListLink> {

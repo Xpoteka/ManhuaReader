@@ -262,6 +262,20 @@ export function createApp(opts: AppOptions) {
   }
   const redirectUrl = (req: IncomingMessage | null, k: ServiceKey) => `${publicBase(req)}/api/lists/${k}/callback`;
 
+  /** A redirect URL as registered on a list site: kept as typed, it only has to be a whole web address. */
+  function redirectSetting(input: string): string {
+    const v = input.trim();
+    let url: URL | null = null;
+    try {
+      url = new URL(v);
+    } catch {
+      // checked below
+    }
+    if (!url || !/^https?:$/.test(url.protocol) || !url.host || !/^https?:\/\//i.test(v))
+      throw new HttpError(400, `"${v}" isn't a whole web address. Copy it from the site, like http://10.10.10.47:8788/api/lists/mal/callback.`);
+    return v;
+  }
+
   function settingsJson(req: IncomingMessage | null = null) {
     const c = scraperConfig();
     return {
@@ -276,9 +290,20 @@ export function createApp(opts: AppOptions) {
       lists: Object.fromEntries(
         SERVICES.map((k) => {
           const secret = settings.get(`${k}_client_secret`) ?? '';
+          const callback = redirectUrl(req, k);
           return [
             k,
-            { client_id: settings.get(`${k}_client_id`) ?? '', client_secret_set: !!secret, ready: !!lists.client(k), redirect_url: redirectUrl(req, k) },
+            {
+              client_id: settings.get(`${k}_client_id`) ?? '',
+              client_secret_set: !!secret,
+              ready: !!lists.client(k),
+              // What goes to the site: the address registered there when the admin saved one, else this server's callback.
+              redirect_url: lists.redirect(k, callback),
+              registered_url: lists.registered(k),
+              callback_url: callback,
+              pin_url: lists.services[k].pinUrl,
+              paste: lists.pasteMode(k),
+            },
           ];
         }),
       ),
@@ -309,6 +334,8 @@ export function createApp(opts: AppOptions) {
       const secret = str(body[`${k}_client_secret`], `${k}_client_secret`, { optional: true });
       if (secret !== undefined && secret.trim()) settings.set(`${k}_client_secret`, secret.trim());
       if (body[`${k}_client_secret`] === '' && id !== undefined && !id.trim()) settings.set(`${k}_client_secret`, null);
+      const reg = str(body[`${k}_redirect_url`], `${k}_redirect_url`, { optional: true });
+      if (reg !== undefined) settings.set(`${k}_redirect_url`, reg.trim() ? redirectSetting(reg) : null);
     }
     return settingsJson(ctx.req);
   });
@@ -868,6 +895,8 @@ export function createApp(opts: AppOptions) {
       service: k,
       name: svc.name,
       available: !!lists.client(k),
+      /** The site can't send the reader back here by itself: they paste the address or code (1.2.1). */
+      paste: lists.pasteMode(k),
       linked: !!row,
       account: row?.remote_name ?? null,
       linked_at: row?.linked_at ?? null,
@@ -890,7 +919,15 @@ export function createApp(opts: AppOptions) {
   router.post('/api/lists/:service/link', 'user', async (ctx) => {
     const k = serviceOf(ctx);
     const body = await readJson(ctx.req);
-    return { url: lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true) };
+    return lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true);
+  });
+
+  /** The reader pastes what the site gave them: the address it sent them to, the code, or AniList's token. */
+  router.post('/api/lists/:service/finish', 'user', async (ctx) => {
+    const k = serviceOf(ctx);
+    const body = await readJson(ctx.req);
+    await lists.finishPasted(ctx.user.id, k, str(body.input, 'input') ?? '');
+    return listJson(ctx.user, k);
   });
 
   // The list site sends the reader's browser back here; the state says whose account it is.
