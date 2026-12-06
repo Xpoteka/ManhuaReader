@@ -162,7 +162,7 @@ How the app uses them:
 
 ## Motion
 
-Things move only in answer to an action. A press moves 1px down and right. A cover under the pointer lifts 3px up and left onto the shadow. The Loader's three dots beat in turn, all on one shared clock, so every Loader on a screen beats together. No entrance animations, no shimmer, no spinners.
+Things move only in answer to an action. A press moves 1px down and right. Pressing a place in AppNav plays its icon's move once (`NavIcon.tsx`, 1.3.0): the two outer books clap against the middle one, twice, the second time softer; the house hops 3px and squashes as it lands; the calendar swings on its rings and settles; the gear turns one tooth (45 degrees). Each is under half a second, eased out, and with reduced motion nothing moves. A cover under the pointer lifts 3px up and left onto the shadow. The Loader's three dots beat in turn, all on one shared clock, so every Loader on a screen beats together. No entrance animations, no shimmer, no spinners.
 
 ## Imagery
 
@@ -232,7 +232,7 @@ Every component of the design system, and where it is in the app. The previews i
 | ScreenLibrary, ScreenLibraryWide | `src/app/(tabs)/library.tsx` | See [Screens](screens.md). |
 | ScreenSeries | `src/app/series/[id].tsx` | Split into Chapters and About tabs (1.1.0); see [Screens](screens.md). |
 | ScreenReader | `src/app/read/[id].tsx`, `src/components/reader/` | |
-| ScreenUpdates | `src/app/(tabs)/calendar.tsx` | The Arrived list of the Calendar, without the Issue. |
+| ScreenUpdates | `src/app/(tabs)/calendar.tsx` | The days before Today in the Calendar's agenda, without the Issue. |
 
 Other pieces of screens that the design system does not name: `UpdateRow` (an updated chapter), `DeviceSheet` and `SavingBand` (what is saved on this device, and the band above the tab bar while chapters save), `Tags`, `Related` and `Links` on the series page, `Loading` and `ErrorView` in `states.tsx`, and the Home `Row` with its "See more" link in `src/app/(tabs)/index.tsx`.
 
@@ -243,7 +243,7 @@ These are changes the owner asked for after the design was made.
 - **No reading week.** The Issue, the week tally at the end of a chapter and the week number are gone. The app does not keep score of how much you read.
 - **Floating tab bar on phones.** The design's tab bar is a band that runs off both edges. The app's bar floats instead: a pill with a hairline edge, slightly see-through over the page (blurred on the web), inset from the screen's edges and capped at 520px on tablets. The page runs underneath it, and each screen leaves room at its end so nothing hides behind it. The active item is a solid ink pill. The SavingBand floats above it in the same way.
 - **Home is rows of covers.** Continue reading, then "New on your shelf" (new chapters of your library, when you have any), "Just released" (new chapters on the server), Discover, Short reads and Read again. Each row has a "See more" link to a full page of that row (`src/app/more/[kind].tsx`), or to the right place in Library and Updates.
-- **Calendar instead of Updates** (1.2.0). The fourth place is Calendar (its own `calendar` icon): what is coming, from ManhuaScraper's release calendar, and what arrived, the old Updates list. See [Screens](screens.md#calendar).
+- **Calendar instead of Updates** (1.2.0). The fourth place is Calendar (its own `calendar` icon): since 1.3.0 one agenda that opens on Today, with what arrived above it (scroll up for older days) and what ManhuaScraper's release calendar expects below. See [Screens](screens.md#calendar).
 - **Settings as pages** (1.2.0). The design's one long page of Cards became a menu of pages (menu rows: icon, name, a line, `chevron` icon), with the admin Cards under their own Admin menu. The Cards themselves are unchanged.
 - **Sort and filter Sheets in Library** (1.2.0). The design's sort Segmented became a Button opening a Sheet of six sorts, plus a Filters Sheet of FilterChips (`filter` icon); filters that are on show as filled FilterChips under the toolbar.
 - **Pull to refresh on the web** (1.2.0). The apps use the platform's RefreshControl; on phones in the browser `Refresh.web.tsx` draws a round popover balloon with a keyline edge, the `refresh` icon turning as you pull, then the Loader.

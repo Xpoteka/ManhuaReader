@@ -1,5 +1,5 @@
 import type { SeriesCard } from '../api';
-import { agenda, aheadHeading, chaptersLabel, entryNote, lateLine } from '../calendar';
+import { type AgendaRow, arrivedLine, chaptersLabel, dayTitle, entryNote, lateLine, timeline } from '../calendar';
 import { dayHeading, dayLabel, groupByDay } from '../dates';
 import {
   activeFilters,
@@ -172,7 +172,7 @@ test('device storage keeps JSON and merges defaults', async () => {
   expect(await loadRaw('k', 'gone')).toBe('gone');
 });
 
-test('calendar agenda: late first, then each day from today, then series on a break', () => {
+test('agenda: what arrived above Today, late and due today in it, the days ahead below, then series on a break', () => {
   const now = new Date(2026, 11, 6, 12);
   const at = (d: number, h = 9) => new Date(2026, 11, d, h).toISOString();
   const e = (title: string, kind: string, when: string, extra = {}) => ({
@@ -202,14 +202,40 @@ test('calendar agenda: late first, then each day from today, then series on a br
       { title: 'Resting', status: 'hiatus', series_id: 3, scraper_series_id: 3, cover: null },
     ],
   };
-  const out = agenda(cal, now);
-  expect(out.map((s) => s.title)).toEqual(['Late', 'Today', 'Tomorrow', 'Saturday 12 December', 'On a break']);
-  expect(out[1].data.map((x) => x.title)).toEqual(['Due', 'Known']);
-  expect(lateLine(out[0].data[0] as never)).toBe('Chapter 61, 3 days late');
+  const g = (id: number, count: number, first: number, last: number, mine = false) => ({
+    series_id: id,
+    series_title: `S${id}`,
+    cover: '',
+    adult: false,
+    in_library: mine,
+    at: '',
+    count,
+    first: { id: 1, number: first, title: null, label: `Chapter ${first}`, progress: null },
+    last: { id: 2, number: last, title: null, label: `Chapter ${last}`, progress: null },
+    unread: count,
+  });
+  const past = [
+    { day: '2026-12-06', items: [g(7, 1, 3, 3)] },
+    { day: '2026-12-04', items: [g(8, 50, 1, 50), g(9, 2, 4, 5, true)] },
+    { day: '2026-11-30', items: [g(10, 1, 1, 1)] },
+  ];
+  const out = timeline(past, cal as never, now);
+  expect(out.map((s) => s.title)).toEqual(['Monday 30 November', 'Friday 4 December', 'Today', 'Tomorrow', 'Saturday 12 December', 'On a break']);
+  expect(out.map((s) => s.when)).toEqual(['past', 'past', 'today', 'future', 'future', 'break']);
+  // your library's series first on a day
+  expect(out[1].rows.map((r) => (r.type === 'arrived' ? r.g.series_id : 0))).toEqual([9, 8]);
+  expect(out[2].rows.map((r) => r.type)).toEqual(['arrived', 'late', 'due', 'due']);
+  expect(out[2].rows.map((r) => (r.type === 'due' ? r.e.title : r.type === 'late' ? r.w.title : 'S7'))).toEqual(['S7', 'Late one', 'Due', 'Known']);
+  expect(lateLine((out[2].rows[1] as Extract<AgendaRow, { type: 'late' }>).w)).toBe('Chapter 61, 3 days late');
+  expect(arrivedLine(g(8, 50, 1, 50))).toBe('Chapters 1 to 50');
+  expect(arrivedLine(g(9, 2, 4, 5))).toBe('Chapters 4 and 5');
+  expect(arrivedLine(g(7, 1, 3, 3))).toBe('Chapter 3');
+  // without ManhuaScraper: what arrived and an empty Today to open on
+  expect(timeline([], null, now).map((s) => s.title)).toEqual(['Today']);
+  expect(dayTitle('2026-12-05', now)).toBe('Yesterday');
   expect(chaptersLabel([61, 62])).toBe('Chapters 61 and 62');
   expect(chaptersLabel([61, 62, 63])).toBe('Chapters 61 to 63');
   expect(chaptersLabel([10.5])).toBe('Chapter 10.5');
-  expect(aheadHeading(at(6), now)).toBe('Today');
   expect(entryNote(e('x', 'estimate', at(8), { confidence: 'medium' }) as never, now).label).toBe('Maybe');
   expect(entryNote(e('x', 'estimate', at(5), { due: true }) as never, now).label).toBe('Due now');
   expect(entryNote(e('x', 'known', at(6, 1)) as never, now).label).toBe('Free now');

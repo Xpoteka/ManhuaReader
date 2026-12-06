@@ -18,12 +18,13 @@ import { cn } from '@/lib/utils';
 
 import { AdultRow } from './AdultSwitch';
 import { SavingBand } from './DeviceSheet';
-import { Icon, type IconName } from './ui/icon';
+import { NavIcon, type NavIconName } from './NavIcon';
+import { Icon } from './ui/icon';
 import { Mark } from './ui/mark';
 import { Stamp } from './ui/stamp';
 import { Text } from './ui/text';
 
-type Item = { name: string; label: string; icon: IconName };
+type Item = { name: string; label: string; icon: NavIconName };
 
 export const NAV_ITEMS: Item[] = [
   { name: 'index', label: 'Home', icon: 'home' },
@@ -84,6 +85,12 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
   const current = state.routes[state.index]?.name;
   const fresh = useNewCount(current);
 
+  // each press plays the icon's little move (NavIcon)
+  const [played, setPlayed] = useState<Record<string, number>>({});
+  const press = (name: string) => {
+    setPlayed((p) => ({ ...p, [name]: (p[name] ?? 0) + 1 }));
+    go(name);
+  };
   const go = (name: string) => {
     const route = state.routes.find((r) => r.name === name);
     if (!route) return;
@@ -105,13 +112,13 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
           role="tab"
           aria-selected={active}
           accessibilityLabel={i.label}
-          onPress={() => go(i.name)}
+          onPress={() => press(i.name)}
           className={cn(
             'flex-row items-center rounded-md',
             folded ? 'h-11 w-11 justify-center self-center' : 'h-10 gap-3 px-3',
             active ? 'bg-primary' : Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }),
           )}>
-          <Icon name={i.icon} size={18} className={active ? 'text-primary-foreground' : 'text-sidebar-foreground'} />
+          <NavIcon name={i.icon} play={played[i.name] ?? 0} size={18} className={active ? 'text-primary-foreground' : 'text-sidebar-foreground'} />
           {!folded ? (
             <Text variant="ui-strong" className={cn('flex-1', active ? 'text-primary-foreground' : 'text-sidebar-foreground')}>
               {i.label}
@@ -202,10 +209,10 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
               role="tab"
               aria-selected={active}
               accessibilityLabel={i.label}
-              onPress={() => go(i.name)}
+              onPress={() => press(i.name)}
               className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
               <View>
-                <Icon name={i.icon} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
+                <NavIcon name={i.icon} play={played[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
                 {i.name === 'calendar' && fresh ? (
                   <View className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')} />
                 ) : null}
