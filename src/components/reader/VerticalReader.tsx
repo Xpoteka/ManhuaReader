@@ -69,6 +69,10 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
   /** The last scroll position the list reported, also while restoring. */
   const seenY = useRef(0);
   const reportRef = useRef<() => void>(() => {});
+  const scrollStartRef = useRef(onScrollStart);
+  useEffect(() => {
+    scrollStartRef.current = onScrollStart;
+  }, [onScrollStart]);
 
   const restore = useCallback(() => {
     const { tops: t, heights: h } = geometry.current;
@@ -81,6 +85,7 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
       if (restoring.current !== y) return;
       restoring.current = null;
       scrollY.current = seenY.current;
+      if (Math.abs(seenY.current - y) > 40) scrollStartRef.current(); // the reader scrolled meanwhile
       reportRef.current();
     }, 250);
   }, []);

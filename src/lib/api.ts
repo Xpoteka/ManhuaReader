@@ -9,7 +9,7 @@
 
 export type Progress = {
   page: number;
-  /** How far into the page, 0 (its top) to 1 (its bottom), at the reading line. Null when saved by an app before 0.7.0. */
+  /** How far into the page, 0 (its top) to 1 (its bottom), at the reading line. Null when saved by an app before 0.8.0. */
   offset?: number | null;
   pages: number | null;
   completed: boolean;
@@ -167,9 +167,6 @@ export type Update = ChapterBrief & {
   in_library?: boolean;
 };
 
-export type Finished = { chapter_id: number; series_id: number; completed_at: string };
-
-export type Week = { since: string; read: Finished[] };
 
 export type ServerInfo = {
   app: string;
@@ -404,11 +401,6 @@ export class Client {
 
   continueReading(limit = 20): Promise<SeriesCard[]> {
     return this.request(`/api/continue?limit=${limit}`);
-  }
-
-  /** Chapters read to their end since `since` (ManhuaReader 0.6.0 and later): the reading week. */
-  week(since: Date): Promise<Week> {
-    return this.request(`/api/week?since=${encodeURIComponent(since.toISOString())}`);
   }
 
   updates(limit = 50, scope: Scope = 'server'): Promise<Update[]> {

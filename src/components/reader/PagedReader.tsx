@@ -172,6 +172,8 @@ export const PagedReader = forwardRef<ReaderHandle, Props>(function PagedReader(
   const drag = useRef(new Animated.Value(0)).current;
   const animating = useRef(false);
   const zoomed = useRef(false);
+  /** Turned past the last item while the next chapter was still on its way: turn once it is here. */
+  const pending = useRef(false);
   const scrollers = useRef(new Map<string, Scroller>());
   const sign = rtl ? -1 : 1; // where the next page lies: right (left to right) or left
   const pageWidth = maxWidth > 0 ? Math.min(width, maxWidth) : width;
@@ -281,13 +283,21 @@ export const PagedReader = forwardRef<ReaderHandle, Props>(function PagedReader(
         }
       }
       const target = i + (dir === 'next' ? 1 : -1);
+      pending.current = false;
       if (target < 0) edge('prev');
       else if (target < its.length) slide(target, animated);
+      else pending.current = its[i]?.kind === 'end'; // the next chapter may still be loading
     },
     [height, slide],
   );
 
   useImperativeHandle(ref, () => ({ go: (dir) => turn(dir), toItem: (i) => slide(i, false) }), [turn, slide]);
+
+  useEffect(() => {
+    if (!pending.current || index + 1 >= items.length) return;
+    pending.current = false;
+    slide(index + 1, false);
+  }, [items.length, index, slide]);
 
   const pan = useMemo(
     () =>

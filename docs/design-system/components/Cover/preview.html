@@ -1,0 +1,43 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ManhuaReader</title>
+<style>
+  html, body { margin:0; height:100%; }
+  body { background:var(--background); color:var(--foreground); font-family:var(--font-sans); overflow:hidden; }
+  .cover { position:relative; width:960px; height:288px; overflow:hidden; }
+  .band { position:absolute; left:0; top:0; display:block; }
+  .seal { fill:var(--seal); }
+  .ink { fill:var(--foreground); }
+  .tamago { fill:var(--stock-tamago); }
+  .sakura { fill:var(--stock-sakura); }
+  .blk { rx:var(--radius-lg); }
+  .on-seal { fill:var(--seal-foreground); }
+  .on-ink { fill:var(--background); }
+  .on-stock { fill:var(--on-stock); }
+  .words { position:absolute; left:var(--space-6); right:var(--space-6); bottom:var(--space-6); }
+  .name { margin:0; font-family:var(--font-display); font-weight:400; font-size:64px; line-height:.95; color:var(--foreground); white-space:nowrap; }
+  .tag { margin:var(--space-2) 0 0 2px; max-width:440px; font-size:14px; line-height:20px; font-weight:500; color:var(--muted-foreground); }
+</style>
+</head>
+<body>
+<div class="cover">
+<svg class="band" viewBox="0 0 960 112" width="960" height="112" aria-hidden="true">
+<!--
+  blocks      seal 384×112 bled off the top-left (the one hue, largest) · foreground 280×112 (ink) · stock-tamago 136×112 · stock-sakura 136×112 bled off the right (newsprint, for relief): the full top band, 39% of 960×288
+  arrangement a strip of unequal bands across the top, space-2 gutters between them like panels on a page; top-band skeleton because the name is wider than 440px at 64px
+  pattern     dots, from "Grey is screentone": one halftone run crossing every block, two staggered rows whose dots grow from left to right, each in the ink of the block it lands on
+  scales      band space-16 + space-12 tall; gutters space-2; dot pitch space-12, rows space-12 apart; block corners radius-lg, the outer two blocks drawn past the edge so they bleed; dots are discs (r = half their width)
+-->
+<rect class="seal blk" x="-24" y="-24" width="408" height="136"/><rect class="ink blk" x="392" y="-24" width="280" height="136"/><rect class="tamago blk" x="680" y="-24" width="136" height="136"/><rect class="sakura blk" x="824" y="-24" width="160" height="136"/>
+<circle class="on-seal" cx="24" cy="32" r="2.2"/><circle class="on-seal" cx="72" cy="32" r="2.8"/><circle class="on-seal" cx="120" cy="32" r="3.4"/><circle class="on-seal" cx="168" cy="32" r="4.1"/><circle class="on-seal" cx="216" cy="32" r="4.8"/><circle class="on-seal" cx="264" cy="32" r="5.6"/><circle class="on-seal" cx="312" cy="32" r="6.4"/><circle class="on-seal" cx="360" cy="32" r="7.2"/><circle class="on-ink" cx="408" cy="32" r="8.1"/><circle class="on-ink" cx="456" cy="32" r="9"/><circle class="on-ink" cx="504" cy="32" r="9.8"/><circle class="on-ink" cx="552" cy="32" r="10.8"/><circle class="on-ink" cx="600" cy="32" r="11.7"/><circle class="on-ink" cx="648" cy="32" r="12.6"/><circle class="on-stock" cx="696" cy="32" r="13.6"/><circle class="on-stock" cx="744" cy="32" r="14.5"/><circle class="on-stock" cx="792" cy="32" r="15.5"/><circle class="on-stock" cx="888" cy="32" r="17.5"/><circle class="on-stock" cx="936" cy="32" r="18.5"/><circle class="on-seal" cx="48" cy="80" r="2.5"/><circle class="on-seal" cx="96" cy="80" r="3.1"/><circle class="on-seal" cx="144" cy="80" r="3.7"/><circle class="on-seal" cx="192" cy="80" r="4.5"/><circle class="on-seal" cx="240" cy="80" r="5.2"/><circle class="on-seal" cx="288" cy="80" r="6"/><circle class="on-seal" cx="336" cy="80" r="6.8"/><circle class="on-ink" cx="432" cy="80" r="8.5"/><circle class="on-ink" cx="480" cy="80" r="9.4"/><circle class="on-ink" cx="528" cy="80" r="10.3"/><circle class="on-ink" cx="576" cy="80" r="11.2"/><circle class="on-ink" cx="624" cy="80" r="12.1"/><circle class="on-stock" cx="720" cy="80" r="14"/><circle class="on-stock" cx="768" cy="80" r="15"/><circle class="on-stock" cx="864" cy="80" r="17"/><circle class="on-stock" cx="912" cy="80" r="18"/>
+</svg>
+<div class="words">
+<h1 class="name">ManhuaReader</h1>
+<p class="tag">Black ink, white paper, and one red seal for what is yours.</p>
+</div>
+</div>
+</body>
+</html>

@@ -1,6 +1,6 @@
-import type { SeriesCard } from '../api';
+import type { SeriesCard, Update } from '../api';
 import { chaptersToTidy, TIDY_AFTER_MS } from '../downloads';
-import { chaptersPerDay, discover, greeting, homeLine, isoWeek, readAgain, shortReads, startOfWeek, todayIndex, weekLine } from '../home';
+import { discover, greeting, homeLine, newSeriesOf, readAgain, seriesOf, shortReads } from '../home';
 
 const card = (id: number, over: Partial<SeriesCard> = {}): SeriesCard => ({
   id,
@@ -18,31 +18,6 @@ const card = (id: number, over: Partial<SeriesCard> = {}): SeriesCard => ({
   latest_chapter: null,
   next: null,
   ...over,
-});
-
-describe('reading week', () => {
-  const sunday = new Date(2026, 11, 6, 20, 0); // Sunday 6 December 2026, evening
-
-  test('weeks start on Monday', () => {
-    expect(startOfWeek(sunday)).toEqual(new Date(2026, 10, 30));
-    expect(startOfWeek(new Date(2026, 10, 30, 0, 1))).toEqual(new Date(2026, 10, 30));
-    expect(todayIndex(sunday)).toBe(6);
-  });
-
-  test('ISO week numbers', () => {
-    expect(isoWeek(sunday)).toBe(49);
-    expect(isoWeek(new Date(2026, 0, 1))).toBe(1);
-    expect(isoWeek(new Date(2027, 0, 1))).toBe(53);
-  });
-
-  test('chapters are counted on the day they were finished', () => {
-    const at = (d: number, h = 12) => ({ completed_at: new Date(2026, 10, d, h).toISOString() });
-    const per = chaptersPerDay([at(29), at(30, 1), at(30, 23), { completed_at: new Date(2026, 11, 2).toISOString() }, { completed_at: 'x' }], sunday);
-    expect(per).toEqual([2, 0, 1, 0, 0, 0, 0]);
-    expect(weekLine(per)).toBe('3 chapters read, on 2 days');
-    expect(weekLine([1, 0, 0, 0, 0, 0, 0])).toBe('1 chapter read, on 1 day');
-    expect(weekLine([0, 0, 0, 0, 0, 0, 0])).toBeNull();
-  });
 });
 
 describe('home picks', () => {
@@ -83,5 +58,28 @@ describe('home picks', () => {
     const index = { '1': {}, '2': {}, '3': {} } as never;
     const now = 10 * TIDY_AFTER_MS;
     expect(chaptersToTidy(index, { '1': now - TIDY_AFTER_MS, '2': now - 1000, '9': 0 }, now)).toEqual([1]);
+  });
+});
+
+describe('rows of new chapters', () => {
+  const up = (id: number, seriesId: number): Update => ({
+    id,
+    number: id,
+    title: null,
+    label: `Chapter ${id}`,
+    progress: null,
+    series_id: seriesId,
+    series_title: `S${seriesId}`,
+    cover: '',
+    downloaded_at: '2026-12-06T08:00:00Z',
+  });
+
+  test('one per series, the newest first', () => {
+    expect(seriesOf([up(9, 1), up(8, 2), up(7, 1)]).map((u) => u.id)).toEqual([9, 8]);
+  });
+
+  test('new on your server: newest arrivals first, then the rest, never the shelf', () => {
+    const all = [card(1), card(2, { in_library: true }), card(3), card(4, { chapters: 0 })];
+    expect(newSeriesOf(all, [up(5, 3), up(6, 2)]).map((s) => s.id)).toEqual([3, 1]);
   });
 });

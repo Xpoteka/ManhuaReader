@@ -60,6 +60,7 @@ function Navigation() {
         <Stack.Protected guard={status === 'signedIn'}>
           <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Library' }} />
           <Stack.Screen name="series/[id]" options={{ title: '', headerShown: false }} />
+          <Stack.Screen name="more/[kind]" options={{ title: '', headerShown: false }} />
           <Stack.Screen name="read/[id]" options={{ headerShown: false, animation: 'fade' }} />
         </Stack.Protected>
         <Stack.Protected guard={status !== 'signedIn'}>

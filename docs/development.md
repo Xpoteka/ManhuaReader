@@ -22,9 +22,10 @@ src/app/                 screens (file-based routes)
   _layout.tsx            providers, sign-in guard
   login.tsx
   (tabs)/                Home (index), Library (my shelf and everything), Updates, Settings
+  more/[kind].tsx        a Home row in full (Discover, New on your server, Short reads, Read again)
   series/[id].tsx
   read/[id].tsx          the reader
-src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, rows), WeekCard (the Issue),
+src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows),
                          Sheet (menus, confirm), DeviceSheet (saved chapters), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
 src/components/ui/       primitives of the design system: Text, Icon, Button, Badge, Input, Segmented, Switch, Card,
                          Stamp, Seal, Obi, CaptionBox, Balloon, Loader, Tone, Mark, Symbol
@@ -38,8 +39,11 @@ src/lib/
   prefs.tsx              reader settings
   shelf.ts, library.ts   My library: add and remove series, sorting and filters
   metadata.ts            rich metadata helpers (tags, cast, volumes)
-  home.ts                Home: greeting, the week, Discover and the other picks
+  home.ts                Home: greeting, Discover, new series and the other picks
+  links.ts               links to Library, Updates and the more pages that say which scope and search to open
+  useShelfGrid.ts        columns and cover width of a grid of covers
   theme.ts               colours as values, stocks, the one shadow
+public/                  web only: index.html template (tab icon, home screen icon, manifest, theme colour) and the icons it links
 server/                  the ManhuaReader server (see server.md): accounts, progress, libraries, the web app
   app.ts                 the API
   auth.ts                accounts, passwords, sign-ins

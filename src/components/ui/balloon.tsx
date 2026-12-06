@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { lift, useColors } from '@/lib/theme';
@@ -10,6 +11,7 @@ import { Text } from './text';
 export function Balloon({
   children,
   symbol,
+  lead,
   tail = 'down',
   toast,
   className,
@@ -17,6 +19,8 @@ export function Balloon({
 }: {
   children: React.ReactNode;
   symbol?: SymbolName;
+  /** Drawn where the Symbol goes, e.g. the flat Seal of "Added to your library." */
+  lead?: ReactNode;
   tail?: 'down' | 'up' | 'none';
   toast?: boolean;
   className?: string;
@@ -39,10 +43,25 @@ export function Balloon({
           )}
         />
       ) : null}
-      {symbol ? <MrSymbol name={symbol} size={22} color={c.text} ground={c.popover} /> : null}
+      {symbol ? <MrSymbol name={symbol} size={22} color={c.text} ground={c.popover} /> : lead}
       <Text variant="ui" className="shrink text-popover-foreground">
         {children}
       </Text>
     </View>
   );
+}
+
+/** A toast that says what just happened and goes away after a moment: `[message, say]`. */
+export function useToast(ms = 2600): [string | null, (message: string) => void] {
+  const [message, setMessage] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+  const say = (m: string) => {
+    if (timer.current) clearTimeout(timer.current);
+    setMessage(m);
+    timer.current = setTimeout(() => setMessage(null), ms);
+  };
+  return [message, say];
 }

@@ -10,14 +10,12 @@ import { PagedReader } from '@/components/reader/PagedReader';
 import { ReaderHandle, VerticalReader } from '@/components/reader/VerticalReader';
 import { ErrorView, Loading } from '@/components/states';
 import { SealMark } from '@/components/ui/seal';
-import { Stamp } from '@/components/ui/stamp';
 import { DotRow } from '@/components/ui/tone';
 import { Button } from '@/components/ui/button';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import type { ChapterDetail, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
-import { startOfWeek } from '@/lib/home';
 import { endOf, itemOf, Place, startPlace, StripItem, stripItems } from '@/lib/layout';
 import { offlineChapter } from '@/lib/offline';
 import { usePrefs } from '@/lib/prefs';
@@ -77,14 +75,13 @@ function standing(series: SeriesDetail | null, chapterId: number, finished: Read
 
 /**
  * The EndCard: after the last page. The chapter is stamped read, its place in the series as dots, then
- * "To be continued" and the next chapter, or "You're caught up". The tally counts this week's chapters.
+ * "To be continued" and the next chapter, or "You're caught up".
  * The next chapter follows right after the card: scrolling or turning on simply goes on.
  */
 function EndCard({
   chapter,
   series,
   finished,
-  tally,
   mode,
   onNext,
   onClose,
@@ -93,7 +90,6 @@ function EndCard({
   chapter: ChapterDetail;
   series: SeriesDetail | null;
   finished: ReadonlySet<number>;
-  tally: number | null;
   mode: 'vertical' | 'paged';
   onNext: () => void;
   onClose: () => void;
@@ -143,14 +139,6 @@ function EndCard({
           </>
         )}
       </View>
-      {tally !== null ? (
-        <View className="flex-row items-center gap-2" testID="week-tally">
-          <Stamp size="sm" count={tally} className="border-reader" label={`${tally} this week`} />
-          <Text variant="ui" className="text-reader-muted">
-            {tally === 1 ? 'chapter' : 'chapters'} this week
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -188,7 +176,6 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   const [cur, setCur] = useState({ seg: 0, page: 0 });
   const [chrome, setChrome] = useState(true);
   const [series, setSeries] = useState<SeriesDetail | null>(null);
-  const [tallies, setTallies] = useState<Record<number, number>>({});
   const [finished, setFinished] = useState<ReadonlySet<number>>(new Set());
   const [nextState, setNextState] = useState<'idle' | 'loading' | 'failed'>('idle');
   const downloads = useDownloads();
@@ -256,7 +243,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   // ---------------------------------------------------------------- progress
 
-  /** A chapter read to its end: saved as finished, and the end card gets the series and the week's tally. */
+  /** A chapter read to its end: saved as finished, and the end card gets the series (where it stands). */
   const { markFinished } = downloads;
   const finish = useCallback(
     (seg: Seg) => {
@@ -268,11 +255,6 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       markFinished(ch.id);
       if (!client) return;
       if (!series) client.series(ch.series_id).then(setSeries).catch(() => {});
-      void (async () => {
-        await saver?.flush().catch(() => {});
-        const w = await client.week(startOfWeek());
-        setTallies((t) => ({ ...t, [ch.id]: w.read.length + (w.read.some((r) => r.chapter_id === ch.id) ? 0 : 1) }));
-      })().catch(() => {});
     },
     [client, saver, series, markFinished],
   );
@@ -419,7 +401,6 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             chapter={seg.chapter}
             series={series}
             finished={finished}
-            tally={tallies[seg.chapter.id] ?? null}
             mode={mode}
             bottom={last && mode === 'vertical' ? insets.bottom : 0}
             onNext={() => goNext(it.seg)}
@@ -433,7 +414,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         </View>
       );
     },
-    [segs, series, finished, tallies, mode, insets.bottom, goNext, close, nextState],
+    [segs, series, finished, mode, insets.bottom, goNext, close, nextState],
   );
   const endHeight = useCallback(
     (it: StripItem & { kind: 'end' }) => END_HEIGHT + (segs[it.seg]?.chapter.next ? 0 : insets.bottom),
@@ -510,7 +491,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
           pointerEvents="none"
           className="absolute rounded-full bg-black/60 px-2.5 py-0.5"
           style={{ bottom: 8 + insets.bottom, [prefs.direction === 'rtl' && mode === 'paged' ? 'left' : 'right']: 12 }}>
-          <Text variant="caption-strong" className="text-reader-foreground" testID="page-indicator-small">
+          <Text variant="nombre" className="text-reader-foreground" testID="page-indicator-small">
             {page + 1} / {n}
           </Text>
         </View>

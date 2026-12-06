@@ -6,7 +6,7 @@ import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import { AccountSettings } from '@/components/AccountSettings';
 import { AdminSettings } from '@/components/AdminSettings';
-import { host } from '@/components/AppNav';
+import { host, useTabBarSpace } from '@/components/AppNav';
 import { useDeviceSheet } from '@/components/DeviceSheet';
 import { PageHeader } from '@/components/PageHeader';
 import { SettingRow, SettingsCard } from '@/components/SettingsCard';
@@ -27,6 +27,7 @@ export default function Settings() {
   const device = useDeviceSheet();
   const { width } = useWindowDimensions();
   const wide = width >= WIDE_SCREEN;
+  const barSpace = useTabBarSpace();
   const [serverVersion, setServerVersion] = useState<string | null>(null);
   const [cleared, setCleared] = useState(false);
 
@@ -164,7 +165,7 @@ export default function Settings() {
     <ScrollView
       testID="settings"
       className="flex-1 bg-background"
-      contentContainerStyle={{ paddingHorizontal: wide ? 32 : 16, paddingBottom: 40, gap: 24, maxWidth: wide ? 1100 : 640, width: '100%' }}>
+      contentContainerStyle={{ paddingHorizontal: wide ? 32 : 16, paddingBottom: barSpace + 40, gap: 24, maxWidth: wide ? 1100 : 680, width: '100%', alignSelf: 'center' }}>
       <PageHeader
         title="Settings"
         testID="page-title"

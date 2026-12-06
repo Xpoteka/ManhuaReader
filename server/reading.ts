@@ -6,7 +6,7 @@ export type Progress = {
   chapter_id: number;
   series_id: number;
   page: number;
-  /** How far into the page the reader is, 0 (its top) to 1 (its bottom). Null from apps older than 0.7.0. */
+  /** How far into the page the reader is, 0 (its top) to 1 (its bottom). Null from apps older than 0.8.0. */
   offset: number | null;
   pages: number | null;
   completed: boolean;
@@ -81,7 +81,7 @@ export function card(s: Series, progress: Map<number, Progress>, shelf: Set<numb
 }
 
 /**
- * Saves where a reader is in a chapter. Apps that send `offset` (0.7.0 and later) say themselves when a
+ * Saves where a reader is in a chapter. Apps that send `offset` (0.8.0 and later) say themselves when a
  * chapter is finished (`completed`), because the top of a long last page is not its end. Older apps send
  * only the page, and reaching the last page finishes the chapter.
  */

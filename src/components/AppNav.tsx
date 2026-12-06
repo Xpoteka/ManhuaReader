@@ -1,12 +1,16 @@
 /**
  * The app's navigation: a sidebar on wide screens (folding to a rail of icons, remembered on this device),
  * a tab bar on phones. Used as the tab bar of (tabs)/_layout.tsx.
+ *
+ * On phones the tab bar floats over the page instead of closing it off: an inset capsule of translucent paper
+ * with a hairline edge, so the page runs on underneath it. Screens leave room for it with useTabBarSpace().
  */
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { startOfWeek } from '@/lib/home';
+import { WIDE_SCREEN } from '@/lib/layout';
 import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
@@ -26,19 +30,30 @@ export const NAV_ITEMS: Item[] = [
 ];
 const SETTINGS: Item = { name: 'settings', label: 'Settings', icon: 'settings' };
 
+const BAR_HEIGHT = 56;
+const BAR_INSET = 12;
+
+/** Room to leave at the bottom of a tab's page so its end can scroll out from under the floating tab bar. */
+export function useTabBarSpace(): number {
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  if (width >= WIDE_SCREEN) return 0;
+  return BAR_HEIGHT + Math.max(insets.bottom, BAR_INSET) + 12;
+}
+
 export function host(server: string | undefined): string {
   if (!server) return '';
   return server.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
-/** Unread new chapters in my library this week: the Stamp beside Updates. Checked when the tab changes. */
+/** Unread chapters that arrived in my library in the last 7 days: the Stamp beside Updates. Checked when the tab changes. */
 function useNewCount(tab: string | undefined): number {
   const { client } = useSession();
   const [count, setCount] = useState(0);
   useEffect(() => {
     if (!client) return;
     let live = true;
-    const since = startOfWeek().getTime();
+    const since = Date.now() - 7 * 86_400_000;
     client
       .updates(100, 'mine')
       .then((ups) => {
@@ -159,12 +174,18 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
   }
 
   return (
-    <View>
-      <SavingBand />
+    <View
+      pointerEvents="box-none"
+      className="absolute bottom-0 left-0 right-0 items-center gap-2"
+      style={{ paddingBottom: Math.max(insets.bottom, BAR_INSET), paddingLeft: insets.left + BAR_INSET, paddingRight: insets.right + BAR_INSET }}>
+      <SavingBand className="w-full max-w-[520px] overflow-hidden rounded-xl border-hairline border-border" />
       <View
         role="tablist"
-        className="flex-row border-t-rule border-keyline bg-background px-2 pt-1.5"
-        style={{ paddingBottom: Math.max(insets.bottom, 8), paddingLeft: insets.left + 8, paddingRight: insets.right + 8 }}>
+        className={cn(
+          'w-full max-w-[520px] flex-row items-center rounded-full border-hairline border-border bg-background/90 px-1.5',
+          Platform.select({ web: 'backdrop-blur-md' }),
+        )}
+        style={{ height: BAR_HEIGHT }}>
         {[...NAV_ITEMS, SETTINGS].map((i) => {
           const active = current === i.name;
           return (
@@ -175,14 +196,14 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
               aria-selected={active}
               accessibilityLabel={i.label}
               onPress={() => go(i.name)}
-              className="flex-1 items-center gap-0.5">
-              <View className={cn('h-7 w-[52px] items-center justify-center rounded-full', active && 'bg-primary')}>
-                <Icon name={i.icon} size={20} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
+              className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
+              <View>
+                <Icon name={i.icon} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
                 {i.name === 'updates' && fresh ? (
-                  <View className="absolute right-2 top-0.5 h-2 w-2 rounded-full border border-background bg-seal" />
+                  <View className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')} />
                 ) : null}
               </View>
-              <Text className={cn('font-strong text-[11px] leading-[14px]', active ? 'text-foreground' : 'text-muted-foreground')}>{i.label}</Text>
+              <Text className={cn('font-strong text-[10px] leading-[13px]', active ? 'text-primary-foreground' : 'text-muted-foreground')}>{i.label}</Text>
             </Pressable>
           );
         })}
