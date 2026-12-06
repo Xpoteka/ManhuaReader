@@ -32,9 +32,10 @@ export function summaryText(s: ListSyncSummary, name: string): string {
   if (s.read_here) parts.push(`marked ${plural(s.read_here, 'chapter')} read here`);
   if (s.read_there) parts.push(`sent progress for ${plural(s.read_there, 'series', 'series')}`);
   if (s.rated_here + s.rated_there) parts.push(`synced ${plural(s.rated_here + s.rated_there, 'rating')}`);
-  if (!parts.length) return 'Nothing new.';
+  const left = s.skipped_adult ? ` Left out ${plural(s.skipped_adult, '18+ series', '18+ series')}.` : '';
+  if (!parts.length) return `Nothing new.${left}`;
   const text = parts.join(', ');
-  return `${text[0].toUpperCase()}${text.slice(1)}.`;
+  return `${text[0].toUpperCase()}${text.slice(1)}.${left}`;
 }
 
 /** "Signed in as alice, synced 5 minutes ago" for the Lists card. */
@@ -56,6 +57,7 @@ export function ago(iso: string, now = Date.now()): string {
 
 /** "Reading, chapter 12 of 40, 8.5" for one list on a series page. */
 export function entryLine(i: SeriesListInfo): string {
+  if (i.adult_off) return `18+, not synced with ${i.name}`;
   if (i.matched_by === 'none') return `Not on ${i.name}`;
   if (!i.remote_id) return `Not found on ${i.name}`;
   if (!i.on_list) return `Not on your ${i.name} list yet`;

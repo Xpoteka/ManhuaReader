@@ -431,8 +431,11 @@ export function createApp(opts: AppOptions) {
     const row = lists.link(user.id, k);
     const counts = row
       ? (db
-          .prepare('SELECT COUNT(*) AS entries, SUM(series_id IS NOT NULL) AS matched FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id > 0 AND status IS NOT NULL')
-          .get(user.id, k) as { entries: number; matched: number | null })
+          .prepare(
+            `SELECT COUNT(*) AS entries, SUM(series_id IS NOT NULL) AS matched FROM tracker_entries
+             WHERE user_id = ? AND service = ? AND remote_id > 0 AND status IS NOT NULL AND (adult = 0 OR ? = 1)`,
+          )
+          .get(user.id, k, row.sync_adult) as { entries: number; matched: number | null })
       : null;
     return {
       service: k,
@@ -450,6 +453,7 @@ export function createApp(opts: AppOptions) {
       sync_progress: row ? !!row.sync_progress : true,
       sync_ratings: row ? !!row.sync_ratings : true,
       add_to_list: row ? !!row.add_to_list : true,
+      sync_adult: row ? !!row.sync_adult : true,
     };
   }
   const DEFAULT_IMPORT: Status[] = ['reading', 'planning', 'completed', 'paused'];
@@ -520,6 +524,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       sync_progress: bool(body.sync_progress, 'sync_progress'),
       sync_ratings: bool(body.sync_ratings, 'sync_ratings'),
       add_to_list: bool(body.add_to_list, 'add_to_list'),
+      sync_adult: bool(body.sync_adult, 'sync_adult'),
     });
     return listJson(ctx.user, k);
   });
@@ -535,9 +540,10 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     const k = serviceOf(ctx);
     const only = ctx.url.searchParams.get('only');
     const visible = new Map((await visibleSeries(ctx.user)).map((s) => [s.id, s]));
+    const adultOff = !lists.link(ctx.user.id, k)?.sync_adult;
     return lists
       .entries(ctx.user.id, k)
-      .filter((e) => e.status !== null)
+      .filter((e) => e.status !== null && !(adultOff && (e.adult || (e.series_id !== null && visible.get(e.series_id)?.adult))))
       .filter((e) => (only === 'unmatched' ? e.series_id === null : only === 'matched' ? e.series_id !== null : true))
       .filter((e) => e.series_id === null || visible.has(e.series_id))
       .map((e) => ({

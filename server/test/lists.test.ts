@@ -343,6 +343,64 @@ describe('one series', () => {
   });
 });
 
+describe('18+ series', () => {
+  beforeEach(async () => {
+    await r.call('PUT', '/api/settings', { token: admin, body: { show_adult_default: true } });
+  });
+  test('switched off: 18+ entries are not brought over and nothing syncs for them; switched on, they catch up', async () => {
+    sites.al.list = [
+      { mediaId: 1001, status: 'CURRENT', progress: 1, score: 90 }, // Night Garden: 18+ in ManhuaScraper
+      { mediaId: 1666, status: 'CURRENT', progress: 3, score: 0 }, // 18+ on AniList, not on the server
+      { mediaId: 1003, status: 'CURRENT', progress: 0, score: 0 },
+    ];
+    const start = await r.call('POST', '/api/lists/anilist/link', { token: admin, body: {} }); // the admin may see 18+
+    const state = new URL(start.body.url).searchParams.get('state')!;
+    // switch 18+ off before the first sync runs
+    const linked = fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`);
+    await (await linked).text();
+    await r.app.lists.idle();
+    await r.call('PUT', '/api/lists/anilist', { token: admin, body: { sync_adult: false } });
+    await r.call('DELETE', '/api/shelf/1', { token: admin });
+    await r.call('POST', '/api/progress', { token: admin, body: { chapter_ids: [10], read: false } });
+    await r.call('PUT', '/api/series/1/rating', { token: admin, body: { score: null } });
+    r.app.db.prepare('DELETE FROM tracker_entries').run();
+    const s = await r.call('POST', '/api/lists/anilist/sync', { token: admin });
+    assert.equal(s.body.sync_adult, false);
+    assert.equal(s.body.summary.skipped_adult, 2);
+    let mine = (await r.call('GET', '/api/library?scope=mine&all=true', { token: admin })).body as { id: number }[];
+    assert.deepEqual(mine.map((x) => x.id), [3]);
+    assert.equal((await r.call('GET', '/api/series/1', { token: admin })).body.my_rating, null);
+    assert.equal(s.body.unmatched, 0); // Spicy Elsewhere isn't listed as missing either
+    assert.deepEqual((await r.call('GET', '/api/lists/anilist/entries', { token: admin })).body.map((e: any) => e.remote_id), [1003]);
+    // Reading or rating it here doesn't reach AniList
+    await r.call('PUT', '/api/progress/10', { token: admin, body: { page: 1, pages: 2 } });
+    await r.call('PUT', '/api/series/1/rating', { token: admin, body: { score: 40 } });
+    await r.call('PUT', '/api/shelf/1', { token: admin });
+    await r.app.lists.idle();
+    assert.ok(!sites.al.saves.some((x) => x.mediaId === 1001));
+    const t = (await r.call('GET', '/api/series/1/lists', { token: admin })).body;
+    assert.equal(t.lists.find((x: any) => x.service === 'anilist').adult_off, true);
+    // On again: treated as first seen; ours wins for the rating set here, progress catches up
+    await r.call('PUT', '/api/lists/anilist', { token: admin, body: { sync_adult: true } });
+    const again = await r.call('POST', '/api/lists/anilist/sync', { token: admin });
+    assert.equal(again.body.summary.skipped_adult, 0);
+    assert.equal(sites.al.list.find((e) => e.mediaId === 1001)!.score, 40);
+    assert.equal(again.body.unmatched, 1);
+  });
+
+  test("MyAnimeList's 18+ flag counts too", async () => {
+    sites.mal.list = [{ id: 1111, status: 'reading', num_chapters_read: 0, score: 0 }];
+    scraper.series[0].adult = false; // only MyAnimeList says it is 18+
+    await link('mal', admin);
+    await r.call('PUT', '/api/lists/mal', { token: admin, body: { sync_adult: false } });
+    r.app.db.prepare('DELETE FROM tracker_entries').run();
+    await r.call('DELETE', '/api/shelf/1', { token: admin });
+    const s = await r.call('POST', '/api/lists/mal/sync', { token: admin });
+    assert.equal(s.body.summary.skipped_adult, 1);
+    assert.equal((await r.call('GET', '/api/library?scope=mine&all=true', { token: admin })).body.length, 0);
+  });
+});
+
 test('titles are compared without case, accents or punctuation', () => {
   assert.equal(normalizeTitle('Solo Leveling: Ragnarök!'), normalizeTitle('solo leveling ragnarok'));
   assert.notEqual(normalizeTitle('Tower of God'), normalizeTitle('Tower of Gods'));

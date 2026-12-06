@@ -272,6 +272,8 @@ export type ListSyncSummary = {
   read_there: number;
   rated_here: number;
   rated_there: number;
+  /** 18+ entries left alone (18+ switched off for this list). */
+  skipped_adult?: number;
 };
 
 /** One list site for the signed-in reader: linked or not, and how it syncs. */
@@ -294,6 +296,8 @@ export type ListLink = {
   sync_progress: boolean;
   sync_ratings: boolean;
   add_to_list: boolean;
+  /** Off: 18+ series are left out of this list's sync, both ways. */
+  sync_adult?: boolean;
 };
 
 export type ListEntry = {
@@ -340,6 +344,8 @@ export type SeriesListInfo = {
   progress: number | null;
   score: number | null;
   total_chapters: number | null;
+  /** An 18+ series and the reader left 18+ out of this list: nothing syncs for it. */
+  adult_off?: boolean;
 };
 
 export type SeriesLists = { rating: number | null; lists: SeriesListInfo[] };
@@ -583,7 +589,10 @@ export class Client {
     return this.request(`/api/lists/${service}`, { method: 'DELETE' });
   }
 
-  updateList(service: ListService, body: { import_statuses?: ListStatus[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean }): Promise<ListLink> {
+  updateList(
+    service: ListService,
+    body: { import_statuses?: ListStatus[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean; sync_adult?: boolean },
+  ): Promise<ListLink> {
     return this.request(`/api/lists/${service}`, { method: 'PUT', body });
   }
 

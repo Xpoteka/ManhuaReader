@@ -44,6 +44,8 @@ export type TrackerRow = {
   sync_progress: number;
   sync_ratings: number;
   add_to_list: number;
+  /** 0: 18+ series are left out (not brought over, no progress or ratings either way). */
+  sync_adult: number;
   linked_at: string;
   last_sync_at: string | null;
   last_error: string | null;
@@ -68,6 +70,8 @@ export type EntryRow = {
   local_score: number | null;
   imported: number;
   synced_at: string | null;
+  /** 18+ on the site or in ManhuaScraper. */
+  adult: number;
 };
 
 export type Summary = {
@@ -85,6 +89,8 @@ export type Summary = {
   read_there: number;
   rated_here: number;
   rated_there: number;
+  /** 18+ entries left alone because the reader switched 18+ off for this list. */
+  skipped_adult: number;
 };
 
 type Pending = { userId: number; key: ServiceKey; verifier: string; redirect: string; web: boolean; at: number };
@@ -257,14 +263,18 @@ export class ListSync {
     this.db.prepare('DELETE FROM trackers WHERE user_id = ? AND service = ?').run(userId, key);
   }
 
-  updateLink(userId: number, key: ServiceKey, o: { import_statuses?: Status[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean }): TrackerRow {
+  updateLink(
+    userId: number,
+    key: ServiceKey,
+    o: { import_statuses?: Status[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean; sync_adult?: boolean },
+  ): TrackerRow {
     if (!this.link(userId, key)) throw new HttpError(404, `${this.services[key].name} isn't linked`);
     if (o.import_statuses) {
       const bad = o.import_statuses.filter((s) => !(STATUSES as readonly string[]).includes(s));
       if (bad.length) throw new HttpError(400, `Unknown status: ${bad.join(', ')}`);
       this.db.prepare('UPDATE trackers SET import_statuses = ? WHERE user_id = ? AND service = ?').run(o.import_statuses.join(','), userId, key);
     }
-    for (const k of ['sync_progress', 'sync_ratings', 'add_to_list'] as const) {
+    for (const k of ['sync_progress', 'sync_ratings', 'add_to_list', 'sync_adult'] as const) {
       if (o[k] !== undefined) this.db.prepare(`UPDATE trackers SET ${k} = ? WHERE user_id = ? AND service = ?`).run(o[k] ? 1 : 0, userId, key);
     }
     return this.link(userId, key)!;
@@ -373,7 +383,7 @@ export class ListSync {
     const shelf = shelfIds(this.db, userId);
     let progress = progressMap(this.db, userId);
     const old = new Map(this.entries(userId, key).map((e) => [e.remote_id, e]));
-    const sum: Summary = { at: nowIso(), entries: remote.length, matched: 0, unmatched: 0, added: 0, listed: 0, read_here: 0, read_there: 0, rated_here: 0, rated_there: 0 };
+    const sum: Summary = { at: nowIso(), entries: remote.length, matched: 0, unmatched: 0, added: 0, listed: 0, read_here: 0, read_there: 0, rated_here: 0, rated_there: 0, skipped_adult: 0 };
     const notHere = this.notOnSite(userId, key);
     const seen = new Set<number>();
     const listed = new Set<number>();
@@ -390,6 +400,14 @@ export class ListSync {
       }
       if (sid !== null && by !== 'manual' && notHere.has(sid)) [sid, by] = [null, null]; // the reader said: not this one
       if (sid !== null && !byId.has(sid)) [sid, by] = [null, null]; // deleted from ManhuaScraper
+      const adult = r.adult || (sid !== null && !!byId.get(sid)?.adult);
+      if (adult && !row.sync_adult) {
+        // 18+ left out: remember the entry, touch nothing. Switched back on, it counts as first seen.
+        sum.skipped_adult++;
+        if (sid !== null) listed.add(sid);
+        this.saveEntry(userId, key, r, sid, by, before?.imported ?? 0, before?.local_score ?? null, true, false);
+        continue;
+      }
       let imported = before?.imported ?? 0;
       let local: number | null = null;
       if (sid === null) sum.unmatched++;
@@ -442,7 +460,7 @@ export class ListSync {
           Object.assign(r, after);
         }
       }
-      this.saveEntry(userId, key, r, sid, by, imported, local);
+      this.saveEntry(userId, key, r, sid, by, imported, local, adult);
     }
 
     // Gone from the list there: keep what we knew (so it isn't put back), without a status.
@@ -457,6 +475,7 @@ export class ListSync {
       const known = new Set((this.db.prepare('SELECT series_id FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id IS NOT NULL').all(userId, key) as { series_id: number }[]).map((x) => x.series_id));
       for (const sid of shelf) {
         if (listed.has(sid) || known.has(sid) || notHere.has(sid)) continue;
+        if (!row.sync_adult && byId.get(sid)?.adult) continue;
         const rid = remoteIdFor(key, sid, idList);
         if (!rid || old.has(rid)) continue;
         if (await this.addToList(row, svc, sid, rid, byId.get(sid), progress)) sum.listed++;
@@ -465,16 +484,26 @@ export class ListSync {
     return sum;
   }
 
-  private saveEntry(userId: number, key: ServiceKey, r: Remote, sid: number | null, by: string | null, imported: number, local: number | null): void {
+  private saveEntry(
+    userId: number,
+    key: ServiceKey,
+    r: Remote,
+    sid: number | null,
+    by: string | null,
+    imported: number,
+    local: number | null,
+    adult = r.adult,
+    synced = true,
+  ): void {
     this.db
       .prepare(
-        `INSERT INTO tracker_entries (user_id, service, remote_id, series_id, matched_by, title, alt_titles, cover, total_chapters, status, progress, score, local_score, imported, synced_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO tracker_entries (user_id, service, remote_id, series_id, matched_by, title, alt_titles, cover, total_chapters, status, progress, score, local_score, imported, synced_at, adult)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, service, remote_id) DO UPDATE SET series_id = excluded.series_id, matched_by = excluded.matched_by, title = excluded.title,
            alt_titles = excluded.alt_titles, cover = excluded.cover, total_chapters = excluded.total_chapters, status = excluded.status,
-           progress = excluded.progress, score = excluded.score, local_score = excluded.local_score, imported = excluded.imported, synced_at = excluded.synced_at`,
+           progress = excluded.progress, score = excluded.score, local_score = excluded.local_score, imported = excluded.imported, synced_at = excluded.synced_at, adult = excluded.adult`,
       )
-      .run(userId, key, r.remote_id, sid, by, r.title, JSON.stringify(r.alt_titles), r.cover, r.total_chapters, r.status, r.progress, r.score, local, imported, nowIso());
+      .run(userId, key, r.remote_id, sid, by, r.title, JSON.stringify(r.alt_titles), r.cover, r.total_chapters, r.status, r.progress, r.score, local, imported, synced ? nowIso() : null, adult ? 1 : 0);
   }
 
   /** Puts a series onto the list: "reading" once started, else "planning", with the reader's rating. */
@@ -490,7 +519,7 @@ export class ListSync {
       Object.assign(current, await this.withToken(row, (t) => svc.save(t, rid, change)));
     }
     const was = this.db.prepare('SELECT matched_by FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?').get(row.user_id, row.service, rid) as { matched_by: string | null } | undefined;
-    this.saveEntry(row.user_id, row.service, current, sid, was?.matched_by === 'manual' ? 'manual' : 'id', 1, local);
+    this.saveEntry(row.user_id, row.service, current, sid, was?.matched_by === 'manual' ? 'manual' : 'id', 1, local, current.adult || !!series?.adult);
     return true;
   }
 
@@ -521,6 +550,7 @@ export class ListSync {
           .prepare("SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL, remote_id LIMIT 1")
           .get(userId, row.service, seriesId) as EntryRow | undefined;
         if (this.notOnSite(userId, row.service).has(seriesId)) return;
+        if (!fresh.sync_adult && (series?.adult || entry?.adult)) return; // 18+ left out of this list
         if (!entry || entry.status === null) {
           const onShelf = shelfIds(this.db, userId).has(seriesId);
           const mine = localProgress(series, progress);
@@ -576,6 +606,8 @@ export class ListSync {
         progress: e?.progress ?? null,
         score: e?.score ?? null,
         total_chapters: e?.total_chapters ?? null,
+        /** 18+ and the reader left 18+ out of this list: nothing syncs for it. */
+        adult_off: !!row && !row.sync_adult && (!!ids?.adult || !!e?.adult),
       };
     });
   }

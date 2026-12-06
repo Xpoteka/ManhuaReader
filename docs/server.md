@@ -57,12 +57,12 @@ See [AniList and MyAnimeList](lists.md). `{site}` is `anilist` or `mal`.
 | --- | --- | --- |
 | `GET` | `/api/lists` | Each site: `available` (an admin set it up), `linked`, `account`, `last_sync_at`, `last_error`, `last_summary`, `entries`, `unmatched`, `import_statuses`, `sync_progress`, `sync_ratings`, `add_to_list`. |
 | `POST` | `/api/lists/{site}/link` | `{"web": true}` → `{"url"}`: the site's sign-in page. It sends the browser back to `/api/lists/{site}/callback` (no sign-in needed; a one-time state names the account), which links the account and syncs, then shows a page saying so (`web`: redirects to `/settings?list={site}&linked=1`). `409` when no admin set the site up. |
-| `PUT` | `/api/lists/{site}` | Any of `import_statuses` (`reading`, `planning`, `completed`, `paused`, `dropped`), `sync_progress`, `sync_ratings`, `add_to_list`. |
+| `PUT` | `/api/lists/{site}` | Any of `import_statuses` (`reading`, `planning`, `completed`, `paused`, `dropped`), `sync_progress`, `sync_ratings`, `add_to_list`, `sync_adult` (`false`: 18+ series are left out both ways; their entries are not counted or listed). |
 | `DELETE` | `/api/lists/{site}` | Unlinks: forgets the tokens and what the list held. |
-| `POST` | `/api/lists/{site}/sync` | Syncs now; returns the site plus `summary` (`added`, `listed`, `read_here`, `read_there`, `rated_here`, `rated_there`, `matched`, `unmatched`). `409` when the sign-in ended. |
+| `POST` | `/api/lists/{site}/sync` | Syncs now; returns the site plus `summary` (`added`, `listed`, `read_here`, `read_there`, `rated_here`, `rated_there`, `matched`, `unmatched`, `skipped_adult`). `409` when the sign-in ended. |
 | `GET` | `/api/lists/{site}/entries?only=unmatched` | What is on the list, with `series_id` (`null`: not on this server) and `matched_by` (`id`, `title`, `manual`). |
 | `GET` | `/api/lists/{site}/search?q=` | Search the site (to pick an entry by hand). |
-| `GET` | `/api/series/{id}/lists` | `{"rating", "lists": [{"service", "linked", "remote_id", "url", "matched_by", "on_list", "status", "progress", "score", "total_chapters"}]}`. |
+| `GET` | `/api/series/{id}/lists` | `{"rating", "lists": [{"service", "linked", "remote_id", "url", "matched_by", "on_list", "status", "progress", "score", "total_chapters", "adult_off"}]}`. `adult_off`: an 18+ series on a list with 18+ switched off. |
 | `PUT` | `/api/series/{id}/lists/{site}` | `{"remote_id": 105398}` picks the entry for the series; `{"remote_id": null}`: it isn't on that site. |
 
 18+ series, chapters, tags and related series are left out for accounts that don't see 18+ (not allowed, their own choice, or the server default).

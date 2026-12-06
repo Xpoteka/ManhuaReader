@@ -98,17 +98,19 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
             <Text variant="ui-strong">{l.name}</Text>
             <Text variant="caption" className="text-muted-foreground" numberOfLines={2}>
               {entryLine(l)}
-              {l.title && l.matched_by !== 'id' && l.title !== title ? `, as ${l.title}` : ''}
+              {l.title && !l.adult_off && l.matched_by !== 'id' && l.title !== title ? `, as ${l.title}` : ''}
             </Text>
           </View>
           {l.url ? <Button title="Open" icon="external" variant="ghost" size="sm" onPress={() => void Linking.openURL(l.url!)} /> : null}
-          <Button
-            testID={`series-list-${l.service}-change`}
-            title={l.remote_id ? 'Change' : 'Find'}
-            variant="outline"
-            size="sm"
-            onPress={() => setPicking(l)}
-          />
+          {!l.adult_off ? (
+            <Button
+              testID={`series-list-${l.service}-change`}
+              title={l.remote_id ? 'Change' : 'Find'}
+              variant="outline"
+              size="sm"
+              onPress={() => setPicking(l)}
+            />
+          ) : null}
         </View>
       ))}
       {error ? (
