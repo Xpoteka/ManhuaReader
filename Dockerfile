@@ -1,6 +1,5 @@
-# ManhuaReader: its own server (accounts, reading progress, libraries) and the web app, in one image.
-# docker run -p 8788:8080 -v ./data:/data \
-#   -e MANHUASCRAPER_URL=http://nas:8787 -e MANHUASCRAPER_API_KEY=<key> ghcr.io/xpoteka/manhuareader
+# ManhuaReader: its own server (library scanner, metadata, accounts, reading progress) and the web app, in one image.
+# docker run -p 8788:8080 -v ./data:/data -v /path/to/manga:/library:ro ghcr.io/xpoteka/manhuareader
 #
 # The server is plain TypeScript run by Node (type stripping, node:sqlite): no dependencies and no
 # native modules, so the final stage only copies files (no RUN: it builds for arm64 without QEMU).
@@ -19,6 +18,7 @@ ENV NODE_ENV=production \
     PORT=8080 \
     MANHUAREADER_DATA=/data \
     MANHUAREADER_WEB=/app/dist \
+    MANHUAREADER_LIBRARY=/library \
     MANHUASCRAPER_URL="" \
     MANHUASCRAPER_API_KEY=""
 COPY package.json ./

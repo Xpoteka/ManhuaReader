@@ -96,8 +96,8 @@ export type ChapterItem = ChapterBrief & {
 };
 
 /**
- * Rich metadata from AniList, MangaDex and MangaUpdates (ManhuaScraper 2.2.0 and later; missing on
- * older servers). Every field can be null or empty: not every series is described anywhere.
+ * Rich metadata from AniList, MangaDex and MangaUpdates (looked up by the ManhuaReader server since
+ * 1.0.0). Every field can be null or empty: not every series is described anywhere.
  */
 export type SeriesMetadata = {
   /** Wide banner image (API path), or null. */
@@ -169,7 +169,6 @@ export type Update = ChapterBrief & {
   in_library?: boolean;
 };
 
-
 export type ServerInfo = {
   app: string;
   version: string;
@@ -217,6 +216,8 @@ export type Me = Omit<User, 'show_adult'> & {
   /** The server's default for accounts that did not choose. */
   server_shows_adult: boolean;
   can_change_password: boolean;
+  /** ManhuaScraper is connected (1.0.0): requests and the release calendar are there. */
+  scraper?: boolean;
 };
 
 export type MeUpdate = {
@@ -229,7 +230,120 @@ export type MeUpdate = {
 /** The answer to a change; `token` is set when the password changed (the old token stopped working). */
 export type MeUpdated = Me & { token?: string };
 
-export type ImportSummary = { at: string; users_added: string[]; users_matched: string[]; progress: number; shelf: number };
+/** A folder on the server that ManhuaReader reads series from (1.0.0). */
+export type LibraryFolder = { id: number; path: string; added_at: string };
+
+export type LibraryStatus = {
+  libraries: LibraryFolder[];
+  scan: { running: boolean; started_at: string | null; finished_at: string | null; error: string | null; folders: number; changed: number };
+  counts: { series: number; chapters: number; with_sidecar: number; orphan_progress: number; matched: number; unmatched: number; pending: number };
+  metadata: boolean;
+};
+
+/** A possible entry on MangaUpdates or AniList for a series. */
+export type MatchCandidate = {
+  site: 'anilist' | 'mangaupdates';
+  id: number;
+  title: string;
+  alt_titles: string[];
+  year: string | null;
+  type: string | null;
+  cover: string | null;
+  adult: boolean;
+  score: number;
+  url: string;
+};
+
+export type MetaIds = { anilist: number | null; mal: number | null; mangadex: string | null; mangaupdates: number | null };
+
+export type SeriesMatch = {
+  series_id: number;
+  title: string;
+  folder: string | null;
+  matched_by: string | null;
+  manual: boolean;
+  ids: MetaIds;
+  adult_override: boolean | null;
+  candidates: MatchCandidate[];
+};
+
+export type Unmatched = { series_id: number; title: string; candidates: MatchCandidate[]; error: string | null };
+
+/** What ManhuaScraper says about a series: still downloading, missing chapters, the next release. */
+export type ScraperSeries = {
+  id: number;
+  title: string;
+  monitored: boolean;
+  missing: number;
+  queued: number;
+  downloading: number;
+  locked: number;
+  latest_chapter: number | null;
+  forecast: {
+    status: string;
+    next_chapter: number | null;
+    next_at: string | null;
+    next_kind: string | null;
+    rhythm: string | null;
+    overdue_days: number | null;
+    last_release_at: string | null;
+  } | null;
+};
+
+export type RequestStatus = 'pending' | 'approved' | 'denied' | 'available';
+
+export type SeriesRequest = {
+  id: number;
+  indexer: string;
+  indexer_id: string;
+  title: string;
+  cover: string | null;
+  year: string | null;
+  type: string | null;
+  adult: boolean;
+  status: RequestStatus;
+  note: string | null;
+  series_id: number | null;
+  requested_by: string | null;
+  mine: boolean;
+  created_at: string;
+  decided_at: string | null;
+};
+
+/** A MangaUpdates search result to ask for. */
+export type Discovered = {
+  indexer: string;
+  indexer_id: string;
+  title: string;
+  alt_titles: string[];
+  year: string | null;
+  type: string | null;
+  cover: string | null;
+  adult: boolean;
+  url: string;
+  series_id: number | null;
+  request: { id: number; status: RequestStatus; mine: boolean } | null;
+};
+
+export type CalendarEntry = {
+  title: string;
+  kind: string;
+  at: string;
+  status: string;
+  numbers?: number[];
+  series_id: number | null;
+  scraper_series_id: number;
+  cover: string | null;
+};
+
+export type ReleaseCalendar = {
+  connected: boolean;
+  start?: string;
+  end?: string;
+  now?: string;
+  entries: CalendarEntry[];
+  watch: (CalendarEntry & { overdue_days?: number | null })[];
+};
 
 /** The list sites a reader can link (ManhuaReader 0.9.0 and later). */
 export type ListService = 'anilist' | 'mal';
@@ -244,7 +358,11 @@ export type ServerSettings = {
   scraper_api_key_set: boolean;
   scraper_api_key_hint: string | null;
   show_adult_default: boolean;
-  last_import: ImportSummary | null;
+  /** Metadata from AniList, MangaUpdates and MangaDex is looked up (1.0.0). */
+  metadata?: boolean;
+  libraries?: LibraryFolder[];
+  /** What to paste into ManhuaScraper's Settings, Reader apps, so new chapters show up at once. */
+  library_hook?: { url: string; secret: string };
   /** The address readers open ManhuaReader at, for the list sites' way back ('' = the one in use). */
   public_url?: string;
   lists?: Record<ListService, ListSiteSettings>;
@@ -254,6 +372,7 @@ export type SettingsUpdate = {
   scraper_url?: string;
   scraper_api_key?: string;
   show_adult_default?: boolean;
+  metadata?: boolean;
   public_url?: string;
   anilist_client_id?: string;
   anilist_client_secret?: string;
@@ -570,8 +689,84 @@ export class Client {
   }
 
   /** Checks the connection to ManhuaScraper. */
-  testScraper(): Promise<{ ok: boolean; app: string; version: string; series: number }> {
+  testScraper(): Promise<{ ok: boolean; app: string; version: string }> {
     return this.request('/api/settings/test', { method: 'POST' });
+  }
+
+  // ---------------------------------------------------------------- the library folders and metadata (admins, 1.0.0)
+
+  libraryStatus(): Promise<LibraryStatus> {
+    return this.request('/api/admin/library');
+  }
+
+  addLibrary(path: string): Promise<LibraryStatus> {
+    return this.request('/api/admin/libraries', { method: 'POST', body: { path } });
+  }
+
+  removeLibrary(id: number): Promise<LibraryStatus> {
+    return this.request(`/api/admin/libraries/${id}`, { method: 'DELETE' });
+  }
+
+  /** Reads every library folder again (`wait`: answer when done). */
+  scanLibrary(wait = false): Promise<LibraryStatus> {
+    return this.request('/api/admin/library/scan', { method: 'POST', body: { wait } });
+  }
+
+  unmatched(): Promise<Unmatched[]> {
+    return this.request('/api/admin/matches');
+  }
+
+  seriesMatch(seriesId: number, q?: string): Promise<SeriesMatch> {
+    return this.request(`/api/series/${seriesId}/match${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  }
+
+  /** Use these entries for the series' metadata, or none (`none`), or find them again (`auto`). */
+  setSeriesMatch(seriesId: number, body: Partial<MetaIds> | { none: true } | { auto: true }): Promise<{ ok: boolean; metadata: string }> {
+    return this.request(`/api/series/${seriesId}/match`, { method: 'PUT', body });
+  }
+
+  /** Marks a series 18+ or not by hand; null: as the files and sites say. */
+  setSeriesAdult(seriesId: number, adult: boolean | null): Promise<{ series_id: number; adult: boolean; override: boolean | null }> {
+    return this.request(`/api/series/${seriesId}/adult`, { method: 'PUT', body: { adult } });
+  }
+
+  // ---------------------------------------------------------------- ManhuaScraper, optional (1.0.0)
+
+  seriesScraper(seriesId: number): Promise<{ connected: boolean; series: ScraperSeries | null; error?: string }> {
+    return this.request(`/api/series/${seriesId}/scraper`);
+  }
+
+  discover(q: string): Promise<Discovered[]> {
+    return this.request(`/api/discover?q=${encodeURIComponent(q)}`);
+  }
+
+  requests(): Promise<{ connected: boolean; requests: SeriesRequest[] }> {
+    return this.request('/api/requests');
+  }
+
+  requestSeries(body: {
+    indexer_id: string;
+    title: string;
+    cover?: string | null;
+    year?: string | null;
+    type?: string | null;
+    adult?: boolean;
+    note?: string;
+  }): Promise<SeriesRequest> {
+    return this.request('/api/requests', { method: 'POST', body: { indexer: 'mangaupdates', ...body } });
+  }
+
+  decideRequest(id: number, status: 'approved' | 'denied', note?: string): Promise<SeriesRequest> {
+    return this.request(`/api/requests/${id}`, { method: 'PUT', body: { status, ...(note !== undefined ? { note } : {}) } });
+  }
+
+  cancelRequest(id: number): Promise<{ ok: boolean }> {
+    return this.request(`/api/requests/${id}`, { method: 'DELETE' });
+  }
+
+  calendar(start?: string, end?: string): Promise<ReleaseCalendar> {
+    const q = [start ? `start=${start}` : '', end ? `end=${end}` : ''].filter(Boolean).join('&');
+    return this.request(`/api/calendar${q ? `?${q}` : ''}`);
   }
 
   // ---------------------------------------------------------------- the reader's own lists (0.9.0)
@@ -620,10 +815,5 @@ export class Client {
   /** The reader's rating, 1 to 100 (null clears it). */
   rate(seriesId: number, score: number | null): Promise<{ series_id: number; rating: number | null }> {
     return this.request(`/api/series/${seriesId}/rating`, { method: 'PUT', body: { score } });
-  }
-
-  /** Brings over the accounts, progress and libraries ManhuaScraper 2.x kept (safe to repeat). */
-  importFromScraper(): Promise<ImportSummary> {
-    return this.request('/api/settings/import', { method: 'POST' });
   }
 }

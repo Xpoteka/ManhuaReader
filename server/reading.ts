@@ -1,6 +1,6 @@
 /** Reading state: progress per chapter, "where to continue", and the cards the apps show. */
 import type { Db } from './db.ts';
-import { localPath, type Chapter, type Series } from './scraper.ts';
+import type { Chapter, Series } from './library.ts';
 
 export type Progress = {
   chapter_id: number;
@@ -59,12 +59,15 @@ export function brief(c: Chapter | null | undefined, progress: Map<number, Progr
 export function card(s: Series, progress: Map<number, Progress>, shelf: Set<number>) {
   const chapters = s.chapter_list;
   const read = chapters.filter((c) => progress.get(c.id)?.completed).length;
-  const touched = chapters.map((c) => progress.get(c.id)?.updated_at).filter((x): x is string => !!x).sort();
+  const touched = chapters
+    .map((c) => progress.get(c.id)?.updated_at)
+    .filter((x): x is string => !!x)
+    .sort();
   return {
     id: s.id,
     title: s.title,
-    cover: localPath(s.cover),
-    poster: localPath(s.poster),
+    cover: s.cover,
+    poster: s.poster,
     type: s.type,
     status: s.status,
     year: s.year,
@@ -137,8 +140,6 @@ export type Finished = { chapter_id: number; series_id: number; completed_at: st
 /** Chapters read to their end since `since` (ISO), oldest first: the reading week and the end-of-chapter tally. */
 export function finishedSince(db: Db, userId: number, since: string): Finished[] {
   return db
-    .prepare(
-      'SELECT chapter_id, series_id, completed_at FROM progress WHERE user_id = ? AND completed = 1 AND completed_at >= ? ORDER BY completed_at',
-    )
+    .prepare('SELECT chapter_id, series_id, completed_at FROM progress WHERE user_id = ? AND completed = 1 AND completed_at >= ? ORDER BY completed_at')
     .all(userId, since) as Finished[];
 }

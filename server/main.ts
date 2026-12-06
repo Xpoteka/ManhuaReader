@@ -4,10 +4,12 @@
  *   PORT                    8080
  *   MANHUAREADER_DATA       where reader.db lives (/data in Docker)
  *   MANHUAREADER_WEB        the web build to serve (dist/)
- *   MANHUASCRAPER_URL       ManhuaScraper's address, as this server reaches it
- *   MANHUASCRAPER_API_KEY   its API key (Settings › Security there)
+ *   MANHUAREADER_LIBRARY    library folders, separated by ":" (/library in Docker); added on the first start
+ *   MANHUASCRAPER_URL       optional: ManhuaScraper's address, as this server reaches it
+ *   MANHUASCRAPER_API_KEY   optional: its API key (Settings › Security there)
+ *   MANHUAREADER_METADATA   "off": never look details up on AniList, MangaUpdates or MangaDex
  *
- * The last two are defaults: an admin can change them in the app's Settings.
+ * The library folders and ManhuaScraper are defaults: an admin can change them in the app's Settings.
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createApp } from './app.ts';
-import { openDb } from './db.ts';
+import { openDb, Settings } from './db.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -24,16 +26,23 @@ const dataDir = resolve(process.env.MANHUAREADER_DATA ?? join(root, 'data'));
 const port = Number(process.env.PORT ?? 8080);
 
 const db = openDb(join(dataDir, 'reader.db'));
+if (/^(off|0|false|no)$/i.test(process.env.MANHUAREADER_METADATA ?? '')) new Settings(db).set('metadata', '0');
 const app = createApp({
   db,
   version,
   webRoot: resolve(process.env.MANHUAREADER_WEB ?? join(root, 'dist')),
+  dataDir,
+  libraryPaths: (process.env.MANHUAREADER_LIBRARY ?? '').split(':').filter(Boolean),
+  // Every library: a quick look every 15 minutes (only changed folders are read again).
+  scanEveryMs: 15 * 60_000,
+  metadataBackground: true,
   scraperUrl: process.env.MANHUASCRAPER_URL ?? '',
   scraperApiKey: process.env.MANHUASCRAPER_API_KEY ?? '',
   // Every linked AniList and MyAnimeList, once an hour (and a minute after starting).
   listSyncEveryMs: 60 * 60_000,
 });
 setTimeout(() => void app.lists.syncAll(), 60_000).unref();
+void app.library.scan();
 
 const server = createServer((req, res) => void app.handle(req, res));
 server.listen(port, process.env.HOST ?? '0.0.0.0', () => {

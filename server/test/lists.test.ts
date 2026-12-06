@@ -1,39 +1,40 @@
 /** AniList and MyAnimeList sync (0.9.0): linking, saved series, progress both ways, ratings. */
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { normalizeTitle } from '../listsync.ts';
 import { fakeLists, type FakeLists } from './fakelists.ts';
-import { fakeScraper, type Fake, library, type Reader, readerServer, seriesIds, twoUsers } from './helpers.ts';
+import { sidecar, writeJson } from './fixtures.ts';
+import { type Reader, readerServer, twoUsers } from './helpers.ts';
 
-let scraper: Fake;
 let sites: FakeLists;
 let r: Reader;
 let admin: string;
 let alice: string;
 
 before(async () => {
-  scraper = await fakeScraper();
   sites = await fakeLists();
 });
 after(async () => {
   await r?.close();
-  await scraper.close();
   await sites.close();
 });
 beforeEach(async () => {
   await r?.close();
-  scraper.series = library();
-  scraper.ids = seriesIds(scraper.series);
   sites.al.list = [];
   sites.al.saves = [];
   sites.al.token = 'al-token';
   sites.mal.list = [];
   sites.mal.saves = [];
   sites.mal.token = 'mal-token';
-  r = await readerServer(scraper, { trackerUrls: sites.urls });
+  r = await readerServer({ trackerUrls: sites.urls });
   ({ admin, reader: alice } = await twoUsers(r));
-  const s = await r.call('PUT', '/api/settings', { token: admin, body: { anilist_client_id: '42', anilist_client_secret: 'al-secret', mal_client_id: 'mal-id' } });
+  const s = await r.call('PUT', '/api/settings', {
+    token: admin,
+    body: { anilist_client_id: '42', anilist_client_secret: 'al-secret', mal_client_id: 'mal-id' },
+  });
   assert.equal(s.status, 200, JSON.stringify(s.body));
 });
 
@@ -44,7 +45,9 @@ async function link(service: 'anilist' | 'mal', token = alice, web = false) {
   const url = new URL(start.body.url);
   const state = url.searchParams.get('state')!;
   if (service === 'mal') sites.mal.verifier = url.searchParams.get('code_challenge');
-  const back = await fetch(`${r.url}/api/lists/${service}/callback?code=${service === 'mal' ? 'mal-code' : 'al-code'}&state=${encodeURIComponent(state)}`, { redirect: 'manual' });
+  const back = await fetch(`${r.url}/api/lists/${service}/callback?code=${service === 'mal' ? 'mal-code' : 'al-code'}&state=${encodeURIComponent(state)}`, {
+    redirect: 'manual',
+  });
   await r.app.lists.idle();
   return { url, back, text: await back.text() };
 }
@@ -140,7 +143,10 @@ describe('saved series', () => {
     assert.equal(al.unmatched, 1);
     assert.equal(al.last_summary.added, 2);
     const un = (await r.call('GET', '/api/lists/anilist/entries?only=unmatched', { token: alice })).body;
-    assert.deepEqual(un.map((e: any) => e.title), ['Not Downloaded Anywhere']);
+    assert.deepEqual(
+      un.map((e: any) => e.title),
+      ['Not Downloaded Anywhere'],
+    );
     assert.equal(un[0].url, 'https://anilist.co/manga/1099');
     const all = (await r.call('GET', '/api/lists/anilist/entries', { token: alice })).body;
     assert.equal(all.find((e: any) => e.remote_id === 1004).matched_by, 'title');
@@ -155,24 +161,33 @@ describe('saved series', () => {
     await r.call('DELETE', '/api/shelf/3', { token: alice });
     await r.call('POST', '/api/lists/anilist/sync', { token: alice });
     let mine = (await r.call('GET', '/api/library?scope=mine&all=true', { token: alice })).body as { id: number }[];
-    assert.deepEqual(mine.map((s) => s.id), []);
-    // ManhuaScraper downloads it later: the next sync finds it
-    scraper.series.push({ ...library()[3], id: 9, title: 'Not Downloaded Anywhere', chapter_list: [] });
-    scraper.ids = seriesIds(scraper.series);
-    r.app.scraper.forget();
+    assert.deepEqual(
+      mine.map((s) => s.id),
+      [],
+    );
+    // A folder for it shows up later (ManhuaScraper added it): the next sync finds it
+    mkdirSync(join(r.lib, 'Not Downloaded Anywhere'));
+    writeJson(join(r.lib, 'Not Downloaded Anywhere', 'manhua.json'), sidecar({ title: 'Not Downloaded Anywhere', scraperId: 9 }));
+    await r.app.library.scan();
     await r.call('POST', '/api/lists/anilist/sync', { token: alice });
     mine = (await r.call('GET', '/api/library?scope=mine&all=true', { token: alice })).body;
-    assert.deepEqual(mine.map((s) => s.id), [9]);
+    assert.deepEqual(
+      mine.map((s) => s.id),
+      [9],
+    );
   });
 
-  test('the statuses to bring over are the reader\'s choice', async () => {
+  test("the statuses to bring over are the reader's choice", async () => {
     sites.al.list = [{ mediaId: 1004, status: 'DROPPED', progress: 0, score: 0 }];
     await link('anilist');
     const put = await r.call('PUT', '/api/lists/anilist', { token: alice, body: { import_statuses: ['reading', 'dropped'] } });
     assert.deepEqual(put.body.import_statuses, ['reading', 'dropped']);
     await r.call('POST', '/api/lists/anilist/sync', { token: alice });
     const mine = (await r.call('GET', '/api/library?scope=mine&all=true', { token: alice })).body as { id: number }[];
-    assert.deepEqual(mine.map((s) => s.id), [4]);
+    assert.deepEqual(
+      mine.map((s) => s.id),
+      [4],
+    );
     assert.equal((await r.call('PUT', '/api/lists/anilist', { token: alice, body: { import_statuses: ['watching'] } })).status, 400);
   });
 
@@ -187,8 +202,9 @@ describe('saved series', () => {
     assert.equal(sites.al.list.length, 1);
   });
 
-  test('without ManhuaScraper 3.1.0 titles still match', async () => {
-    scraper.ids = null;
+  test('without list-site ids in manhua.json titles still match', async () => {
+    writeJson(join(r.lib, 'Tower of Tests', 'manhua.json'), sidecar({ title: 'Tower of Tests' }));
+    await r.app.library.scan();
     sites.al.list = [{ mediaId: 1003, status: 'CURRENT', progress: 0, score: 0 }];
     await link('anilist');
     const all = (await r.call('GET', '/api/lists/anilist/entries', { token: alice })).body;
@@ -202,7 +218,10 @@ describe('reading progress', () => {
     sites.al.list = [{ mediaId: 1003, status: 'CURRENT', progress: 2, score: 0 }];
     await link('anilist');
     const s = (await r.call('GET', '/api/series/3', { token: alice })).body;
-    assert.deepEqual(s.chapter_list.map((c: any) => !!c.progress?.completed), [true, true, false]);
+    assert.deepEqual(
+      s.chapter_list.map((c: any) => !!c.progress?.completed),
+      [true, true, false],
+    );
     assert.equal((await lists()).find((x) => x.service === 'anilist').last_summary.read_here, 2);
     // Marking one unread here does not get it marked read again by the next sync
     await r.call('POST', '/api/progress', { token: alice, body: { chapter_ids: [31], read: false } });
@@ -300,7 +319,10 @@ describe('one series', () => {
     assert.equal(al.linked, true);
     assert.equal(al.remote_id, null); // ManhuaScraper only knows Paged Saga's MyAnimeList id
     const found = (await r.call('GET', '/api/lists/anilist/search?q=paged', { token: alice })).body;
-    assert.deepEqual(found.map((x: any) => x.remote_id), [1002]);
+    assert.deepEqual(
+      found.map((x: any) => x.remote_id),
+      [1002],
+    );
     t = (await r.call('PUT', '/api/series/2/lists/anilist', { token: alice, body: { remote_id: 1002 } })).body;
     await r.app.lists.idle();
     assert.equal(t.lists.find((x: any) => x.service === 'anilist').remote_id, 1002);
@@ -368,10 +390,16 @@ describe('18+ series', () => {
     assert.equal(s.body.sync_adult, false);
     assert.equal(s.body.summary.skipped_adult, 2);
     let mine = (await r.call('GET', '/api/library?scope=mine&all=true', { token: admin })).body as { id: number }[];
-    assert.deepEqual(mine.map((x) => x.id), [3]);
+    assert.deepEqual(
+      mine.map((x) => x.id),
+      [3],
+    );
     assert.equal((await r.call('GET', '/api/series/1', { token: admin })).body.my_rating, null);
     assert.equal(s.body.unmatched, 0); // Spicy Elsewhere isn't listed as missing either
-    assert.deepEqual((await r.call('GET', '/api/lists/anilist/entries', { token: admin })).body.map((e: any) => e.remote_id), [1003]);
+    assert.deepEqual(
+      (await r.call('GET', '/api/lists/anilist/entries', { token: admin })).body.map((e: any) => e.remote_id),
+      [1003],
+    );
     // Reading or rating it here doesn't reach AniList
     await r.call('PUT', '/api/progress/10', { token: admin, body: { page: 1, pages: 2 } });
     await r.call('PUT', '/api/series/1/rating', { token: admin, body: { score: 40 } });
@@ -390,7 +418,7 @@ describe('18+ series', () => {
 
   test("MyAnimeList's 18+ flag counts too", async () => {
     sites.mal.list = [{ id: 1111, status: 'reading', num_chapters_read: 0, score: 0 }];
-    scraper.series[0].adult = false; // only MyAnimeList says it is 18+
+    await r.call('PUT', '/api/series/1/adult', { token: admin, body: { adult: false } }); // only MyAnimeList says it is 18+
     await link('mal', admin);
     await r.call('PUT', '/api/lists/mal', { token: admin, body: { sync_adult: false } });
     r.app.db.prepare('DELETE FROM tracker_entries').run();

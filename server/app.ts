@@ -1,21 +1,25 @@
 /**
  * ManhuaReader's server: accounts, sign-in, reading progress, each account's library and 18+
- * choices, plus the web app. Series, chapters and pages come from ManhuaScraper's read-only content
- * API (see scraper.ts); ManhuaScraper knows nothing about readers.
+ * choices, plus the web app. Series, chapters and pages come from the library folders it reads
+ * itself (library.ts), with metadata it looks up itself (metadata.ts). ManhuaScraper is optional
+ * (scraper.ts): requests, missing chapters and release dates when an admin connects it.
  *
  * Everything the apps call is under /api (see docs/server.md). Anything else is the web app.
  */
+import { randomBytes } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
 import { Accounts, hidesAdult, maySeeAdult, MIN_PASSWORD, publicUser, type User } from './auth.ts';
-import { type Db, Settings } from './db.ts';
+import { type Db, nowIso, Settings } from './db.ts';
 import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
-import { importReaderState, type ImportSummary } from './importer.ts';
-import { brief, card, finishedSince, markRead, nextUp, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
+import { imageType } from './images.ts';
+import { Library, type Series } from './library.ts';
 import { ListSync } from './listsync.ts';
-import { localPath, normalizeUrl, Scraper, type Series } from './scraper.ts';
+import { Metadata, type MetadataUrls } from './metadata.ts';
+import { brief, card, finishedSince, markRead, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
+import { normalizeUrl, Scraper } from './scraper.ts';
 import { DEFAULT_URLS, services, SERVICES, STATUSES, type ServiceKey, type Status, type TrackerUrls } from './trackers.ts';
 
 export type AppOptions = {
@@ -23,11 +27,21 @@ export type AppOptions = {
   version: string;
   /** The web build (dist/), or null for the API only. */
   webRoot?: string | null;
-  /** Defaults until an admin saves them in Settings (MANHUASCRAPER_URL, MANHUASCRAPER_API_KEY). */
+  /** Where artwork is kept (<data>/artwork). */
+  dataDir: string;
+  /** Library folders to add on the first start (MANHUAREADER_LIBRARY). */
+  libraryPaths?: string[];
+  /** How often every library is scanned (ms); 0: only on demand. */
+  scanEveryMs?: number;
+  /** Optional ManhuaScraper, until an admin saves it in Settings (MANHUASCRAPER_URL, MANHUASCRAPER_API_KEY). */
   scraperUrl?: string;
   scraperApiKey?: string;
-  /** How long ManhuaScraper's library list is reused (ms). */
-  cacheMs?: number;
+  /** AniList, MangaUpdates and MangaDex addresses for metadata (the tests stand in for them). */
+  metadataUrls?: MetadataUrls;
+  /** Gaps between metadata requests (ms); the tests use 0. */
+  metadataGaps?: { anilist: number; mangaupdates: number; mangadex: number };
+  /** Look metadata up in the background (off in most tests). */
+  metadataBackground?: boolean;
   /** AniList and MyAnimeList addresses (the tests stand in for them). */
   trackerUrls?: TrackerUrls;
   /** How often every linked list is synced (ms); 0: never on its own. */
@@ -44,9 +58,19 @@ const CORS = {
 };
 
 const TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.ttf': 'font/ttf', '.svg': 'image/svg+xml',
-  '.webp': 'image/webp', '.woff2': 'font/woff2', '.map': 'application/json', '.txt': 'text/plain',
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.ttf': 'font/ttf',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json',
+  '.txt': 'text/plain',
   '.webmanifest': 'application/manifest+json',
 };
 
@@ -70,48 +94,45 @@ export function createApp(opts: AppOptions) {
     url: settings.get('scraper_url') ?? normalizeUrl(opts.scraperUrl ?? ''),
     apiKey: settings.get('scraper_api_key') ?? (opts.scraperApiKey ?? '').trim(),
   });
-  const scraper = new Scraper(scraperConfig, opts.cacheMs);
+  const scraper = new Scraper(scraperConfig);
   const router = new Router();
   const showAdultDefault = () => settings.get('show_adult_default') === '1';
   const hides = (u: User) => hidesAdult(u, showAdultDefault());
-  const lists = new ListSync({ db, settings, scraper, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
-  let listTimer: ReturnType<typeof setInterval> | null = null;
-  if (opts.listSyncEveryMs) {
-    listTimer = setInterval(() => void lists.syncAll(), opts.listSyncEveryMs);
-    listTimer.unref?.();
-  }
-
-  // ------------------------------------------------------------------ first start: import from ManhuaScraper 2.x
-
-  let importing: Promise<ImportSummary | null> | null = null;
-  let lastAutoImport = 0;
-
-  async function runImport(): Promise<ImportSummary> {
-    const data = await scraper.exportReaderState();
-    const summary = importReaderState(db, accounts, data);
-    settings.set('imported_at', summary.at);
-    return summary;
-  }
-
-  /** While there is no account yet, bring over ManhuaScraper 2.x's (at most once a minute). */
-  async function autoImport(): Promise<void> {
-    if (accounts.count() || !scraper.configured || settings.get('imported_at') || Date.now() - lastAutoImport < 60_000) return;
-    lastAutoImport = Date.now();
-    importing ??= runImport().catch(() => null).finally(() => (importing = null));
-    await importing;
+  const metadataOn = () => settings.get('metadata') !== '0';
+  const library = new Library({ db, defaultPaths: opts.libraryPaths, onChange: () => metadata.schedule(2_000) });
+  const metadata = new Metadata({
+    db,
+    library,
+    dataDir: opts.dataDir,
+    urls: opts.metadataUrls,
+    gaps: opts.metadataGaps,
+    background: opts.metadataBackground,
+    enabled: metadataOn,
+  });
+  const lists = new ListSync({ db, settings, library, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
+  const timers: ReturnType<typeof setInterval>[] = [];
+  if (opts.listSyncEveryMs) timers.push(setInterval(() => void lists.syncAll(), opts.listSyncEveryMs));
+  if (opts.scanEveryMs) timers.push(setInterval(() => void library.scan(), opts.scanEveryMs));
+  for (const t of timers) t.unref?.();
+  /** The secret ManhuaScraper's download webhook sends (Settings › Library). */
+  function hookSecret(): string {
+    let s = settings.get('library_hook_secret');
+    if (!s) {
+      s = randomBytes(24).toString('base64url');
+      settings.set('library_hook_secret', s);
+    }
+    return s;
   }
 
   // ------------------------------------------------------------------ server, setup, sign-in
 
   router.get('/api/server', 'open', async (ctx) => {
-    await autoImport();
     const user = accounts.sessionUser(ctx.token);
     return { app: 'ManhuaReader', version, setup_required: accounts.count() === 0, authenticated: !!user, min_password: MIN_PASSWORD };
   });
 
   router.post('/api/setup', 'open', async (ctx) => {
     const body = await readJson(ctx.req);
-    await autoImport();
     if (accounts.count()) throw new HttpError(409, 'There are accounts already. Sign in instead.');
     const user = await accounts.create({ username: body.username, password: body.password, role: 'admin', allow_adult: true });
     if (accounts.count() > 1) {
@@ -129,10 +150,7 @@ export function createApp(opts: AppOptions) {
       const s = Math.ceil(wait / 1000);
       throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.max(1, Math.round(s / 60))} minute(s).`, { 'Retry-After': String(s) });
     }
-    if (!accounts.count()) {
-      await autoImport();
-      if (!accounts.count()) throw new HttpError(409, 'Create the first account first.');
-    }
+    if (!accounts.count()) throw new HttpError(409, 'Create the first account first.');
     const user = await accounts.verify(String(body.username ?? ''), String(body.password ?? ''));
     if (!user) {
       accounts.failed(ctx.ip);
@@ -155,6 +173,8 @@ export function createApp(opts: AppOptions) {
     show_adult_choice: u.show_adult,
     server_shows_adult: showAdultDefault(),
     can_change_password: true,
+    /** ManhuaScraper is connected: requests and the release calendar are there. */
+    scraper: scraper.configured,
   });
 
   router.get('/api/me', 'user', (ctx) => meJson(ctx.user));
@@ -187,7 +207,10 @@ export function createApp(opts: AppOptions) {
 
   const userJson = (u: User, me: User) => ({ ...publicUser(u), you: u.id === me.id, ...readingStats(u.id), devices: accounts.sessionCount(u.id) });
   function readingStats(userId: number) {
-    const r = db.prepare('SELECT SUM(completed) AS done, MAX(updated_at) AS last FROM progress WHERE user_id = ?').get(userId) as { done: number | null; last: string | null };
+    const r = db.prepare('SELECT SUM(completed) AS done, MAX(updated_at) AS last FROM progress WHERE user_id = ?').get(userId) as {
+      done: number | null;
+      last: string | null;
+    };
     return { chapters_read: Number(r.done ?? 0), last_read_at: r.last };
   }
 
@@ -229,7 +252,10 @@ export function createApp(opts: AppOptions) {
     const set = settings.get('public_url');
     if (set) return set;
     if (!req) return '';
-    const fwd = (h: string) => String(req.headers[h] ?? '').split(',')[0].trim();
+    const fwd = (h: string) =>
+      String(req.headers[h] ?? '')
+        .split(',')[0]
+        .trim();
     const proto = fwd('x-forwarded-proto') || 'http';
     const host = fwd('x-forwarded-host') || req.headers.host || 'localhost';
     return `${proto}://${host}`;
@@ -238,18 +264,22 @@ export function createApp(opts: AppOptions) {
 
   function settingsJson(req: IncomingMessage | null = null) {
     const c = scraperConfig();
-    const summary = settings.get('import_summary');
     return {
       scraper_url: c.url,
       scraper_api_key_set: !!c.apiKey,
       scraper_api_key_hint: c.apiKey ? `…${c.apiKey.slice(-4)}` : null,
       show_adult_default: showAdultDefault(),
-      last_import: summary ? (JSON.parse(summary) as ImportSummary) : null,
+      metadata: metadataOn(),
+      libraries: library.libraries(),
+      library_hook: { url: `${publicBase(req)}/api/library/changed`, secret: hookSecret() },
       public_url: settings.get('public_url') ?? '',
       lists: Object.fromEntries(
         SERVICES.map((k) => {
           const secret = settings.get(`${k}_client_secret`) ?? '';
-          return [k, { client_id: settings.get(`${k}_client_id`) ?? '', client_secret_set: !!secret, ready: !!lists.client(k), redirect_url: redirectUrl(req, k) }];
+          return [
+            k,
+            { client_id: settings.get(`${k}_client_id`) ?? '', client_secret_set: !!secret, ready: !!lists.client(k), redirect_url: redirectUrl(req, k) },
+          ];
         }),
       ),
     };
@@ -265,6 +295,11 @@ export function createApp(opts: AppOptions) {
     if (key !== undefined && key.trim()) settings.set('scraper_api_key', key.trim());
     const show = bool(body.show_adult_default, 'show_adult_default');
     if (show !== undefined) settings.set('show_adult_default', show ? '1' : '0');
+    const meta = bool(body.metadata, 'metadata');
+    if (meta !== undefined) {
+      settings.set('metadata', meta ? '1' : '0');
+      if (meta) metadata.schedule(0);
+    }
     if (url !== undefined || key !== undefined) scraper.forget();
     const pub = str(body.public_url, 'public_url', { optional: true });
     if (pub !== undefined) settings.set('public_url', pub.trim() ? normalizeUrl(pub) : null);
@@ -280,32 +315,147 @@ export function createApp(opts: AppOptions) {
 
   router.post('/api/settings/test', 'admin', async () => {
     scraper.forget();
-    const info = await scraper.server();
-    const series = await scraper.allSeries(true);
-    return { ok: true, app: info.app, version: info.version, series: series.length };
+    const info = await scraper.test();
+    return { ok: true, app: info.app, version: info.version };
   });
 
-  router.post('/api/settings/import', 'admin', async () => runImport());
+  // ------------------------------------------------------------------ library folders (admin)
+
+  function libraryStatus() {
+    return {
+      libraries: library.libraries(),
+      scan: { ...library.status, running: library.busy },
+      counts: { ...library.counts(), ...metadata.counts() },
+      metadata: metadataOn(),
+    };
+  }
+
+  router.get('/api/admin/library', 'admin', () => libraryStatus());
+
+  router.post('/api/admin/libraries', 'admin', async (ctx) => {
+    const body = await readJson(ctx.req);
+    const path = str(body.path, 'path') ?? '';
+    try {
+      library.addLibrary(path);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    void library.scan();
+    return libraryStatus();
+  });
+
+  router.delete('/api/admin/libraries/:id', 'admin', (ctx) => {
+    library.removeLibrary(int(ctx.params.id, 'id'));
+    return libraryStatus();
+  });
+
+  router.post('/api/admin/library/scan', 'admin', async (ctx) => {
+    const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
+    const scan = library.scan();
+    if (body.wait === true) await scan;
+    return libraryStatus();
+  });
+
+  /** ManhuaScraper's download webhook (or anything else): scan the named folder now. */
+  router.post('/api/library/changed', 'open', async (ctx) => {
+    if (!ctx.token || ctx.token !== hookSecret()) throw new HttpError(401, 'Wrong or missing secret (Settings › Library shows it)');
+    const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
+    const folder = typeof (body.series as { folder?: unknown })?.folder === 'string' ? (body.series as { folder: string }).folder : null;
+    const file = typeof (body.chapter as { file?: unknown })?.file === 'string' ? (body.chapter as { file: string }).file : null;
+    const targets = library.targetsFor(folder ?? file ?? '');
+    void library.scan(targets.length ? targets : undefined);
+    return { ok: true, scanning: targets.length ? targets.length : 'all' };
+  });
+
+  // ------------------------------------------------------------------ matches (admin)
+
+  router.get('/api/admin/matches', 'admin', () => metadata.unmatched());
+
+  router.get('/api/series/:id/match', 'admin', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    const s = library.seriesById(id);
+    if (!s) throw new HttpError(404, 'Series not found');
+    const row = metadata.row(id);
+    const q = (ctx.url.searchParams.get('q') ?? '').trim() || s.title;
+    let candidates: Awaited<ReturnType<typeof metadata.search>> = [];
+    try {
+      candidates = await metadata.search(q, [q, s.title], { type: s.type, year: s.year });
+    } catch (e) {
+      throw new HttpError(502, (e as Error).message);
+    }
+    const files = library.seriesFiles(id);
+    return {
+      series_id: id,
+      title: s.title,
+      folder: files?.folder ?? null,
+      matched_by: row?.matched_by ?? null,
+      manual: !!row?.manual,
+      ids: { anilist: row?.anilist_id ?? null, mal: row?.mal_id ?? null, mangadex: row?.mangadex_id ?? null, mangaupdates: row?.mangaupdates_id ?? null },
+      adult_override: row?.adult_override === null || row?.adult_override === undefined ? null : !!row.adult_override,
+      candidates,
+    };
+  });
+
+  router.put('/api/series/:id/match', 'admin', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    if (!library.seriesById(id)) throw new HttpError(404, 'Series not found');
+    const body = await readJson(ctx.req);
+    if (body.auto === true) await metadata.setMatch(id, 'auto');
+    else if (body.none === true) await metadata.setMatch(id, 'none');
+    else {
+      const num = (v: unknown, k: string) => (v === null || v === undefined || v === '' ? null : int(v as number, k, { min: 1 }));
+      const md = typeof body.mangadex === 'string' && /^[0-9a-f-]{36}$/i.test(body.mangadex) ? body.mangadex.toLowerCase() : null;
+      await metadata.setMatch(id, {
+        anilist: num(body.anilist, 'anilist'),
+        mal: num(body.mal, 'mal'),
+        mangaupdates: num(body.mangaupdates, 'mangaupdates'),
+        mangadex: md,
+      });
+    }
+    library.touch();
+    return { ok: true, metadata: metadata.state(id) };
+  });
+
+  router.put('/api/series/:id/adult', 'admin', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    if (!library.seriesById(id)) throw new HttpError(404, 'Series not found');
+    const body = await readJson(ctx.req);
+    const v = body.adult === null ? null : bool(body.adult, 'adult');
+    metadata.setAdult(id, v ?? null);
+    library.touch();
+    return { series_id: id, adult: library.seriesById(id)!.adult, override: v ?? null };
+  });
 
   // ------------------------------------------------------------------ the library
 
-  /** Series this user may see, with or without downloads. */
-  async function visibleSeries(user: User, fresh = false): Promise<Series[]> {
-    const all = await scraper.allSeries(fresh);
+  /** Series this user may see, with or without chapters. */
+  function visibleSeries(user: User): Series[] {
+    const all = library.allSeries();
     return hides(user) ? all.filter((s) => !s.adult) : all;
   }
 
-  async function seriesOr404(user: User, id: number): Promise<Series> {
-    const s = await scraper.seriesById(id);
+  function seriesOr404(user: User, id: number): Series {
+    const s = library.seriesById(id);
     if (!s || (s.adult && hides(user))) throw new HttpError(404, 'Series not found');
     return s;
+  }
+
+  function sendBytes(ctx: Ctx, data: Buffer, type: string, cache: string, etag?: string): typeof HANDLED {
+    if (etag && ctx.req.headers['if-none-match'] === etag) {
+      ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
+      ctx.res.end();
+      return HANDLED;
+    }
+    ctx.res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Cache-Control': cache, ...(etag ? { ETag: etag } : {}) });
+    ctx.res.end(ctx.req.method === 'HEAD' ? undefined : data);
+    return HANDLED;
   }
 
   router.get('/api/library', 'user', async (ctx) => {
     const scope = ctx.url.searchParams.get('scope') ?? 'server';
     if (scope !== 'server' && scope !== 'mine') throw new HttpError(400, 'scope is server or mine');
     const all = ctx.url.searchParams.get('all') === 'true';
-    const series = await visibleSeries(ctx.user);
+    const series = visibleSeries(ctx.user);
     const progress = progressMap(db, ctx.user.id);
     const shelf = shelfIds(db, ctx.user.id);
     const pick = scope === 'mine' ? series.filter((s) => shelf.has(s.id)) : series.filter((s) => all || s.chapter_list.length);
@@ -314,7 +464,7 @@ export function createApp(opts: AppOptions) {
 
   router.put('/api/shelf/:id', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    await seriesOr404(ctx.user, id);
+    seriesOr404(ctx.user, id);
     db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at) VALUES (?, ?, ?)').run(ctx.user.id, id, new Date().toISOString());
     const row = db.prepare('SELECT added_at FROM shelf WHERE user_id = ? AND series_id = ?').get(ctx.user.id, id) as { added_at: string };
     lists.schedule(ctx.user.id, id, true);
@@ -332,7 +482,7 @@ export function createApp(opts: AppOptions) {
     const recent = db
       .prepare('SELECT series_id, MAX(updated_at) AS at FROM progress WHERE user_id = ? GROUP BY series_id ORDER BY at DESC')
       .all(ctx.user.id) as { series_id: number }[];
-    const byId = new Map((await visibleSeries(ctx.user)).map((s) => [s.id, s]));
+    const byId = new Map(visibleSeries(ctx.user).map((s) => [s.id, s]));
     const progress = progressMap(db, ctx.user.id);
     const shelf = shelfIds(db, ctx.user.id);
     const out = [];
@@ -363,15 +513,15 @@ export function createApp(opts: AppOptions) {
     const shelf = shelfIds(db, ctx.user.id);
     if (scope === 'mine' && !shelf.size) return [];
     const hide = hides(ctx.user);
-    const ups = await scraper.updates(hide ? Math.min(500, limit * 3) : limit, scope === 'mine' ? [...shelf] : undefined);
+    const ups = library.updates(hide ? Math.min(500, limit * 3) : limit, scope === 'mine' ? [...shelf] : undefined);
     const shown = ups.filter((u) => !(hide && u.adult)).slice(0, limit);
     const progress = progressMap(db, ctx.user.id, [...new Set(shown.map((u) => u.series_id))]);
     return shown.map((u) => ({
       ...brief(u, progress)!,
       series_id: u.series_id,
       series_title: u.series_title,
-      cover: localPath(u.cover),
-      poster: localPath(u.poster),
+      cover: u.cover,
+      poster: u.poster,
       downloaded_at: u.downloaded_at,
       in_library: shelf.has(u.series_id),
     }));
@@ -379,47 +529,277 @@ export function createApp(opts: AppOptions) {
 
   router.get('/api/series/:id', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    await seriesOr404(ctx.user, id);
-    const d = await scraper.seriesDetail(id);
-    if (d.adult && hides(ctx.user)) throw new HttpError(404, 'Series not found');
+    const s = seriesOr404(ctx.user, id);
+    metadata.want(id);
     const hide = hides(ctx.user);
     const progress = progressMap(db, ctx.user.id, [id]);
     const shelf = shelfIds(db, ctx.user.id);
-    const adultIds = new Set((await scraper.allSeries()).filter((s) => s.adult).map((s) => s.id));
-    type Person = { image: string | null } & Record<string, unknown>;
-    type Relation = { image: string | null; adult?: boolean; series_id: number | null } & Record<string, unknown>;
-    type Tag = { adult?: boolean } & Record<string, unknown>;
-    const people = (list: unknown) => ((list as Person[]) ?? []).map((p) => ({ ...p, image: localPath(p.image) }));
-    const { chapter_list, banner, tags, characters, staff, relations, ...rest } = d as Series & Record<string, unknown>;
+    const d = metadata.detail(id);
+    const adultIds = new Set(
+      library
+        .allSeries()
+        .filter((x) => x.adult)
+        .map((x) => x.id),
+    );
     return {
-      ...rest,
-      ...card(d, progress, shelf),
+      ...d,
+      ...card(s, progress, shelf),
+      total_chapters: Math.max(s.chapter_list.length, s.latest_chapter ? Math.floor(s.latest_chapter) : 0),
       my_rating: lists.rating(ctx.user.id, id),
-      banner: localPath(banner as string | null),
-      tags: ((tags as Tag[]) ?? []).filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
-      characters: people(characters),
-      staff: people(staff),
-      relations: ((relations as Relation[]) ?? [])
-        .filter((r) => !(hide && (r.adult || (r.series_id !== null && adultIds.has(r.series_id)))))
-        .map(({ adult: _a, ...r }) => ({ ...r, image: localPath(r.image) })),
-      chapter_list: chapter_list.map((c) => ({ ...brief(c, progress)!, pages: c.pages, published_at: c.published_at })),
+      tags: d.tags.filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
+      relations: d.relations.filter((r) => !(hide && (r.adult || (r.series_id !== null && adultIds.has(r.series_id))))).map(({ adult: _a, ...r }) => r),
+      chapter_list: s.chapter_list.map((c) => ({ ...brief(c, progress)!, pages: c.pages, published_at: c.published_at })),
     };
   });
 
   router.get('/api/series/:id/cover', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    await seriesOr404(ctx.user, id);
-    await scraper.pipe(`/api/content/series/${id}/cover`, ctx.req, ctx.res);
-    return HANDLED;
+    seriesOr404(ctx.user, id);
+    const c = library.cover(id);
+    if (!c) throw new HttpError(404, 'No cover yet');
+    const cache = 'private, max-age=3600';
+    if ('path' in c) {
+      const st = statSync(c.path);
+      const etag = `"c${id}-${st.size}-${Math.floor(st.mtimeMs)}"`;
+      if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), imageType(c.name), cache, etag);
+      ctx.res.writeHead(200, { 'Content-Type': imageType(c.name), 'Content-Length': st.size, 'Cache-Control': cache, ETag: etag });
+      if (ctx.req.method === 'HEAD') ctx.res.end();
+      else createReadStream(c.path).pipe(ctx.res);
+      return HANDLED;
+    }
+    return sendBytes(ctx, c.data, imageType(c.name), cache);
   });
 
   router.get('/api/series/:id/art/:name', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     if (!/^(banner|poster|(character|staff|relation)-\d{1,3})$/.test(ctx.params.name)) throw new HttpError(404, 'No such picture');
-    await seriesOr404(ctx.user, id);
-    const v = ctx.url.searchParams.get('v');
-    await scraper.pipe(`/api/content/series/${id}/art/${ctx.params.name}${v ? `?v=${encodeURIComponent(v)}` : ''}`, ctx.req, ctx.res);
-    return HANDLED;
+    seriesOr404(ctx.user, id);
+    const img = await metadata.image(id, ctx.params.name);
+    if (!img) throw new HttpError(404, 'No such picture');
+    return sendBytes(ctx, img.data, img.type, 'private, max-age=2592000, immutable');
+  });
+
+  /** What ManhuaScraper says about this series: still downloading, missing chapters, next release. Null when not connected. */
+  router.get('/api/series/:id/scraper', 'user', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    seriesOr404(ctx.user, id);
+    const sid = library.seriesFiles(id)?.sidecar?.scraper?.series_id;
+    if (!scraper.configured || typeof sid !== 'number') return { connected: scraper.configured, series: null };
+    try {
+      return { connected: true, series: await scraper.series(sid) };
+    } catch {
+      return { connected: true, series: null, error: "ManhuaScraper didn't answer" };
+    }
+  });
+
+  // ------------------------------------------------------------------ requests and the release calendar (ManhuaScraper, optional)
+
+  type RequestRow = {
+    id: number;
+    user_id: number;
+    indexer: string;
+    indexer_id: string;
+    title: string;
+    cover: string | null;
+    year: string | null;
+    type: string | null;
+    status: string;
+    note: string | null;
+    scraper_series_id: number | null;
+    created_at: string;
+    decided_by: number | null;
+    decided_at: string | null;
+    adult: number;
+  };
+
+  /** Library series by their MangaUpdates id, and by ManhuaScraper's id (from manhua.json). */
+  function libraryLookups() {
+    const byMu = new Map<string, number>();
+    for (const x of library.seriesIds()) if (x.ids.mangaupdates) byMu.set(String(x.ids.mangaupdates), x.id);
+    const byScraper = new Map<number, number>();
+    for (const x of library.allSeries()) {
+      const sid = library.seriesFiles(x.id)?.sidecar?.scraper?.series_id;
+      if (typeof sid === 'number') byScraper.set(sid, x.id);
+    }
+    return { byMu, byScraper };
+  }
+
+  function requestJson(r: RequestRow, user: User, byMu: Map<string, number>, names: Map<number, string>) {
+    const sid = r.indexer === 'mangaupdates' ? (byMu.get(r.indexer_id) ?? null) : null;
+    const s = sid !== null ? library.seriesById(sid) : null;
+    return {
+      id: r.id,
+      indexer: r.indexer,
+      indexer_id: r.indexer_id,
+      title: r.title,
+      cover: r.cover,
+      year: r.year,
+      type: r.type,
+      adult: !!r.adult,
+      status: s && s.chapter_list.length ? 'available' : r.status,
+      note: r.note,
+      series_id: s && !(s.adult && hides(user)) ? s.id : null,
+      requested_by: names.get(r.user_id) ?? null,
+      mine: r.user_id === user.id,
+      created_at: r.created_at,
+      decided_at: r.decided_at,
+    };
+  }
+
+  function requestsFor(user: User, only?: number) {
+    const rows = (
+      only !== undefined
+        ? db.prepare('SELECT * FROM requests WHERE id = ?').all(only)
+        : user.role === 'admin'
+          ? db.prepare('SELECT * FROM requests ORDER BY created_at DESC, id DESC').all()
+          : db.prepare('SELECT * FROM requests WHERE user_id = ? ORDER BY created_at DESC, id DESC').all(user.id)
+    ) as RequestRow[];
+    const names = new Map(accounts.all().map((u) => [u.id, u.username]));
+    const { byMu } = libraryLookups();
+    return rows.filter((r) => !(r.adult && hides(user) && r.user_id !== user.id)).map((r) => requestJson(r, user, byMu, names));
+  }
+
+  async function approve(r: RequestRow, by: User): Promise<void> {
+    const added = await scraper.addSeries(r.indexer as 'mangaupdates' | 'mangadex', r.indexer_id);
+    db.prepare("UPDATE requests SET status = 'approved', scraper_series_id = ?, decided_by = ?, decided_at = ? WHERE id = ?").run(
+      added.id,
+      by.id,
+      nowIso(),
+      r.id,
+    );
+  }
+
+  /** Search MangaUpdates for something to request; says what is in the library or asked for already. */
+  router.get('/api/discover', 'user', async (ctx) => {
+    const q = (ctx.url.searchParams.get('q') ?? '').trim();
+    if (q.length < 2) throw new HttpError(400, 'Type at least two letters');
+    let found: Awaited<ReturnType<typeof metadata.search>>;
+    try {
+      found = (await metadata.search(q)).filter((c) => c.site === 'mangaupdates');
+    } catch (e) {
+      throw new HttpError(502, (e as Error).message);
+    }
+    const hide = hides(ctx.user);
+    const { byMu } = libraryLookups();
+    const asked = new Map((db.prepare("SELECT * FROM requests WHERE indexer = 'mangaupdates'").all() as RequestRow[]).map((r) => [r.indexer_id, r]));
+    return found
+      .filter((c) => !(hide && c.adult))
+      .map((c) => {
+        const sid = byMu.get(String(c.id)) ?? null;
+        const s = sid !== null ? library.seriesById(sid) : null;
+        const req = asked.get(String(c.id));
+        return {
+          indexer: 'mangaupdates',
+          indexer_id: String(c.id),
+          title: c.title,
+          alt_titles: c.alt_titles,
+          year: c.year,
+          type: c.type,
+          cover: c.cover,
+          adult: c.adult,
+          url: c.url,
+          series_id: s && !(s.adult && hide) ? s.id : null,
+          request: req ? { id: req.id, status: req.status, mine: req.user_id === ctx.user.id } : null,
+        };
+      });
+  });
+
+  router.get('/api/requests', 'user', (ctx) => ({ connected: scraper.configured, requests: requestsFor(ctx.user) }));
+
+  router.post('/api/requests', 'user', async (ctx) => {
+    if (!scraper.configured) throw new HttpError(503, 'Requests need ManhuaScraper. An admin can connect it in Settings.');
+    const body = await readJson(ctx.req);
+    const indexer = body.indexer === undefined ? 'mangaupdates' : str(body.indexer, 'indexer');
+    if (indexer !== 'mangaupdates' && indexer !== 'mangadex') throw new HttpError(400, 'indexer is mangaupdates or mangadex');
+    const indexerId = String(body.indexer_id ?? '').trim();
+    if (!/^[\w-]{1,64}$/.test(indexerId)) throw new HttpError(400, 'indexer_id is missing');
+    const title = (str(body.title, 'title') ?? '').trim().slice(0, 300);
+    if (!title) throw new HttpError(400, 'title is missing');
+    const adult = bool(body.adult, 'adult') ?? false;
+    if (adult && !maySeeAdult(ctx.user)) throw new HttpError(403, 'This account can not ask for 18+ series');
+    const text = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+    const old = db.prepare('SELECT * FROM requests WHERE indexer = ? AND indexer_id = ?').get(indexer, indexerId) as RequestRow | undefined;
+    if (old && old.status !== 'denied') {
+      throw new HttpError(409, old.status === 'approved' ? 'This series was added already' : 'Someone asked for this series already');
+    }
+    if (old) db.prepare('DELETE FROM requests WHERE id = ?').run(old.id); // asked again after a no
+    const res = db
+      .prepare('INSERT INTO requests (user_id, indexer, indexer_id, title, cover, year, type, note, adult, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        ctx.user.id,
+        indexer,
+        indexerId,
+        title,
+        text(body.cover, 1000),
+        text(body.year, 10),
+        text(body.type, 40),
+        text(body.note, 500),
+        adult ? 1 : 0,
+        nowIso(),
+      );
+    const id = Number(res.lastInsertRowid);
+    if (ctx.user.role === 'admin') {
+      // An admin's own request needs nobody's yes.
+      try {
+        await approve(db.prepare('SELECT * FROM requests WHERE id = ?').get(id) as RequestRow, ctx.user);
+      } catch (e) {
+        db.prepare('DELETE FROM requests WHERE id = ?').run(id);
+        throw e;
+      }
+    }
+    ctx.res.statusCode = 201;
+    return requestsFor(ctx.user, id)[0];
+  });
+
+  router.put('/api/requests/:id', 'admin', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(id) as RequestRow | undefined;
+    if (!r) throw new HttpError(404, 'Request not found');
+    const body = await readJson(ctx.req);
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : undefined;
+    if (body.status === 'approved') {
+      if (r.status !== 'approved') await approve(r, ctx.user);
+    } else if (body.status === 'denied') {
+      db.prepare("UPDATE requests SET status = 'denied', decided_by = ?, decided_at = ? WHERE id = ?").run(ctx.user.id, nowIso(), id);
+    } else if (body.status !== undefined) throw new HttpError(400, 'status is approved or denied');
+    if (note !== undefined) db.prepare('UPDATE requests SET note = ? WHERE id = ?').run(note, id);
+    return requestsFor(ctx.user, id)[0];
+  });
+
+  router.delete('/api/requests/:id', 'user', (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(id) as RequestRow | undefined;
+    if (!r || (r.user_id !== ctx.user.id && ctx.user.role !== 'admin')) throw new HttpError(404, 'Request not found');
+    if (r.status === 'approved' && ctx.user.role !== 'admin') throw new HttpError(400, 'It was added already');
+    db.prepare('DELETE FROM requests WHERE id = ?').run(id);
+    return { ok: true };
+  });
+
+  /** ManhuaScraper's release calendar, linked to the series here; 18+ (or unknown) series left out for those who hide 18+. */
+  router.get('/api/calendar', 'user', async (ctx) => {
+    if (!scraper.configured) return { connected: false, entries: [], watch: [] };
+    const today = new Date();
+    const start = ctx.url.searchParams.get('start') ?? new Date(today.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+    const end = ctx.url.searchParams.get('end') ?? new Date(today.getTime() + 28 * 86_400_000).toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}/.test(start) || !/^\d{4}-\d{2}-\d{2}/.test(end)) throw new HttpError(400, 'start and end are dates (YYYY-MM-DD)');
+    const cal = (await scraper.calendar(start, end)) as {
+      entries?: Record<string, unknown>[];
+      watch?: Record<string, unknown>[];
+      start?: string;
+      end?: string;
+      now?: string;
+    };
+    const { byScraper } = libraryLookups();
+    const hide = hides(ctx.user);
+    const link = (list: Record<string, unknown>[] | undefined) =>
+      (list ?? []).flatMap((e) => {
+        const sid = typeof e.series_id === 'number' ? (byScraper.get(e.series_id) ?? null) : null;
+        const s = sid !== null ? library.seriesById(sid) : null;
+        if (hide && (!s || s.adult)) return [];
+        const { series_id: scraperId, ...rest } = e;
+        return [{ ...rest, scraper_series_id: scraperId, series_id: s?.id ?? null, cover: s ? s.cover : null }];
+      });
+    return { connected: true, start: cal.start ?? start, end: cal.end ?? end, now: cal.now ?? nowIso(), entries: link(cal.entries), watch: link(cal.watch) };
   });
 
   // ------------------------------------------------------------------ the reader's own lists (AniList, MyAnimeList) and ratings
@@ -477,7 +857,11 @@ export function createApp(opts: AppOptions) {
     let web = false;
     const pending = q.get('state') ?? '';
     try {
-      if (q.get('error')) throw new HttpError(400, q.get('error') === 'access_denied' ? `You didn't allow ManhuaReader on ${name}.` : `${name} said: ${q.get('error_description') ?? q.get('error')}`);
+      if (q.get('error'))
+        throw new HttpError(
+          400,
+          q.get('error') === 'access_denied' ? `You didn't allow ManhuaReader on ${name}.` : `${name} said: ${q.get('error_description') ?? q.get('error')}`,
+        );
       const code = q.get('code');
       if (!code) throw new HttpError(400, `${name} sent no code back.`);
       const done = await lists.finish(k, code, pending);
@@ -539,7 +923,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   router.get('/api/lists/:service/entries', 'user', async (ctx) => {
     const k = serviceOf(ctx);
     const only = ctx.url.searchParams.get('only');
-    const visible = new Map((await visibleSeries(ctx.user)).map((s) => [s.id, s]));
+    const visible = new Map(visibleSeries(ctx.user).map((s) => [s.id, s]));
     const adultOff = !lists.link(ctx.user.id, k)?.sync_adult;
     return lists
       .entries(ctx.user.id, k)
@@ -568,7 +952,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
 
   router.get('/api/series/:id/lists', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    await seriesOr404(ctx.user, id);
+    seriesOr404(ctx.user, id);
     return { rating: lists.rating(ctx.user.id, id), lists: await lists.tracking(ctx.user.id, id) };
   });
 
@@ -576,7 +960,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   router.put('/api/series/:id/lists/:service', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const k = serviceOf(ctx);
-    await seriesOr404(ctx.user, id);
+    seriesOr404(ctx.user, id);
     const body = await readJson(ctx.req);
     const rid = body.remote_id === null ? null : int(body.remote_id as number, 'remote_id', { min: 1 });
     await lists.match(ctx.user.id, k, id, rid);
@@ -586,7 +970,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   /** The reader's own rating, 1 to 100 (null: none). Goes to the linked lists too. */
   router.put('/api/series/:id/rating', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    await seriesOr404(ctx.user, id);
+    seriesOr404(ctx.user, id);
     const body = await readJson(ctx.req);
     const score = body.score === null ? null : int(body.score as number, 'score', { min: 1, max: 100 });
     return { series_id: id, rating: lists.setRating(ctx.user.id, id, score) };
@@ -594,9 +978,9 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
 
   // ------------------------------------------------------------------ chapters, pages, progress
 
-  async function chapterOr404(user: User, id: number) {
-    const c = await scraper.chapter(id);
-    if (c.adult && hides(user)) throw new HttpError(404, 'Chapter not found');
+  function chapterOr404(user: User, id: number) {
+    const c = library.chapter(id);
+    if (!c || (c.adult && hides(user))) throw new HttpError(404, 'Chapter not found');
     return c;
   }
 
@@ -612,7 +996,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       volume: c.volume,
       label: c.label,
       version: c.version,
-      pages: c.page_list.map((p) => ({ ...p, url: localPath(p.url) })),
+      pages: c.page_list,
       prev: brief(c.prev, progress),
       next: brief(c.next, progress),
       progress: progressJson(progress.get(c.id)),
@@ -622,23 +1006,40 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   router.get('/api/chapters/:id/pages/:index', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const index = int(ctx.params.index, 'index', { min: 0 });
-    const c = await chapterOr404(ctx.user, id);
-    if (index >= c.page_list.length) throw new HttpError(404, 'No such page');
-    await scraper.pipe(`/api/content/chapters/${id}/pages/${index}?v=${encodeURIComponent(c.version)}`, ctx.req, ctx.res);
-    return HANDLED;
+    const s = library.seriesOfChapter(id);
+    if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, 'Chapter not found');
+    const etag = `"p${id}-${index}-${ctx.url.searchParams.get('v') ?? ''}"`;
+    if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), 'image/jpeg', 'private, max-age=2592000, immutable', etag);
+    let page;
+    try {
+      page = library.page(id, index);
+    } catch (e) {
+      throw new HttpError(500, `Can't read this chapter's file: ${(e as Error).message}`);
+    }
+    if (!page) throw new HttpError(404, 'No such page');
+    return sendBytes(ctx, page.data, imageType(page.name), 'private, max-age=2592000, immutable', etag);
   });
 
   router.get('/api/chapters/:id/file', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    await chapterOr404(ctx.user, id);
-    await scraper.pipe(`/api/content/chapters/${id}/file`, ctx.req, ctx.res);
+    chapterOr404(ctx.user, id);
+    const path = library.chapterFile(id);
+    if (!path) throw new HttpError(404, 'This chapter is a folder of images, not one file');
+    const st = statSync(path);
+    ctx.res.writeHead(200, {
+      'Content-Type': 'application/vnd.comicbook+zip',
+      'Content-Length': st.size,
+      'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.split(/[\\/]/).pop() ?? 'chapter.cbz')}`,
+    });
+    if (ctx.req.method === 'HEAD') ctx.res.end();
+    else createReadStream(path).pipe(ctx.res);
     return HANDLED;
   });
 
   router.put('/api/progress/:id', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const body = await readJson(ctx.req);
-    const series = await scraper.seriesOfChapter(id);
+    const series = library.seriesOfChapter(id);
     if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, 'Chapter not found');
     const chapter = series.chapter_list.find((c) => c.id === id)!;
     const page = int(body.page as number, 'page', { min: 0, fallback: 0 });
@@ -660,7 +1061,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     const body = await readJson(ctx.req);
     const read = bool(body.read, 'read') ?? true;
     const ids = new Set(Array.isArray(body.chapter_ids) ? body.chapter_ids.filter((x): x is number => Number.isInteger(x)) : []);
-    const series = await visibleSeries(ctx.user);
+    const series = visibleSeries(ctx.user);
     const picked: { id: number; series_id: number; pages: number | null }[] = [];
     if (body.series_id !== undefined && body.series_id !== null) {
       const sid = int(body.series_id as number, 'series_id');
@@ -755,9 +1156,10 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   }
 
   function close(): void {
-    if (listTimer) clearInterval(listTimer);
+    for (const t of timers) clearInterval(t);
     lists.stop();
+    metadata.stop();
   }
 
-  return { handle, accounts, settings, scraper, db, lists, close };
+  return { handle, accounts, settings, scraper, library, metadata, db, lists, close };
 }

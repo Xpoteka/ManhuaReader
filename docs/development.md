@@ -23,10 +23,12 @@ src/app/                 screens (file-based routes)
   login.tsx
   (tabs)/                Home (index), Library (my shelf and everything), Updates, Settings
   more/[kind].tsx        a Home row in full (Discover, New on your server, Short reads, Read again)
+  requests.tsx           ask for a series (when ManhuaScraper is connected)
   series/[id].tsx
   read/[id].tsx          the reader
 src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows),
-                         Sheet (menus, confirm), DeviceSheet (saved chapters), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
+                         Sheet (menus, confirm), DeviceSheet (saved chapters), SeriesAdmin (Fix match, ManhuaScraper line),
+                         AdminSettings (Library, ManhuaScraper, list sites, users), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
 src/components/ui/       primitives of the design system: Text, Icon, Button, Badge, Input, Segmented, Switch, Card,
                          Stamp, Seal, Obi, CaptionBox, Balloon, Loader, Tone, Mark, Symbol
 src/lib/
@@ -44,19 +46,23 @@ src/lib/
   useShelfGrid.ts        columns and cover width of a grid of covers
   theme.ts               colours as values, stocks, the one shadow
 public/                  web only: index.html template (tab icon, home screen icon, manifest, theme colour) and the icons it links
-server/                  the ManhuaReader server (see server.md): accounts, progress, libraries, the web app
+server/                  the ManhuaReader server (see server.md): library, metadata, accounts, progress, the web app
   app.ts                 the API
+  library.ts             scans the library folders (series, chapters, pages, manhua.json, ComicInfo.xml, ids)
+  zip.ts, images.ts      reading CBZ/ZIP files and picture sizes, without dependencies
+  metadata.ts            AniList, MangaUpdates and MangaDex look-ups, artwork cache
+  matching.ts            title matching (the same scoring as ManhuaScraper)
   auth.ts                accounts, passwords, sign-ins
-  scraper.ts             ManhuaScraper's content API client (API key)
+  scraper.ts             the optional ManhuaScraper: requests, series state, calendar (API key)
   reading.ts             progress, "next up", library cards
-  importer.ts            import of ManhuaScraper 2.x accounts and progress
+  listsync.ts, trackers.ts  AniList and MyAnimeList sync
   db.ts                  SQLite schema (node:sqlite)
-  test/                  node:test tests with a fake ManhuaScraper
-e2e/                     Playwright tests, seed library
+  test/                  node:test tests: a library folder made on the fly (fixtures.ts), fake metadata sites and ManhuaScraper (fakemeta.ts)
+e2e/                     Playwright tests; seed.mts (library folder and a 0.9 database), fake-scraper.mts
 Dockerfile               the server and the web app in one image
 ```
 
-The apps talk only to the ManhuaReader server ([server.md](server.md)). It reads series, chapters and pages from ManhuaScraper's read-only content API (`/api/content/*`, see ManhuaScraper's `docs/api.md`, "Content") with ManhuaScraper's API key.
+The apps talk only to the ManhuaReader server ([server.md](server.md)). It reads the library folders itself; ManhuaScraper is optional (requests, what is still downloading, release dates) and only ever reached by the server.
 
 ## Running
 
@@ -67,7 +73,7 @@ npx expo run:ios      # iOS simulator / device (Mac with Xcode)
 npx expo run:android  # Android emulator / device
 ```
 
-A test library to read: install ManhuaScraper 3 (`pip install "manhuascraper @ git+https://github.com/Xpoteka/ManhuaScraper"`), run `bash e2e/start-scraper.sh` (a seeded library on `http://localhost:8787`), then `npm run build:web && bash e2e/start-reader.sh` (the server and web app on `http://localhost:8788`, login `reader` / `reader-pass`, imported from the seed). `npm run server` starts the server on its own (data in `./data`).
+A test library to read: `npm run build:web && bash e2e/start-reader.sh` seeds a library folder and a 0.9 database in `/tmp/manhuareader-e2e` and starts the server and web app on `http://localhost:8788` (login `reader` / `reader-pass`). `node e2e/fake-scraper.mts` adds a stand-in ManhuaScraper on :8787. `npm run server` starts the server on its own (data in `./data`; set `MANHUAREADER_LIBRARY` to a folder of series).
 
 ## Tests
 
@@ -75,11 +81,11 @@ A test library to read: install ManhuaScraper 3 (`pip install "manhuascraper @ g
 npm run typecheck
 npm run lint
 npm test                        # unit tests (Jest): API client, progress saving, reader geometry ...
-npm run test:server             # the server (node:test) against a fake ManhuaScraper
+npm run test:server             # the server (node:test) on a generated library folder, with fake metadata sites
 npm run build:web && npm run e2e   # browser tests on desktop and phone sizes
 ```
 
-The end-to-end tests start ManhuaScraper with a fresh seeded library (`e2e/start-scraper.sh`; `MANHUASCRAPER_PYTHON` picks the Python that has it) and the ManhuaReader server with the web build (`e2e/start-reader.sh`), then check the import of ManhuaScraper 2.x accounts and progress, sign in, Home, Library's two scopes and the Seal, read in both modes with the end of a chapter and the week, the exact place within a page, seamless reading into the next chapter, long pages in paged mode, swipes on a phone, progress sync, marking (with the confirm dialog), 18+ per account, users in Settings and sign-out.
+The end-to-end tests seed a library folder and a 0.9 database and start the ManhuaReader server with the web build (`e2e/start-reader.sh`, metadata look-ups off) and a stand-in ManhuaScraper (`e2e/fake-scraper.mts`), then check that the upgrade kept the reading progress, sign in, Home, Library's two scopes and the Seal, read in both modes with the end of a chapter and the week, the exact place within a page, seamless reading into the next chapter, long pages in paged mode, swipes on a phone, progress sync, marking (with the confirm dialog), 18+ per account, users in Settings, the ManhuaScraper line on a series page, the requests page and sign-out.
 
 ## CI and releases
 
