@@ -7,7 +7,7 @@ The iOS app is built by GitHub Actions on a macOS runner ([.github/workflows/ios
 1. **Apple Developer Program**: enroll at [developer.apple.com/programs](https://developer.apple.com/programs/) (99 USD a year).
 2. **App ID**: at [Certificates, Identifiers & Profiles › Identifiers](https://developer.apple.com/account/resources/identifiers/list), add an App ID with the bundle ID `com.xpoteka.manhuareader`.
 3. **App record**: in [App Store Connect › Apps](https://appstoreconnect.apple.com/apps), **+ › New App**: platform iOS, name "ManhuaReader" (must be unique on the App Store; add a word if it's taken), bundle ID `com.xpoteka.manhuareader`, SKU `manhuareader`.
-4. **API key** for uploads: [App Store Connect › Users and Access › Integrations › App Store Connect API](https://appstoreconnect.apple.com/access/integrations/api), **Generate API Key**, access **App Manager**. Note the **Issuer ID** and **Key ID**, and download the `.p8` file (only possible once).
+4. **API key** for uploads: [App Store Connect › Users and Access › Integrations › App Store Connect API](https://appstoreconnect.apple.com/access/integrations/api), **Generate API Key**, access **Admin**. (An App Manager key can build the archive but not sign it for the App Store: `xcodebuild -exportArchive` fails with *Cloud signing permission error*, because only Admin keys may use the cloud-managed distribution certificate.) Note the **Issuer ID** and **Key ID**, and download the `.p8` file (only possible once).
 5. **Repository secrets** (GitHub: **Settings › Secrets and variables › Actions**):
 
    | Secret | Value |

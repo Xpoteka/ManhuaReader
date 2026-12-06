@@ -3,7 +3,8 @@ name: iOS build to TestFlight
 # Builds the iOS app on a GitHub macOS runner and uploads it to TestFlight.
 # Needs these repository secrets (see docs/ios-testflight.md):
 #   APPLE_TEAM_ID        10-character Team ID (developer.apple.com > Membership)
-#   ASC_KEY_ID           App Store Connect API key ID
+#   ASC_KEY_ID           App Store Connect API key ID (Admin access: only Admin keys may
+#                        use the cloud-managed distribution certificate the export signs with)
 #   ASC_ISSUER_ID        App Store Connect issuer ID
 #   ASC_KEY_P8_BASE64    the .p8 key file, base64 encoded
 on:
@@ -31,12 +32,14 @@ jobs:
       - run: npx expo prebuild -p ios
       - name: Compile check (no signing)
         if: env.HAS_SECRETS != 'true'
+        shell: bash  # bash -eo pipefail: a failing xcodebuild fails the step despite `| tail`
         run: |
           echo "::notice::No App Store Connect secrets: only checking that the app compiles."
           xcodebuild -workspace ios/ManhuaReader.xcworkspace -scheme ManhuaReader -configuration Release \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -20
       - name: Archive and upload to TestFlight
         if: env.HAS_SECRETS == 'true'
+        shell: bash  # bash -eo pipefail: a failing xcodebuild fails the step despite `| tail`
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
