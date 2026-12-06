@@ -222,7 +222,7 @@ Every component of the design system, and where it is in the app. The previews i
 | Seal, SealMark | `ui/seal.tsx` | On a tile, dashed and empty when the series isn't in My library, stamped when it is. |
 | Segmented | `ui/segmented.tsx` | One choice of a few; the chosen cell is solid ink. |
 | Separator | `Separator` in `ui/misc.tsx` | The hairline between rows. |
-| SeriesHeader | the header of `src/app/series/[id].tsx` | Banner fading into the page with `ToneFade`, the cover, the title, Back and the actions menu. |
+| SeriesHeader | the header of `src/app/series/[id].tsx` | Banner fading into the page with `ToneFade`, the cover, the title. Back and the actions menu are in a top bar above the banner (1.1.0), not on it. |
 | SeriesTile | `SeriesTile` in `src/components/SeriesCard.tsx` | A cover on the shelf, with its Stamp or Seal. |
 | Sheet | `Sheet`, `useConfirm` in `src/components/Sheet.tsx` | Bottom sheets and the yes or no dialog, over the `scrim`. |
 | Skeleton | `Skeleton` in `ui/misc.tsx` | Tone dots, never a shimmer. |
@@ -230,7 +230,7 @@ Every component of the design system, and where it is in the app. The previews i
 | Switch | `ui/switch.tsx` | One switch for every platform. |
 | Symbol | `ui/symbol.tsx` | See Assets. |
 | ScreenLibrary, ScreenLibraryWide | `src/app/(tabs)/library.tsx` | See [Screens](screens.md). |
-| ScreenSeries | `src/app/series/[id].tsx` | |
+| ScreenSeries | `src/app/series/[id].tsx` | Split into Chapters and About tabs (1.1.0); see [Screens](screens.md). |
 | ScreenReader | `src/app/read/[id].tsx`, `src/components/reader/` | |
 | ScreenUpdates | `src/app/(tabs)/calendar.tsx` | The Arrived list of the Calendar, without the Issue. |
 
@@ -243,11 +243,12 @@ These are changes the owner asked for after the design was made.
 - **No reading week.** The Issue, the week tally at the end of a chapter and the week number are gone. The app does not keep score of how much you read.
 - **Floating tab bar on phones.** The design's tab bar is a band that runs off both edges. The app's bar floats instead: a pill with a hairline edge, slightly see-through over the page (blurred on the web), inset from the screen's edges and capped at 520px on tablets. The page runs underneath it, and each screen leaves room at its end so nothing hides behind it. The active item is a solid ink pill. The SavingBand floats above it in the same way.
 - **Home is rows of covers.** Continue reading, then "New on your shelf" (new chapters of your library, when you have any), "Just released" (new chapters on the server), Discover, Short reads and Read again. Each row has a "See more" link to a full page of that row (`src/app/more/[kind].tsx`), or to the right place in Library and Updates.
-- **Calendar instead of Updates** (1.1.0). The fourth place is Calendar (its own `calendar` icon): what is coming, from ManhuaScraper's release calendar, and what arrived, the old Updates list. See [Screens](screens.md#calendar).
-- **Settings as pages** (1.1.0). The design's one long page of Cards became a menu of pages (menu rows: icon, name, a line, `chevron` icon), with the admin Cards under their own Admin menu. The Cards themselves are unchanged.
-- **Sort and filter Sheets in Library** (1.1.0). The design's sort Segmented became a Button opening a Sheet of six sorts, plus a Filters Sheet of FilterChips (`filter` icon); filters that are on show as filled FilterChips under the toolbar.
-- **Pull to refresh on the web** (1.1.0). The apps use the platform's RefreshControl; on phones in the browser `Refresh.web.tsx` draws a round popover balloon with a keyline edge, the `refresh` icon turning as you pull, then the Loader.
-- **Balloons from anywhere** (1.1.0). `useAppToast()` shows a Balloon above the tab bar on whatever screen is open, so an answer that comes later (an ask for a series, the 18+ switch) is still said.
+- **Calendar instead of Updates** (1.2.0). The fourth place is Calendar (its own `calendar` icon): what is coming, from ManhuaScraper's release calendar, and what arrived, the old Updates list. See [Screens](screens.md#calendar).
+- **Settings as pages** (1.2.0). The design's one long page of Cards became a menu of pages (menu rows: icon, name, a line, `chevron` icon), with the admin Cards under their own Admin menu. The Cards themselves are unchanged.
+- **Sort and filter Sheets in Library** (1.2.0). The design's sort Segmented became a Button opening a Sheet of six sorts, plus a Filters Sheet of FilterChips (`filter` icon); filters that are on show as filled FilterChips under the toolbar.
+- **Pull to refresh on the web** (1.2.0). The apps use the platform's RefreshControl; on phones in the browser `Refresh.web.tsx` draws a round popover balloon with a keyline edge, the `refresh` icon turning as you pull, then the Loader.
+- **Balloons from anywhere** (1.2.0). `useAppToast()` shows a Balloon above the tab bar on whatever screen is open, so an answer that comes later (an ask for a series, the 18+ switch) is still said.
 - **Artwork only in Continue reading.** The Bookmark and ContinueCards show the series artwork, not the page you stopped on, and the artwork opens the series with all its chapters.
 - **Links land in the right place.** A link to Library or Updates says which scope to open (My library or Everything) and can carry a search; the search on Home opens Library on Everything with the field focused. Helpers are in `src/lib/links.ts`.
 - **The browser bar takes the page colour.** `app-shell` (black) stays for the splash and the reader; on the web the theme colour is `background`, so the browser's bar merges with the page in Paper.
+- **A roomier series page (1.1.0).** Back and the menu sit in a top bar above the banner instead of on it, so the artwork is never covered; the bar shows the title once it scrolls away. The page is split into the Segmented Chapters and About, which sticks under the bar; the chapters come first. The Obi no longer crosses the cover: it runs across the page under the title and library row. Phones get a taller banner (176px), 20px sides and chapter names on their own line.

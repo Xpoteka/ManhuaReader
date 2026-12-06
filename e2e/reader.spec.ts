@@ -146,6 +146,27 @@ test('read a webtoon chapter to the end, go on to the next, progress syncs', asy
   await expect(page.getByTestId('read-next')).toContainText('Chapter 2');
 });
 
+test('a series page: the bar stays off the banner, chapters first, the rest under About', async ({ page }) => {
+  await signIn(page);
+  await (await onServer(page, 'Tower of Tests')).click();
+  await expect(page.getByTestId('series-title')).toHaveText('Tower of Tests');
+  // Back and the menu sit in their own bar, above the artwork
+  const back = await page.getByTestId('series-back').boundingBox();
+  const header = await page.getByTestId('series-header').boundingBox();
+  expect(back!.y + back!.height).toBeLessThanOrEqual(header!.y);
+  // the chapters come first; About holds the rest
+  const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
+  const first = (await api(`/api/series/${tower.id}`)).chapter_list[0].id;
+  await expect(page.getByTestId(`chapter-${first}`)).toBeVisible();
+  await expect(page.getByTestId('series-about')).toHaveCount(0);
+  await page.getByTestId('tab-about').click();
+  await expect(page.getByTestId('series-about')).toBeVisible();
+  await expect(page.getByTestId(`chapter-${first}`)).toHaveCount(0);
+  await expect(page.getByTestId('sort-chapters')).toHaveCount(0);
+  await page.getByTestId('tab-chapters').click();
+  await expect(page.getByTestId(`chapter-${first}`)).toBeVisible();
+});
+
 /** The vertical strip's scroll position. */
 const stripY = (page: Page) => page.getByTestId('vertical-reader').evaluate((el) => Math.round(el.scrollTop));
 
@@ -573,13 +594,15 @@ test('lists: an admin sets up AniList, readers see where to link it, and a serie
   await expect(page.getByTestId('list-anilist-link')).toBeEnabled();
   await expect(page.getByTestId('list-mal-status')).toHaveText('Not set up on this server yet');
 
-  // Rating a series, out of 10
+  // Rating a series, out of 10, on its About tab
   await page.goto(`/series/${tower.id}`);
+  await page.getByTestId('tab-about').click();
   await expect(page.getByTestId('my-rating')).toHaveText('Not rated');
   await page.getByTestId('rate-8').click();
   await expect(page.getByTestId('my-rating')).toHaveText('8 out of 10');
   await expect.poll(async () => (await api(`/api/series/${tower.id}`)).my_rating).toBe(80);
   await page.reload();
+  await page.getByTestId('tab-about').click();
   await expect(page.getByTestId('my-rating')).toHaveText('8 out of 10');
   await page.getByTestId('clear-rating').click();
   await expect(page.getByTestId('my-rating')).toHaveText('Not rated');
