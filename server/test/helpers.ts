@@ -97,8 +97,10 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
       new Promise<void>((r) => {
         server.close(() => {
           app.close();
-          app.db.close();
-          r();
+          void app.library.idle().then(() => {
+            app.db.close();
+            r();
+          });
         });
         server.closeAllConnections();
       }),

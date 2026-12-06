@@ -202,6 +202,16 @@ describe('scanning', () => {
     );
   });
 
+  test('a long scan lets the server answer in between', async () => {
+    const s = (r = await readerServer({ scan: false }));
+    const scan = s.app.library.scan();
+    let busyBetween = false;
+    setImmediate(() => (busyBetween = s.app.library.busy));
+    await scan;
+    assert.equal(busyBetween, true, 'the scan should give way between chapter files');
+    assert.equal(s.app.library.busy, false);
+  });
+
   test('the download webhook scans the folder it names', async () => {
     r = await readerServer();
     const { admin } = await twoUsers(r);
