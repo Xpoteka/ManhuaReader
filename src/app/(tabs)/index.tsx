@@ -1,7 +1,8 @@
 /**
- * Home: where the reader left off (the Bookmark), then rows of what to read next: new chapters on the shelf,
- * what was just released, Discover and other picks from the server. Each row has "See more", which opens the
- * whole list. Three moods: reading, all read, and the first day with nothing on the shelf yet.
+ * Home (1.8.0): the greeting, then one row to go on with: the Bookmark for what was open last and the other
+ * series and books in progress two to a column beside it. Below, Just released (chapters, ebooks and
+ * audiobooks mixed), Discover for manhua, books and audiobooks, then Short reads and Read again. Each row has
+ * "See more". Three moods: reading, all read, and the first day with nothing on the shelf yet.
  */
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -9,20 +10,22 @@ import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookTile } from '@/components/books/BookTile';
+import { ContinueRow, CoverRow, type Tile } from '@/components/HomeRows';
 import { Refresh } from '@/components/Refresh';
 import { host, useTabBarSpace } from '@/components/AppNav';
 import { SectionTitle } from '@/components/PageHeader';
-import { Bookmark, ContinueCard, placeIn, SeriesTile, Strip } from '@/components/SeriesCard';
+import { Bookmark, SeriesTile } from '@/components/SeriesCard';
 import { ErrorView, SymbolPanel } from '@/components/states';
 import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { Skeleton } from '@/components/ui/misc';
 import { Text } from '@/components/ui/text';
-import type { BookCard, SeriesCard, Update } from '@/lib/api';
+import type { BookCard, SeriesCard } from '@/lib/api';
+import { formatLabel } from '@/lib/books';
 import { dayLabel } from '@/lib/dates';
 import { useDownloads } from '@/lib/downloads';
-import { discover, greeting, homeLine, newSeriesOf, readAgain, seriesOf, shortReads } from '@/lib/home';
+import { continueItems, discover, discoverBooks, greeting, homeLine, newSeriesOf, readAgain, releasedMix, shortReads, type NewItem } from '@/lib/home';
 import { WIDE_SCREEN } from '@/lib/layout';
 import { libraryHref, moreHref } from '@/lib/links';
 import { useMe } from '@/lib/me';
@@ -32,124 +35,11 @@ import { cn } from '@/lib/utils';
 
 const isToday = (iso: string | null) => !!iso && dayLabel(iso) === 'Today';
 
-function Section({ title, right, children, className }: { title: string; right?: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <View className={cn('gap-2', className)}>
-      <SectionTitle title={title} right={right} />
-      {children}
-    </View>
-  );
-}
-
-function LinkButton({ title, onPress, testID }: { title: string; onPress: () => void; testID?: string }) {
-  return <Button variant="link" size="sm" title={title} onPress={onPress} testID={testID} />;
-}
-
-const TILE_GAP = 12;
-
-/**
- * A row of covers with "See more" at the right. Phones scroll it sideways; wide screens show as many covers
- * as fit on one line, and "See more" opens the whole list.
- */
-function Row({
-  title,
-  note,
-  items,
-  tileW,
-  wide,
-  onMore,
-  testID,
-}: {
-  title: string;
-  note?: string;
-  items: { s: SeriesCard; subtitle?: string; key: string }[];
-  tileW: number;
-  wide: boolean;
-  onMore: () => void;
-  testID: string;
-}) {
-  const [w, setW] = useState(0);
-  if (!items.length) return null;
-  const fit = Math.max(1, Math.floor((w + TILE_GAP) / (tileW + TILE_GAP)));
-  const tiles = (list: typeof items) => list.map((x) => <SeriesTile key={x.key} s={x.s} width={tileW} subtitle={x.subtitle} stamp={false} />);
-  return (
-    <View className="gap-2" testID={testID}>
-      <SectionTitle
-        title={title}
-        right={
-          <View className="flex-row items-center gap-3">
-            {note && wide ? (
-              <Text variant="caption" className="text-muted-foreground">
-                {note}
-              </Text>
-            ) : null}
-            <LinkButton title="See more" onPress={onMore} testID={`${testID}-more`} />
-          </View>
-        }
-      />
-      {wide ? (
-        <View className="flex-row pt-2" style={{ gap: TILE_GAP }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-          {w ? tiles(items.slice(0, fit)) : null}
-        </View>
-      ) : (
-        <Strip gap={TILE_GAP}>{tiles(items)}</Strip>
-      )}
-    </View>
-  );
-}
-
-/** A row of books (1.6.0): the same shape as Row, with book covers (square ones for audiobooks). */
-function BookRow({
-  title,
-  note,
-  items,
-  tileW,
-  wide,
-  onMore,
-  testID,
-}: {
-  title: string;
-  note?: string;
-  items: BookCard[];
-  tileW: number;
-  wide: boolean;
-  onMore: () => void;
-  testID: string;
-}) {
-  const [w, setW] = useState(0);
-  if (!items.length) return null;
-  const fit = Math.max(1, Math.floor((w + TILE_GAP) / (tileW + TILE_GAP)));
-  const tiles = (list: BookCard[]) => list.map((b) => <BookTile key={b.id} b={b} width={tileW} />);
-  return (
-    <View className="gap-2" testID={testID}>
-      <SectionTitle
-        title={title}
-        right={
-          <View className="flex-row items-center gap-3">
-            {note && wide ? (
-              <Text variant="caption" className="text-muted-foreground">
-                {note}
-              </Text>
-            ) : null}
-            <LinkButton title="See more" onPress={onMore} testID={`${testID}-more`} />
-          </View>
-        }
-      />
-      {wide ? (
-        <View className="flex-row items-start pt-2" style={{ gap: TILE_GAP }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-          {w ? tiles(items.slice(0, fit)) : null}
-        </View>
-      ) : (
-        <Strip gap={TILE_GAP}>{tiles(items)}</Strip>
-      )}
-    </View>
-  );
-}
-
 function HomeSkeleton({ wide }: { wide: boolean }) {
   const insets = useSafeAreaInsets();
+  const heroW = wide ? 440 : 280;
   return (
-    <View className={cn('flex-1 gap-5 bg-background', wide ? 'px-8' : 'px-4')} style={{ paddingTop: insets.top + 24 }}>
+    <View className={cn('flex-1 gap-5 overflow-hidden bg-background', wide ? 'px-8' : 'px-4')} style={{ paddingTop: insets.top + 24 }}>
       <View>
         <Text variant="title">{greeting()}</Text>
         <View className="flex-row items-center gap-2">
@@ -157,12 +47,18 @@ function HomeSkeleton({ wide }: { wide: boolean }) {
           <Text variant="muted">Opening your library</Text>
         </View>
       </View>
-      <Skeleton className="aspect-video w-full max-w-[520px] rounded-lg border-hairline border-tone-strong" />
-      <Skeleton className="h-5 w-36" />
-      <Skeleton className="h-11 w-full rounded-md" />
+      <Skeleton className="h-5 w-40" />
       <View className="flex-row gap-3">
-        {[0, 1, 2].map((i) => (
-          <View key={i} className="flex-1 gap-2" style={{ maxWidth: 140 }}>
+        <Skeleton className="aspect-video rounded-lg border-hairline border-tone-strong" style={{ width: heroW }} />
+        <View className="gap-2.5" style={{ width: wide ? 300 : 240 }}>
+          <Skeleton className="flex-1 rounded-lg border-hairline border-tone-strong" />
+          <Skeleton className="flex-1 rounded-lg border-hairline border-tone-strong" />
+        </View>
+      </View>
+      <Skeleton className="h-5 w-36" />
+      <View className="flex-row gap-3">
+        {[0, 1, 2, 3].map((i) => (
+          <View key={i} className="gap-2" style={{ width: 112 }}>
             <Skeleton className="aspect-[2/3] w-full rounded-md border-hairline border-tone-strong" />
             <Skeleton className="h-3 w-4/5" />
             <Skeleton className="h-2.5 w-1/2" />
@@ -182,60 +78,64 @@ export default function Home() {
   const downloads = useDownloads();
   const [search, setSearch] = useState('');
   const [banner, setBanner] = useState<{ series: number; url: string | null } | null>(null);
+  const [mainW, setMainW] = useState(0);
   const { me, adultKey } = useMe();
   const hasBooks = !!(me?.books && me.books.ebooks + me.books.audiobooks > 0);
   const { data, error, loading, refreshing, reload } = useApi(`home-${adultKey}-${hasBooks}`, async (api) => {
-    // the rows take the newest chapter of each series, so one big download doesn't fill a row by itself
+    // Just released takes the newest chapter of each series, so one big download doesn't fill it by itself
     const none: BookCard[] = [];
-    const [all, cont, mine, mineRow, server, bookCont, bookNew] = await Promise.all([
+    const [all, cont, mine, server, bookCont, bookNew, books] = await Promise.all([
       api.library('server'),
       api.continueReading(12),
       api.updates(40, 'mine'),
-      api.updates(30, 'mine', true),
       api.updates(40, 'server', true),
       // books (1.6.0) never stop Home from opening
       hasBooks ? api.continueBooks(undefined, 20).catch(() => none) : none,
       hasBooks ? api.recentBooks(undefined, 20).catch(() => none) : none,
+      hasBooks ? api.books(undefined, 'server').catch(() => none) : none,
     ]);
-    return { all, cont, mine, mineRow, server, bookCont, bookNew };
+    return { all, cont, mine, server, bookCont, bookNew, books };
   });
-
-  // The Bookmark shows the series' artwork: its banner when it has one.
-  const hero = data?.cont[0];
-  useEffect(() => {
-    if (!client || !hero) return;
-    let live = true;
-    client
-      .series(hero.id)
-      .then((d) => live && setBanner({ series: hero.id, url: d.banner ? client.imageUrl(d.banner) : null }))
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [client, hero]);
 
   const derived = useMemo(() => {
     if (!data) return null;
     const shelf = data.all.filter((s) => s.in_library);
     const byId = new Map(data.all.map((s) => [s.id, s]));
-    const card = (u: Update) => byId.get(u.series_id);
-    const onShelf = seriesOf(data.mineRow).filter((u) => card(u));
-    const shown = new Set(onShelf.map((u) => u.series_id));
-    // Just released: everything new on the server, less what "New on your shelf" already shows.
-    const released = seriesOf(data.server).filter((u) => card(u) && !shown.has(u.series_id));
+    const open = continueItems(data.cont, data.bookCont);
     return {
       shelf,
       byId,
-      onShelf,
-      released,
+      open,
+      released: releasedMix(
+        data.server.filter((u) => byId.has(u.series_id)),
+        data.bookNew,
+      ),
       waiting: shelf.reduce((n, s) => n + s.unread, 0),
       newToday: data.mine.filter((u) => isToday(u.downloaded_at)).length,
       discover: discover(data.all, shelf),
+      ebooks: discoverBooks(data.books, 'ebook'),
+      audiobooks: discoverBooks(data.books, 'audiobook'),
       short: shortReads(data.all.filter((s) => !s.in_library)),
       again: readAgain(shelf),
       newSeries: newSeriesOf(data.all, data.server),
+      booksKept: data.books.some((b) => b.in_library),
     };
   }, [data]);
+
+  // The Bookmark shows the series' artwork: its banner when it has one.
+  const first = derived?.open[0];
+  const heroSeries = first?.kind === 'series' ? first.s.id : null;
+  useEffect(() => {
+    if (!client || heroSeries === null) return;
+    let live = true;
+    client
+      .series(heroSeries)
+      .then((d) => live && setBanner({ series: heroSeries, url: d.banner ? client.imageUrl(d.banner) : null }))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [client, heroSeries]);
 
   if (loading) return <HomeSkeleton wide={wide} />;
   if (error && !data) {
@@ -255,8 +155,8 @@ export default function Home() {
   }
   if (!data || !derived) return null;
 
-  const firstDay = derived.shelf.length === 0 && data.cont.length === 0;
-  const allRead = !firstDay && data.cont.length === 0;
+  const firstDay = derived.shelf.length === 0 && derived.open.length === 0 && !derived.booksKept;
+  const allRead = !firstDay && derived.open.length === 0;
   const pad = wide ? 32 : 16;
   const tileW = wide ? 120 : 112;
   // Search looks through everything on the server, not only the shelf.
@@ -290,22 +190,36 @@ export default function Home() {
     </View>
   );
 
+  // Tiles: a manhua cover, or a book at the same height (a square audiobook is wider)
   const chaptersLine = (s: SeriesCard) => `${s.chapters} ${s.chapters === 1 ? 'chapter' : 'chapters'}`;
-  const fromUpdates = (list: Update[]) =>
-    list.map((u) => ({ key: String(u.id), s: derived.byId.get(u.series_id)!, subtitle: `${u.label}, ${dayLabel(u.downloaded_at).toLowerCase()}` }));
-  const fromSeries = (list: SeriesCard[], sub: (s: SeriesCard) => string = chaptersLine) => list.map((s) => ({ key: String(s.id), s, subtitle: sub(s) }));
-  const row = { tileW, wide };
+  const seriesTile = (s: SeriesCard, subtitle: string, key = `s${s.id}`): Tile => ({
+    key,
+    width: tileW,
+    // the unread Stamp only for series on the shelf
+    node: <SeriesTile s={s} width={tileW} subtitle={subtitle} stamp={!!s.in_library} />,
+  });
+  const bookTile = (b: BookCard, subtitle?: string): Tile => {
+    // a square audiobook cover is a little wider than a 2:3 one, not as tall: rows stay light
+    const w = b.kind === 'audiobook' ? Math.round(tileW * 1.25) : tileW;
+    return { key: `b${b.id}`, width: w, node: <BookTile b={b} width={w} subtitle={subtitle} /> };
+  };
+  const newTile = (x: NewItem): Tile =>
+    x.kind === 'chapter'
+      ? seriesTile(derived.byId.get(x.u.series_id)!, `${x.u.label}, ${dayLabel(x.u.downloaded_at).toLowerCase()}`, `c${x.u.id}`)
+      : bookTile(x.b, `${formatLabel(x.b)}, ${dayLabel(x.b.added_at).toLowerCase()}`);
+  const row = { wide, pad };
 
-  // Reading: the Bookmark and the other open series
+  // Reading: one row with the Bookmark and everything else open
   let top: ReactNode = null;
   if (firstDay) {
     const start = derived.newSeries[0] ?? data.all[0];
     top = start ? (
-      <Section title="Start here">
-        <View style={wide ? { maxWidth: 520 } : undefined}>
+      <View className="gap-2">
+        <SectionTitle title="Start here" />
+        <View className="pt-2" style={wide ? { maxWidth: 520 } : undefined}>
           <Bookmark testID="bookmark" s={start} label="Start Chapter 1" meta={chaptersLine(start)} href={`/series/${start.id}`} />
         </View>
-      </Section>
+      </View>
     ) : null;
   } else if (allRead) {
     top = (
@@ -317,182 +231,104 @@ export default function Home() {
         </View>
       </View>
     );
-  } else if (hero) {
-    const next = hero.next!;
-    const place = placeIn(next);
-    const others = data.cont.slice(1);
-    const bookmark = (
-      <Bookmark
-        testID="bookmark"
-        s={hero}
-        art={banner?.series === hero.id ? banner.url : null}
-        label={place ? `Continue ${next.label}` : `Read ${next.label}`}
-        meta={place ?? undefined}
-        href={`/read/${next.id}`}
+  } else {
+    top = (
+      <ContinueRow
+        items={derived.open}
+        art={heroSeries !== null && banner?.series === heroSeries ? banner.url : null}
+        wide={wide}
+        pad={pad}
+        width={mainW || width}
       />
-    );
-    top = wide ? (
-      <View className="flex-row gap-4">
-        <View style={{ width: 420 }}>{bookmark}</View>
-        {others.length ? (
-          <View className="flex-1 gap-2">
-            <Text variant="subheading">Also open</Text>
-            <View className="flex-row flex-wrap gap-2.5">
-              {others.slice(0, 6).map((s) => (
-                <View key={s.id} style={{ flexBasis: 230, flexGrow: 1, maxWidth: 360 }}>
-                  <ContinueCard s={s} />
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : null}
-      </View>
-    ) : (
-      <View className="gap-6">
-        {bookmark}
-        {others.length ? (
-          <Section title="Continue reading">
-            <Strip>
-              {others.map((s) => (
-                <ContinueCard key={s.id} s={s} width={264} />
-              ))}
-            </Strip>
-          </Section>
-        ) : null}
-      </View>
     );
   }
 
-  const newOnShelf = (
-    <Row
-      {...row}
-      title="New on your shelf"
-      items={fromUpdates(derived.onShelf)}
-      onMore={() => router.navigate(libraryHref({ scope: 'mine', sort: 'released' }))}
-      testID="new-on-shelf"
-    />
-  );
   const justReleased = (
-    <Row
+    <CoverRow
       {...row}
       title="Just released"
-      note="New chapters on your server"
-      items={fromUpdates(derived.released)}
+      note={hasBooks ? 'New chapters, books and audiobooks' : 'New chapters on your server'}
+      tiles={derived.released.map(newTile)}
       onMore={() => router.navigate(libraryHref({ scope: 'server', sort: 'released' }))}
       testID="just-released"
     />
   );
-  const disc = (title: string) => (
-    <Row
+  const discoverManhua = (
+    <CoverRow
       {...row}
-      title={title}
+      title={allRead ? 'Start something new' : 'Discover manhua'}
       note="On your server, close to what you read"
-      items={fromSeries(derived.discover)}
+      tiles={derived.discover.map((s) => seriesTile(s, chaptersLine(s)))}
       onMore={() => router.navigate(moreHref('discover'))}
       testID="discover"
     />
   );
+  const discoverEbooks = (
+    <CoverRow
+      {...row}
+      title="Discover books"
+      note="Close to what you read"
+      tiles={derived.ebooks.map((b) => bookTile(b))}
+      onMore={() => router.navigate(libraryHref({ kind: 'ebook', scope: 'server' }))}
+      testID="discover-books"
+    />
+  );
+  const discoverAudio = (
+    <CoverRow
+      {...row}
+      title="Discover audiobooks"
+      note="Close to what you read and hear"
+      tiles={derived.audiobooks.map((b) => bookTile(b))}
+      onMore={() => router.navigate(libraryHref({ kind: 'audiobook', scope: 'server' }))}
+      testID="discover-audiobooks"
+    />
+  );
   const short = (
-    <Row
+    <CoverRow
       {...row}
       title="Short reads"
       note="Under 10 chapters"
-      items={fromSeries(derived.short)}
+      tiles={derived.short.map((s) => seriesTile(s, chaptersLine(s)))}
       onMore={() => router.navigate(moreHref('short-reads'))}
       testID="short-reads"
     />
   );
   const again = (
-    <Row
+    <CoverRow
       {...row}
       title="Read again"
       note="Finished on your shelf"
-      items={fromSeries(derived.again)}
+      tiles={derived.again.map((s) => seriesTile(s, chaptersLine(s)))}
       onMore={() => router.navigate(moreHref('read-again'))}
       testID="read-again"
     />
   );
-
-  // Books and audiobooks (1.6.0): what is open, then what arrived
-  const reading = data.bookCont.filter((b) => b.kind === 'ebook');
-  const listening = data.bookCont.filter((b) => b.kind === 'audiobook');
-  const openIds = new Set(data.bookCont.map((b) => b.id));
-  const books = (
-    <>
-      <BookRow
-        {...row}
-        title={derived.shelf.length || data.cont.length ? 'Your books' : 'Continue reading'}
-        note="Books you are reading"
-        items={reading}
-        onMore={() => router.navigate(libraryHref({ kind: 'ebook' }))}
-        testID="continue-books"
-      />
-      <BookRow
-        {...row}
-        title="Continue listening"
-        items={listening}
-        onMore={() => router.navigate(libraryHref({ kind: 'audiobook' }))}
-        testID="continue-listening"
-      />
-      <BookRow
-        {...row}
-        title="New books"
-        note="Books and audiobooks that arrived lately"
-        items={data.bookNew.filter((b) => !openIds.has(b.id))}
-        onMore={() => router.navigate(libraryHref({ kind: me?.books?.ebooks ? 'ebook' : 'audiobook', scope: 'server' }))}
-        testID="new-books"
-      />
-    </>
+  const newOnServer = (
+    <CoverRow
+      {...row}
+      title="New on your server"
+      note="Series that arrived lately"
+      tiles={derived.newSeries.map((s) => seriesTile(s, chaptersLine(s)))}
+      onMore={() => router.navigate(moreHref('new-series'))}
+      testID="new-on-server"
+    />
   );
-
-  let bottom: ReactNode;
-  if (firstDay) {
-    bottom = (
-      <>
-        {justReleased}
-        <Row
-          {...row}
-          title="New on your server"
-          note="Series that arrived lately"
-          items={fromSeries(derived.newSeries)}
-          onMore={() => router.navigate(moreHref('new-series'))}
-          testID="new-on-server"
-        />
-        {short}
-      </>
-    );
-  } else if (allRead) {
-    bottom = (
-      <>
-        {newOnShelf}
-        {justReleased}
-        {disc('Start something new')}
-        {again}
-      </>
-    );
-  } else {
-    bottom = (
-      <>
-        {newOnShelf}
-        {justReleased}
-        {disc('Discover')}
-        {short}
-        {again}
-      </>
-    );
-  }
 
   return (
     <ScrollView
       testID="home"
       className="flex-1 bg-background"
       contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: barSpace + 40, gap: 28 }}
+      onLayout={(e) => setMainW(Math.round(e.nativeEvent.layout.width))}
       refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}>
       {header}
       {top}
-      {reading.length || listening.length ? books : null}
-      {bottom}
-      {reading.length || listening.length ? null : books}
+      {justReleased}
+      {firstDay ? newOnServer : discoverManhua}
+      {discoverEbooks}
+      {discoverAudio}
+      {allRead ? null : short}
+      {again}
     </ScrollView>
   );
 }
