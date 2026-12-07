@@ -95,7 +95,15 @@ export type Summary = {
 
 type Pending = { userId: number; key: ServiceKey; verifier: string; redirect: string; web: boolean; at: number };
 
+/**
+ * Why a series' lists need a look: a chapter was read, the reader rated it, put it in My library, took it
+ * out of My library, or picked its entry by hand.
+ */
+export type PushReason = 'read' | 'rated' | 'added' | 'removed' | 'matched';
+
 const STATE_TTL = 15 * 60_000;
+/** A series not found on a site by its title is looked up again after a day. */
+const SEARCH_AGAIN_MS = 24 * 60 * 60_000;
 
 /** Lower case, letters and digits only: "Solo Leveling!" and "solo-leveling" are the same title. */
 export function normalizeTitle(t: string): string {
@@ -155,8 +163,9 @@ export class ListSync {
   pushDelayMs: number;
   private states = new Map<string, Pending>();
   private locks = new Map<string, Promise<unknown>>();
-  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private timers = new Map<string, { timer: ReturnType<typeof setTimeout>; why: Set<PushReason> }>();
   private running = new Set<Promise<unknown>>();
+  private searched = new Map<string, number>();
 
   constructor(o: ListSyncOptions) {
     this.db = o.db;
@@ -240,7 +249,7 @@ export class ListSync {
   /** The reader's own rating (1 to 100, null clears it); it goes to the linked lists shortly. */
   setRating(userId: number, seriesId: number, score: number | null): number | null {
     this.writeRating(userId, seriesId, score);
-    this.schedule(userId, seriesId, true);
+    this.schedule(userId, seriesId, 'rated');
     return this.rating(userId, seriesId);
   }
 
@@ -439,16 +448,16 @@ export class ListSync {
   /** Waits for every change on its way to the lists (tests). */
   async idle(): Promise<void> {
     for (const [k, t] of this.timers) {
-      clearTimeout(t);
+      clearTimeout(t.timer);
       this.timers.delete(k);
-      const [u, s, e] = k.split(':');
-      this.background(this.pushSeries(Number(u), Number(s), e === '1'));
+      const [u, s] = k.split(':');
+      this.background(this.pushSeries(Number(u), Number(s), t.why));
     }
     while (this.running.size) await Promise.all([...this.running]);
   }
 
   stop(): void {
-    for (const t of this.timers.values()) clearTimeout(t);
+    for (const t of this.timers.values()) clearTimeout(t.timer);
     this.timers.clear();
   }
 
@@ -510,7 +519,8 @@ export class ListSync {
       const before = old.get(r.remote_id);
       let sid: number | null = null;
       let by: string | null = null;
-      if (before?.matched_by === 'manual') [sid, by] = [before.series_id, 'manual'];
+      // picked by hand, or found by its title when the library had no id: kept
+      if (before?.matched_by === 'manual' || (before?.matched_by === 'search' && before.series_id !== null)) [sid, by] = [before.series_id, before.matched_by];
       else {
         const m = matchRemote(key, r, idx);
         if (m) [sid, by] = [m.series_id, m.by];
@@ -670,26 +680,48 @@ export class ListSync {
     const was = this.db
       .prepare('SELECT matched_by FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?')
       .get(row.user_id, row.service, rid) as { matched_by: string | null } | undefined;
-    this.saveEntry(row.user_id, row.service, current, sid, was?.matched_by === 'manual' ? 'manual' : 'id', 1, local, current.adult || !!series?.adult);
+    this.saveEntry(
+      row.user_id,
+      row.service,
+      current,
+      sid,
+      was?.matched_by === 'manual' || was?.matched_by === 'search' ? was.matched_by : 'id',
+      1,
+      local,
+      current.adult || !!series?.adult,
+    );
     return true;
   }
 
-  /** After reading, rating or adding to the library: send what changed for one series, shortly. */
-  schedule(userId: number, seriesId: number, explicit = false): void {
+  /**
+   * After reading, rating, or adding to or taking out of My library: send what changed for one series,
+   * shortly (a burst of reading makes one call). Adding and taking out cancel each other: the last wins.
+   */
+  schedule(userId: number, seriesId: number, why: PushReason = 'read'): void {
     if (!this.links(userId).length) return;
-    const k = `${userId}:${seriesId}:${explicit ? 1 : 0}`;
-    const t = this.timers.get(k);
-    if (t) clearTimeout(t);
+    const k = `${userId}:${seriesId}`;
+    const old = this.timers.get(k);
+    if (old) clearTimeout(old.timer);
+    const reasons = old?.why ?? new Set<PushReason>();
+    if (why === 'added') reasons.delete('removed');
+    if (why === 'removed') reasons.delete('added');
+    reasons.add(why);
     const timer = setTimeout(() => {
       this.timers.delete(k);
-      this.background(this.pushSeries(userId, seriesId, explicit));
+      this.background(this.pushSeries(userId, seriesId, reasons));
     }, this.pushDelayMs);
     timer.unref?.();
-    this.timers.set(k, timer);
+    this.timers.set(k, { timer, why: reasons });
   }
 
-  /** Sends one series' progress and rating to each linked list (adds it there when it isn't yet). */
-  async pushSeries(userId: number, seriesId: number, explicit = false): Promise<void> {
+  /**
+   * Sends one series to each linked list: progress and rating (adding it there when it isn't yet), or,
+   * taken out of My library, takes it off the list (see `takeOff`).
+   */
+  async pushSeries(userId: number, seriesId: number, reasons: Iterable<PushReason> = ['read']): Promise<void> {
+    const why = new Set(reasons);
+    // asked for by the reader: put it on the list even before a chapter is read
+    const explicit = why.has('added') || why.has('rated') || why.has('matched');
     for (const row of this.links(userId)) {
       await this.serial(`${userId}:${row.service}`, async () => {
         const fresh = this.link(userId, row.service);
@@ -697,24 +729,44 @@ export class ListSync {
         const svc = this.services[row.service];
         const series = this.library.allSeries().find((s) => s.id === seriesId);
         const progress = progressMap(this.db, userId, [seriesId]);
-        const entry = this.db
-          .prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? ORDER BY status IS NULL, remote_id LIMIT 1')
-          .get(userId, row.service, seriesId) as EntryRow | undefined;
+        const onShelf = shelfIds(this.db, userId).has(seriesId);
         if (this.notOnSite(userId, row.service).has(seriesId)) return;
+        let entry = this.entryFor(userId, row.service, seriesId);
         if (!fresh.sync_adult && (series?.adult || entry?.adult)) return; // 18+ left out of this list
+        const mine = localProgress(series, progress);
+        if (why.has('removed') && !onShelf) {
+          if (fresh.add_to_list && entry?.status) await this.takeOff(fresh, svc, entry, mine);
+          return;
+        }
         if (!entry || entry.status === null) {
-          const onShelf = shelfIds(this.db, userId).has(seriesId);
-          const mine = localProgress(series, progress);
           // Onto the list: when the reader asked (library, rating) or started reading it.
           if (!fresh.add_to_list || !(onShelf || mine > 0 || explicit)) return;
           if (entry && !explicit && mine === 0) return; // taken off the list there: leave it off
-          const rid = entry?.remote_id ?? remoteIdFor(row.service, seriesId, this.library.seriesIds());
-          if (rid) await this.addToList(fresh, svc, seriesId, rid, series, progress);
-          return;
+          const idList = this.library.seriesIds();
+          let rid = entry?.remote_id ?? remoteIdFor(row.service, seriesId, idList);
+          const names = idList.find((s) => s.id === seriesId);
+          if (!rid && names) {
+            // The library has no id for this site: look it up by its title, once a day at most.
+            const found = await this.findByTitle(fresh, svc, names);
+            if (found) {
+              rid = found.remote_id;
+              entry = this.entryFor(userId, row.service, seriesId);
+              if (found.status !== null) {
+                // already on the list there, under a title the last sync didn't recognise: send progress below
+                if (!entry || entry.status === null) return;
+              }
+            }
+          }
+          if (!entry || entry.status === null) {
+            if (rid) await this.addToList(fresh, svc, seriesId, rid, series, progress);
+            else console.log(`List sync: ${series?.title ?? `series ${seriesId}`} isn't on ${svc.name}, nothing to send`);
+            return;
+          }
         }
         const change: Change = {};
-        const mine = localProgress(series, progress);
         if (fresh.sync_progress && mine > entry.progress) Object.assign(change, progressChange(entry, mine));
+        // Put back in My library after it was dropped there: reading (or planning) again.
+        if (why.has('added') && onShelf && entry.status === 'dropped' && !change.status) change.status = mine > 0 ? 'reading' : 'planning';
         const local = this.rating(userId, seriesId);
         if (fresh.sync_ratings && local !== entry.local_score && svc.stored(local) !== entry.score) change.score = local;
         if (!Object.keys(change).length) {
@@ -724,16 +776,103 @@ export class ListSync {
               .run(local, userId, row.service, entry.remote_id);
           return;
         }
-        const after = await this.withToken(fresh, (t) => svc.save(t, entry.remote_id, change));
+        const target = entry;
+        const after = await this.withToken(fresh, (t) => svc.save(t, target.remote_id, change));
         this.db
           .prepare(
             'UPDATE tracker_entries SET status = ?, progress = ?, score = ?, local_score = ?, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?',
           )
           .run(after.status, after.progress, after.score, local, nowIso(), userId, row.service, entry.remote_id);
+        console.log(`List sync: ${entry.title} on ${svc.name}: ${describe(change)}`);
       });
     }
   }
 
+  /** The entry a series has on a list (the one still on it first). */
+  private entryFor(userId: number, key: ServiceKey, seriesId: number): EntryRow | undefined {
+    return this.db
+      .prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND series_id = ? AND remote_id > 0 ORDER BY status IS NULL, remote_id LIMIT 1')
+      .get(userId, key, seriesId) as EntryRow | undefined;
+  }
+
+  /**
+   * Taken out of My library: off the list too. Never read: the entry is deleted there (it was only a plan).
+   * Read some of it: marked Dropped, so what was read stays on the list. Completed (or already dropped):
+   * left as it is. Either way it is not brought back into the library by the next sync.
+   */
+  private async takeOff(row: TrackerRow, svc: Service, entry: EntryRow, mine: number): Promise<void> {
+    const at = nowIso();
+    if (entry.status === 'completed' || entry.status === 'dropped') {
+      this.db
+        .prepare('UPDATE tracker_entries SET imported = 1 WHERE user_id = ? AND service = ? AND remote_id = ?')
+        .run(row.user_id, row.service, entry.remote_id);
+      return;
+    }
+    if (Math.max(mine, entry.progress) === 0) {
+      await this.withToken(row, (t) => svc.remove(t, entry.remote_id));
+      this.db
+        .prepare(
+          'UPDATE tracker_entries SET status = NULL, progress = 0, score = NULL, imported = 1, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?',
+        )
+        .run(at, row.user_id, row.service, entry.remote_id);
+      console.log(`List sync: ${entry.title} taken off ${svc.name}`);
+      return;
+    }
+    const change: Change = { status: 'dropped' };
+    if (row.sync_progress && mine > entry.progress) change.progress = mine;
+    const after = await this.withToken(row, (t) => svc.save(t, entry.remote_id, change));
+    this.db
+      .prepare(
+        'UPDATE tracker_entries SET status = ?, progress = ?, score = ?, imported = 1, synced_at = ? WHERE user_id = ? AND service = ? AND remote_id = ?',
+      )
+      .run(after.status, after.progress, after.score, at, row.user_id, row.service, entry.remote_id);
+    console.log(`List sync: ${entry.title} on ${svc.name}: ${describe(change)}`);
+  }
+
+  /**
+   * A series the library has no id for on this site: searched for by its titles. Only an exact title
+   * (one series, nothing else with that name) counts; it is kept like a pick by hand ("search"), so the
+   * next sync doesn't undo it. Not found: tried again a day later.
+   */
+  private async findByTitle(row: TrackerRow, svc: Service, series: SeriesIds): Promise<Remote | null> {
+    const k = `${row.user_id}:${row.service}:${series.id}`;
+    const last = this.searched.get(k);
+    if (last && Date.now() - last < SEARCH_AGAIN_MS) return null;
+    this.searched.set(k, Date.now());
+    const names = new Set([series.title, ...(series.alt_titles ?? [])].map((t) => normalizeTitle(t ?? '')).filter((t) => t.length >= 2));
+    if (!names.size) return null;
+    let hits: Remote[];
+    try {
+      hits = await this.withToken(row, (t) => svc.search(t, series.title));
+    } catch (e) {
+      console.log(`List sync: couldn't look ${series.title} up on ${svc.name}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    }
+    const same = hits.filter((h) => [h.title, ...h.alt_titles].some((t) => names.has(normalizeTitle(t))));
+    if (same.length !== 1) return null;
+    const r = same[0];
+    // Another series here already has this entry: not sure enough.
+    const taken = this.db
+      .prepare('SELECT series_id FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ? AND series_id IS NOT NULL AND series_id != ?')
+      .get(row.user_id, row.service, r.remote_id, series.id);
+    if (taken) return null;
+    const before = this.db
+      .prepare('SELECT * FROM tracker_entries WHERE user_id = ? AND service = ? AND remote_id = ?')
+      .get(row.user_id, row.service, r.remote_id) as EntryRow | undefined;
+    this.saveEntry(
+      row.user_id,
+      row.service,
+      r,
+      series.id,
+      'search',
+      before?.imported ?? 1,
+      before?.local_score ?? null,
+      r.adult || !!series.adult,
+      !!before?.synced_at,
+    );
+    console.log(`List sync: found ${series.title} on ${svc.name} as ${r.title} (${r.remote_id})`);
+    return r;
+  }
   // ---------------------------------------------------------------- one series
 
   /** What each linked list says about a series. */
@@ -804,7 +943,7 @@ export class ListSync {
       this.db.prepare('UPDATE tracker_entries SET synced_at = NULL WHERE user_id = ? AND service = ? AND remote_id = ?').run(userId, key, remoteId);
     });
     if (remoteId === null) return;
-    await this.pushSeries(userId, seriesId, true);
+    await this.pushSeries(userId, seriesId, ['matched']);
     this.background(this.sync(userId, key));
   }
 }
@@ -813,6 +952,15 @@ function remoteIdFor(key: ServiceKey, seriesId: number, list: SeriesIds[]): numb
   const s = list.find((x) => x.id === seriesId);
   if (!s) return null;
   return key === 'anilist' ? s.ids.anilist : s.ids.mal;
+}
+
+/** "chapter 12, Reading" for the log. */
+function describe(c: Change): string {
+  const parts: string[] = [];
+  if (c.progress !== undefined) parts.push(`chapter ${c.progress}`);
+  if (c.status) parts.push(c.status);
+  if (c.score !== undefined) parts.push(c.score === null ? 'rating cleared' : `rated ${c.score}`);
+  return parts.join(', ');
 }
 
 /** Progress to send, and the status that goes with it: reading again, or completed at the last chapter. */

@@ -77,7 +77,8 @@ export async function fakeLists(): Promise<FakeLists> {
   });
   const alEntry = (id: number) => {
     const e = f.al.list.find((x) => x.mediaId === id);
-    return e ? { status: e.status, progress: e.progress, score: e.score } : null;
+    // the list entry's own id (AniList deletes by it): the series' id plus 100000 here
+    return e ? { id: e.mediaId + 100000, status: e.status, progress: e.progress, score: e.score } : null;
   };
   const malNode = (m: MalManga) => ({
     id: m.id,
@@ -131,6 +132,12 @@ export async function fakeLists(): Promise<FakeLists> {
         if (variables.scoreRaw !== undefined) e.score = variables.scoreRaw;
         return json(200, { data: { SaveMediaListEntry: { status: e.status, progress: e.progress, score: e.score } } });
       }
+      if (query.includes('DeleteMediaListEntry')) {
+        f.al.saves.push({ deleted: variables.id });
+        const before = f.al.list.length;
+        f.al.list = f.al.list.filter((x) => x.mediaId + 100000 !== variables.id);
+        return json(200, { data: { DeleteMediaListEntry: { deleted: f.al.list.length < before } } });
+      }
       if (query.includes('Media(id')) {
         const m = f.al.media.find((x) => x.id === variables.id);
         return json(200, { data: { Media: m ? { ...alMedia(m), mediaListEntry: alEntry(m.id) } : null } });
@@ -163,6 +170,14 @@ export async function fakeLists(): Promise<FakeLists> {
           data: f.mal.list.map((e) => ({ node: malNode(f.mal.manga.find((x) => x.id === e.id)!), list_status: malStatus(e.id) })),
           paging: {},
         });
+      }
+      if ((m = /^\/manga\/(\d+)\/my_list_status$/.exec(p)) && req.method === 'DELETE') {
+        const id = Number(m[1]);
+        f.mal.saves.push({ id: m[1], deleted: 'true' });
+        if (!f.mal.list.some((x) => x.id === id)) return json(404, { error: 'not_found' });
+        f.mal.list = f.mal.list.filter((x) => x.id !== id);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return res.end('[]');
       }
       if ((m = /^\/manga\/(\d+)\/my_list_status$/.exec(p)) && req.method === 'PATCH') {
         const form = Object.fromEntries(new URLSearchParams(raw));

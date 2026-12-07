@@ -46,8 +46,9 @@ const app = createApp({
   metadataBackground: true,
   scraperUrl: process.env.MANHUASCRAPER_URL ?? '',
   scraperApiKey: process.env.MANHUASCRAPER_API_KEY ?? '',
-  // Every linked AniList and MyAnimeList, once an hour (and a minute after starting).
-  listSyncEveryMs: 60 * 60_000,
+  // Every linked AniList and MyAnimeList, every 15 minutes (and a minute after starting). What is read,
+  // rated, added or taken out here goes to the lists a few seconds later, without waiting for this.
+  listSyncEveryMs: 15 * 60_000,
 });
 setTimeout(() => void app.lists.syncAll(), 60_000).unref();
 void app.library.scan();

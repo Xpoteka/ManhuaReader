@@ -873,13 +873,14 @@ export function createApp(opts: AppOptions) {
     seriesOr404(ctx.user, id);
     db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at) VALUES (?, ?, ?)').run(ctx.user.id, id, new Date().toISOString());
     const row = db.prepare('SELECT added_at FROM shelf WHERE user_id = ? AND series_id = ?').get(ctx.user.id, id) as { added_at: string };
-    lists.schedule(ctx.user.id, id, true);
+    lists.schedule(ctx.user.id, id, 'added');
     return { series_id: id, in_library: true, added_at: row.added_at };
   });
 
   router.delete('/api/shelf/:id', 'user', (ctx) => {
     const id = int(ctx.params.id, 'id');
-    db.prepare('DELETE FROM shelf WHERE user_id = ? AND series_id = ?').run(ctx.user.id, id);
+    const gone = db.prepare('DELETE FROM shelf WHERE user_id = ? AND series_id = ?').run(ctx.user.id, id).changes;
+    if (gone) lists.schedule(ctx.user.id, id, 'removed');
     return { series_id: id, in_library: false, added_at: null };
   });
 
