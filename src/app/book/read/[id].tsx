@@ -6,7 +6,7 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { AppState, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import EpubView, { type EpubPlace, type TocItem } from '@/components/books/EpubView';
@@ -64,24 +64,32 @@ export default function ReadBook() {
 
   function saveSoon(p: NonNullable<typeof place>) {
     setPlace(p);
+    latest.current = p;
     if (pendingSave.current) clearTimeout(pendingSave.current);
     pendingSave.current = setTimeout(() => {
       pendingSave.current = null;
-      void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done || undefined }).catch(() => {});
+      void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done }).catch(() => {});
     }, 1500);
   }
 
-  // leaving: save what is waiting
-  useEffect(
-    () => () => {
+  // leaving, or the app or tab going to the background: save what is waiting (1.6.2: also on the background)
+  useEffect(() => {
+    const flush = () => {
       if (pendingSave.current && latest.current) {
         clearTimeout(pendingSave.current);
+        pendingSave.current = null;
         const p = latest.current;
-        void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done || undefined }, true).catch(() => {});
+        void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done }, true).catch(() => {});
       }
-    },
-    [client, bookId],
-  );
+    };
+    const sub = AppState.addEventListener('change', (st) => st !== 'active' && flush());
+    if (Platform.OS === 'web') globalThis.addEventListener?.('pagehide', flush);
+    return () => {
+      sub.remove();
+      if (Platform.OS === 'web') globalThis.removeEventListener?.('pagehide', flush);
+      flush();
+    };
+  }, [client, bookId]);
 
   if (loading || start === undefined) return <Loading label="Opening the book" />;
   if (error && !data) return <ErrorView title="The book did not load" message={error} onRetry={() => router.back()} />;
