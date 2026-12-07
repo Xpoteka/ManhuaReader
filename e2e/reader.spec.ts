@@ -805,14 +805,14 @@ test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps
   // one list: series and books together, no switch; the Media filter narrows it
   await expect(page.getByTestId('kind-ebook')).toHaveCount(0);
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
-  await expect(page.getByTestId(`book-${epub.id}`)).toBeVisible();
+  await expect(page.getByTestId('library').getByTestId(`book-${epub.id}`)).toBeVisible();
   await page.getByTestId('filters').click();
   await page.getByTestId('filter-media-ebook').click();
   await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Tower of Tests')).toHaveCount(0);
-  await expect(page.getByTestId(`book-${audio.id}`)).toHaveCount(0);
+  await expect(page.getByTestId('library').getByTestId(`book-${audio.id}`)).toHaveCount(0);
   await page.getByTestId('active-media-ebook').click();
-  await page.getByTestId(`book-${epub.id}`).click();
+  await page.getByTestId('library').getByTestId(`book-${epub.id}`).click();
   await expect(page.getByTestId('book-title')).toHaveText('A Parade of Horribles');
   await expect(page.getByTestId('book-open')).toContainText('Start reading');
   await page.getByTestId('book-open').click();
@@ -897,7 +897,8 @@ test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps
   await expect(page.getByTestId('player-chapter')).toBeVisible();
   await expect(page.getByTestId('player-time')).not.toHaveText('0:00', { timeout: 15_000 });
   await page.getByTestId('player-back').click();
-  await page.getByTestId('book-back').click();
+  await page.getByTestId('book-back').click(); // back to the search
+  await page.getByTestId('search-close').click();
   await expect(page.getByTestId('mini-player')).toBeVisible();
   await page.getByTestId('mini-close').click();
   await expect(page.getByTestId('mini-player')).toHaveCount(0);
