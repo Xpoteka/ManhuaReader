@@ -453,13 +453,20 @@ test('calendar: one agenda, what arrived above Today and what is coming below it
   // no switches: everything on one list
   await expect(page.getByTestId('calendar-coming')).toHaveCount(0);
   await expect(page.getByTestId('calendar-mine')).toHaveCount(0);
-  // Today: what this server got today, one row per series however many chapters
+  // Today: what this server got today (the seed's chapters came 10 hours apart, so how many of them
+  // fall on today depends on the time the test runs: only the newest is sure to)
   const today = page.getByTestId('agenda-day-today');
   await expect(today).toContainText('Today');
-  await expect(today.getByTestId(/^arrived-/).first()).toBeVisible();
-  const towerRows = today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' });
-  await expect(towerRows).toHaveCount(1);
-  await expect(towerRows).toContainText(/Chapters \d+ to \d+/);
+  await expect(today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' })).toContainText('Chapter 3');
+  // one row per series a day, however many chapters it got that day
+  for (const day of await page.getByTestId(/^agenda-day-/).all()) {
+    expect(
+      await day
+        .getByTestId(/^arrived-/)
+        .filter({ hasText: 'Tower of Tests' })
+        .count(),
+    ).toBeLessThanOrEqual(1);
+  }
   // below Today: what ManhuaScraper expects, also for series not in my library or not here at all
   await expect(agenda).toContainText('Chapter 4');
   await expect(agenda).toContainText('Not Here Yet');
