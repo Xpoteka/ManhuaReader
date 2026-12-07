@@ -650,14 +650,15 @@ export class Client {
     public readonly token: string | null,
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
     /**
-     * The picture token for image URLs: a string; null while the app fetches one (images wait); or
-     * undefined for servers before 1.5.0, which take the sign-in token there.
+     * The picture token for image URLs, read at each call (it is renewed without a new Client): a
+     * string; null while the app fetches one (images wait); or undefined for servers before 1.5.0,
+     * which take the sign-in token there.
      */
-    public readonly mediaToken?: string | null,
+    private readonly media?: () => string | null | undefined,
   ) {}
 
   withToken(token: string | null): Client {
-    return new Client(this.server, token, this.fetchImpl, this.mediaToken);
+    return new Client(this.server, token, this.fetchImpl, this.media);
   }
 
   /** Absolute URL of an API path ("/api/...") or of a URL the API returned. */
@@ -669,7 +670,8 @@ export class Client {
   /** URL for an image or file: absolute, with the picture token (older servers: the sign-in token) as a query parameter. */
   imageUrl(path: string): string {
     const url = this.url(path);
-    const token = this.mediaToken === undefined ? this.token : this.mediaToken;
+    const media = this.media ? this.media() : undefined;
+    const token = media === undefined ? this.token : media;
     if (!token) return url;
     return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
   }

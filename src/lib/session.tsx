@@ -28,6 +28,14 @@ type StoredMedia = { server: string; token: string; expires_at: string };
  */
 type Media = { token: string; expires_at: string } | null | undefined;
 
+/**
+ * The picture token the client reads when it builds an image URL (there is one session at a time).
+ * Kept outside React so a renewed token needs no new client: screens keyed on the client would load
+ * again. Only "waiting for one" -> "have one" makes a new client.
+ */
+const mediaBox: { current: Media } = { current: null };
+const currentMediaToken = () => (mediaBox.current === undefined ? undefined : (mediaBox.current?.token ?? null));
+
 export type Account = { server: string; username: string | null; role?: Role | null };
 
 type Status = 'loading' | 'signedOut' | 'signedIn';
@@ -84,7 +92,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading');
   const [account, setAccount] = useState<Account | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [media, setMedia] = useState<Media>(null);
+  const [media, setMediaState] = useState<Media>(null);
+  const setMedia = useCallback((m: Media) => {
+    mediaBox.current = m;
+    setMediaState(m);
+  }, []);
   const [suggestedServer, setSuggestedServer] = useState('');
   const [sameOrigin, setSameOrigin] = useState(false);
 
@@ -114,12 +126,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setStatus('signedOut');
       }
     })();
-  }, []);
+  }, [setMedia]);
 
-  const keepMedia = useCallback(async (server: string, m: Media) => {
-    setMedia(m);
-    await setSecret(MEDIA_KEY, m ? JSON.stringify({ server, ...m }) : null);
-  }, []);
+  const keepMedia = useCallback(
+    async (server: string, m: Media) => {
+      setMedia(m);
+      await setSecret(MEDIA_KEY, m ? JSON.stringify({ server, ...m }) : null);
+    },
+    [setMedia],
+  );
 
   const finish = useCallback(
     async (server: string, res: LoginResult) => {
@@ -225,8 +240,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [signOut],
   );
 
-  const mediaToken = media === undefined ? undefined : (media?.token ?? null);
-  const client = useMemo(() => (account ? new Client(account.server, token, undefined, mediaToken) : null), [account, token, mediaToken]);
+  const mediaState = media === undefined ? 'legacy' : media ? 'ready' : 'waiting';
+  const client = useMemo(
+    () => (account ? new Client(account.server, token, undefined, currentMediaToken) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mediaState: a new client only when picture tokens start or stop
+    [account, token, mediaState],
+  );
 
   const value = useMemo(
     () => ({ status, account, client, suggestedServer, sameOrigin, signIn, setup, signOut, updateToken, handleError }),

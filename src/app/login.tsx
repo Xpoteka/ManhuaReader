@@ -211,7 +211,7 @@ export default function Login() {
                     onSubmitEditing={submit}
                   />
                   <Text variant="caption" className="text-muted-foreground">
-                    You are not on the server's home network. The setup code is in the ManhuaReader server's log (TrueNAS: Apps › manhuareader › Logs).
+                    You are not on the server’s home network. The setup code is in the ManhuaReader server’s log (TrueNAS: Apps › manhuareader › Logs).
                   </Text>
                 </View>
               ) : null}
