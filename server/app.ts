@@ -1568,7 +1568,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
               403,
               adminRemote() === 'never'
                 ? 'Admin pages only work from your home network.'
-                : 'Admin pages from outside your home network need two-step sign-in: turn it on in Settings › Account, then sign in again on this device.',
+                : 'Admin pages from outside your home network need two-step sign-in: turn it on in Settings › Account on this device, or sign in again with a code.',
               {},
               { admin_needs: adminRemote() === 'never' ? 'home' : 'two_factor' },
             );

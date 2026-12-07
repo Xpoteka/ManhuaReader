@@ -616,6 +616,7 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
           <View className="flex-row flex-wrap items-center gap-2">
             <Text variant="ui-strong">{u.username}</Text>
             <Badge variant={u.admin ? 'solid' : 'outline'} label={u.admin ? 'Admin' : 'Reader'} />
+            {u.two_factor ? <Badge variant="outline" label="Two-step" /> : null}
             {u.you ? (
               <Text variant="caption" className="text-muted-foreground">
                 you
@@ -682,6 +683,22 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
               size="sm"
               onPress={() => void onAct(() => client!.signOutUser(u.id), `${u.username} is signed out everywhere.`)}
             />
+            {u.two_factor && !u.you ? (
+              <Button
+                testID={`reset-two-factor-${u.username}`}
+                title="Turn off two-step sign-in"
+                variant="outline"
+                size="sm"
+                onPress={async () => {
+                  const ok = await ask({
+                    title: `Turn off two-step sign-in for ${u.username}?`,
+                    text: 'For when they lost their phone and their recovery codes. They sign in with the password alone until they turn it on again.',
+                    ok: 'Turn off',
+                  });
+                  if (ok) await onAct(() => client!.updateUser(u.id, { reset_two_factor: true }), `Two-step sign-in is off for ${u.username}.`);
+                }}
+              />
+            ) : null}
             {!u.you ? (
               <Button
                 testID={`remove-${u.username}`}
