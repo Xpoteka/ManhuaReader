@@ -15,7 +15,10 @@ import { Accounts, hidesAdult, maySeeAdult, MIN_PASSWORD, publicUser, type User 
 import { type Db, nowIso, Settings } from './db.ts';
 import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
 import { imageType } from './images.ts';
-import { Library, type Series } from './library.ts';
+import { bookRoutes } from './bookroutes.ts';
+import { Books } from './books.ts';
+import { Chaptarr } from './chaptarr.ts';
+import { Library, LIBRARY_KINDS, type LibraryKind, type Series } from './library.ts';
 import { ListSync } from './listsync.ts';
 import { Metadata, type MetadataUrls } from './metadata.ts';
 import { brief, card, finishedSince, markRead, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
@@ -31,6 +34,13 @@ export type AppOptions = {
   dataDir: string;
   /** Library folders to add on the first start (MANHUAREADER_LIBRARY). */
   libraryPaths?: string[];
+  /** Book and audiobook folders to add on the first start (MANHUAREADER_BOOKS). */
+  bookPaths?: string[];
+  /** Optional Chaptarr, until an admin saves it in Settings (CHAPTARR_URL, CHAPTARR_API_KEY). */
+  chaptarrUrl?: string;
+  chaptarrApiKey?: string;
+  /** Stands in for fetch towards Chaptarr (tests). */
+  chaptarrFetch?: typeof fetch;
   /** How often every library is scanned (ms); 0: only on demand. */
   scanEveryMs?: number;
   /** Optional ManhuaScraper, until an admin saves it in Settings (MANHUASCRAPER_URL, MANHUASCRAPER_API_KEY). */
@@ -53,7 +63,8 @@ export type AppOptions = {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
+  'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -100,6 +111,16 @@ export function createApp(opts: AppOptions) {
   const hides = (u: User) => hidesAdult(u, showAdultDefault());
   const metadataOn = () => settings.get('metadata') !== '0';
   const library = new Library({ db, defaultPaths: opts.libraryPaths, onChange: () => metadata.schedule(2_000) });
+  if (!settings.get('book_libraries_seeded')) {
+    for (const p of opts.bookPaths ?? []) if (p.trim()) library.addLibrary(p.trim(), false, 'books');
+    settings.set('book_libraries_seeded', '1');
+  }
+  const chaptarrConfig = () => ({
+    url: settings.get('chaptarr_url') ?? normalizeUrl(opts.chaptarrUrl ?? ''),
+    apiKey: settings.get('chaptarr_api_key') ?? (opts.chaptarrApiKey ?? '').trim(),
+  });
+  const books: Books = new Books({ db, onChange: () => void chaptarr.sync() });
+  const chaptarr = new Chaptarr({ config: chaptarrConfig, books, dataDir: opts.dataDir, fetchImpl: opts.chaptarrFetch });
   const metadata = new Metadata({
     db,
     library,
@@ -113,6 +134,9 @@ export function createApp(opts: AppOptions) {
   const timers: ReturnType<typeof setInterval>[] = [];
   if (opts.listSyncEveryMs) timers.push(setInterval(() => void lists.syncAll(), opts.listSyncEveryMs));
   if (opts.scanEveryMs) timers.push(setInterval(() => void library.scan(), opts.scanEveryMs));
+  // books: the same quick look; Chaptarr's details once an hour (new books also ask right after their scan)
+  if (opts.scanEveryMs) timers.push(setInterval(() => void books.scan(), opts.scanEveryMs));
+  if (opts.scanEveryMs) timers.push(setInterval(() => void chaptarr.sync(), 60 * 60_000));
   for (const t of timers) t.unref?.();
   /** The secret ManhuaScraper's download webhook sends (Settings › Library). */
   function hookSecret(): string {
@@ -175,7 +199,15 @@ export function createApp(opts: AppOptions) {
     can_change_password: true,
     /** ManhuaScraper is connected: requests and the release calendar are there. */
     scraper: scraper.configured,
+    /** How many books and audiobooks this account can see (0 and 0: the apps hide Books). */
+    books: bookCounts(u),
+    /** Chaptarr is connected: upcoming books on the Calendar. */
+    chaptarr: chaptarr.configured,
   });
+  function bookCounts(u: User) {
+    const list = books.all().filter((b) => !(b.adult && hides(u)));
+    return { ebooks: list.filter((b) => b.kind === 'ebook').length, audiobooks: list.filter((b) => b.kind === 'audiobook').length };
+  }
 
   router.get('/api/me', 'user', (ctx) => meJson(ctx.user));
 
@@ -285,6 +317,9 @@ export function createApp(opts: AppOptions) {
       show_adult_default: showAdultDefault(),
       metadata: metadataOn(),
       libraries: library.libraries(),
+      chaptarr_url: chaptarrConfig().url,
+      chaptarr_api_key_set: !!chaptarrConfig().apiKey,
+      chaptarr_api_key_hint: chaptarrConfig().apiKey ? `…${chaptarrConfig().apiKey.slice(-4)}` : null,
       library_hook: { url: `${publicBase(req)}/api/library/changed`, secret: hookSecret() },
       public_url: settings.get('public_url') ?? '',
       lists: Object.fromEntries(
@@ -326,6 +361,12 @@ export function createApp(opts: AppOptions) {
       if (meta) metadata.schedule(0);
     }
     if (url !== undefined || key !== undefined) scraper.forget();
+    const curl = str(body.chaptarr_url, 'chaptarr_url', { optional: true });
+    if (curl !== undefined) settings.set('chaptarr_url', normalizeUrl(curl));
+    const ckey = str(body.chaptarr_api_key, 'chaptarr_api_key', { optional: true });
+    if (ckey !== undefined && ckey.trim()) settings.set('chaptarr_api_key', ckey.trim());
+    if (curl !== undefined && !curl.trim()) settings.set('chaptarr_api_key', null);
+    if ((curl !== undefined && curl.trim()) || (ckey !== undefined && ckey.trim())) void chaptarr.sync();
     const pub = str(body.public_url, 'public_url', { optional: true });
     if (pub !== undefined) settings.set('public_url', pub.trim() ? normalizeUrl(pub) : null);
     for (const k of SERVICES) {
@@ -346,13 +387,21 @@ export function createApp(opts: AppOptions) {
     return { ok: true, app: info.app, version: info.version };
   });
 
+  router.post('/api/settings/chaptarr/test', 'admin', async () => {
+    const info = await chaptarr.test();
+    void chaptarr.sync();
+    return { ok: true, app: info.app, version: info.version };
+  });
+
   // ------------------------------------------------------------------ library folders (admin)
 
   function libraryStatus() {
     return {
       libraries: library.libraries(),
       scan: { ...library.status, running: library.busy },
-      counts: { ...library.counts(), ...metadata.counts() },
+      counts: { ...library.counts(), ...metadata.counts(), ...books.counts() },
+      books_scan: { ...books.status, running: books.busy },
+      chaptarr: { connected: chaptarr.configured, ...chaptarr.last },
       metadata: metadataOn(),
     };
   }
@@ -362,31 +411,46 @@ export function createApp(opts: AppOptions) {
   router.post('/api/admin/libraries', 'admin', async (ctx) => {
     const body = await readJson(ctx.req);
     const path = str(body.path, 'path') ?? '';
+    const kind = (str(body.kind, 'kind', { optional: true }) ?? 'comics') as LibraryKind;
+    if (!LIBRARY_KINDS.includes(kind)) throw new HttpError(400, 'kind is comics or books');
     try {
-      library.addLibrary(path);
+      library.addLibrary(path, true, kind);
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }
-    void library.scan();
+    if (kind === 'books') void books.scan();
+    else void library.scan();
+    books.touch();
     return libraryStatus();
   });
 
   router.delete('/api/admin/libraries/:id', 'admin', (ctx) => {
     library.removeLibrary(int(ctx.params.id, 'id'));
+    books.touch();
     return libraryStatus();
   });
 
   router.post('/api/admin/library/scan', 'admin', async (ctx) => {
     const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
-    const scan = library.scan();
+    const scan = Promise.all([library.scan(), books.scan()]);
     if (body.wait === true) await scan;
     return libraryStatus();
   });
 
   /** ManhuaScraper's download webhook (or anything else): scan the named folder now. */
   router.post('/api/library/changed', 'open', async (ctx) => {
-    if (!ctx.token || ctx.token !== hookSecret()) throw new HttpError(401, 'Wrong or missing secret (Settings › Library shows it)');
+    // Bearer <secret>, or HTTP Basic with the secret as the password (what Chaptarr's and Readarr's webhooks send)
+    const auth = String(ctx.req.headers.authorization ?? '');
+    const basic = /^basic\s+(.+)$/i.exec(auth);
+    const basicPass = basic ? Buffer.from(basic[1], 'base64').toString('utf8').split(':').slice(1).join(':') : null;
+    const given = ctx.token ?? basicPass ?? ctx.url.searchParams.get('secret');
+    if (!given || given !== hookSecret()) throw new HttpError(401, 'Wrong or missing secret (Settings › Library shows it)');
     const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
+    // Chaptarr / Readarr send {eventType, book, author, bookFiles…}: their books are in book libraries
+    if (typeof body.eventType === 'string' || basicPass !== null || !library.comicLibraries().length) {
+      void books.scan();
+      return { ok: true, scanning: 'books' };
+    }
     const folder = typeof (body.series as { folder?: unknown })?.folder === 'string' ? (body.series as { folder: string }).folder : null;
     const file = typeof (body.chapter as { file?: unknown })?.file === 'string' ? (body.chapter as { file: string }).file : null;
     const targets = library.targetsFor(folder ?? file ?? '');
@@ -1160,6 +1224,8 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     return { changed };
   });
 
+  bookRoutes(router, { db, books, chaptarr, hides });
+
   // ------------------------------------------------------------------ requests
 
   function serveWeb(req: IncomingMessage, res: ServerResponse, url: URL): void {
@@ -1245,5 +1311,5 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     metadata.stop();
   }
 
-  return { handle, accounts, settings, scraper, library, metadata, db, lists, close };
+  return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, db, lists, close };
 }

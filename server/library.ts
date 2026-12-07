@@ -295,7 +295,11 @@ type ChapterRow = {
   gone_at: string | null;
 };
 
-export type LibraryRow = { id: number; path: string; added_at: string };
+/** What a library folder holds: manhua (series of chapters, this file) or books and audiobooks (books.ts). */
+export type LibraryKind = 'comics' | 'books';
+export const LIBRARY_KINDS: LibraryKind[] = ['comics', 'books'];
+
+export type LibraryRow = { id: number; path: string; kind: LibraryKind; added_at: string };
 
 export type ScanStatus = {
   running: boolean;
@@ -387,10 +391,15 @@ export class Library {
   // ------------------------------------------------------------------ library folders
 
   libraries(): LibraryRow[] {
-    return this.db.prepare('SELECT id, path, added_at FROM libraries WHERE removed_at IS NULL ORDER BY id').all() as LibraryRow[];
+    return this.db.prepare('SELECT id, path, kind, added_at FROM libraries WHERE removed_at IS NULL ORDER BY id').all() as LibraryRow[];
   }
 
-  addLibrary(path: string, check = true): LibraryRow {
+  /** The manhua libraries: what this file scans. */
+  comicLibraries(): LibraryRow[] {
+    return this.libraries().filter((l) => l.kind !== 'books');
+  }
+
+  addLibrary(path: string, check = true, kind: LibraryKind = 'comics'): LibraryRow {
     const p = resolve(path.trim());
     if (check) {
       let st: Stats;
@@ -401,9 +410,11 @@ export class Library {
       }
       if (!st.isDirectory()) throw new Error(`${p} is a file, not a folder`);
     }
-    this.db.prepare('INSERT INTO libraries (path, added_at) VALUES (?, ?) ON CONFLICT(path) DO UPDATE SET removed_at = NULL').run(p, nowIso());
+    this.db
+      .prepare('INSERT INTO libraries (path, kind, added_at) VALUES (?, ?, ?) ON CONFLICT(path) DO UPDATE SET removed_at = NULL, kind = excluded.kind')
+      .run(p, kind, nowIso());
     this.touch();
-    return this.db.prepare('SELECT id, path, added_at FROM libraries WHERE path = ?').get(p) as LibraryRow;
+    return this.db.prepare('SELECT id, path, kind, added_at FROM libraries WHERE path = ?').get(p) as LibraryRow;
   }
 
   removeLibrary(id: number): void {
@@ -415,6 +426,7 @@ export class Library {
       this.db
         .prepare('UPDATE lib_chapters SET gone_at = COALESCE(gone_at, ?) WHERE series_id IN (SELECT id FROM lib_series WHERE library_id = ?)')
         .run(now, id);
+      this.db.prepare('UPDATE books SET gone_at = COALESCE(gone_at, ?), signature = NULL WHERE library_id = ?').run(now, id);
     });
     this.touch();
   }
@@ -477,7 +489,7 @@ export class Library {
   targetsFor(folder: string): string[] {
     const top = folder.replace(/\\/g, '/').split('/').filter(Boolean)[0];
     if (!top || top === '.' || top === '..' || top.startsWith('.') || SKIP_DIR.test(top)) return [];
-    return this.libraries()
+    return this.comicLibraries()
       .filter((l) => existsSync(join(l.path, top)))
       .map((l) => `${l.id}/${top}`);
   }
@@ -491,7 +503,7 @@ export class Library {
     st.changed = 0;
     const changed: number[] = [];
     try {
-      for (const lib of this.libraries()) {
+      for (const lib of this.comicLibraries()) {
         let folders: string[];
         const wanted = only?.filter((o) => o.startsWith(`${lib.id}/`)).map((o) => o.slice(String(lib.id).length + 1));
         if (only && !wanted?.length) continue;
@@ -549,7 +561,9 @@ export class Library {
     const before = new Date(Date.now() - KEEP_GONE_DAYS * 86_400_000).toISOString();
     this.db.prepare('DELETE FROM lib_chapters WHERE gone_at IS NOT NULL AND gone_at < ?').run(before);
     this.db.prepare('DELETE FROM lib_series WHERE gone_at IS NOT NULL AND gone_at < ?').run(before);
-    this.db.prepare('DELETE FROM libraries WHERE removed_at IS NOT NULL AND removed_at < ? AND id NOT IN (SELECT library_id FROM lib_series)').run(before);
+    this.db
+      .prepare('DELETE FROM libraries WHERE removed_at IS NOT NULL AND removed_at < ? AND id NOT IN (SELECT library_id FROM lib_series UNION SELECT library_id FROM books)')
+      .run(before);
   }
 
   /**

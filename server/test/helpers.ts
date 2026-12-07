@@ -44,7 +44,13 @@ export type ReaderOptions = {
   /** Scan before the first request (default true). */
   scan?: boolean;
   scraperUrl?: string;
+  /** A book library folder (see bookfixtures.ts), added as a books library. */
+  books?: string;
+  /** Chaptarr's address (a fake one); its key is CHAPTARR_KEY. */
+  chaptarrUrl?: string;
 };
+
+export const CHAPTARR_KEY = 'chaptarr-test-key';
 
 export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
   const db = opts.db ?? openDb(opts.dbPath ?? ':memory:');
@@ -62,6 +68,9 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
     webRoot: opts.webRoot ?? null,
     dataDir: mkdtempSync(join(tmpdir(), 'mr-data-')),
     libraryPaths: lib ? [lib] : [],
+    bookPaths: opts.books ? [opts.books] : [],
+    chaptarrUrl: opts.chaptarrUrl ?? '',
+    chaptarrApiKey: opts.chaptarrUrl ? CHAPTARR_KEY : '',
     scraperUrl: opts.scraperUrl ?? '',
     scraperApiKey: opts.scraperUrl ? SCRAPER_KEY : '',
     trackerUrls: opts.trackerUrls,
@@ -71,6 +80,8 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
     metadataBackground: false,
   });
   if (opts.scan !== false) await app.library.scan();
+  if (opts.scan !== false && opts.books) await app.books.scan();
+  if (opts.scan !== false && opts.books && opts.chaptarrUrl) await app.chaptarr.sync();
   const server = createServer((req, res) => void app.handle(req, res));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -97,7 +108,7 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
       new Promise<void>((r) => {
         server.close(() => {
           app.close();
-          void app.library.idle().then(() => {
+          void Promise.all([app.library.idle(), app.books.idle()]).then(() => {
             app.db.close();
             r();
           });

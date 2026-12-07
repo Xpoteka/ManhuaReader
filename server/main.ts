@@ -5,6 +5,9 @@
  *   MANHUAREADER_DATA       where reader.db lives (/data in Docker)
  *   MANHUAREADER_WEB        the web build to serve (dist/)
  *   MANHUAREADER_LIBRARY    library folders, separated by ":" (/library in Docker); added on the first start
+ *   MANHUAREADER_BOOKS      book and audiobook folders, separated by ":" (e.g. /books:/audiobooks); added on the first start
+ *   CHAPTARR_URL            optional: Chaptarr's address, as this server reaches it (details, covers, upcoming books)
+ *   CHAPTARR_API_KEY        optional: its API key (Settings › General there)
  *   MANHUASCRAPER_URL       optional: ManhuaScraper's address, as this server reaches it
  *   MANHUASCRAPER_API_KEY   optional: its API key (Settings › Security there)
  *   MANHUAREADER_METADATA   "off": never look details up on AniList, MangaUpdates or MangaDex
@@ -33,6 +36,9 @@ const app = createApp({
   webRoot: resolve(process.env.MANHUAREADER_WEB ?? join(root, 'dist')),
   dataDir,
   libraryPaths: (process.env.MANHUAREADER_LIBRARY ?? '').split(':').filter(Boolean),
+  bookPaths: (process.env.MANHUAREADER_BOOKS ?? '').split(':').filter(Boolean),
+  chaptarrUrl: process.env.CHAPTARR_URL ?? '',
+  chaptarrApiKey: process.env.CHAPTARR_API_KEY ?? '',
   // Every library: a quick look every 15 minutes (only changed folders are read again).
   scanEveryMs: 15 * 60_000,
   metadataBackground: true,
@@ -43,6 +49,7 @@ const app = createApp({
 });
 setTimeout(() => void app.lists.syncAll(), 60_000).unref();
 void app.library.scan();
+void app.books.scan();
 
 const server = createServer((req, res) => void app.handle(req, res));
 server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
