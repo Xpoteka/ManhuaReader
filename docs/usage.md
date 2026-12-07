@@ -2,13 +2,13 @@
 
 ## Home
 
-Home opens where you left off: the artwork of the series you read last, with **Continue Chapter N** across it, and your other part-read series beside or under it. Tap the artwork (or **All chapters**) to open the series with all its chapters; tap **Continue** to go straight back to the page.
+Home opens where you left off, in one row that you swipe sideways. First comes a big card for what you had open last: the artwork of a series with **Continue Chapter N** across it, or the cover of a book with **Continue reading** or **Continue listening**. Behind it, two to a column, come the other series and books you are in the middle of, the last one you touched first. Tap the artwork (or **All chapters**) to open the series with all its chapters, or a book's cover for its page; tap **Continue** or a small card's title to go straight back to your place.
 
 Below that come rows of covers, each with **See more**:
 
-- **New on your shelf**: the newest chapters of the series in your library. See more opens Updates on My library.
-- **Just released**: the newest chapters on the whole server. See more opens Updates on Everything.
-- Something to read next from your server: **Discover** (close to the genres you read), **Short reads** and **Read again**. See more opens the whole list, where the Seal on each cover adds it to your library.
+- **Just released**: the newest chapter of each series on the server, mixed with the books and audiobooks that just arrived. Series in your library show their unread count. See more opens Library on Everything, newest first.
+- **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, close to what you read (for books also the same series and author). See more opens the whole list, where the Seal on each cover adds it to your library.
+- **Short reads** and **Read again**.
 
 When you have read everything, Home says so; on your first day it welcomes you and picks a series to start with. Search at the top opens Library on **Everything** with what you typed.
 

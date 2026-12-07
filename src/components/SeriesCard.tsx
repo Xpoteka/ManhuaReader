@@ -2,7 +2,7 @@
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import type { ReactNode } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import type { SeriesCard as Card, Update } from '@/lib/api';
 import { dayLabel } from '@/lib/dates';
@@ -105,25 +105,25 @@ export function placeIn(next: Card['next']): string | null {
  * A card for a series being read: small cover, the chapter and the place in it, a thin progress bar.
  * The cover opens the series (all its chapters), the rest goes on reading.
  */
-export function ContinueCard({ s, width }: { s: Card; width?: number }) {
+export function ContinueCard({ s, width, coverWidth = 56, style }: { s: Card; width?: number; coverWidth?: number; style?: ViewStyle }) {
   const next = s.next;
   const place = placeIn(next);
   const inChapter = next?.progress && !next.progress.completed && next.progress.pages ? (next.progress.page + 1) / next.progress.pages : 0;
   return (
     <View
       testID={`continue-${s.id}`}
-      style={width ? { width } : undefined}
-      className="flex-row gap-3 rounded-lg border-rule border-keyline bg-card p-2.5">
+      style={[width ? { width } : undefined, style]}
+      className="flex-row items-center gap-3 rounded-lg border-rule border-keyline bg-card p-2.5">
       <Link href={`/series/${s.id}`} asChild>
         <Pressable testID={`continue-${s.id}-series`} accessibilityLabel={`Open ${s.title}, all chapters`} className={cn('rounded-sm', HOVER_LIFT)}>
-          <Cover seriesId={s.id} poster={s.poster} style={{ width: 56 }} small />
+          <Cover seriesId={s.id} poster={s.poster} style={{ width: coverWidth }} small />
         </Pressable>
       </Link>
       <Link href={next ? `/read/${next.id}` : `/series/${s.id}`} asChild>
         <Pressable
           testID={`continue-${s.id}-read`}
           accessibilityLabel={`Continue ${s.title}`}
-          className={cn('min-w-0 flex-1 justify-between gap-2 rounded-md py-0.5', Platform.select({ web: 'hover:opacity-80' }))}>
+          className={cn('min-w-0 flex-1 justify-between gap-2 self-stretch rounded-md py-0.5', Platform.select({ web: 'hover:opacity-80' }))}>
           <View className="gap-0.5">
             <Text numberOfLines={1} variant="ui-strong">
               {s.title}
