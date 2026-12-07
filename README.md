@@ -47,6 +47,7 @@ See [Installation](docs/install.md):
 ## Documentation
 
 - [Installation](docs/install.md)
+- [On the internet](docs/internet.md)
 - [Using the reader](docs/usage.md)
 - [AniList and MyAnimeList](docs/lists.md): linking lists, what syncs, setting the sites up
 - [Screens](docs/screens.md) and the [design system](docs/design-system.md)
