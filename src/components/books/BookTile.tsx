@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import type { BookCard } from '@/lib/api';
-import { bookSubtitle, names } from '@/lib/books';
+import { bookSubtitle, formatLabel, names, seriesLine } from '@/lib/books';
 import { useSession } from '@/lib/session';
 import { stockFor, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
@@ -13,6 +13,7 @@ import { cn } from '@/lib/utils';
 import { Badge } from '../ui/badge';
 import { Icon } from '../ui/icon';
 import { Progress } from '../ui/misc';
+import { Obi } from '../ui/obi';
 import { Seal } from '../ui/seal';
 import { Text } from '../ui/text';
 import { Tone } from '../ui/tone';
@@ -86,12 +87,15 @@ export function BookCover({
 export function BookTile({
   b,
   width,
+  subtitle,
   onToggleLibrary,
   pending,
   even,
 }: {
   b: BookCard;
   width: number;
+  /** The second line; how far the reader is (or the author) when missing. */
+  subtitle?: string;
   onToggleLibrary?: (b: BookCard) => void;
   pending?: boolean;
   /** Among series (the mixed Library): 2:3 like theirs. */
@@ -113,7 +117,7 @@ export function BookTile({
               {b.title}
             </Text>
             <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
-              {bookSubtitle(b)}
+              {subtitle ?? bookSubtitle(b)}
             </Text>
           </View>
         </Pressable>
@@ -130,6 +134,95 @@ export function BookTile({
           />
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** Where a book opens to go on: the reader or the player. */
+export const openHref = (b: Pick<BookCard, 'id' | 'kind'>) => (b.kind === 'audiobook' ? (`/book/listen/${b.id}` as const) : (`/book/read/${b.id}` as const));
+
+/**
+ * A book being read or listened to, the size of a ContinueCard (1.8.0): its cover opens the book's page, the
+ * rest goes on reading or listening.
+ */
+export function BookContinueCard({ b, coverWidth = 56, style }: { b: BookCard; coverWidth?: number; style?: ViewStyle }) {
+  const fraction = b.progress && !b.progress.completed ? b.progress.fraction : 0;
+  const listen = b.kind === 'audiobook';
+  return (
+    <View testID={`continue-book-${b.id}`} style={style} className="flex-row items-center gap-3 rounded-lg border-rule border-keyline bg-card p-2.5">
+      <Link href={`/book/${b.id}`} asChild>
+        <Pressable testID={`continue-book-${b.id}-book`} accessibilityLabel={`Open ${b.title}`} className={cn('rounded-sm', HOVER_LIFT)}>
+          <BookCover b={b} style={{ width: listen ? coverWidth * 1.2 : coverWidth }} small />
+        </Pressable>
+      </Link>
+      <Link href={openHref(b)} asChild>
+        <Pressable
+          testID={`continue-book-${b.id}-open`}
+          accessibilityLabel={`${listen ? 'Go on listening to' : 'Go on reading'} ${b.title}`}
+          className={cn('min-w-0 flex-1 justify-between gap-2 self-stretch rounded-md py-0.5', Platform.select({ web: 'hover:opacity-80' }))}>
+          <View className="gap-0.5">
+            <Text numberOfLines={1} variant="ui-strong">
+              {b.title}
+            </Text>
+            <Text numberOfLines={2} variant="caption" className="text-muted-foreground">
+              {`${formatLabel(b)}, `}
+              <Text variant="caption-strong" className="text-seal-ink">
+                {bookSubtitle(b)}
+              </Text>
+            </Text>
+          </View>
+          <Progress variant="thin" value={fraction} />
+        </Pressable>
+      </Link>
+    </View>
+  );
+}
+
+/**
+ * The Bookmark for a book (1.8.0): the cover standing on its stock in screentone, the title in the display
+ * face, and the Obi that goes on reading or listening. The panel opens the book's page.
+ */
+export function BookBookmark({ b, testID }: { b: BookCard; testID?: string }) {
+  const c = useColors();
+  const listen = b.kind === 'audiobook';
+  const line = seriesLine(b);
+  return (
+    <View testID={testID} className="overflow-hidden rounded-lg border-rule border-keyline bg-card">
+      <Link href={`/book/${b.id}`} asChild>
+        <Pressable
+          testID={testID ? `${testID}-book` : undefined}
+          accessibilityLabel={`Open ${b.title}`}
+          className={cn('aspect-video flex-row items-center gap-4 overflow-hidden px-4', STOCK_BG[stockFor(`book${b.id}`)])}>
+          <Tone color={c.text} radius={1.1} style={{ opacity: 0.12 }} />
+          <View className="h-[80%] justify-center">
+            <BookCover b={b} style={{ height: '100%' }} />
+          </View>
+          <View className="min-w-0 flex-1 gap-1">
+            <Text numberOfLines={3} className="font-display text-lg leading-[26px] text-stock-foreground">
+              {b.title}
+            </Text>
+            {b.authors.length ? (
+              <Text numberOfLines={1} variant="caption-strong" className="text-stock-foreground">
+                {names(b.authors)}
+              </Text>
+            ) : null}
+            {line ? (
+              <Text numberOfLines={1} variant="caption" className="text-stock-foreground">
+                {line}
+              </Text>
+            ) : null}
+          </View>
+        </Pressable>
+      </Link>
+      <Link href={openHref(b)} asChild>
+        <Obi
+          testID={testID ? `${testID}-read` : undefined}
+          icon={listen ? 'headphones' : undefined}
+          label={listen ? 'Continue listening' : 'Continue reading'}
+          meta={bookSubtitle(b)}
+          flush
+        />
+      </Link>
     </View>
   );
 }

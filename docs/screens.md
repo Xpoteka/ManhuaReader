@@ -17,7 +17,7 @@ There are four places, in the sidebar on wide screens and in the tab bar on phon
 Design: [Main](design/Main.png), [HomeRail](design/HomeRail.png), [HomePhone](design/HomePhone.png).
 
 - **Wide (900px and up)**: a 248px sidebar with the mark, the app's name and the server, then Home, Library, Calendar (with a Stamp counting new chapters), Settings at the bottom and the signed-in account with the quick **Show 18+ series** switch (only for accounts allowed 18+). The button beside the name folds it to a 70px rail of icons, remembered on the device.
-- **Search** (1.9.0) is on every main screen: a field-like row at the top of the sidebar, and on phones a round button of the same paper beside the tab bar.
+- **Search** (1.10.0) is on every main screen: a field-like row at the top of the sidebar, and on phones a round button of the same paper beside the tab bar.
 - **Phone and tablet in portrait**: a tab bar with the same four places, floating over the page instead of sitting in a separate band: a rounded pill with a hairline edge, slightly see-through (blurred on the web), inset from the edges of the screen and at most 520px wide. The page runs under it and leaves room at its end. The active place is a solid ink pill; Calendar carries a seal dot when something is new. Tapping Settings while in it goes back to its menu. While chapters are being saved, the SavingBand floats above it ("Saving Salt & Thunder, Chapter 41, 2 more waiting") and opens the device sheet.
 
 ## Home
@@ -26,17 +26,19 @@ Design: [Main](design/Main.png), [HomePhone](design/HomePhone.png), [HomeTablet]
 
 1. PageHeader: a greeting ("Good morning", "Good afternoon", "Good evening") and one line, "2 new chapters today, 14 waiting on your shelf". Search sits on the right (a field on wide screens, an icon Button on phones). It opens Library on **Everything**, with the words typed, or with the search field focused when nothing was typed.
 2. Home has three moods:
-   - **Reading**: the Bookmark for the series read last, showing its artwork (not the page), the series title in a caption and the Obi "Continue Chapter 4, page 9 of 24". The artwork, with its **All chapters** pill, opens the series page with every chapter; the Obi opens the page itself. Other part-read series follow as ContinueCards, beside it under "Also open" on wide screens, under "Continue reading" on phones. A ContinueCard is the same: its cover opens the series, its title and progress open the chapter.
+   - **Reading** (since 1.8.0): one **Continue reading** row that scrolls sideways. It starts with the Bookmark for what was open last, a series or a book. A series' Bookmark shows its artwork (not the page), the series title in a caption and the Obi "Continue Chapter 4, page 9 of 24"; the artwork, with its **All chapters** pill, opens the series page, the Obi the page itself. A book's Bookmark shows its cover standing on its stock in screentone with the title and author, and the Obi "Continue reading, 34% read" or "Continue listening, 3 h left". Everything else in progress, series and books mixed and the last touched first, follows as small cards two to a column, each half the Bookmark's height: the cover opens the series or the book's page, the rest goes on reading or listening. On a phone the Bookmark leaves the edge of the next column in sight and the row snaps to each column; on wide screens the Bookmark is 440px wide and back and forward buttons sit beside the heading when the row is longer than the screen.
    - **All read**: the glint Symbol on a wakaba panel, "All read", and "New chapters show up here as your server downloads them."
    - **First day** (nothing on the shelf, nothing read): the title is "Welcome" and the line counts the series on the server. "Start here" is a Bookmark with the newest series and "Start Chapter 1".
 3. Rows of covers, each only when it has something, each with a heading, a short line and **See more**:
-   - **New on your shelf**: the newest chapter of each series in your library that got some. See more opens Library on My library, sorted **Just released**.
-   - **Just released**: the newest chapter of each series on the whole server, up to 40 series (one series that got fifty chapters at once is one cover). See more opens Library on Everything, sorted **Just released**. When your shelf has no new chapters, this row is the only one with chapters.
-   - **Discover** ("Start something new" when everything is read): series not on your shelf, closest to the genres you read. On the first day it is **New on your server**, the latest arrivals.
+   - **Just released**: the newest chapter of each series on the whole server (one series that got fifty chapters at once is one cover) mixed with the ebooks and audiobooks that arrived. Newer days come first; within a day it goes two chapters to a book, so a day when many books arrived doesn't push the chapters out. Series on your shelf carry their unread Stamp. See more opens Library on Everything, sorted **Just released**.
+   - **Discover manhua** ("Start something new" when everything is read): series not on your shelf, closest to the genres you read. On the first day it is **New on your server**, the latest arrivals.
+   - **Discover books** and **Discover audiobooks**: books of that kind you haven't kept or started, closest to what you keep or read in either kind (the same series first, then the same author, then shared genres). See more opens Library on that kind.
    - **Short reads**: under 10 chapters, not started.
    - **Read again**: finished series on your shelf.
 
-   On a phone a row scrolls sideways; on wide screens it shows as many covers as fit on one line. See more for Discover, New on your server, Short reads and Read again opens a full page of that list (`src/app/more/[kind].tsx`): the same covers in a grid, with the Seal to add or remove each one and a Balloon that says it happened.
+   In a row an audiobook's square cover is a little wider than a 2:3 cover. On a phone a row scrolls sideways; on wide screens it shows as many covers as fit on one line. See more for Discover, New on your server, Short reads and Read again opens a full page of that list (`src/app/more/[kind].tsx`): the same covers in a grid, with the Seal to add or remove each one and a Balloon that says it happened. (Before 1.8.0 Home also had New on your shelf, Your books, Continue listening and New books; they are part of the rows above now.)
+
+![The Continue row on a phone, swiped to the cards two to a column](screenshots/phone-home-continue.png)
 
 Loading shows a Skeleton of this layout in tone dots. When the server can't be reached, the vein Symbol says so, with Try again and, in the apps, "Read what is on this device".
 
@@ -44,7 +46,7 @@ Loading shows a Skeleton of this layout in tone dots. When the server can't be r
 
 Design: [Library](design/Library.png), [LibraryPhone](design/LibraryPhone.png), [LibraryEmpty](design/LibraryEmpty.png), [LibraryOffline](design/LibraryOffline.png), [NightLibrary](design/NightLibrary.png). In the app: `src/app/(tabs)/library.tsx`.
 
-One list of everything (1.9.0): manhua, books and audiobooks mixed, from My library or the whole server. Only two controls, so the grid starts high on a phone:
+One list of everything (1.10.0): manhua, books and audiobooks mixed, from My library or the whole server. Only two controls, so the grid starts high on a phone:
 
 1. PageHeader "Library" with what it shows: "My library, 7 of 12 on the server" or "Everything on the server, 12" (the server's address on wide screens). On the right, level with the title, **Ask** ("Ask for something" on wide screens) when ManhuaScraper or Chaptarr is connected. The search is the app's own (see Search).
 2. One row: **Sort** (an outline Button with the sort's name and an arrow up or down) on the left, **Filter** on the right, and between them the filters that are on as filled FilterChips in one line that scrolls sideways (tapping one turns it off). A search a link brought (Home's search, Search's "Show all") is a chip too.
@@ -56,7 +58,7 @@ One list of everything (1.9.0): manhua, books and audiobooks mixed, from My libr
 
 With nothing on the shelf: Empty with the silence Symbol, "Nothing on your shelf yet", and **Show everything**. When nothing matches: the sweat Symbol, "No series or books match". Offline (apps): only what is saved on this device, with the asleep Balloon "You are offline. Showing what is on this device."
 
-## Search (1.9.0)
+## Search (1.10.0)
 
 In the app: `src/app/search.tsx`. Opens over any main screen; on phones the tab bar steps aside and the search field (a rounded field and a round close button) takes its place at the bottom, above the keyboard, with the results growing above it. On wide screens the field is at the top. Results come as you type: **Manhua**, **Books**, **Audiobooks** (rows with a cover, why it was found: another title, a person, a tag, the author; a tick when it is on your shelf), six of each with **Show all N** (the Library on Everything with that Media and the search as a chip), then **people and companies** and **tags** from the server's search (a tag opens the Library on it). **Ask for "…"** at the end when ManhuaScraper or Chaptarr is connected. Titles are matched in the app; other titles, people and tags by `/api/search`, a moment after typing stops.
 
