@@ -42,6 +42,28 @@ Written by ManhuaScraper 4.0.0 into each series folder; any tool may write it. E
 
 `metadata.ts` looks every series up in the background, a few requests a second at most: the ids in `manhua.json` first, else a title search on MangaUpdates and AniList (sure matches only: the same title scoring as ManhuaScraper). Then MangaDex (links to the other sites), AniList (banner, cover, tags, cast, staff, relations, score) and MangaUpdates (description, authors, genres, latest chapter). Again after a week; after 12 hours when a site failed. A series opened in the app goes first. Pictures are fetched on first use and kept in `<data>/artwork`. Admins fix matches in the app (series menu › Fix match) and see the rest in **Settings › Library › Needs a match**.
 
+## Books and audiobooks (1.4.0)
+
+Book folders are libraries of kind `books` (`books.ts`), read the same way, on their own: Chaptarr, Readarr, Audiobookshelf or anything that keeps a folder per book.
+
+```
+/books
+  Matt Dinniman/
+    A Parade of Horribles/           a book: EPUB, PDF (read in the app), MOBI, AZW3, CBZ… (download only)
+      A Parade of Horribles.epub
+/audiobooks
+  Matt Dinniman/
+    A Parade of Horribles - Jeff Hays/   an audiobook: M4B / M4A / MP3 / FLAC / OGG / OPUS / WAV
+      Carl's Doomsday Scenario.m4b       one file with chapters, or many files (CD 1/, Disc 2/ folders join)
+```
+
+- **What is a book**: a folder with audio files is one audiobook (disc folders belong to it). Ebook files with the same name (`.epub` and `.mobi`) are one book; a folder with several names holds one book per name.
+- **Details**, first found wins: `metadata.json` (Audiobookshelf), `metadata.opf`, `desc.txt`, `reader.txt`, `cover.jpg` next to the files; then the files themselves (the EPUB's OPF and cover, the PDF's title and author, audio tags: album or title, artist, composer = narrator, genre, year, embedded picture, chapters from MP4 `chpl` or chapter tracks and MP3 `CHAP`); then the folder names (`Author/Title - Narrator`).
+- **Audiobook order**: disc and track numbers when every file has its own, else natural name order. Chapters are on the whole book's clock; files without chapters are one chapter each.
+- **18+**: an "erotica", "smut", "hentai" or "18+" genre or tag.
+- **Ids stay**: a renamed folder with the same files keeps its id; gone books are hidden for 30 days, then forgotten.
+- **Chaptarr** (optional, `chaptarr.ts`): with its address and API key (**Settings › Admin › Chaptarr**), the server matches each book file by its path inside Chaptarr's root folders, fills in what the files don't say (title, series and number, description, genres, narrators, cover) and shows the books Chaptarr expects on the Calendar. It syncs hourly and after each scan. Without it, or when it is down, nothing else changes.
+
 ## The database
 
 It keeps everything about readers:
@@ -58,6 +80,8 @@ It keeps everything about readers:
 | `ratings` | Per account and series: their rating, 1 to 100 (shown out of 10). |
 | `libraries`, `lib_series`, `lib_chapters` | The library folders and what the scans found (1.0.0): folder, title, `manhua.json`, ComicInfo, pages and their sizes, a fingerprint per chapter (to follow renamed files), `gone_at`. |
 | `series_meta` | Per series: the AniList, MyAnimeList, MangaDex and MangaUpdates ids, how they were found (`sidecar`, `search`, `manual`, `none`), the details fetched, an admin's 18+ choice. |
+| `books` | Books and audiobooks the scans found (1.4.0): folder, kind (`ebook`, `audiobook`), title and facts, files (with durations), chapters, cover, Chaptarr's details (`extra`), `gone_at`. |
+| `book_progress`, `book_shelf` | Per account and book: the place (`position`: EPUB CFI, PDF page or audio time), how far (0 to 1), finished; and the books in their library. |
 | `requests` | Series readers asked for (MangaUpdates ids), who asked, `pending` / `approved` / `denied`, ManhuaScraper's id once added. |
 
 ## API
@@ -71,7 +95,7 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `GET` | `/api/server` | `{"app": "ManhuaReader", "version", "setup_required", "authenticated", "min_password"}`. |
 | `POST` | `/api/setup` | `{"username", "password"}`: the first account, an admin, only while there is none (`409` after). Returns `{"token", "expires_at", "user"}`. |
 | `POST` | `/api/login` | `{"username", "password", "device"}` → `{"token", "expires_at", "username", "user_id", "role", "version"}`. `401` wrong password, `429` (with `Retry-After`) after 10 wrong ones in 15 minutes from one address, `409` while there is no account. |
-| `POST` | `/api/library/changed` | For ManhuaScraper's download webhook (or any tool): `Authorization: Bearer <secret from Settings › Library>`, body `{"series": {"folder"}, "chapter": {"file"}}`. Scans that folder now (everything when it names none). `401` without the secret. |
+| `POST` | `/api/library/changed` | For ManhuaScraper's download webhook (or any tool): `Authorization: Bearer <secret from Settings › Library>`, body `{"series": {"folder"}, "chapter": {"file"}}`. Scans that folder now (everything when it names none). Chaptarr's or Readarr's webhook (HTTP Basic, any user name, the secret as the password; or `?secret=`) reads the book folders again. `401` without the secret. |
 
 **Signed in**
 
@@ -106,6 +130,23 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `DELETE` | `/api/requests/{id}` | Take a request back (admins: any). |
 | `GET` | `/api/calendar?start=&end=&scope=server` | ManhuaScraper's release calendar with `series_id` here; series not in the library (or 18+) are left out for those who hide 18+; `scope=mine` keeps only the account's library. `{"connected": false}` without ManhuaScraper. |
 
+### Books and audiobooks (1.4.0)
+
+Book cards: `id`, `kind` (`ebook`, `audiobook`), `title`, `authors`, `narrators`, `series`, `series_index`, `year`, `genres`, `adult`, `cover`, `duration` (seconds), `pages`, `format` (`epub`, `pdf`, `audio`; `null`: download only), `added_at`, `progress` (`position`, `fraction`, `completed`, `updated_at`), `in_library`. 18+ books are left out for those who hide 18+.
+
+| Method | Path | What |
+| --- | --- | --- |
+| `GET` | `/api/books?kind=&scope=server` | Every book (`scope=mine`: the account's library). |
+| `GET` | `/api/books/continue?kind=&limit=` | Started and not finished, the last touched first. |
+| `GET` | `/api/books/recent?kind=&limit=` | The newest books. |
+| `GET` | `/api/books/arrived?tz=&after=&before=` | What arrived, a day at a time (`[{"day", "items"}]`), `tz` in minutes east of UTC. |
+| `GET` | `/api/books/upcoming?start=&end=` | `{"connected", "items"}`: the books Chaptarr expects (`title`, `author`, `series`, `kind`, `release_date`, `narrators`, `has_file`, `cover`). |
+| `GET` | `/api/books/{id}` | A card plus `description`, `publisher`, `published`, `language`, `isbn`, `asin`, `files`, `chapters` (`title`, `start`, `file`, `offset`), `other_formats` (the same book as an audiobook or ebook), `series_books`, `folder` (admins). |
+| `GET` | `/api/books/{id}/cover`, `/api/chaptarr/covers/{id}` | Covers. |
+| `GET` | `/api/books/{id}/files/{index}?download=1` | A file, with `Range` (audio seeks). |
+| `PUT`, `DELETE` | `/api/books/{id}/progress` | `{"position", "fraction", "completed"}`; `DELETE` starts over. |
+| `PUT`, `DELETE` | `/api/books/{id}/shelf` | Add to or take out of the account's library. |
+
 ### Lists (AniList, MyAnimeList; 0.9.0)
 
 See [AniList and MyAnimeList](lists.md). `{site}` is `anilist` or `mal`.
@@ -134,10 +175,11 @@ See [AniList and MyAnimeList](lists.md). `{site}` is `anilist` or `mal`.
 | `PUT` | `/api/users/{id}` | Any of `username`, `password` (signs their devices out), `role`, `allow_adult`. There is always an admin. |
 | `POST` | `/api/users/{id}/logout` | Signs the account out everywhere. |
 | `DELETE` | `/api/users/{id}` | Removes the account with its progress and library (not yourself, not the last admin). |
-| `GET`, `PUT` | `/api/settings` | `scraper_url`, `scraper_api_key` (write only: answers say `scraper_api_key_set` and the last 4 characters), `show_adult_default`, `metadata`, `public_url`, `anilist_client_id`, `anilist_client_secret`, `mal_client_id`, `mal_client_secret` (secrets write only), `anilist_redirect_url`, `mal_redirect_url` (the redirect URL registered on the site, a whole `http(s)://` address; empty: this server's own). Answers have `libraries`, `library_hook` (`url` and `secret` for ManhuaScraper's webhook) and `lists.{site}`: `client_id`, `client_secret_set`, `ready`, `redirect_url` (the one sent), `registered_url`, `callback_url`, `pin_url` (AniList's copy-the-code page) and `paste`. |
+| `GET`, `PUT` | `/api/settings` | `scraper_url`, `scraper_api_key` (write only: answers say `scraper_api_key_set` and the last 4 characters), `show_adult_default`, `metadata`, `public_url`, `anilist_client_id`, `anilist_client_secret`, `mal_client_id`, `mal_client_secret` (secrets write only), `anilist_redirect_url`, `mal_redirect_url` (the redirect URL registered on the site, a whole `http(s)://` address; empty: this server's own), `chaptarr_url`, `chaptarr_api_key` (write only, like ManhuaScraper's). Answers have `libraries`, `library_hook` (`url` and `secret` for ManhuaScraper's webhook) and `lists.{site}`: `client_id`, `client_secret_set`, `ready`, `redirect_url` (the one sent), `registered_url`, `callback_url`, `pin_url` (AniList's copy-the-code page) and `paste`. |
 | `POST` | `/api/settings/test` | Checks the connection to ManhuaScraper: `{"app", "version"}`. |
-| `GET` | `/api/admin/library` | `libraries`, `scan` (`running`, `finished_at`, `error`, `folders`, `changed`), `counts` (`series`, `chapters`, `with_sidecar`, `orphan_progress`, `matched`, `unmatched`, `pending`), `metadata`. |
-| `POST`, `DELETE` | `/api/admin/libraries`, `/api/admin/libraries/{id}` | Add a folder `{"path"}` (`400` when the server can't see it) or stop reading one (its series are hidden; added back within 30 days, they keep their ids). |
+| `POST` | `/api/settings/chaptarr/test` | Checks the connection to Chaptarr (`{"app", "version"}`) and matches the books with it. |
+| `GET` | `/api/admin/library` | `libraries` (with `kind`), `scan` (`running`, `finished_at`, `error`, `folders`, `changed`), `books_scan`, `counts` (`series`, `chapters`, `with_sidecar`, `orphan_progress`, `matched`, `unmatched`, `pending`, `ebooks`, `audiobooks`), `chaptarr` (`connected`, `at`, `matched`, `error`), `metadata`. |
+| `POST`, `DELETE` | `/api/admin/libraries`, `/api/admin/libraries/{id}` | Add a folder `{"path", "kind": "comics"}` (`"books"` for books and audiobooks) (`400` when the server can't see it) or stop reading one (its series are hidden; added back within 30 days, they keep their ids). |
 | `POST` | `/api/admin/library/scan` | Read every folder again; `{"wait": true}` answers when done. |
 | `GET` | `/api/admin/matches` | Series no site was sure about, with what was found. |
 | `GET` | `/api/series/{id}/match?q=` | How the series is matched (`matched_by`, `manual`, `ids`, `adult_override`) and search results (`site`, `id`, `title`, `score`, ...). |

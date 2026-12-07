@@ -13,9 +13,16 @@ services:
       - /mnt/HDDs/Applications/manhuareader:/data
       # The library ManhuaScraper (or anything else) downloads into. ManhuaReader only reads it.
       - /mnt/HDDs/Media/manga:/library:ro
+      # Books and audiobooks (1.4.0), for example the folders Chaptarr downloads into. Only read.
+      - /mnt/HDDs/Media/books:/books:ro
+      - /mnt/HDDs/Media/audiobooks:/audiobooks:ro
     environment:
       MANHUAREADER_LIBRARY: "/library"
+      MANHUAREADER_BOOKS: "/books:/audiobooks"
       # Optional: ManhuaScraper, for requests and "next chapter" dates. Not needed to read.
       MANHUASCRAPER_URL: "http://10.10.10.47:8787"
       # ManhuaScraper › Settings › Security › API key. Can also be set later in ManhuaReader's Settings.
       MANHUASCRAPER_API_KEY: ""
+      # Optional: Chaptarr, for book details, covers and upcoming books. Not needed to read.
+      # Its API key (Chaptarr › Settings › General) is best set in ManhuaReader's Settings › Admin › Chaptarr.
+      CHAPTARR_URL: ""

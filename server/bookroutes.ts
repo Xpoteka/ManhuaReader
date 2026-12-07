@@ -171,7 +171,9 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
       if (d >= before || d < after) continue;
       out.set(d, [...(out.get(d) ?? []), bookCard(b, progress, shelf)]);
     }
-    return [...out.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([d, items]) => ({ day: d, items: items.sort((x, y) => y.added_at.localeCompare(x.added_at)) }));
+    return [...out.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([d, items]) => ({ day: d, items: items.sort((x, y) => y.added_at.localeCompare(x.added_at)) }));
   });
 
   router.get('/api/books/upcoming', 'user', async (ctx) => {
@@ -274,12 +276,12 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     bookOr404(ctx.user, id);
     const body = await readJson(ctx.req, 16_384);
     const fraction = body.fraction;
-    if (typeof fraction !== 'number' || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) throw new HttpError(400, 'fraction must be a number from 0 to 1');
+    if (typeof fraction !== 'number' || !Number.isFinite(fraction) || fraction < 0 || fraction > 1)
+      throw new HttpError(400, 'fraction must be a number from 0 to 1');
     const position = body.position === undefined ? null : JSON.stringify(body.position);
     if (position && position.length > 4096) throw new HttpError(400, 'position is too long');
     const old = db.prepare('SELECT completed, completed_at FROM book_progress WHERE user_id = ? AND book_id = ?').get(ctx.user.id, id) as
-      | { completed: number; completed_at: string | null }
-      | undefined;
+      { completed: number; completed_at: string | null } | undefined;
     const completed = bool(body.completed, 'completed') ?? (old ? !!old.completed : false);
     const now = nowIso();
     const completedAt = completed ? (old?.completed ? (old.completed_at ?? now) : now) : null;

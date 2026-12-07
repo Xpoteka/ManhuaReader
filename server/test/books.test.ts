@@ -27,7 +27,10 @@ function tmp(name: string, data: Buffer): string {
 
 describe('book files', () => {
   test('EPUB: package details and the cover', () => {
-    const p = tmp('x.epub', epub({ title: 'T & T', author: 'A. Writer', description: 'Hello <b>there</b>', series: 'S', index: 2.5, subjects: ['Fantasy'], date: '2021-05-01' }));
+    const p = tmp(
+      'x.epub',
+      epub({ title: 'T & T', author: 'A. Writer', description: 'Hello <b>there</b>', series: 'S', index: 2.5, subjects: ['Fantasy'], date: '2021-05-01' }),
+    );
     const e = readEpub(p);
     assert.equal(e.facts.title, 'T & T');
     assert.deepEqual(e.facts.authors, ['A. Writer']);
@@ -63,11 +66,29 @@ describe('book files', () => {
 
   test('M4B: length, tags, chapters and the cover', () => {
     const cover = png(10, 10, 'c');
-    const p = probeAudio(tmp('a.m4b', m4b({ seconds: 7200, title: 'Big', author: 'Au', narrator: 'Na', chapters: [{ title: 'One', start: 0 }, { title: 'Two', start: 3600 }], cover })));
+    const p = probeAudio(
+      tmp(
+        'a.m4b',
+        m4b({
+          seconds: 7200,
+          title: 'Big',
+          author: 'Au',
+          narrator: 'Na',
+          chapters: [
+            { title: 'One', start: 0 },
+            { title: 'Two', start: 3600 },
+          ],
+          cover,
+        }),
+      ),
+    );
     assert.equal(p.duration, 7200);
     assert.equal(p.tags.album, 'Big');
     assert.equal(p.tags.composer, 'Na');
-    assert.deepEqual(p.chapters, [{ title: 'One', start: 0 }, { title: 'Two', start: 3600 }]);
+    assert.deepEqual(p.chapters, [
+      { title: 'One', start: 0 },
+      { title: 'Two', start: 3600 },
+    ]);
     assert.ok(p.picture && p.picture.length === cover.length && p.picture.type === 'image/png');
   });
 });
@@ -194,7 +215,10 @@ describe('book library', () => {
     const book = list.find((b) => b.kind === 'ebook' && b.title === 'A Parade of Horribles');
     const audio = list.find((b) => b.kind === 'audiobook' && b.title === 'A Parade of Horribles');
     assert.equal((await r.call('PUT', `/api/books/${book.id}/progress`, { token: reader, body: { fraction: 2 } })).status, 400);
-    const saved = await r.call('PUT', `/api/books/${book.id}/progress`, { token: reader, body: { position: { cfi: 'epubcfi(/6/4!/4/2/1:0)' }, fraction: 0.25 } });
+    const saved = await r.call('PUT', `/api/books/${book.id}/progress`, {
+      token: reader,
+      body: { position: { cfi: 'epubcfi(/6/4!/4/2/1:0)' }, fraction: 0.25 },
+    });
     assert.equal(saved.status, 200);
     assert.deepEqual(saved.body.position, { cfi: 'epubcfi(/6/4!/4/2/1:0)' });
     await r.call('PUT', `/api/books/${audio.id}/progress`, { token: reader, body: { position: { time: 4000 }, fraction: 0.05 } });
@@ -302,18 +326,48 @@ async function fakeChaptarr(): Promise<FakeChaptarr> {
     if (p === '/api/v1/author') return json([{ id: 1 }]);
     if (p === '/api/v1/book')
       return json([
-        { id: 7, title: 'The Manual', authorTitle: 'doc, pat', overview: 'How to read a manual.', seriesTitle: 'Manuals #2', genres: ['Reference'], mediaType: 'ebook', releaseDate: '2020-01-02T00:00:00Z', images: [{ url: '/x' }] },
+        {
+          id: 7,
+          title: 'The Manual',
+          authorTitle: 'doc, pat',
+          overview: 'How to read a manual.',
+          seriesTitle: 'Manuals #2',
+          genres: ['Reference'],
+          mediaType: 'ebook',
+          releaseDate: '2020-01-02T00:00:00Z',
+          images: [{ url: '/x' }],
+        },
         { id: 47, title: "The Dungeon Anarchist's Cookbook", overview: 'Book three.', mediaType: 'ebook', images: [{ url: '/x' }] },
       ]);
     if (p === '/api/v1/bookfile' && url.searchParams.get('authorId') === '1')
       return json([
         { id: 1, bookId: 7, path: '/books/Pat Doc/Manual (2020)/manual.pdf', mediaType: 'ebook' },
-        { id: 2, bookId: 47, path: "/books/Matt Dinniman/The Dungeon Anarchist's Cookbook/Matt Dinniman - [Dungeon Crawler Carl 03] - The Dungeon Anarchist's Cookbook (retail).epub" },
+        {
+          id: 2,
+          bookId: 47,
+          path: "/books/Matt Dinniman/The Dungeon Anarchist's Cookbook/Matt Dinniman - [Dungeon Crawler Carl 03] - The Dungeon Anarchist's Cookbook (retail).epub",
+        },
       ]);
     if (p === '/api/v1/calendar')
       return json([
-        { id: 88, title: 'Crocodile', author: { authorName: 'Matt Dinniman' }, seriesLabels: ['Dungeon Crawler Carl #9'], mediaType: 'ebook', releaseDate: '2027-03-01T00:00:00Z', images: [{ url: '/x' }] },
-        { id: 47, title: 'Crocodile', author: { authorName: 'Matt Dinniman' }, narratorNames: ['Jeff Hays'], mediaType: 'audiobook', releaseDate: '2027-03-01T00:00:00Z', images: [] },
+        {
+          id: 88,
+          title: 'Crocodile',
+          author: { authorName: 'Matt Dinniman' },
+          seriesLabels: ['Dungeon Crawler Carl #9'],
+          mediaType: 'ebook',
+          releaseDate: '2027-03-01T00:00:00Z',
+          images: [{ url: '/x' }],
+        },
+        {
+          id: 47,
+          title: 'Crocodile',
+          author: { authorName: 'Matt Dinniman' },
+          narratorNames: ['Jeff Hays'],
+          mediaType: 'audiobook',
+          releaseDate: '2027-03-01T00:00:00Z',
+          images: [],
+        },
       ]);
     const m = /^\/api\/v1\/MediaCover\/Books\/(\d+)\/cover\.jpg$/.exec(p);
     if (m && (m[1] === '47' || m[1] === '88')) {

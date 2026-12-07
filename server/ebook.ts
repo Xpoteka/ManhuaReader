@@ -50,15 +50,13 @@ export type BookFacts = {
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
 export function unescapeXml(s: string): string {
-  return s
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
-      if (e[0] === '#') {
-        const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : m;
-      }
-      return ENTITIES[e.toLowerCase()] ?? m;
-    });
+  return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e: string) => {
+    if (e[0] === '#') {
+      const code = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    }
+    return ENTITIES[e.toLowerCase()] ?? m;
+  });
 }
 
 /** HTML descriptions (Calibre writes them) as plain text with paragraphs. */
@@ -83,7 +81,8 @@ function elements(xml: string, tag: string): El[] {
   const re = new RegExp(`<((?:[\\w-]+:)?${tag})(\\s[^>]*?)?(/>|>([\\s\\S]*?)</\\1\\s*>)`, 'gi');
   for (const m of xml.matchAll(re)) {
     const attrs: Record<string, string> = {};
-    for (const a of (m[2] ?? '').matchAll(/([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) attrs[a[1].toLowerCase().replace(/^[\w-]+:(?!$)/, '')] = unescapeXml(a[3] ?? a[4] ?? '');
+    for (const a of (m[2] ?? '').matchAll(/([\w:-]+)\s*=\s*("([^"]*)"|'([^']*)')/g))
+      attrs[a[1].toLowerCase().replace(/^[\w-]+:(?!$)/, '')] = unescapeXml(a[3] ?? a[4] ?? '');
     out.push({ tag: m[1], attrs, text: unescapeXml((m[4] ?? '').replace(/<[^>]+>/g, '')).trim() });
   }
   return out;
@@ -144,7 +143,9 @@ export function parseOpf(xml: string): Opf {
   // cover: EPUB 3 properties="cover-image", else EPUB 2 <meta name="cover" content="id">
   const items = elements(xml, 'item');
   const coverId = named('cover');
-  const cover = items.find((i) => /(^|\s)cover-image(\s|$)/.test(i.attrs.properties ?? '')) ?? items.find((i) => coverId && i.attrs.id === coverId && /image/.test(i.attrs['media-type'] ?? ''));
+  const cover =
+    items.find((i) => /(^|\s)cover-image(\s|$)/.test(i.attrs.properties ?? '')) ??
+    items.find((i) => coverId && i.attrs.id === coverId && /image/.test(i.attrs['media-type'] ?? ''));
   const guess = items.find((i) => /image/.test(i.attrs['media-type'] ?? '') && /cover/i.test(`${i.attrs.id} ${i.attrs.href}`));
   if (cover?.attrs.href ?? guess?.attrs.href) out.cover_href = (cover ?? guess)!.attrs.href;
   for (const k of Object.keys(out) as (keyof Opf)[]) if (out[k] === undefined || out[k] === '') delete out[k];
@@ -192,7 +193,8 @@ export function readPdf(path: string): BookFacts {
     const tail = size > 4 * 1024 * 1024 ? read(size - 1024 * 1024, 1024 * 1024) : '';
     let pages = 0;
     for (const chunk of [head, tail]) {
-      for (const m of chunk.matchAll(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)|\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/g)) pages = Math.max(pages, Number(m[1] ?? m[2]));
+      for (const m of chunk.matchAll(/\/Type\s*\/Pages\b[^>]*?\/Count\s+(\d+)|\/Count\s+(\d+)[^>]*?\/Type\s*\/Pages\b/g))
+        pages = Math.max(pages, Number(m[1] ?? m[2]));
     }
     if (pages) out.pages = pages;
     const info = (key: string) => {
@@ -220,7 +222,8 @@ export function parseAbsJson(text: string): BookFacts {
   }
   if (!j || typeof j !== 'object') return {};
   const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-  const list = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : s((x as { name?: unknown })?.name))).filter((x): x is string => !!x) : undefined);
+  const list = (v: unknown) =>
+    Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : s((x as { name?: unknown })?.name))).filter((x): x is string => !!x) : undefined;
   const out: BookFacts = {
     title: s(j.title),
     subtitle: s(j.subtitle),

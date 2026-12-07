@@ -2,7 +2,7 @@
 
 ManhuaReader has two parts:
 
-- **The ManhuaReader server** (Docker image `ghcr.io/xpoteka/manhuareader`). It reads the library folder itself (a folder per series, with CBZ/ZIP files or folders of pictures), looks up covers and details on AniList, MangaUpdates and MangaDex, keeps the accounts, sign-ins, reading progress, everyone's library and 18+ choices in its own database, and serves the web app.
+- **The ManhuaReader server** (Docker image `ghcr.io/xpoteka/manhuareader`). It reads the library folder itself (a folder per series, with CBZ/ZIP files or folders of pictures; since 1.4.0 also books and audiobooks), looks up covers and details on AniList, MangaUpdates and MangaDex, keeps the accounts, sign-ins, reading progress, everyone's library and 18+ choices in its own database, and serves the web app.
 - **The apps**: the web app (served by the server), Android and iOS. They only talk to the ManhuaReader server.
 
 ManhuaReader works on its own. **ManhuaScraper is optional**: it downloads into the library folder (and writes a `manhua.json` per series that makes matching sure and keeps chapter names), and when connected it adds requests for new series and "next chapter" dates. ManhuaReader never needs it to read. Any other tool that puts CBZ files in folders works too.
@@ -15,12 +15,16 @@ The image listens on port 8080 inside the container, keeps its database and artw
 docker run -d --name manhuareader -p 8788:8080 \
   -v /path/to/manhuareader:/data \
   -v /path/to/manga:/library:ro \
+  -v /path/to/books:/books:ro \
+  -e MANHUAREADER_BOOKS=/books \
   ghcr.io/xpoteka/manhuareader:stable
 ```
 
 | Variable | What |
 | --- | --- |
 | `MANHUAREADER_LIBRARY` | Library folders inside the container, separated by `:` (default `/library`). Added on the first start; admins add or remove folders in **Settings › Library**. |
+| `MANHUAREADER_BOOKS` | Book and audiobook folders inside the container, separated by `:` (1.4.0), like `/books:/audiobooks`. Added on the first start; admins add more in **Settings › Admin › Library folders** (kind **Books and audiobooks**). |
+| `CHAPTARR_URL`, `CHAPTARR_API_KEY` | Optional (1.4.0). Chaptarr's address and API key: book details, covers and the books it expects on the Calendar. Better set in **Settings › Admin › Chaptarr**; what is saved there wins. |
 | `MANHUAREADER_METADATA` | `off`: never look anything up on AniList, MangaUpdates or MangaDex. Also a switch in **Settings › Library**. |
 | `MANHUASCRAPER_URL` | Optional. ManhuaScraper's address, as the container reaches it (not `localhost`). |
 | `MANHUASCRAPER_API_KEY` | Optional. ManhuaScraper's API key. |
@@ -28,13 +32,13 @@ docker run -d --name manhuareader -p 8788:8080 \
 
 Both ManhuaScraper settings can also be set (and changed later) by an admin in the app: **Settings › ManhuaScraper**. What is saved there wins over the variables.
 
-Read-only access to the library is enough: ManhuaReader never writes there. The folders are read again every 15 minutes (only changed series folders are opened). For new chapters at once, paste the address and secret from **Settings › Library › New chapters at once** into ManhuaScraper's **Settings › Reader apps**.
+Read-only access to the library is enough: ManhuaReader never writes there. The folders are read again every 15 minutes (only changed series folders are opened). For new chapters at once, paste the address and secret from **Settings › Library › New chapters at once** into ManhuaScraper's **Settings › Reader apps**. For new books at once, add a **Webhook** in Chaptarr's **Settings › Connect** with the same address, any user name, and the secret as the password.
 
 Open `http://<host>:8788`.
 
 ### TrueNAS SCALE
 
-1. Create a dataset for the database, for example `HDDs/Applications/manhuareader` (the YAML mounts `/mnt/HDDs/Applications/manhuareader`). The app runs as user 568 (`apps`), which must be able to write there, and to read the library (`/mnt/HDDs/Media/manga` in the YAML).
+1. Create a dataset for the database, for example `HDDs/Applications/manhuareader` (the YAML mounts `/mnt/HDDs/Applications/manhuareader`). The app runs as user 568 (`apps`), which must be able to write there, and to read the library (`/mnt/HDDs/Media/manga` in the YAML) and the book folders (`/mnt/HDDs/Media/books` and `/mnt/HDDs/Media/audiobooks`; Chaptarr also runs as 568).
 2. **Apps › Discover Apps › ⋮ › Install via YAML**, name it `manhuareader`, and paste [deploy/truenas-compose.yaml](../deploy/truenas-compose.yaml). ManhuaScraper's API key in `MANHUASCRAPER_API_KEY` is optional (it can also be set in the app).
 
 With the `:stable` tag TrueNAS shows **Update available** for each release.

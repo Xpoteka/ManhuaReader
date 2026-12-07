@@ -241,6 +241,10 @@ export type Me = Omit<User, 'show_adult'> & {
   can_change_password: boolean;
   /** ManhuaScraper is connected (1.0.0): requests and the release calendar are there. */
   scraper?: boolean;
+  /** Books and audiobooks this account can see (1.4.0); none: the apps hide Books. */
+  books?: { ebooks: number; audiobooks: number };
+  /** Chaptarr is connected (1.4.0): upcoming books on the Calendar. */
+  chaptarr?: boolean;
 };
 
 export type MeUpdate = {
@@ -253,14 +257,98 @@ export type MeUpdate = {
 /** The answer to a change; `token` is set when the password changed (the old token stopped working). */
 export type MeUpdated = Me & { token?: string };
 
-/** A folder on the server that ManhuaReader reads series from (1.0.0). */
-export type LibraryFolder = { id: number; path: string; added_at: string };
+/** What a library folder holds: manhua (series of chapters) or books and audiobooks (1.4.0). */
+export type LibraryKind = 'comics' | 'books';
+
+/** A folder on the server that ManhuaReader reads series (or books) from (1.0.0). */
+export type LibraryFolder = { id: number; path: string; kind?: LibraryKind; added_at: string };
 
 export type LibraryStatus = {
   libraries: LibraryFolder[];
   scan: { running: boolean; started_at: string | null; finished_at: string | null; error: string | null; folders: number; changed: number };
-  counts: { series: number; chapters: number; with_sidecar: number; orphan_progress: number; matched: number; unmatched: number; pending: number };
+  counts: {
+    series: number;
+    chapters: number;
+    with_sidecar: number;
+    orphan_progress: number;
+    matched: number;
+    unmatched: number;
+    pending: number;
+    ebooks?: number;
+    audiobooks?: number;
+  };
+  books_scan?: { running: boolean; finished_at: string | null; error: string | null; books: number; changed: number };
+  chaptarr?: { connected: boolean; at: string | null; matched: number; error: string | null };
   metadata: boolean;
+};
+
+// ---------------------------------------------------------------- books and audiobooks (1.4.0)
+
+export type BookKind = 'ebook' | 'audiobook';
+
+/** Where the reader is in a book: `position` is the app's own (EPUB location, PDF page, audio time). */
+export type BookProgress = { position?: BookPosition | null; fraction: number; completed: boolean; updated_at: string };
+export type BookPosition = { cfi?: string; page?: number; time?: number; chapter?: string };
+
+export type BookCard = {
+  id: number;
+  kind: BookKind;
+  title: string;
+  authors: string[];
+  narrators: string[];
+  series: string | null;
+  series_index: number | null;
+  year: string | null;
+  genres: string[];
+  adult: boolean;
+  /** Null: no cover anywhere (the app draws one). */
+  cover: string | null;
+  /** Seconds (audiobooks). */
+  duration: number | null;
+  /** Pages (PDFs). */
+  pages: number | null;
+  /** What the app opens: epub, pdf, audio; null: download only. */
+  format: string | null;
+  added_at: string;
+  progress: BookProgress | null;
+  in_library: boolean;
+};
+
+export type BookFileInfo = { index: number; name: string; format: string; size: number; duration: number | null };
+export type AudioChapter = { title: string; start: number; file: number; offset: number };
+
+export type BookDetail = BookCard & {
+  subtitle: string | null;
+  description: string | null;
+  published: string | null;
+  publisher: string | null;
+  language: string | null;
+  isbn: string | null;
+  asin: string | null;
+  files: BookFileInfo[];
+  chapters: AudioChapter[];
+  /** The book's folder in its library (admins only). */
+  folder: string | null;
+  /** The same book in the other form (its audiobook, its ebook). */
+  other_formats: BookCard[];
+  /** The other books of its series here, in order. */
+  series_books: BookCard[];
+};
+
+export type ArrivedDay = { day: string; items: BookCard[] };
+
+/** A book Chaptarr expects (Calendar). */
+export type UpcomingBook = {
+  id: number;
+  title: string;
+  author: string | null;
+  series: string | null;
+  kind: BookKind;
+  release_date: string;
+  overview: string | null;
+  narrators: string[];
+  has_file: boolean;
+  cover: string | null;
 };
 
 /** A possible entry on MangaUpdates or AniList for a series. */
@@ -423,6 +511,10 @@ export type ServerSettings = {
   /** The address readers open ManhuaReader at, for the list sites' way back ('' = the one in use). */
   public_url?: string;
   lists?: Record<ListService, ListSiteSettings>;
+  /** Chaptarr, optional (1.4.0); the key itself is never sent back. */
+  chaptarr_url?: string;
+  chaptarr_api_key_set?: boolean;
+  chaptarr_api_key_hint?: string | null;
 };
 
 export type SettingsUpdate = {
@@ -437,6 +529,8 @@ export type SettingsUpdate = {
   mal_client_id?: string;
   mal_client_secret?: string;
   mal_redirect_url?: string;
+  chaptarr_url?: string;
+  chaptarr_api_key?: string;
 };
 
 export type ListSyncSummary = {
@@ -767,8 +861,12 @@ export class Client {
     return this.request('/api/admin/library');
   }
 
-  addLibrary(path: string): Promise<LibraryStatus> {
-    return this.request('/api/admin/libraries', { method: 'POST', body: { path } });
+  addLibrary(path: string, kind: LibraryKind = 'comics'): Promise<LibraryStatus> {
+    return this.request('/api/admin/libraries', { method: 'POST', body: { path, kind } });
+  }
+
+  testChaptarr(): Promise<{ ok: boolean; app: string; version: string }> {
+    return this.request('/api/settings/chaptarr/test', { method: 'POST' });
   }
 
   removeLibrary(id: number): Promise<LibraryStatus> {
@@ -889,5 +987,66 @@ export class Client {
   /** The reader's rating, 1 to 100 (null clears it). */
   rate(seriesId: number, score: number | null): Promise<{ series_id: number; rating: number | null }> {
     return this.request(`/api/series/${seriesId}/rating`, { method: 'PUT', body: { score } });
+  }
+
+  // ---------------------------------------------------------------- books and audiobooks (1.4.0)
+
+  books(kind?: BookKind, scope: Scope = 'server'): Promise<BookCard[]> {
+    const q = new URLSearchParams({ scope });
+    if (kind) q.set('kind', kind);
+    return this.request(`/api/books?${q}`);
+  }
+
+  book(id: number): Promise<BookDetail> {
+    return this.request(`/api/books/${id}`);
+  }
+
+  /** Books in progress, the last touched first. */
+  continueBooks(kind?: BookKind, limit = 20): Promise<BookCard[]> {
+    return this.request(`/api/books/continue?limit=${limit}${kind ? `&kind=${kind}` : ''}`);
+  }
+
+  /** Books added last. */
+  recentBooks(kind?: BookKind, limit = 20): Promise<BookCard[]> {
+    return this.request(`/api/books/recent?limit=${limit}${kind ? `&kind=${kind}` : ''}`);
+  }
+
+  /** Books that arrived, by day in the app's time zone, before `before` and from `after` (YYYY-MM-DD). */
+  arrivedBooks(after: string, before?: string): Promise<ArrivedDay[]> {
+    const tz = -new Date().getTimezoneOffset();
+    return this.request(`/api/books/arrived?tz=${tz}&after=${after}${before ? `&before=${before}` : ''}`);
+  }
+
+  upcomingBooks(start?: string, end?: string): Promise<{ connected: boolean; items: UpcomingBook[]; error?: string }> {
+    const q = new URLSearchParams();
+    if (start) q.set('start', start);
+    if (end) q.set('end', end);
+    return this.request(`/api/books/upcoming${q.size ? `?${q}` : ''}`);
+  }
+
+  saveBookProgress(id: number, body: { position?: BookPosition | null; fraction: number; completed?: boolean }, keepalive = false): Promise<BookProgress> {
+    if (keepalive) {
+      // the page is closing: fetch must outlive it
+      return this.fetchImpl(this.url(`/api/books/${id}/progress`), {
+        method: 'PUT',
+        headers: this.headers(true),
+        body: JSON.stringify(body),
+        keepalive: true,
+      } as RequestInit).then((r) => r.json() as Promise<BookProgress>);
+    }
+    return this.request(`/api/books/${id}/progress`, { method: 'PUT', body });
+  }
+
+  resetBookProgress(id: number): Promise<{ book_id: number; progress: null }> {
+    return this.request(`/api/books/${id}/progress`, { method: 'DELETE' });
+  }
+
+  setBookInLibrary(id: number, inLibrary: boolean): Promise<{ book_id: number; in_library: boolean }> {
+    return this.request(`/api/books/${id}/shelf`, { method: inLibrary ? 'PUT' : 'DELETE' });
+  }
+
+  /** A file of a book, with the token in the address (players and readers can't send headers). */
+  bookFileUrl(id: number, index: number, download = false): string {
+    return this.imageUrl(`/api/books/${id}/files/${index}${download ? '?download=1' : ''}`);
   }
 }

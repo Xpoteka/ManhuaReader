@@ -277,8 +277,8 @@ function decodeText(b: Buffer): string {
   if (enc === 1 || enc === 2) {
     let s = body;
     let le = enc === 1;
-    if (s.length >= 2 && s[0] === 0xff && s[1] === 0xfe) (le = true), (s = s.subarray(2));
-    else if (s.length >= 2 && s[0] === 0xfe && s[1] === 0xff) (le = false), (s = s.subarray(2));
+    if (s.length >= 2 && s[0] === 0xff && s[1] === 0xfe) ((le = true), (s = s.subarray(2)));
+    else if (s.length >= 2 && s[0] === 0xfe && s[1] === 0xff) ((le = false), (s = s.subarray(2)));
     if (!le) {
       const swapped = Buffer.from(s.subarray(0, s.length - (s.length % 2)));
       swapped.swap16();

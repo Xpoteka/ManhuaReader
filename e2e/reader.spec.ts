@@ -457,7 +457,7 @@ test('calendar: one agenda, what arrived above Today and what is coming below it
   // fall on today depends on the time the test runs: only the newest is sure to)
   const today = page.getByTestId('agenda-day-today');
   await expect(today).toContainText('Today');
-  await expect(today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' })).toContainText('Chapter 3');
+  await expect(today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' })).toContainText(/Chapter 3|Chapters 2 and 3/);
   // one row per series a day, however many chapters it got that day
   for (const day of await page.getByTestId(/^agenda-day-/).all()) {
     expect(
@@ -647,4 +647,61 @@ test('with ManhuaScraper connected: what is still coming on a series page, and t
   await page.getByTestId('ask-for-series').click();
   await expect(page.getByTestId('requests-title')).toHaveText('Ask for a series');
   await expect(page.getByTestId('discover-search')).toBeVisible();
+});
+
+test('books: the Library switch, an EPUB keeps its place, an audiobook keeps playing in the mini player', async ({ page }) => {
+  const books: { id: number; kind: string; title: string }[] = await api('/api/books');
+  for (const b of books) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
+  const epub = books.find((b) => b.kind === 'ebook' && b.title === 'A Parade of Horribles')!;
+  await signIn(page);
+  await tab(page, 'library').click();
+  await page.getByTestId('kind-ebook').click();
+  await page.getByTestId('scope-server').click();
+  await page.getByTestId('book-library').getByLabel('A Parade of Horribles', { exact: true }).click();
+  await expect(page.getByTestId('book-title')).toHaveText('A Parade of Horribles');
+  await expect(page.getByTestId('book-open')).toContainText('Start reading');
+  await page.getByTestId('book-open').click();
+  await expect(page.getByTestId('book-reader')).toBeVisible();
+  const size = page.viewportSize()!;
+  // the right side turns the page; give epub.js time to lay out the book first
+  await expect(page.locator('iframe').first()).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(
+      async () => {
+        await page.mouse.click(size.width * 0.92, size.height * 0.5);
+        return (await api(`/api/books/${epub.id}`)).progress?.fraction ?? 0;
+      },
+      { timeout: 30_000, intervals: [1500] },
+    )
+    .toBeGreaterThan(0);
+  await expect(page.getByTestId('reader-back')).toBeHidden(); // the bars go away by themselves
+  await page.mouse.click(size.width * 0.5, size.height * 0.5); // the middle shows them
+  await page.getByTestId('reader-back').click();
+  await expect(page.getByTestId('book-open')).toContainText('Continue');
+
+  // an audiobook: plays, and keeps playing in the mini player
+  await page.getByTestId('book-back').click();
+  await page.getByTestId('kind-audiobook').click();
+  await page.getByTestId('scope-server').click();
+  await page.getByTestId('book-library').getByLabel("Carl's Doomsday Scenario", { exact: true }).click();
+  await page.getByTestId('book-open').click();
+  await expect(page.getByTestId('player-chapter')).toBeVisible();
+  await expect(page.getByTestId('player-time')).not.toHaveText('0:00', { timeout: 15_000 });
+  await page.getByTestId('player-back').click();
+  await page.getByTestId('book-back').click();
+  await expect(page.getByTestId('mini-player')).toBeVisible();
+  await page.getByTestId('mini-close').click();
+  await expect(page.getByTestId('mini-player')).toHaveCount(0);
+});
+
+test('books: an admin sees book folders and the optional Chaptarr page', async ({ page }) => {
+  await signIn(page);
+  await settings(page, 'admin', 'library');
+  await expect(page.getByTestId('library-settings')).toContainText('Books and audiobooks');
+  await expect(page.getByTestId('books-status')).toContainText('audiobook');
+  await page.getByTestId('library-kind-books').click();
+  await expect(page.getByTestId('library-path')).toHaveAttribute('placeholder', /books/);
+  await settings(page, 'admin', 'chaptarr');
+  await expect(page.getByTestId('chaptarr-settings')).toBeVisible();
+  await expect(page.getByTestId('chaptarr-test')).toBeDisabled();
 });

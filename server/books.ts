@@ -333,8 +333,7 @@ export class Books {
     for (const f of [...u.files, ...u.side]) sig.update(`${f.name}\0${f.st.size}\0${Math.floor(f.st.mtimeMs)}\n`);
     const signature = sig.digest('hex');
     let row = this.db.prepare('SELECT * FROM books WHERE library_id = ? AND folder = ? AND kind = ? AND stem = ?').get(lib.id, u.folder, u.kind, u.stem) as
-      | BookRow
-      | undefined;
+      BookRow | undefined;
     if (row && row.signature === signature && !row.gone_at) return null;
     const dir = join(lib.path, u.folder === '.' ? '' : u.folder);
     const contentKey = createHash('sha1')
@@ -365,12 +364,34 @@ export class Books {
             `INSERT INTO books (library_id, folder, stem, kind, title, facts, files, chapters, cover, content_key, signature, added_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(lib.id, u.folder, u.stem, u.kind, read.title, JSON.stringify(read.facts), JSON.stringify(read.files), JSON.stringify(read.chapters), read.cover ? JSON.stringify(read.cover) : null, contentKey, signature, added < now ? added : now);
+          .run(
+            lib.id,
+            u.folder,
+            u.stem,
+            u.kind,
+            read.title,
+            JSON.stringify(read.facts),
+            JSON.stringify(read.files),
+            JSON.stringify(read.chapters),
+            read.cover ? JSON.stringify(read.cover) : null,
+            contentKey,
+            signature,
+            added < now ? added : now,
+          );
         return Number(r.lastInsertRowid);
       }
       this.db
         .prepare('UPDATE books SET title = ?, facts = ?, files = ?, chapters = ?, cover = ?, content_key = ?, signature = ?, gone_at = NULL WHERE id = ?')
-        .run(read.title, JSON.stringify(read.facts), JSON.stringify(read.files), JSON.stringify(read.chapters), read.cover ? JSON.stringify(read.cover) : null, contentKey, signature, row.id);
+        .run(
+          read.title,
+          JSON.stringify(read.facts),
+          JSON.stringify(read.files),
+          JSON.stringify(read.chapters),
+          read.cover ? JSON.stringify(read.cover) : null,
+          contentKey,
+          signature,
+          row.id,
+        );
       return row.id;
     });
   }
@@ -432,9 +453,7 @@ export class Books {
       // reading order: disc + track numbers when every file has a different one, else the file names
       const nums = probed.map(({ p }) => (p.tags.disc ?? 0) * 10_000 + (p.tags.track ?? 0));
       const byTrack = probed.every(({ p }) => p.tags.track) && new Set(nums).size === nums.length;
-      const order = probed
-        .map((x, i) => ({ ...x, n: nums[i] }))
-        .sort((a, b) => (byTrack ? a.n - b.n : 0) || naturalCompare(a.f.name, b.f.name));
+      const order = probed.map((x, i) => ({ ...x, n: nums[i] })).sort((a, b) => (byTrack ? a.n - b.n : 0) || naturalCompare(a.f.name, b.f.name));
       let clock = 0;
       order.forEach(({ f, p }, i) => {
         files.push({ name: f.name, format: ext(f.name), size: f.st.size, mtime: Math.floor(f.st.mtimeMs), duration: p.duration, title: p.tags.title ?? null });
@@ -517,7 +536,9 @@ export class Books {
   relativeFiles(): { id: number; kind: BookKind; library: string; rel: string[] }[] {
     return (
       this.db
-        .prepare("SELECT b.id, b.kind, b.folder, b.files, l.path FROM books b JOIN libraries l ON l.id = b.library_id WHERE b.gone_at IS NULL AND l.kind = 'books' AND l.removed_at IS NULL")
+        .prepare(
+          "SELECT b.id, b.kind, b.folder, b.files, l.path FROM books b JOIN libraries l ON l.id = b.library_id WHERE b.gone_at IS NULL AND l.kind = 'books' AND l.removed_at IS NULL",
+        )
         .all() as { id: number; kind: BookKind; folder: string; files: string; path: string }[]
     ).map((r) => ({
       id: r.id,
@@ -548,7 +569,11 @@ function audioFacts(t: AudioTags, manyFiles: boolean): Facts {
   const narrator = t.narrator ?? (t.composer && t.composer !== author ? t.composer : undefined);
   if (narrator) f.narrators = splitNames(narrator);
   if (t.year && /\d{4}/.test(t.year)) f.year = /\d{4}/.exec(t.year)![0];
-  if (t.genre) f.genres = t.genre.split(/[;,/]/).map((g) => g.trim()).filter(Boolean);
+  if (t.genre)
+    f.genres = t.genre
+      .split(/[;,/]/)
+      .map((g) => g.trim())
+      .filter(Boolean);
   if (t.description) f.description = t.description;
   return f;
 }

@@ -156,7 +156,14 @@ function ilstText(type: string, text: string): Buffer {
 }
 
 /** An M4B with no audio but the boxes the scanner reads: length, tags, Nero chapters and a cover. */
-export function m4b(o: { seconds: number; title: string; author: string; narrator?: string; chapters: { title: string; start: number }[]; cover?: Buffer }): Buffer {
+export function m4b(o: {
+  seconds: number;
+  title: string;
+  author: string;
+  narrator?: string;
+  chapters: { title: string; start: number }[];
+  cover?: Buffer;
+}): Buffer {
   const mvhd = Buffer.alloc(96);
   mvhd.writeUInt32BE(1000, 12); // timescale (after version, creation and modification times)
   mvhd.writeUInt32BE(Math.round(o.seconds * 1000), 16);
@@ -171,11 +178,13 @@ export function m4b(o: { seconds: number; title: string; author: string; narrato
       return Buffer.concat([b, t]);
     }),
   ]);
-  const coverData = o.cover ? (() => {
-    const d = Buffer.alloc(8);
-    d.writeUInt32BE(14); // PNG
-    return box('covr', box('data', d, o.cover));
-  })() : Buffer.alloc(0);
+  const coverData = o.cover
+    ? (() => {
+        const d = Buffer.alloc(8);
+        d.writeUInt32BE(14); // PNG
+        return box('covr', box('data', d, o.cover));
+      })()
+    : Buffer.alloc(0);
   const ilst = box(
     'ilst',
     ilstText('©nam', `${o.title} (Unabridged)`),
@@ -194,8 +203,8 @@ export function m4b(o: { seconds: number; title: string; author: string; narrato
 // ---------------------------------------------------------------------- the library
 
 /** Chaptarr's layout: /books/<Author>/<Title>/<release file>, /audiobooks/<Author>/<Title - Narrator>/… */
-export function makeBookLibrary(): string {
-  const root = mkdtempSync(join(tmpdir(), 'mr-books-'));
+export function makeBookLibrary(into?: string): string {
+  const root = into ?? mkdtempSync(join(tmpdir(), 'mr-books-'));
   const put = (rel: string, data: Buffer | string) => {
     const p = join(root, rel);
     mkdirSync(join(p, '..'), { recursive: true });
@@ -204,13 +213,25 @@ export function makeBookLibrary(): string {
   // ebooks
   put(
     'Matt Dinniman/A Parade of Horribles/1a2p05201.epub',
-    epub({ title: 'A Parade of Horribles', author: 'Matt Dinniman', description: 'Carl and Donut go on.', series: 'Dungeon Crawler Carl', index: 8, subjects: ['Fantasy', 'LitRPG'], chapters: 5, date: '2026-02-17' }),
+    epub({
+      title: 'A Parade of Horribles',
+      author: 'Matt Dinniman',
+      description: 'Carl and Donut go on.',
+      series: 'Dungeon Crawler Carl',
+      index: 8,
+      subjects: ['Fantasy', 'LitRPG'],
+      chapters: 5,
+      date: '2026-02-17',
+    }),
   );
   put(
     "Matt Dinniman/The Dungeon Anarchist's Cookbook/Matt Dinniman - [Dungeon Crawler Carl 03] - The Dungeon Anarchist's Cookbook (retail).epub",
     epub({ title: "The Dungeon Anarchist's Cookbook", author: 'Matt Dinniman', series: 'Dungeon Crawler Carl', index: 3, cover: false }),
   );
-  put("Matt Dinniman/The Dungeon Anarchist's Cookbook/Matt Dinniman - [Dungeon Crawler Carl 03] - The Dungeon Anarchist's Cookbook (retail).mobi", Buffer.alloc(2048, 1));
+  put(
+    "Matt Dinniman/The Dungeon Anarchist's Cookbook/Matt Dinniman - [Dungeon Crawler Carl 03] - The Dungeon Anarchist's Cookbook (retail).mobi",
+    Buffer.alloc(2048, 1),
+  );
   put('Pat Doc/Manual (2020)/manual.pdf', pdf(4, 'The Manual'));
   put('Velvet Author/Night Pages/night.epub', epub({ title: 'Night Pages', author: 'Velvet Author', subjects: ['Romance', 'Erotica'], chapters: 2 }));
   // audiobooks

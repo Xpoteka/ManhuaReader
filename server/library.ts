@@ -562,7 +562,9 @@ export class Library {
     this.db.prepare('DELETE FROM lib_chapters WHERE gone_at IS NOT NULL AND gone_at < ?').run(before);
     this.db.prepare('DELETE FROM lib_series WHERE gone_at IS NOT NULL AND gone_at < ?').run(before);
     this.db
-      .prepare('DELETE FROM libraries WHERE removed_at IS NOT NULL AND removed_at < ? AND id NOT IN (SELECT library_id FROM lib_series UNION SELECT library_id FROM books)')
+      .prepare(
+        'DELETE FROM libraries WHERE removed_at IS NOT NULL AND removed_at < ? AND id NOT IN (SELECT library_id FROM lib_series UNION SELECT library_id FROM books)',
+      )
       .run(before);
   }
 

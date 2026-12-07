@@ -7,6 +7,10 @@ import { load, save } from './store';
 export type ReadingMode = 'vertical' | 'paged';
 export type Direction = 'ltr' | 'rtl';
 export type ThemeChoice = 'system' | 'dark' | 'light';
+/** The page of the book reader (1.4.0). */
+export type BookTheme = 'paper' | 'sepia' | 'night';
+/** What the Library shows: manhua, ebooks or audiobooks (1.4.0). */
+export type LibraryKindPick = 'comics' | 'ebook' | 'audiobook';
 
 export type Prefs = {
   /** Default mode: vertical (webtoon, most manhua and manhwa) or one page at a time (manga). */
@@ -31,6 +35,16 @@ export type Prefs = {
   tidyUp: boolean;
   /** The Library's sort and filters. */
   libraryView: LibraryView;
+  /** Books: text size in percent, the page's colours, and the line spacing (1.4.0). */
+  bookFont: number;
+  bookTheme: BookTheme;
+  /** Audiobooks: playback speed, and how far the skip buttons jump (seconds). */
+  audioRate: number;
+  skipSeconds: number;
+  /** The Library's shelf: manhua, ebooks or audiobooks. */
+  libraryKind: LibraryKindPick;
+  /** The books shelf's order, and whether it is turned round. */
+  bookSort: { sort: 'title' | 'author' | 'added' | 'read' | 'series'; reverse: boolean };
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -46,6 +60,12 @@ export const DEFAULT_PREFS: Prefs = {
   keep: {},
   tidyUp: false,
   libraryView: DEFAULT_VIEW,
+  bookFont: 100,
+  bookTheme: 'paper',
+  audioRate: 1,
+  skipSeconds: 30,
+  libraryKind: 'comics',
+  bookSort: { sort: 'added', reverse: false },
 };
 
 const KEY = 'manhuareader.prefs';
