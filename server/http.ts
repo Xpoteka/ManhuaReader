@@ -1,15 +1,19 @@
 /** A small router and helpers on top of node:http (no framework, no dependencies). */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { User } from './auth.ts';
+import type { Session, User } from './auth.ts';
+import type { Origin } from './net.ts';
 
 export class HttpError extends Error {
   status: number;
   headers: Record<string, string>;
-  constructor(status: number, message: string, headers: Record<string, string> = {}) {
+  /** More fields for the JSON answer, next to `detail`. */
+  extra: Record<string, unknown>;
+  constructor(status: number, message: string, headers: Record<string, string> = {}, extra: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
     this.headers = headers;
+    this.extra = extra;
   }
 }
 
@@ -20,16 +24,26 @@ export type Ctx = {
   params: Record<string, string>;
   /** The signed-in user (routes that need a sign-in only). */
   user: User;
-  /** The bearer token of the request, if any. */
+  /** The sign-in behind the request (routes that need a sign-in only). */
+  session: Session;
+  /** The bearer token of the request, if any (on picture routes: maybe a picture token). */
   token: string | null;
+  /** The reader's address (from the proxy's headers behind a tunnel). */
   ip: string;
+  /** Where the request comes from: the home network or the internet. */
+  origin: Origin;
 };
 
 /** Returned by a handler that wrote the response itself (images, files). */
 export const HANDLED = Symbol('handled');
 
 export type Handler = (ctx: Ctx) => unknown | Promise<unknown>;
-export type Access = 'open' | 'user' | 'admin';
+/**
+ * open: anyone. user: a signed-in account (token in the Authorization header). media: the same, and
+ * `?token=` may carry a picture token (pictures, files: what `<img>` and media players load). admin:
+ * an admin, from the home network, or from anywhere with two-step sign-in (Settings › Security).
+ */
+export type Access = 'open' | 'user' | 'media' | 'admin';
 
 type Route = { method: string; pattern: RegExp; keys: string[]; handler: Handler; access: Access };
 

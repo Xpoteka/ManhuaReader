@@ -180,6 +180,23 @@ const MIGRATIONS: string[] = [
      UNION ALL SELECT MAX(series_id) FROM ratings UNION ALL SELECT MAX(series_id) FROM tracker_entries);
    INSERT OR REPLACE INTO settings (key, value) SELECT 'legacy_chapter_floor',
      CAST(CASE WHEN COALESCE(MAX(chapter_id), 0) > 0 THEN MAX(MAX(chapter_id), 10000000) ELSE 0 END AS TEXT) FROM progress;`,
+  // 1.5.0: two-step sign-in, sign-in details per device, the security log.
+  `ALTER TABLE users ADD COLUMN totp_secret TEXT;
+   ALTER TABLE users ADD COLUMN totp_pending TEXT;
+   ALTER TABLE users ADD COLUMN totp_step INTEGER;
+   ALTER TABLE users ADD COLUMN recovery_codes TEXT;
+   ALTER TABLE sessions ADD COLUMN ip TEXT;
+   ALTER TABLE sessions ADD COLUMN two_factor INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE security_log (
+     id INTEGER PRIMARY KEY,
+     at TEXT NOT NULL,
+     user_id INTEGER,
+     username TEXT,
+     ip TEXT,
+     event TEXT NOT NULL,
+     detail TEXT
+   );
+   CREATE INDEX security_log_at ON security_log(at);`,
 ];
 
 export type Db = DatabaseSync;

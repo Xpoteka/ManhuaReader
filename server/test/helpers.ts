@@ -44,6 +44,7 @@ export type ReaderOptions = {
   /** Scan before the first request (default true). */
   scan?: boolean;
   scraperUrl?: string;
+  libraryRoots?: string[];
 };
 
 export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
@@ -69,6 +70,8 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
     metadataUrls: opts.metadataUrls ?? NOWHERE,
     metadataGaps: { anilist: 0, mangaupdates: 0, mangadex: 0 },
     metadataBackground: false,
+    quiet: true,
+    libraryRoots: opts.libraryRoots,
   });
   if (opts.scan !== false) await app.library.scan();
   const server = createServer((req, res) => void app.handle(req, res));

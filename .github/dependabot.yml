@@ -1,0 +1,16 @@
+# Security and base-image updates (1.5.0): the Docker base image (Node on Alpine) and the GitHub
+# Actions the workflows use. App (npm) dependencies follow Expo SDK upgrades instead.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Stay on the LTS line the server is tested on; a new major is a deliberate upgrade.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

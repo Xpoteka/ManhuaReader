@@ -58,12 +58,13 @@ const lists = async (token = alice) => (await r.call('GET', '/api/lists', { toke
 
 describe('setting up', () => {
   test('admins register the apps; the redirect address is shown and the secret never comes back', async () => {
-    const s = await r.call('GET', '/api/settings', { token: admin, headers: { 'X-Forwarded-Host': 'reader.home:8788' } });
+    // No public address yet: straight from the home network, the address this request came to.
+    const s = await r.call('GET', '/api/settings', { token: admin });
     assert.equal(s.body.lists.anilist.client_id, '42');
     assert.equal(s.body.lists.anilist.client_secret_set, true);
     assert.equal(s.body.lists.anilist.ready, true);
     assert.equal(s.body.lists.mal.ready, true); // MyAnimeList works without a secret
-    assert.equal(s.body.lists.anilist.redirect_url, 'http://reader.home:8788/api/lists/anilist/callback');
+    assert.equal(s.body.lists.anilist.redirect_url, `${r.url}/api/lists/anilist/callback`);
     assert.ok(!JSON.stringify(s.body).includes('al-secret'));
     const p = await r.call('PUT', '/api/settings', { token: admin, body: { public_url: 'https://manga.example.com/' } });
     assert.equal(p.body.lists.mal.redirect_url, 'https://manga.example.com/api/lists/mal/callback');

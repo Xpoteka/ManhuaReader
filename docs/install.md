@@ -22,6 +22,7 @@ docker run -d --name manhuareader -p 8788:8080 \
 | --- | --- |
 | `MANHUAREADER_LIBRARY` | Library folders inside the container, separated by `:` (default `/library`). Added on the first start; admins add or remove folders in **Settings › Library**. |
 | `MANHUAREADER_METADATA` | `off`: never look anything up on AniList, MangaUpdates or MangaDex. Also a switch in **Settings › Library**. |
+| `MANHUAREADER_LIBRARY_ROOTS` | Folders admins may add libraries in, separated by `:` (`/library` in the image). Empty: any folder. |
 | `MANHUASCRAPER_URL` | Optional. ManhuaScraper's address, as the container reaches it (not `localhost`). |
 | `MANHUASCRAPER_API_KEY` | Optional. ManhuaScraper's API key. |
 | `PORT` | 8080. |
@@ -47,13 +48,13 @@ With the `:stable` tag TrueNAS shows **Update available** for each release.
 | `X.Y.Z`, `X.Y` | A release. |
 | `latest` | The newest build of `main`. |
 
-### HTTPS
+### HTTPS and the internet
 
-Put the ManhuaReader server behind your reverse proxy like any web app. ManhuaScraper doesn't need to be reachable from outside: only the ManhuaReader server talks to it.
+See [On the internet](internet.md): a Cloudflare Tunnel or a reverse proxy with https in front, the public address, two-step sign-in for admins. ManhuaScraper doesn't need to be reachable from outside: only the ManhuaReader server talks to it.
 
 ## First start
 
-- **New install**: the sign-in screen asks to **Create the first account**. It is an admin, who adds the others in **Settings › Users**. The library shows up while the first scan runs; covers and details follow, a few series a minute.
+- **New install**: the sign-in screen asks to **Create the first account**. It is an admin, who adds the others in **Settings › Users**. Do this from the home network; from anywhere else it also asks for the setup code printed in the server's log (TrueNAS: **Apps › manhuareader › Logs**). The library shows up while the first scan runs; covers and details follow, a few series a minute.
 - **Updating from 0.9 or earlier** (when the library came from ManhuaScraper's content API): update ManhuaScraper to 4.0.0 first, so every series folder has its `manhua.json`, then ManhuaReader. The first start keeps a copy of the old database (`reader.db.pre-1.0`), and series and chapters keep the ids they had, so reading progress, My library, ratings and chapters saved on phones stay where they were. Series that were never in a folder keep their progress in the database until they show up.
 
 ## Android
