@@ -6,15 +6,16 @@
  *
  * Everything the apps call is under /api (see docs/server.md). Anything else is the web app.
  */
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
-import { Accounts, hidesAdult, maySeeAdult, MIN_PASSWORD, publicUser, type User } from './auth.ts';
+import { Accounts, hidesAdult, maySeeAdult, MEDIA_TOKEN_HOURS, MIN_PASSWORD, publicUser, type Session, type User } from './auth.ts';
 import { type Db, nowIso, Settings } from './db.ts';
 import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
 import { imageType } from './images.ts';
+import { originOf } from './net.ts';
 import { Library, type Series } from './library.ts';
 import { ListSync } from './listsync.ts';
 import { Metadata, type MetadataUrls } from './metadata.ts';
@@ -48,6 +49,13 @@ export type AppOptions = {
   listSyncEveryMs?: number;
   /** Wait before a change goes to the lists (ms). */
   listPushDelayMs?: number;
+  /**
+   * Folders an admin may add as libraries (MANHUAREADER_LIBRARY_ROOTS, "/library" in Docker): a
+   * library must be one of them or inside one. Empty: any folder.
+   */
+  libraryRoots?: string[];
+  /** No console messages (the tests). */
+  quiet?: boolean;
 };
 
 const CORS = {
@@ -74,11 +82,54 @@ const TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json',
 };
 
-function requestToken(req: IncomingMessage, url: URL): string | null {
+/** The token in the Authorization header, and the one in `?token=` (GET and HEAD only). */
+function requestTokens(req: IncomingMessage, url: URL): { bearer: string | null; query: string | null } {
   const h = req.headers.authorization ?? '';
-  if (h.slice(0, 7).toLowerCase() === 'bearer ') return h.slice(7).trim() || null;
-  if (req.method === 'GET' || req.method === 'HEAD') return url.searchParams.get('token') || null;
-  return null;
+  const bearer = h.slice(0, 7).toLowerCase() === 'bearer ' ? h.slice(7).trim() || null : null;
+  const query = req.method === 'GET' || req.method === 'HEAD' ? url.searchParams.get('token') || null : null;
+  return { bearer, query };
+}
+
+/** Headers on every answer: no framing, no sniffing, no referrer, never in search engines. */
+const SECURITY_HEADERS: Record<string, string> = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'X-Robots-Tag': 'noindex, nofollow, noarchive',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+};
+
+/** The API answers JSON and pictures: nothing in it may run or be framed. */
+const API_CSP = "default-src 'none'; frame-ancestors 'none'";
+
+/**
+ * The web app (Expo's static export). React Native Web sets inline styles; pictures may come from
+ * the list sites; everything else comes from this server.
+ */
+export const WEB_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "media-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "manifest-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+const ROBOTS = 'User-agent: *\nDisallow: /\n';
+
+/** Compares two secrets in constant time. */
+function sameSecret(a: string, b: string): boolean {
+  const ha = createHash('sha256').update(a).digest();
+  const hb = createHash('sha256').update(b).digest();
+  return timingSafeEqual(ha, hb);
 }
 
 function deviceName(req: IncomingMessage, given: unknown): string | null {
@@ -114,6 +165,22 @@ export function createApp(opts: AppOptions) {
   if (opts.listSyncEveryMs) timers.push(setInterval(() => void lists.syncAll(), opts.listSyncEveryMs));
   if (opts.scanEveryMs) timers.push(setInterval(() => void library.scan(), opts.scanEveryMs));
   for (const t of timers) t.unref?.();
+  const libraryRoots = (opts.libraryRoots ?? []).filter(Boolean).map((r) => resolve(r));
+
+  /** The public address as typed: a whole http(s) address, no path; https unless it is on the home network. */
+  function publicUrlSetting(input: string): string {
+    let url: URL;
+    let v: string;
+    try {
+      v = normalizeUrl(input);
+      url = new URL(v);
+    } catch {
+      throw new HttpError(400, `"${input.trim()}" isn't a web address. Use the address people open, like https://read.example.com.`);
+    }
+    if (!/^https?:$/.test(url.protocol)) throw new HttpError(400, 'The public address starts with https://');
+    return v;
+  }
+
   /** The secret ManhuaScraper's download webhook sends (Settings › Library). */
   function hookSecret(): string {
     let s = settings.get('library_hook_secret');
@@ -126,39 +193,111 @@ export function createApp(opts: AppOptions) {
 
   // ------------------------------------------------------------------ server, setup, sign-in
 
+  /** Admin pages from outside the home network: 'two_factor' (with two-step sign-in, the default) or 'never'. */
+  const adminRemote = () => (settings.get('admin_remote') === 'never' ? 'never' : 'two_factor');
+  /** May this sign-in use admin pages from where it is? */
+  const adminHere = (session: Session, home: boolean) => home || (adminRemote() === 'two_factor' && session.user.two_factor && session.two_factor);
+
+  /**
+   * While there is no account, the first one can be made from the home network, or from anywhere
+   * with this code (printed in the server's log), so a stranger can't claim an empty server.
+   */
+  let setupCode: string | null = null;
+  function ensureSetupCode(): void {
+    if (accounts.count() || setupCode) return;
+    setupCode = randomBytes(6).toString('hex');
+    if (!opts.quiet) console.log(`ManhuaReader has no account yet. From outside your home network, create the first one with the setup code ${setupCode}`);
+  }
+  ensureSetupCode();
+
   router.get('/api/server', 'open', async (ctx) => {
     const user = accounts.sessionUser(ctx.token);
-    return { app: 'ManhuaReader', version, setup_required: accounts.count() === 0, authenticated: !!user, min_password: MIN_PASSWORD };
+    return {
+      app: 'ManhuaReader',
+      version,
+      setup_required: accounts.count() === 0,
+      /** The first account needs the setup code from the server's log (not on the home network). */
+      setup_code_required: accounts.count() === 0 && !ctx.origin.home,
+      authenticated: !!user,
+      min_password: MIN_PASSWORD,
+      /** Pictures load with a picture token (GET /api/media-token), not the sign-in. */
+      media_tokens: true,
+      two_factor: true,
+    };
   });
+
+  /** A new sign-in, with the picture token that goes with it. */
+  function signedIn(ctx: Ctx, user: User, device: unknown, twoFactor: boolean) {
+    const s = accounts.startSession(user, deviceName(ctx.req, device), { ip: ctx.ip, twoFactor });
+    const session = accounts.session(s.token)!;
+    const media = accounts.mediaToken(session);
+    return { token: s.token, expires_at: s.expires_at, media_token: media.token, media_expires_at: media.expires_at };
+  }
 
   router.post('/api/setup', 'open', async (ctx) => {
     const body = await readJson(ctx.req);
     if (accounts.count()) throw new HttpError(409, 'There are accounts already. Sign in instead.');
+    if (!ctx.origin.home) {
+      ensureSetupCode();
+      const given = typeof body.setup_code === 'string' ? body.setup_code.trim().toLowerCase() : '';
+      if (!given || !setupCode || given !== setupCode) {
+        accounts.failed(ctx.ip);
+        throw new HttpError(
+          403,
+          given
+            ? 'Wrong setup code. It is in the ManhuaReader server log.'
+            : "Create the first account from your home network, or enter the setup code from the ManhuaReader server's log.",
+          {},
+          { setup_code_required: true },
+        );
+      }
+    }
     const user = await accounts.create({ username: body.username, password: body.password, role: 'admin', allow_adult: true });
     if (accounts.count() > 1) {
       accounts.remove(user.id); // two first admins at once: keep the other
       throw new HttpError(409, 'There are accounts already. Sign in instead.');
     }
-    const s = accounts.startSession(user, deviceName(ctx.req, body.device));
-    return { token: s.token, expires_at: s.expires_at, user: publicUser(user), version };
+    setupCode = null;
+    accounts.log('setup', { user, ip: ctx.ip, detail: ctx.origin.home ? 'home network' : 'setup code' });
+    return { ...signedIn(ctx, user, body.device, false), user: publicUser(user), version };
   });
 
   router.post('/api/login', 'open', async (ctx) => {
     const body = await readJson(ctx.req);
-    const wait = accounts.lockedOut(ctx.ip);
+    const name = String(body.username ?? '');
+    const wait = Math.max(accounts.lockedOut(ctx.ip), accounts.accountWait(name));
     if (wait) {
       const s = Math.ceil(wait / 1000);
-      throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.max(1, Math.round(s / 60))} minute(s).`, { 'Retry-After': String(s) });
+      throw new HttpError(
+        429,
+        s >= 60 ? `Too many wrong passwords. Try again in ${Math.max(1, Math.round(s / 60))} minute(s).` : `Too many wrong passwords. Try again in ${s} second(s).`,
+        { 'Retry-After': String(s) },
+      );
     }
     if (!accounts.count()) throw new HttpError(409, 'Create the first account first.');
-    const user = await accounts.verify(String(body.username ?? ''), String(body.password ?? ''));
+    const user = await accounts.verify(name, String(body.password ?? ''));
     if (!user) {
-      accounts.failed(ctx.ip);
+      accounts.failed(ctx.ip, name);
+      accounts.log('login_failed', { username: name.slice(0, 64), ip: ctx.ip, user: accounts.find(name) });
       throw new HttpError(401, 'Wrong user name or password');
     }
-    accounts.succeeded(ctx.ip);
-    const s = accounts.startSession(user, deviceName(ctx.req, body.device));
-    return { token: s.token, expires_at: s.expires_at, username: user.username, user_id: user.id, role: user.role, version };
+    let twoFactor = false;
+    if (user.two_factor) {
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      if (!code) throw new HttpError(401, 'Enter the code from your authenticator app', {}, { two_factor_required: true });
+      const how = accounts.checkSecondFactor(user, code);
+      if (!how) {
+        accounts.failed(ctx.ip, name);
+        accounts.log('login_failed', { user, ip: ctx.ip, detail: 'wrong two-step code' });
+        throw new HttpError(401, "That code doesn't match. Use the newest code, or a recovery code.", {}, { two_factor_required: true });
+      }
+      twoFactor = true;
+      if (how === 'recovery') accounts.log('recovery_code_used', { user, ip: ctx.ip, detail: `${accounts.recoveryCodesLeft(accounts.get(user.id)!)} left` });
+    }
+    accounts.succeeded(ctx.ip, name);
+    const s = signedIn(ctx, user, body.device, twoFactor);
+    accounts.log('login', { user, ip: ctx.ip, detail: deviceName(ctx.req, body.device) });
+    return { ...s, username: user.username, user_id: user.id, role: user.role, two_factor: user.two_factor, version };
   });
 
   router.post('/api/logout', 'user', (ctx) => {
@@ -166,7 +305,10 @@ export function createApp(opts: AppOptions) {
     return { ok: true };
   });
 
-  const meJson = (u: User) => ({
+  /** A fresh picture token for this sign-in (the apps fetch one a day). */
+  router.get('/api/media-token', 'user', (ctx) => ({ ...accounts.mediaToken(ctx.session), hours: MEDIA_TOKEN_HOURS }));
+
+  const meJson = (u: User, session?: Session, home = false) => ({
     ...publicUser(u),
     version,
     show_adult: !hides(u),
@@ -175,9 +317,13 @@ export function createApp(opts: AppOptions) {
     can_change_password: true,
     /** ManhuaScraper is connected: requests and the release calendar are there. */
     scraper: scraper.configured,
+    recovery_codes_left: u.two_factor ? accounts.recoveryCodesLeft(u) : null,
+    /** Admin pages work from where this request came from (home network, or two-step sign-in). */
+    admin_here: u.role === 'admin' && !!session && adminHere(session, home),
+    home_network: home,
   });
 
-  router.get('/api/me', 'user', (ctx) => meJson(ctx.user));
+  router.get('/api/me', 'user', (ctx) => meJson(ctx.user, ctx.session, ctx.origin.home));
 
   router.put('/api/me', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
@@ -192,15 +338,86 @@ export function createApp(opts: AppOptions) {
     const password = str(body.password, 'password', { optional: true });
     if (username || password) {
       const ok = await accounts.verify(u.username, String(body.current_password ?? ''));
-      if (!ok) throw new HttpError(400, 'The current password is wrong');
+      if (!ok) {
+        accounts.log('password_check_failed', { user: u, ip: ctx.ip });
+        throw new HttpError(400, 'The current password is wrong');
+      }
+      const before = u.username;
       u = await accounts.update(u.id, { username: username || undefined, password: password || undefined });
+      if (username && username !== before) accounts.log('username_changed', { user: u, ip: ctx.ip, detail: `${before} → ${u.username}` });
       if (password) {
         accounts.endSessions(u.id); // every device, this one too: it gets a new token
-        const s = accounts.startSession(u, deviceName(ctx.req, body.device));
-        out.token = s.token;
+        Object.assign(out, signedIn(ctx, u, body.device, ctx.session.two_factor));
+        accounts.log('password_changed', { user: u, ip: ctx.ip });
       }
     }
-    return { ...meJson(u), ...out };
+    return { ...meJson(u, ctx.session, ctx.origin.home), ...out };
+  });
+
+  // ------------------------------------------------------------------ own devices and two-step sign-in
+
+  router.get('/api/me/sessions', 'user', (ctx) =>
+    accounts.sessions(ctx.user.id).map((s) => ({ ...s, current: s.id === ctx.session.id })),
+  );
+
+  router.delete('/api/me/sessions/:id', 'user', (ctx) => {
+    if (!accounts.endSessionById(ctx.user.id, ctx.params.id)) throw new HttpError(404, 'No such device');
+    accounts.log('signed_out_device', { user: ctx.user, ip: ctx.ip, detail: ctx.params.id === ctx.session.id ? 'this device' : null });
+    return { ok: true };
+  });
+
+  /** Signs every other device out. */
+  router.post('/api/me/sessions/logout-others', 'user', (ctx) => {
+    accounts.endSessions(ctx.user.id, ctx.token);
+    accounts.log('signed_out_others', { user: ctx.user, ip: ctx.ip });
+    return { ok: true };
+  });
+
+  async function checkCurrentPassword(ctx: Ctx, given: unknown): Promise<void> {
+    const ok = await accounts.verify(ctx.user.username, String(given ?? ''));
+    if (!ok) {
+      accounts.failed(ctx.ip, ctx.user.username);
+      accounts.log('password_check_failed', { user: ctx.user, ip: ctx.ip });
+      throw new HttpError(400, 'The current password is wrong');
+    }
+  }
+
+  /** Step 1: a new secret for the authenticator app (asks for the password again). */
+  router.post('/api/me/two-factor', 'user', async (ctx) => {
+    const body = await readJson(ctx.req);
+    if (ctx.user.two_factor) throw new HttpError(409, 'Two-step sign-in is on already. Turn it off first to move it to another app.');
+    await checkCurrentPassword(ctx, body.current_password);
+    return accounts.startTwoFactor(ctx.user);
+  });
+
+  /** Step 2: the first code from the app turns it on; the answer holds the recovery codes, shown once. */
+  router.post('/api/me/two-factor/confirm', 'user', async (ctx) => {
+    const body = await readJson(ctx.req);
+    const codes = accounts.confirmTwoFactor(ctx.user, str(body.code, 'code') ?? '');
+    accounts.markTwoFactor(ctx.token); // this device just proved it
+    accounts.log('two_factor_on', { user: ctx.user, ip: ctx.ip });
+    return { ...meJson(accounts.get(ctx.user.id)!, { ...ctx.session, two_factor: true }, ctx.origin.home), recovery_codes: codes };
+  });
+
+  /** Turns it off: needs the password and a code (or a recovery code). */
+  router.post('/api/me/two-factor/disable', 'user', async (ctx) => {
+    const body = await readJson(ctx.req);
+    if (!ctx.user.two_factor) throw new HttpError(409, 'Two-step sign-in is off');
+    await checkCurrentPassword(ctx, body.current_password);
+    if (!accounts.checkSecondFactor(ctx.user, String(body.code ?? ''))) throw new HttpError(400, "That code doesn't match");
+    accounts.disableTwoFactor(ctx.user.id);
+    accounts.log('two_factor_off', { user: ctx.user, ip: ctx.ip });
+    return meJson(accounts.get(ctx.user.id)!, { ...ctx.session, two_factor: false }, ctx.origin.home);
+  });
+
+  /** New recovery codes (the old ones stop working). */
+  router.post('/api/me/two-factor/recovery-codes', 'user', async (ctx) => {
+    const body = await readJson(ctx.req);
+    if (!ctx.user.two_factor) throw new HttpError(409, 'Two-step sign-in is off');
+    await checkCurrentPassword(ctx, body.current_password);
+    const codes = accounts.newRecoveryCodes(ctx.user.id);
+    accounts.log('recovery_codes_renewed', { user: ctx.user, ip: ctx.ip });
+    return { recovery_codes: codes };
   });
 
   // ------------------------------------------------------------------ admin: accounts and server settings
@@ -221,6 +438,7 @@ export function createApp(opts: AppOptions) {
     const role = body.role === undefined ? 'reader' : body.role;
     if (role !== 'admin' && role !== 'reader') throw new HttpError(400, `Unknown role: ${String(role)}`);
     const u = await accounts.create({ username: body.username, password: body.password, role, allow_adult: bool(body.allow_adult, 'allow_adult') ?? false });
+    accounts.log('user_created', { user: ctx.user, ip: ctx.ip, detail: `${u.username} (${u.role}${u.allow_adult ? ', 18+' : ''})` });
     ctx.res.statusCode = 201;
     return userJson(u, ctx.user);
   });
@@ -228,22 +446,36 @@ export function createApp(opts: AppOptions) {
   router.put('/api/users/:id', 'admin', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const body = await readJson(ctx.req);
+    const before = accounts.get(id);
     const u = await accounts.update(id, { username: body.username, password: body.password, role: body.role, allow_adult: body.allow_adult });
     if (body.password) accounts.endSessions(id, id === ctx.user.id ? ctx.token : null);
-    return userJson(u, ctx.user);
+    if (body.reset_two_factor === true && u.two_factor) accounts.disableTwoFactor(id);
+    const changes = [
+      before && before.username !== u.username ? `name ${before.username} → ${u.username}` : null,
+      before && before.role !== u.role ? `role ${u.role}` : null,
+      before && before.allow_adult !== u.allow_adult ? `18+ ${u.allow_adult ? 'allowed' : 'not allowed'}` : null,
+      body.password ? 'new password' : null,
+      body.reset_two_factor === true && before?.two_factor ? 'two-step sign-in turned off' : null,
+    ].filter(Boolean);
+    if (changes.length) accounts.log('user_changed', { user: ctx.user, ip: ctx.ip, detail: `${u.username}: ${changes.join(', ')}` });
+    return userJson(accounts.get(id)!, ctx.user);
   });
 
   router.post('/api/users/:id/logout', 'admin', (ctx) => {
     const id = int(ctx.params.id, 'id');
-    if (!accounts.get(id)) throw new HttpError(404, 'No such user');
+    const u = accounts.get(id);
+    if (!u) throw new HttpError(404, 'No such user');
     accounts.endSessions(id, id === ctx.user.id ? ctx.token : null);
+    accounts.log('user_signed_out', { user: ctx.user, ip: ctx.ip, detail: u.username });
     return { ok: true };
   });
 
   router.delete('/api/users/:id', 'admin', (ctx) => {
     const id = int(ctx.params.id, 'id');
     if (id === ctx.user.id) throw new HttpError(400, "You can't remove yourself");
+    const gone = accounts.get(id);
     accounts.remove(id); // their progress, library and sign-ins go with them
+    accounts.log('user_removed', { user: ctx.user, ip: ctx.ip, detail: gone?.username ?? String(id) });
     return { ok: true };
   });
 
@@ -251,14 +483,10 @@ export function createApp(opts: AppOptions) {
   function publicBase(req: IncomingMessage | null): string {
     const set = settings.get('public_url');
     if (set) return set;
-    if (!req) return '';
-    const fwd = (h: string) =>
-      String(req.headers[h] ?? '')
-        .split(',')[0]
-        .trim();
-    const proto = fwd('x-forwarded-proto') || 'http';
-    const host = fwd('x-forwarded-host') || req.headers.host || 'localhost';
-    return `${proto}://${host}`;
+    // Without a saved public address only a request straight from the home network names it: headers
+    // that came through the internet (Host, X-Forwarded-Host) could name any site.
+    if (!req || !originOf(req).home) return '';
+    return `http://${req.headers.host || 'localhost'}`;
   }
   const redirectUrl = (req: IncomingMessage | null, k: ServiceKey) => `${publicBase(req)}/api/lists/${k}/callback`;
 
@@ -285,8 +513,10 @@ export function createApp(opts: AppOptions) {
       show_adult_default: showAdultDefault(),
       metadata: metadataOn(),
       libraries: library.libraries(),
-      library_hook: { url: `${publicBase(req)}/api/library/changed`, secret: hookSecret() },
+      library_hook: { url: `${publicBase(req) || 'http://<this server>'}/api/library/changed`, secret: hookSecret() },
       public_url: settings.get('public_url') ?? '',
+      admin_remote: adminRemote(),
+      library_roots: libraryRoots,
       lists: Object.fromEntries(
         SERVICES.map((k) => {
           const secret = settings.get(`${k}_client_secret`) ?? '';
@@ -314,6 +544,10 @@ export function createApp(opts: AppOptions) {
 
   router.put('/api/settings', 'admin', async (ctx) => {
     const body = await readJson(ctx.req);
+    const changed = Object.keys(body)
+      .filter((k) => body[k] !== undefined)
+      .map((k) => (/secret|key/.test(k) ? `${k} (hidden)` : `${k}=${String(body[k]).slice(0, 80)}`));
+    if (changed.length) accounts.log('settings_changed', { user: ctx.user, ip: ctx.ip, detail: changed.join(', ') });
     const url = str(body.scraper_url, 'scraper_url', { optional: true });
     if (url !== undefined) settings.set('scraper_url', normalizeUrl(url));
     const key = str(body.scraper_api_key, 'scraper_api_key', { optional: true });
@@ -327,7 +561,13 @@ export function createApp(opts: AppOptions) {
     }
     if (url !== undefined || key !== undefined) scraper.forget();
     const pub = str(body.public_url, 'public_url', { optional: true });
-    if (pub !== undefined) settings.set('public_url', pub.trim() ? normalizeUrl(pub) : null);
+    if (pub !== undefined) settings.set('public_url', pub.trim() ? publicUrlSetting(pub) : null);
+    const remote = str(body.admin_remote, 'admin_remote', { optional: true });
+    if (remote !== undefined) {
+      if (remote !== 'two_factor' && remote !== 'never') throw new HttpError(400, 'admin_remote: two_factor or never');
+      if (remote === 'two_factor' && !ctx.origin.home && !adminHere(ctx.session, false)) throw new HttpError(403, 'Change this from your home network');
+      settings.set('admin_remote', remote === 'never' ? 'never' : null);
+    }
     for (const k of SERVICES) {
       const id = str(body[`${k}_client_id`], `${k}_client_id`, { optional: true });
       if (id !== undefined) settings.set(`${k}_client_id`, id.trim() || null);
@@ -362,6 +602,10 @@ export function createApp(opts: AppOptions) {
   router.post('/api/admin/libraries', 'admin', async (ctx) => {
     const body = await readJson(ctx.req);
     const path = str(body.path, 'path') ?? '';
+    const resolved = resolve(path.trim());
+    if (libraryRoots.length && !libraryRoots.some((root) => resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep)))
+      throw new HttpError(400, `Libraries must be in ${libraryRoots.join(' or ')} (the folders mounted for ManhuaReader).`);
+    accounts.log('library_added', { user: ctx.user, ip: ctx.ip, detail: resolved });
     try {
       library.addLibrary(path);
     } catch (e) {
@@ -372,7 +616,9 @@ export function createApp(opts: AppOptions) {
   });
 
   router.delete('/api/admin/libraries/:id', 'admin', (ctx) => {
-    library.removeLibrary(int(ctx.params.id, 'id'));
+    const id = int(ctx.params.id, 'id');
+    accounts.log('library_removed', { user: ctx.user, ip: ctx.ip, detail: library.libraries().find((l) => l.id === id)?.path ?? String(id) });
+    library.removeLibrary(id);
     return libraryStatus();
   });
 
@@ -385,13 +631,63 @@ export function createApp(opts: AppOptions) {
 
   /** ManhuaScraper's download webhook (or anything else): scan the named folder now. */
   router.post('/api/library/changed', 'open', async (ctx) => {
-    if (!ctx.token || ctx.token !== hookSecret()) throw new HttpError(401, 'Wrong or missing secret (Settings › Library shows it)');
+    if (!ctx.origin.home) throw new HttpError(403, 'Only from the home network');
+    if (!ctx.token || !sameSecret(ctx.token, hookSecret())) throw new HttpError(401, 'Wrong or missing secret (Settings › Library shows it)');
     const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
     const folder = typeof (body.series as { folder?: unknown })?.folder === 'string' ? (body.series as { folder: string }).folder : null;
     const file = typeof (body.chapter as { file?: unknown })?.file === 'string' ? (body.chapter as { file: string }).file : null;
     const targets = library.targetsFor(folder ?? file ?? '');
     void library.scan(targets.length ? targets : undefined);
     return { ok: true, scanning: targets.length ? targets.length : 'all' };
+  });
+
+  // ------------------------------------------------------------------ security (admin)
+
+  /** Sign-ins, wrong passwords and admin changes, newest first. */
+  router.get('/api/admin/security-log', 'admin', (ctx) => {
+    const q = ctx.url.searchParams;
+    return accounts.logEntries({
+      limit: int(q.get('limit'), 'limit', { min: 1, max: 500, fallback: 100 }),
+      before: q.get('before') ? int(q.get('before'), 'before') : null,
+      userId: q.get('user') ? int(q.get('user'), 'user') : null,
+    });
+  });
+
+  const MATURE_GENRES = new Set(['mature', 'ecchi', 'smut', 'adult', 'hentai', 'erotica', 'pornographic']);
+
+  /**
+   * Series shown to accounts without 18+ that might be 18+: no admin choice, not flagged, and either
+   * not matched on any site (nothing to go by) or with mature genres or tags.
+   */
+  router.get('/api/admin/adult-check', 'admin', () => {
+    const rows = new Map(
+      (db.prepare('SELECT series_id, data, matched_by, adult_override FROM series_meta').all() as {
+        series_id: number;
+        data: string | null;
+        matched_by: string | null;
+        adult_override: number | null;
+      }[]).map((r) => [r.series_id, r]),
+    );
+    const out: { series_id: number; title: string; reasons: string[] }[] = [];
+    for (const s of library.allSeries()) {
+      if (s.adult) continue;
+      const row = rows.get(s.id);
+      if (row && row.adult_override !== null) continue; // an admin said "not 18+"
+      const reasons: string[] = [];
+      let data: { genres?: string[]; tags?: { name: string; adult?: boolean }[] } | null = null;
+      try {
+        data = row?.data ? JSON.parse(row.data) : null;
+      } catch {
+        data = null;
+      }
+      if (!data) reasons.push(row?.matched_by === 'none' ? 'No match on AniList, MangaUpdates or MangaDex' : 'No details looked up yet');
+      const genres = (data?.genres ?? []).filter((g) => MATURE_GENRES.has(g.toLowerCase()));
+      if (genres.length) reasons.push(`Genres: ${genres.join(', ')}`);
+      const tags = (data?.tags ?? []).filter((t) => t.adult || MATURE_GENRES.has(t.name.toLowerCase())).map((t) => t.name);
+      if (tags.length) reasons.push(`Tags: ${tags.slice(0, 5).join(', ')}`);
+      if (reasons.length) out.push({ series_id: s.id, title: s.title, reasons });
+    }
+    return { series: out.sort((a, b) => a.title.localeCompare(b.title)), checked: library.allSeries().length };
   });
 
   // ------------------------------------------------------------------ matches (admin)
@@ -450,7 +746,24 @@ export function createApp(opts: AppOptions) {
     const v = body.adult === null ? null : bool(body.adult, 'adult');
     metadata.setAdult(id, v ?? null);
     library.touch();
+    accounts.log('series_adult', { user: ctx.user, ip: ctx.ip, detail: `${library.seriesById(id)!.title}: ${v === null ? 'automatic' : v ? '18+' : 'not 18+'}` });
     return { series_id: id, adult: library.seriesById(id)!.adult, override: v ?? null };
+  });
+
+  /** The same for many series at once (the 18+ check). */
+  router.post('/api/admin/adult', 'admin', async (ctx) => {
+    const body = await readJson(ctx.req);
+    const ids = Array.isArray(body.series_ids) ? body.series_ids.filter((x): x is number => Number.isInteger(x)) : [];
+    const v = body.adult === null ? null : bool(body.adult, 'adult');
+    let changed = 0;
+    for (const id of ids) {
+      if (!library.seriesById(id)) continue;
+      metadata.setAdult(id, v ?? null);
+      changed++;
+    }
+    library.touch();
+    accounts.log('series_adult', { user: ctx.user, ip: ctx.ip, detail: `${changed} series: ${v === null ? 'automatic' : v ? '18+' : 'not 18+'}` });
+    return { changed };
   });
 
   // ------------------------------------------------------------------ the library
@@ -621,7 +934,7 @@ export function createApp(opts: AppOptions) {
     };
   });
 
-  router.get('/api/series/:id/cover', 'user', async (ctx) => {
+  router.get('/api/series/:id/cover', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     seriesOr404(ctx.user, id);
     const c = library.cover(id);
@@ -639,7 +952,7 @@ export function createApp(opts: AppOptions) {
     return sendBytes(ctx, c.data, imageType(c.name), cache);
   });
 
-  router.get('/api/series/:id/art/:name', 'user', async (ctx) => {
+  router.get('/api/series/:id/art/:name', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     if (!/^(banner|poster|(character|staff|relation)-\d{1,3})$/.test(ctx.params.name)) throw new HttpError(404, 'No such picture');
     seriesOr404(ctx.user, id);
@@ -919,6 +1232,8 @@ export function createApp(opts: AppOptions) {
   router.post('/api/lists/:service/link', 'user', async (ctx) => {
     const k = serviceOf(ctx);
     const body = await readJson(ctx.req);
+    if (!publicBase(ctx.req) && !lists.registered(k))
+      throw new HttpError(400, 'An admin has to save the public address first (Settings › Admin › Security), or the redirect URL registered on the site.');
     return lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true);
   });
 
@@ -968,7 +1283,11 @@ export function createApp(opts: AppOptions) {
 <style>body{font:16px/1.5 system-ui,sans-serif;background:#f4efe6;color:#1d1b18;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
 main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381c' : '#6b6359'};font-size:28px}a{color:#d3381c}</style></head>
 <body><main><div class="mark">${ok ? '●' : '○'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="manhuareader://settings">Open ManhuaReader</a> · <a href="/settings">Open it here</a></p></main></body></html>`;
-    ctx.res.writeHead(ok ? 200 : 400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    ctx.res.writeHead(ok ? 200 : 400, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+    });
     ctx.res.end(html);
     return HANDLED;
   });
@@ -1087,7 +1406,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     };
   });
 
-  router.get('/api/chapters/:id/pages/:index', 'user', async (ctx) => {
+  router.get('/api/chapters/:id/pages/:index', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const index = int(ctx.params.index, 'index', { min: 0 });
     const s = library.seriesOfChapter(id);
@@ -1098,13 +1417,14 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     try {
       page = library.page(id, index);
     } catch (e) {
-      throw new HttpError(500, `Can't read this chapter's file: ${(e as Error).message}`);
+      console.error(`Chapter ${id}, page ${index}:`, (e as Error).message);
+      throw new HttpError(500, "Can't read this chapter's file. The server log has the details.");
     }
     if (!page) throw new HttpError(404, 'No such page');
     return sendBytes(ctx, page.data, imageType(page.name), 'private, max-age=2592000, immutable', etag);
   });
 
-  router.get('/api/chapters/:id/file', 'user', async (ctx) => {
+  router.get('/api/chapters/:id/file', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     chapterOr404(ctx.user, id);
     const path = library.chapterFile(id);
@@ -1168,6 +1488,11 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       res.end('ok\n');
       return;
     }
+    if (url.pathname === '/robots.txt') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=86400' });
+      res.end(req.method === 'HEAD' ? undefined : ROBOTS);
+      return;
+    }
     if (url.pathname === '/config.json') {
       // The web app is served by its own server: it talks to the address it was loaded from.
       return sendJson(res, 200, { server: '', same_origin: true });
@@ -1191,10 +1516,12 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       }
     }
     const immutable = !fallback && (path.startsWith('/_expo/') || path.startsWith('/assets/'));
+    const type = TYPES[extname(file)] ?? 'application/octet-stream';
     res.writeHead(200, {
-      'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'Content-Type': type,
       'Content-Length': statSync(file).size,
       'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+      ...(type.startsWith('text/html') ? { 'Content-Security-Policy': WEB_CSP } : {}),
     });
     if (req.method === 'HEAD') res.end();
     else createReadStream(file).pipe(res);
@@ -1203,11 +1530,15 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const api = url.pathname === '/api' || url.pathname.startsWith('/api/');
+    const origin = originOf(req);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+    if (origin.https) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     if (!api) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { detail: 'Method not allowed' });
       return serveWeb(req, res, url);
     }
     for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
+    res.setHeader('Content-Security-Policy', API_CSP);
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
@@ -1217,13 +1548,33 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       const found = router.match(req.method ?? 'GET', url.pathname);
       if (!found) throw new HttpError(404, 'Not found');
       if ('allowed' in found) throw new HttpError(405, 'Method not allowed', { Allow: found.allowed.join(', ') });
-      const token = requestToken(req, url);
-      const ctx = { req, res, url, params: found.params, token, ip: req.socket.remoteAddress ?? '' } as Ctx;
-      if (found.route.access !== 'open') {
-        const user = accounts.sessionUser(token);
-        if (!user) throw new HttpError(401, accounts.count() ? 'Sign in first' : 'Create the first account first');
-        if (found.route.access === 'admin' && user.role !== 'admin') throw new HttpError(403, 'Only admins can do that');
-        ctx.user = user;
+      const access = found.route.access;
+      const { bearer, query } = requestTokens(req, url);
+      // ?token= only counts on picture and file routes: a picture token, or (old apps, home network only) the sign-in itself.
+      const token = bearer ?? (access === 'media' ? query : null);
+      const ctx = { req, res, url, params: found.params, token, ip: origin.ip, origin } as Ctx;
+      if (access !== 'open') {
+        let session: Session | null = null;
+        if (bearer) session = accounts.session(bearer, origin.ip);
+        else if (access === 'media' && query) {
+          if (Accounts.isMediaToken(query)) session = accounts.mediaSession(query);
+          else if (origin.home) session = accounts.session(query, origin.ip);
+        }
+        if (!session) throw new HttpError(401, accounts.count() ? 'Sign in first' : 'Create the first account first');
+        if (access === 'admin') {
+          if (session.user.role !== 'admin') throw new HttpError(403, 'Only admins can do that');
+          if (!adminHere(session, origin.home))
+            throw new HttpError(
+              403,
+              adminRemote() === 'never'
+                ? 'Admin pages only work from your home network.'
+                : 'Admin pages from outside your home network need two-step sign-in: turn it on in Settings › Account, then sign in again on this device.',
+              {},
+              { admin_needs: adminRemote() === 'never' ? 'home' : 'two_factor' },
+            );
+        }
+        ctx.user = session.user;
+        ctx.session = session;
       }
       const out = await found.route.handler(ctx);
       if (out === HANDLED) return;
@@ -1233,7 +1584,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
         res.destroy();
         return;
       }
-      if (e instanceof HttpError) return sendJson(res, e.status, { detail: e.message }, e.headers);
+      if (e instanceof HttpError) return sendJson(res, e.status, { detail: e.message, ...e.extra }, e.headers);
       console.error(e);
       sendJson(res, 500, { detail: 'Something went wrong on the ManhuaReader server' });
     }
@@ -1245,5 +1596,5 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     metadata.stop();
   }
 
-  return { handle, accounts, settings, scraper, library, metadata, db, lists, close };
+  return { handle, accounts, settings, scraper, library, metadata, db, lists, close, setupCode: () => setupCode };
 }

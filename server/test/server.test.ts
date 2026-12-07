@@ -68,7 +68,7 @@ describe('first start and sign-in', () => {
     assert.equal(ok.body.role, 'reader');
     const token = ok.body.token;
     assert.equal((await r.call('GET', '/api/library', { token })).status, 200);
-    assert.equal((await r.call('GET', `/api/library?token=${token}`)).status, 200); // images: ?token=
+    assert.equal((await r.call('GET', `/api/library?token=${token}`)).status, 401); // ?token= only on picture routes (1.5.0)
     assert.equal((await r.call('POST', '/api/logout', { token })).status, 200);
     assert.equal((await r.call('GET', '/api/library', { token })).status, 401);
     for (let i = 0; i < 10; i++) await r.call('POST', '/api/login', { body: { username: 'alice', password: 'nope' } });
@@ -221,7 +221,7 @@ describe('the library folder', () => {
       'PK',
     );
     // 18+: hidden for this reader
-    assert.equal((await r.call('GET', `/api/chapters/10?token=${reader}`)).status, 404);
+    assert.equal((await r.call('GET', '/api/chapters/10', { token: reader })).status, 404);
     assert.equal((await r.call('GET', `/api/chapters/10/pages/0?token=${reader}`)).status, 404);
     assert.equal((await r.call('GET', `/api/series/1/cover?token=${reader}`)).status, 404);
     assert.equal((await r.call('GET', `/api/series/3/art/..%2Fetc?token=${reader}`)).status, 404);
