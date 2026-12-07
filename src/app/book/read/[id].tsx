@@ -1,6 +1,7 @@
 /**
  * Reading a book (1.6.0): EPUB pages (EpubView) or a PDF (PdfView) fill the screen; a tap in the middle shows
- * the bars: Back and the title on top, the contents, text size and colours, and how far in at the bottom.
+ * the bars: Back and the title on top, the contents, text size and colours, and how far in at the bottom,
+ * between buttons that turn the page (1.6.1). An EPUB can also be read as one long scroll (1.6.1).
  * The place is saved for the account a moment after each page turn, and when leaving.
  */
 import { router, useLocalSearchParams } from 'expo-router';
@@ -39,6 +40,7 @@ export default function ReadBook() {
   const [sheet, setSheet] = useState<'toc' | 'look' | null>(null);
   const [toc, setToc] = useState<TocItem[]>([]);
   const [goto, setGoto] = useState<{ to: string; n: number } | null>(null);
+  const [turn, setTurn] = useState<{ dir: number; n: number } | null>(null);
   const [pdfGoto, setPdfGoto] = useState<{ page: number; n: number } | null>(null);
   const [place, setPlace] = useState<{ fraction: number; label: string | null; position: BookPosition; done: boolean } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -102,6 +104,9 @@ export default function ReadBook() {
       done: p.atEnd,
     });
   };
+  // the buttons beside the progress line turn an EPUB's pages (a PDF and an EPUB read as a scroll scroll instead)
+  const turns = b.format === 'epub' && prefs.bookFlow === 'pages';
+  const turnPage = (dir: number) => setTurn({ dir, n: Date.now() });
   const onPdfPlace = async (p: PdfPlace) => {
     saveSoon({ fraction: p.fraction, label: `Page ${p.page + 1} of ${p.pages}`, position: { page: p.page }, done: p.fraction >= 1 });
   };
@@ -117,10 +122,13 @@ export default function ReadBook() {
             start={start?.cfi ?? null}
             fontSize={prefs.bookFont}
             theme={theme}
+            flow={prefs.bookFlow}
             goto={goto}
+            turn={turn}
             onPlace={onEpubPlace}
             onToc={async (t) => setToc(t)}
             onTap={async () => setChrome((v) => !v)}
+            onBars={async (show) => setChrome(show)}
             onError={async (m) => setFailed(m)}
             dom={{ style: { flex: 1 }, scrollEnabled: false, bounces: false }}
           />
@@ -159,10 +167,16 @@ export default function ReadBook() {
           <View
             className="absolute inset-x-0 bottom-0 gap-2 border-t-hairline border-border bg-background px-5 pt-3"
             style={{ paddingBottom: insets.bottom + 12 }}>
-            <Progress value={place?.fraction ?? b.progress?.fraction ?? 0} variant="thin" testID="reader-progress" />
-            <Text variant="caption" className="text-muted-foreground" testID="reader-percent">
-              {Math.round((place?.fraction ?? b.progress?.fraction ?? 0) * 100)}% of the book
-            </Text>
+            <View className="flex-row items-center gap-3">
+              {turns ? <IconButton icon="back" label="Previous page" onPress={() => turnPage(-1)} testID="page-prev" /> : null}
+              <View className="flex-1 gap-2">
+                <Progress value={place?.fraction ?? b.progress?.fraction ?? 0} variant="thin" testID="reader-progress" />
+                <Text variant="caption" className="text-muted-foreground" testID="reader-percent">
+                  {Math.round((place?.fraction ?? b.progress?.fraction ?? 0) * 100)}% of the book
+                </Text>
+              </View>
+              {turns ? <IconButton icon="forward" label="Next page" onPress={() => turnPage(1)} testID="page-next" /> : null}
+            </View>
           </View>
         </>
       ) : null}
@@ -192,6 +206,17 @@ export default function ReadBook() {
       <SheetFrame visible={sheet === 'look'} onClose={() => setSheet(null)} testID="look-sheet">
         <View className="gap-5 p-5">
           <Text variant="subheading">Text and colours</Text>
+          {b.format === 'epub' ? (
+            <Segmented
+              value={prefs.bookFlow}
+              onChange={(v) => update({ bookFlow: v })}
+              label="Reading"
+              options={[
+                { value: 'pages', label: 'Pages', testID: 'flow-pages' },
+                { value: 'scroll', label: 'Scroll', testID: 'flow-scroll' },
+              ]}
+            />
+          ) : null}
           {b.format === 'epub' ? (
             <View className="flex-row items-center gap-3">
               <Button variant="outline" size="sm" title="A−" testID="font-smaller" onPress={() => update({ bookFont: Math.max(70, prefs.bookFont - 10) })} />
