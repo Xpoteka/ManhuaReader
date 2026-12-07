@@ -14,7 +14,7 @@
  */
 import { type Db, nowIso, type Settings } from './db.ts';
 import { HttpError } from './http.ts';
-import { markRead, progressMap, shelfIds, type Progress } from './reading.ts';
+import { advanceStatus, derivedStatus, isShelfStatus, markRead, progressMap, shelfIds, type Progress, type ShelfStatus } from './reading.ts';
 import type { Library, Series, SeriesIds } from './library.ts';
 import {
   type Account,
@@ -97,9 +97,9 @@ type Pending = { userId: number; key: ServiceKey; verifier: string; redirect: st
 
 /**
  * Why a series' lists need a look: a chapter was read, the reader rated it, put it in My library, took it
- * out of My library, or picked its entry by hand.
+ * out of My library, picked its entry by hand, or its status in My library changed (by hand or by reading).
  */
-export type PushReason = 'read' | 'rated' | 'added' | 'removed' | 'matched';
+export type PushReason = 'read' | 'rated' | 'added' | 'removed' | 'matched' | 'status';
 
 const STATE_TTL = 15 * 60_000;
 /** A series not found on a site by its title is looked up again after a day. */
@@ -544,7 +544,7 @@ export class ListSync {
         // Saved series: into the library once.
         if (!imported && r.status && statuses.has(r.status)) {
           if (!shelf.has(sid)) {
-            this.db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at) VALUES (?, ?, ?)').run(userId, sid, nowIso());
+            this.db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at, status) VALUES (?, ?, ?, ?)').run(userId, sid, nowIso(), r.status);
             shelf.add(sid);
             sum.added++;
           }
@@ -564,10 +564,16 @@ export class ListSync {
               sum.read_here += picked.length;
               progress = progressMap(this.db, userId);
               mine = localProgress(series, progress);
+              if (series) advanceStatus(this.db, userId, series);
             }
           } else if (mine > r.progress) {
             Object.assign(change, progressChange(r, mine));
           }
+        }
+        // A status changed on the site since the last sync: My library takes it.
+        if (shelf.has(sid) && before?.synced_at && r.status && before.status && r.status !== before.status) {
+          this.db.prepare('UPDATE shelf SET status = ? WHERE user_id = ? AND series_id = ?').run(r.status, userId, sid);
+          this.schedule(userId, sid, 'status'); // on to the other list
         }
         local = this.rating(userId, sid);
         if (row.sync_ratings) {
@@ -672,7 +678,7 @@ export class ListSync {
     const mine = localProgress(series, progress);
     const local = this.rating(row.user_id, sid);
     if (current.status === null) {
-      const change: Change = { status: mine > 0 ? 'reading' : 'planning' };
+      const change: Change = { status: this.myStatus(row.user_id, series, progress) ?? (mine > 0 ? 'reading' : 'planning') };
       if (mine > 0 && row.sync_progress) Object.assign(change, progressChange(current, mine));
       if (local !== null && row.sync_ratings) change.score = local;
       Object.assign(current, await this.withToken(row, (t) => svc.save(t, rid, change)));
@@ -765,8 +771,13 @@ export class ListSync {
         }
         const change: Change = {};
         if (fresh.sync_progress && mine > entry.progress) Object.assign(change, progressChange(entry, mine));
-        // Put back in My library after it was dropped there: reading (or planning) again.
-        if (why.has('added') && onShelf && entry.status === 'dropped' && !change.status) change.status = mine > 0 ? 'reading' : 'planning';
+        // The status in My library (set by hand, or moved on by reading) goes to the list, unless the list
+        // just completed it at its last chapter.
+        const status = onShelf && (why.has('status') || why.has('added')) ? this.myStatus(userId, series, progress) : null;
+        if (status && change.status !== 'completed') {
+          if (status !== entry.status) change.status = status;
+          else delete change.status;
+        }
         const local = this.rating(userId, seriesId);
         if (fresh.sync_ratings && local !== entry.local_score && svc.stored(local) !== entry.score) change.score = local;
         if (!Object.keys(change).length) {
@@ -786,6 +797,14 @@ export class ListSync {
         console.log(`List sync: ${entry.title} on ${svc.name}: ${describe(change)}`);
       });
     }
+  }
+
+  /** The reader's status for a series in My library (worked out from reading when never set); null: not in it. */
+  private myStatus(userId: number, series: Series | undefined, progress: Map<number, Progress>): ShelfStatus | null {
+    if (!series) return null;
+    const row = this.db.prepare('SELECT status FROM shelf WHERE user_id = ? AND series_id = ?').get(userId, series.id) as { status: string | null } | undefined;
+    if (!row) return null;
+    return isShelfStatus(row.status) ? row.status : derivedStatus(series, progress);
   }
 
   /** The entry a series has on a list (the one still on it first). */

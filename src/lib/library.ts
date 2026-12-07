@@ -1,4 +1,5 @@
-import type { SeriesCard } from './api';
+import type { ListStatus, SeriesCard } from './api';
+import type { IconName } from '@/components/ui/icon';
 
 /** How the Library is sorted. Each has its natural order; `reverse` flips it. */
 export type LibrarySort = 'title' | 'released' | 'recent' | 'unread' | 'chapters' | 'added';
@@ -7,10 +8,22 @@ export type ReadState = 'any' | 'unread' | 'new' | 'reading' | 'finished';
 /** When the newest chapter arrived. */
 export type ReleasedWithin = 'any' | 'day' | 'week' | 'month';
 
-export type LibraryFilters = { read: ReadState; released: ReleasedWithin; status: string[]; types: string[]; genres: string[] };
+/** `mine`: the reader's own statuses (Reading, Plan to read, ...); missing in views saved before 1.7.0. */
+export type LibraryFilters = { read: ReadState; released: ReleasedWithin; status: string[]; types: string[]; genres: string[]; mine?: ListStatus[] };
+
+/** The reader's own status for a series in My library, in the order the apps show them. */
+export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[] = [
+  { value: 'reading', label: 'Reading', icon: 'play' },
+  { value: 'planning', label: 'Plan to read', icon: 'clock' },
+  { value: 'completed', label: 'Completed', icon: 'check-all' },
+  { value: 'paused', label: 'Paused', icon: 'pause' },
+  { value: 'dropped', label: 'Dropped', icon: 'close' },
+];
+
+export const myStatusLabel = (s: ListStatus | null | undefined) => MY_STATUSES.find((x) => x.value === s)?.label ?? null;
 export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters };
 
-export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [] };
+export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [], mine: [] };
 export const DEFAULT_VIEW: LibraryView = { sort: 'title', reverse: false, filters: NO_FILTERS };
 
 export const SORTS: { value: LibrarySort; label: string; line: string }[] = [
@@ -29,7 +42,14 @@ const readStateOf = (s: SeriesCard): Exclude<ReadState, 'any' | 'unread'> => (s.
 
 /** How many filters are on (each list counts once). */
 export function activeFilters(f: LibraryFilters): number {
-  return (f.read !== 'any' ? 1 : 0) + (f.released !== 'any' ? 1 : 0) + (f.status.length ? 1 : 0) + (f.types.length ? 1 : 0) + (f.genres.length ? 1 : 0);
+  return (
+    (f.read !== 'any' ? 1 : 0) +
+    (f.released !== 'any' ? 1 : 0) +
+    (f.status.length ? 1 : 0) +
+    (f.types.length ? 1 : 0) +
+    (f.genres.length ? 1 : 0) +
+    (f.mine?.length ? 1 : 0)
+  );
 }
 
 /** A series passes when it matches every filter that is on; within a list (genres, ...) any one value is enough. */
@@ -43,6 +63,7 @@ export function matches(s: SeriesCard, f: LibraryFilters, now = Date.now()): boo
   if (f.status.length && !f.status.includes(normal(s.status))) return false;
   if (f.types.length && !f.types.includes(normal(s.type))) return false;
   if (f.genres.length && !s.genres.some((g) => f.genres.includes(g))) return false;
+  if (f.mine?.length && !(s.my_status && f.mine.includes(s.my_status))) return false;
   return true;
 }
 
@@ -52,7 +73,12 @@ const normal = (v: string | null | undefined) => (v ?? '').trim().toLowerCase() 
 export const labelOf = (v: string) => (v === 'unknown' ? 'Not known' : v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' '));
 
 /** The values a list of series has for status, type and genre, most common first, with their counts. */
-export function filterChoices(list: SeriesCard[]): { status: [string, number][]; types: [string, number][]; genres: [string, number][] } {
+export function filterChoices(list: SeriesCard[]): {
+  status: [string, number][];
+  types: [string, number][];
+  genres: [string, number][];
+  mine: [ListStatus, number][];
+} {
   const count = (pick: (s: SeriesCard) => string[]) => {
     const m = new Map<string, number>();
     for (const s of list) for (const v of pick(s)) m.set(v, (m.get(v) ?? 0) + 1);
@@ -62,6 +88,8 @@ export function filterChoices(list: SeriesCard[]): { status: [string, number][];
     status: count((s) => [normal(s.status)]),
     types: count((s) => [normal(s.type)]),
     genres: count((s) => s.genres),
+    // the reader's own statuses: always in this order, only those some series has
+    mine: MY_STATUSES.map((m): [ListStatus, number] => [m.value, list.filter((s) => s.my_status === m.value).length]).filter(([, n]) => n > 0),
   };
 }
 

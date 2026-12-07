@@ -6,6 +6,7 @@ Every reader can link their own [AniList](https://anilist.co) and [MyAnimeList](
 | --- | --- | --- |
 | **Saved series** | list → library | Series on the list with a chosen status (Reading, Planning, Completed and Paused by default; Dropped too if you tick it) come into **My library**, once. A series you take out of your library stays out. |
 | | library → list | A series you add to your library, or start reading, goes on the list as Planning (or Reading). A series you take out of your library comes off the list if you never read any of it, or is marked Dropped there if you did (so what you read stays on the list). Completed series stay as they are. Put back in your library, a Dropped series is Reading (or Planning) again. Switch all of this off with **Keep my library on …**. |
+| **Status** | both ways | Your status in My library (Reading, Plan to read, Completed, Paused, Dropped) is the list's status. Set by hand or moved on by reading here, it goes to both lists; changed on a site, it comes here at the next sync and goes on to the other list. |
 | **Chapters read** | both ways | The number of the last chapter read. Whichever side is further wins, and nothing is ever marked unread. Chapters read elsewhere are marked read here (only those in the library). Reading the last chapter the site knows marks the series Completed there. |
 | **Ratings** | both ways | Your rating out of 10, on a series page. The side that changed since the last sync wins. MyAnimeList only keeps whole points, so 8.5 is 9 there. |
 
