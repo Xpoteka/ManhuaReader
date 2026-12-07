@@ -729,7 +729,11 @@ test('books: the Library switch, an EPUB keeps its place, an audiobook keeps pla
     )
     .toBeGreaterThan(0);
   await expect(page.getByTestId('reader-back')).toBeHidden(); // the bars go away by themselves
-  await page.mouse.click(size.width * 0.5, size.height * 0.5); // the middle shows them
+  // the middle shows them (a tap while the page is still turning can be taken by the turn)
+  await expect(async () => {
+    if (!(await page.getByTestId('reader-back').isVisible())) await page.mouse.click(size.width * 0.5, size.height * 0.5);
+    await expect(page.getByTestId('reader-back')).toBeVisible({ timeout: 1500 });
+  }).toPass({ timeout: 15_000 });
   await page.getByTestId('reader-back').click();
   await expect(page.getByTestId('book-open')).toContainText('Continue');
 
