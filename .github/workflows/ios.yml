@@ -116,7 +116,7 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8" -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -30
           echo "::notice::Uploaded build $GITHUB_RUN_NUMBER to App Store Connect. It shows in TestFlight after Apple's processing (about 10 to 30 minutes)."
-      - name: Revoke this run's certificate and profile
+      - name: Revoke this run's certificates and profile
         if: always() && env.HAS_SECRETS == 'true'
         shell: bash
         env:
@@ -125,5 +125,8 @@ jobs:
         run: |
           export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
           [ -f "$ASC_KEY_PATH" ] && node .github/scripts/asc-signing.mjs cleanup "$RUNNER_TEMP/signing" || true
+          # the Apple Development certificate Xcode made for the archive on this runner (see asc-signing.mjs)
+          dev=$(security find-identity -v -p codesigning "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | awk '/Apple Development/ {print $2}' || true)
+          [ -f "$ASC_KEY_PATH" ] && node .github/scripts/asc-signing.mjs revoke-dev $dev || true
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
           rm -rf "$ASC_KEY_PATH" "$RUNNER_TEMP/signing"
