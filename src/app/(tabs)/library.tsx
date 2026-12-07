@@ -1,7 +1,8 @@
 /**
  * The Library: one page for the reader's own shelf ("My library") and everything on the server. Seals mark
  * what is on the shelf. Search, six sorts (Just released among them) and filters (reading state, newest
- * chapter, status, type, genres), kept on this device. Offline, it shows what is saved on this device.
+ * chapter, status, type, genres, tags), kept on this device. Offline, it shows what is saved on this device.
+ * A link with `?tag=` (a tag on a series page, 1.8.0) shows everything with that tag.
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
@@ -83,7 +84,7 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
   const downloads = useDownloads();
   const device = useDeviceSheet();
   const grid = useShelfGrid();
-  const params = useLocalSearchParams<{ q?: string; scope?: Scope; focus?: string; sort?: LibrarySort; t?: string }>();
+  const params = useLocalSearchParams<{ q?: string; scope?: Scope; focus?: string; sort?: LibrarySort; tag?: string; t?: string }>();
   const search = useRef<ComponentRef<typeof TextInput>>(null);
   const [toast, say] = useToast();
   const barSpace = useTabBarSpace();
@@ -102,6 +103,13 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
   useEffect(() => {
     if (wantsSort) update({ libraryView: { sort: wantsSort, reverse: false, filters: NO_FILTERS } });
   }, [stamp, wantsSort, update]);
+  // A tag on a series page: everything with that tag, nothing else filtered (the sort stays)
+  const wantsTag = typeof params.tag === 'string' && params.tag ? params.tag : null;
+  useEffect(() => {
+    if (wantsTag) update({ libraryView: { ...view, filters: { ...NO_FILTERS, tags: [wantsTag] } } });
+    // only when a link asks: `view` changes as the reader works with the Library
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stamp, wantsTag, update]);
   const wantsFocus = !!params.focus;
   useEffect(() => {
     if (wantsFocus) search.current?.focus();

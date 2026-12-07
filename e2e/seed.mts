@@ -20,10 +20,11 @@ import { comicInfo, png, sidecar, writeJson, zip } from '../server/test/fixtures
 export const USER = 'reader';
 export const PASSWORD = 'reader-pass';
 
-const SERIES: { title: string; size: [number, number]; chapters: number; pages: number; adult: boolean }[] = [
-  { title: 'Tower of Tests', size: [720, 1800], chapters: 3, pages: 4, adult: false },
-  { title: 'Paged Saga', size: [800, 1200], chapters: 2, pages: 5, adult: false },
-  { title: 'Night Garden', size: [720, 1600], chapters: 1, pages: 2, adult: true },
+// writer, penciller and genre go into ComicInfo.xml: credits and tags without any metadata site (1.8.0)
+const SERIES: { title: string; size: [number, number]; chapters: number; pages: number; adult: boolean; writer?: string; penciller?: string; genre?: string }[] = [
+  { title: 'Tower of Tests', size: [720, 1800], chapters: 3, pages: 4, adult: false, writer: 'Writer A', penciller: 'Artist B', genre: 'Action, Fantasy' },
+  { title: 'Paged Saga', size: [800, 1200], chapters: 2, pages: 5, adult: false, writer: 'Writer A', genre: 'Action' },
+  { title: 'Night Garden', size: [720, 1600], chapters: 1, pages: 2, adult: true, writer: 'Writer A' },
   { title: 'Long Strip', size: [600, 3000], chapters: 2, pages: 3, adult: false }, // pages much longer than a screen
 ];
 
@@ -47,7 +48,7 @@ async function main(root: string) {
       }));
       writeFileSync(
         join(folder, file),
-        zip([...pages, { name: 'ComicInfo.xml', data: comicInfo({ series: s.title, number: n, age: s.adult ? 'Adults Only 18+' : undefined }) }]),
+        zip([...pages, { name: 'ComicInfo.xml', data: comicInfo({ series: s.title, number: n, age: s.adult ? 'Adults Only 18+' : undefined, writer: s.writer, penciller: s.penciller, genre: s.genre }) }]),
       );
       // "downloaded" one after the other, the last chapters most recently
       const at = new Date(now - (10 * (s.chapters - n) + k) * 3_600_000);

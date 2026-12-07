@@ -1,0 +1,337 @@
+/**
+ * A person's or a company's page (1.8.0): their picture, names, facts and what they are about, then
+ * everything they worked on as a timeline, year by year. Series on this server open in the app (with
+ * covers and what is unread); works elsewhere open on AniList or MangaUpdates.
+ */
+import { Image } from 'expo-image';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, Linking, Platform, Pressable, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { BlankCover, Cover } from '@/components/Cover';
+import { PersonPicture } from '@/components/People';
+import { Refresh } from '@/components/Refresh';
+import { ErrorView, Loading } from '@/components/states';
+import { Badge } from '@/components/ui/badge';
+import { Button, IconButton } from '@/components/ui/button';
+import { CaptionBox } from '@/components/ui/caption-box';
+import { Icon } from '@/components/ui/icon';
+import { Loader } from '@/components/ui/loader';
+import { SealMark } from '@/components/ui/seal';
+import { Segmented } from '@/components/ui/segmented';
+import { Text } from '@/components/ui/text';
+import type { PersonPage, PersonWork } from '@/lib/api';
+import { formatPartialDate } from '@/lib/metadata';
+import { careerLine, personFacts, timeline } from '@/lib/people';
+import { useSession } from '@/lib/session';
+import { useApi } from '@/lib/useApi';
+import { cn } from '@/lib/utils';
+
+type Row = { kind: 'controls'; key: string } | { kind: 'year'; key: string; year: string | null; first: boolean } | { kind: 'work'; key: string; w: PersonWork; last: boolean };
+
+const open = (url: string | null) => {
+  if (url) void Linking.openURL(url);
+};
+
+/** A work's picture from elsewhere (an API path), on the blank cover while it loads. */
+function WorkImage({ path, title, seed }: { path: string | null; title: string; seed: number }) {
+  const { client } = useSession();
+  const [failed, setFailed] = useState(false);
+  return (
+    <View className="aspect-[2/3] w-full overflow-hidden rounded-sm border-rule border-keyline">
+      <BlankCover seriesId={seed} title={title} small />
+      {path && client && !failed ? (
+        <Image
+          source={{ uri: client.imageUrl(path), cacheKey: client.url(path) }}
+          style={StyleSheet.absoluteFill}
+          contentFit="cover"
+          transition={150}
+          onError={() => setFailed(true)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** The line of the timeline, down the middle of the rail; `stopAt` ends it there (the last work). */
+function Rail({ width, from = 0, stopAt, node }: { width: number; from?: number; stopAt?: number; node?: React.ReactNode }) {
+  const line = stopAt === undefined ? { top: from, bottom: 0 } : { top: from, height: stopAt - from };
+  return (
+    <View style={{ width }} className="relative items-center">
+      <View className="absolute w-px bg-border" style={{ left: width / 2, ...line }} />
+      {node}
+    </View>
+  );
+}
+
+export default function PersonScreen() {
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const personId = Number(id);
+  const { data, error, loading, refreshing, reload } = useApi<PersonPage>(`person-${personId}`, (cl) => cl.person(personId));
+  const [newestFirst, setNewestFirst] = useState(false);
+  const [onlyHere, setOnlyHere] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+
+  // the first look-up of their details may outlast the first answer: ask again shortly
+  const pending = data?.details === 'pending';
+  useEffect(() => {
+    if (!pending) return;
+    const t = setTimeout(() => void reload(), 5_000);
+    return () => clearTimeout(t);
+  }, [pending, reload]);
+
+  const wide = width >= 760;
+  const pad = wide ? Math.max(32, (width - 936) / 2) : 20;
+  const rail = wide ? 64 : 40;
+  const onScroll = useCallback(
+    (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const gone = e.nativeEvent.contentOffset.y > (wide ? 180 : 220);
+      setScrolled((was) => (was === gone ? was : gone));
+    },
+    [wide],
+  );
+
+  const here = data ? data.works.filter((w) => w.series_id !== null).length : 0;
+  const showHereOnly = onlyHere && here > 0;
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = [{ kind: 'controls', key: 'controls' }];
+    if (!data) return out;
+    const years = timeline(data.works, newestFirst, showHereOnly);
+    years.forEach((y, yi) => {
+      out.push({ kind: 'year', key: `y-${y.year ?? 'none'}`, year: y.year, first: yi === 0 });
+      y.works.forEach((w, wi) =>
+        out.push({ kind: 'work', key: `w-${w.series_id ?? 'x'}-${w.title}-${wi}`, w, last: yi === years.length - 1 && wi === y.works.length - 1 }),
+      );
+    });
+    return out;
+  }, [data, newestFirst, showHereOnly]);
+
+  if (loading) return <Loading label="Opening their page" />;
+  if (error && !data) return <ErrorView title="This page did not load" message={error} onRetry={() => reload()} />;
+  if (!data) return null;
+  const p = data;
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  const facts = personFacts(p);
+  const long = (p.description?.length ?? 0) > (wide ? 520 : 260);
+  const company = p.kind === 'company';
+  const mainRoles = company ? [] : [p.author ? 'Story' : null, p.artist ? 'Art' : null].filter((x): x is string => !!x);
+  const otherRoles = p.roles.filter((r) => !(company ? false : /^(story|art|story & art|original story|original creator)$/i.test(r))).slice(0, 4);
+
+  const header = (
+    <View style={{ paddingHorizontal: pad }} className={wide ? 'gap-8 pb-2 pt-6' : 'gap-6 pb-2 pt-4'} testID="person-header">
+      <View className={wide ? 'flex-row gap-8' : 'flex-row gap-5'}>
+        <PersonPicture person={p} size={wide ? 168 : 112} />
+        <View className="min-w-0 flex-1 justify-end gap-2">
+          <Text variant={wide ? 'title-xl' : 'title'} testID="person-name">
+            {p.name}
+          </Text>
+          {p.native && p.native !== p.name ? <Text variant="muted">{p.native}</Text> : null}
+          <View className="flex-row flex-wrap gap-1.5">
+            {company ? <Badge label={p.company_type ? `${p.company_type} publisher` : 'Publisher'} /> : null}
+            {mainRoles.map((r) => (
+              <Badge key={r} label={r} />
+            ))}
+            {otherRoles.map((r) => (
+              <Badge key={r} variant="wash" label={r} />
+            ))}
+          </View>
+          {wide && facts.length ? (
+            <Text variant="ui" className="text-muted-foreground" testID="person-facts">
+              {facts.join(', ')}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+      {!wide && facts.length ? (
+        <Text variant="ui" className="text-muted-foreground" testID="person-facts">
+          {facts.join(', ')}
+        </Text>
+      ) : null}
+      {p.alt_names.length ? (
+        <Text variant="caption" className="text-muted-foreground" numberOfLines={2}>
+          Also known as {p.alt_names.slice(0, 6).join(', ')}
+        </Text>
+      ) : null}
+      {p.description ? (
+        <View className="items-start gap-1">
+          <Text numberOfLines={expanded || !long ? undefined : 5} className="leading-[26px]" testID="person-about">
+            {p.description}
+          </Text>
+          {long ? <Button variant="link" size="sm" title={expanded ? 'Show less' : 'Show more'} onPress={() => setExpanded(!expanded)} /> : null}
+        </View>
+      ) : null}
+      {pending ? (
+        <View className="flex-row items-center gap-2">
+          <Loader />
+          <Text variant="caption" className="text-muted-foreground">
+            Looking up their picture and works
+          </Text>
+        </View>
+      ) : null}
+      {company && p.works_total ? (
+        <Text variant="ui" className="text-muted-foreground" testID="person-total">
+          {p.works_total.toLocaleString('en-GB')} series in all on MangaUpdates, {here} on this server.
+        </Text>
+      ) : null}
+      {p.links.length ? (
+        <View className="flex-row flex-wrap gap-2">
+          {p.links.map((l) => (
+            <Button key={l.url} variant="outline" size="sm" role="link" onPress={() => open(l.url)}>
+              <Text>{l.site}</Text>
+              <Icon name="external" size={14} />
+            </Button>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+
+  const controls = (
+    <View className="bg-background" style={{ paddingHorizontal: pad }}>
+      <View className="flex-row flex-wrap items-center gap-3 border-b-hairline border-border pb-3 pt-5">
+        <View className="min-w-0 flex-1">
+          <Text variant="heading">{company ? 'Published' : 'Works'}</Text>
+          <Text variant="caption" className="text-muted-foreground" testID="person-career">
+            {careerLine(p.works)}
+          </Text>
+        </View>
+        {here > 0 && here < p.works.length ? (
+          <Segmented
+            size="sm"
+            label="Which works"
+            value={showHereOnly ? 'here' : 'all'}
+            onChange={(v) => setOnlyHere(v === 'here')}
+            options={[
+              { value: 'all', label: 'All', testID: 'works-all' },
+              { value: 'here', label: 'On this server', testID: 'works-here' },
+            ]}
+          />
+        ) : null}
+        {p.works.length > 1 ? (
+          <Button
+            testID="works-order"
+            variant="ghost"
+            size="sm"
+            title={newestFirst ? 'Newest first' : 'Oldest first'}
+            icon={newestFirst ? 'sort-down' : 'sort-up'}
+            onPress={() => setNewestFirst(!newestFirst)}
+          />
+        ) : null}
+      </View>
+    </View>
+  );
+
+  const thumb = wide ? 64 : 52;
+
+  return (
+    <View className="flex-1 bg-background">
+      <View style={{ paddingTop: insets.top }} className={cn('z-10 bg-background', scrolled && 'border-b-hairline border-border')}>
+        <View className="h-14 flex-row items-center gap-3" style={{ paddingHorizontal: wide ? 20 : 12 }}>
+          <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="person-back" />
+          <View className="min-w-0 flex-1">
+            {scrolled ? (
+              <Text variant="subheading" numberOfLines={1} className={wide ? 'text-center' : ''}>
+                {p.name}
+              </Text>
+            ) : null}
+          </View>
+          <View style={{ width: 40 }} />
+        </View>
+      </View>
+      <FlatList
+        testID="person"
+        data={rows}
+        keyExtractor={(r) => r.key}
+        ListHeaderComponent={header}
+        stickyHeaderIndices={[1]}
+        onScroll={onScroll}
+        scrollEventThrottle={32}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 64 }}
+        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
+        ListFooterComponent={
+          p.works.length === 0 ? (
+            <View style={{ paddingHorizontal: pad }} className="py-10">
+              <Text variant="muted" className="text-center">
+                No works found yet.
+              </Text>
+            </View>
+          ) : undefined
+        }
+        renderItem={({ item }) => {
+          if (item.kind === 'controls') return controls;
+          if (item.kind === 'year')
+            return (
+              <View style={{ paddingHorizontal: pad }} className="flex-row" testID={`year-${item.year ?? 'unknown'}`}>
+                <Rail
+                  width={rail}
+                  from={item.first ? 20 : 0}
+                  node={<View className="mt-[15px] h-3 w-3 rotate-45 rounded-[2px] border-rule border-foreground bg-background" />}
+                />
+                <View className="pb-2 pt-3">
+                  <CaptionBox>{item.year ?? 'Date not known'}</CaptionBox>
+                </View>
+              </View>
+            );
+          const { w } = item;
+          const onServer = w.series_id !== null;
+          const roles = w.roles.join(', ');
+          const date = w.date && w.date.length > 4 ? formatPartialDate(w.date) : null;
+          const line = [roles, date].filter(Boolean).join(', ');
+          return (
+            <View style={{ paddingHorizontal: pad }} className="flex-row">
+              <Rail
+                width={rail}
+                stopAt={item.last ? 30 : undefined}
+                node={<View className={cn('mt-[26px] h-2.5 w-2.5 rounded-full border-rule', onServer ? 'border-foreground bg-foreground' : 'border-muted-foreground bg-background')} />}
+              />
+              <Pressable
+                testID={onServer ? `work-series-${w.series_id}` : 'work-elsewhere'}
+                role="link"
+                disabled={!onServer && !w.url}
+                accessibilityLabel={`${w.title}${onServer ? ', on this server' : ''}`}
+                onPress={() => (onServer ? router.push(`/series/${w.series_id}`) : open(w.url))}
+                className={cn(
+                  'my-1 min-w-0 flex-1 flex-row items-center gap-3 rounded-md p-2',
+                  onServer ? 'border-rule border-keyline bg-card' : '',
+                  Platform.select({ web: 'cursor-pointer hover:bg-accent' }),
+                )}>
+                <View style={{ width: thumb }}>
+                  {onServer ? (
+                    <Cover seriesId={w.series_id!} poster={w.poster} title={w.title} small={thumb < 60} />
+                  ) : (
+                    <WorkImage path={w.image} title={w.title} seed={w.title.length} />
+                  )}
+                </View>
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text variant={onServer ? 'ui-strong' : 'ui'} numberOfLines={2}>
+                    {w.title}
+                  </Text>
+                  {line ? (
+                    <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
+                      {line}
+                    </Text>
+                  ) : null}
+                  <View className="mt-1 flex-row flex-wrap items-center gap-1.5">
+                    {w.type || w.format ? <Badge variant="wash" label={w.format && w.format !== 'Manga' ? w.format : (w.type ?? w.format)!} /> : null}
+                    {onServer ? (
+                      <Badge>
+                        <Text>{w.unread ? `${w.unread} unread` : `${w.chapters ?? 0} ${w.chapters === 1 ? 'chapter' : 'chapters'}`}</Text>
+                      </Badge>
+                    ) : null}
+                    {w.adult ? <Badge variant="adult" label="18+" /> : null}
+                  </View>
+                </View>
+                {onServer && w.in_library ? <SealMark size={22} flat /> : null}
+                {!onServer && w.url ? <Icon name="external" size={14} className="text-muted-foreground" /> : null}
+              </Pressable>
+            </View>
+          );
+        }}
+      />
+    </View>
+  );
+}

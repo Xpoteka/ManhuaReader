@@ -92,6 +92,79 @@ export type SeriesCard = {
   in_library?: boolean;
   /** The reader's own status, for series in My library (1.7.0; missing on older servers). */
   my_status?: ListStatus | null;
+  /** Tag names, for the Library's tag filter (1.8.0; missing on older servers and offline). */
+  tags?: string[];
+};
+
+/** A person or a company behind series: author, artist, other staff, publisher (1.8.0). */
+export type PersonBrief = {
+  id: number;
+  name: string;
+  native: string | null;
+  kind: 'person' | 'company';
+  /** Every role on this server, the most common first: "Story", "Art", "Original publisher" ... */
+  roles: string[];
+  author: boolean;
+  artist: boolean;
+  /** Series on this server they are credited on. */
+  works: number;
+  /** API path of their picture, or null. */
+  image: string | null;
+};
+
+/** Somebody on one series page, with what they did there. */
+export type SeriesCredit = PersonBrief & { credited: string[] };
+
+/** The filters of the people list. */
+export type PeopleRole = 'author' | 'artist' | 'staff' | 'publisher';
+
+/** One work on a person's page: a series on this server (`series_id`), or one the sites list. */
+export type PersonWork = {
+  series_id: number | null;
+  title: string;
+  /** "2018-03-04", "2018-03", "2018" or null. */
+  date: string | null;
+  roles: string[];
+  type: string | null;
+  format: string | null;
+  status: string | null;
+  /** On this server: its covers. */
+  cover: string | null;
+  poster: string | null;
+  /** Elsewhere: a picture (API path) and the page on the site. */
+  image: string | null;
+  url: string | null;
+  adult: boolean;
+  chapters?: number;
+  unread?: number;
+  in_library?: boolean;
+  my_status?: ListStatus | null;
+};
+
+export type PersonPage = PersonBrief & {
+  alt_names: string[];
+  description: string | null;
+  born: string | null;
+  died: string | null;
+  hometown: string | null;
+  years_active: string | null;
+  occupations: string[];
+  /** A publisher's country or kind on MangaUpdates ("Korean"). */
+  company_type: string | null;
+  links: { site: string; url: string }[];
+  /** How many series a publisher has in all (MangaUpdates). */
+  works_total: number | null;
+  /** "pending": still being looked up, load again shortly. */
+  details: 'ready' | 'pending' | 'off';
+  works: PersonWork[];
+};
+
+/** What the Library's search finds beyond titles (1.8.0). */
+export type SearchResult = {
+  series: { id: number; field: 'title' | 'tag' | 'person'; text: string }[];
+  people: PersonBrief[];
+  people_total: number;
+  tags: { name: string; count: number }[];
 };
 
 /** Which library: the user's own ("My library") or everything on the server. */
@@ -136,6 +209,8 @@ export type SeriesDetail = SeriesCard &
   Partial<SeriesMetadata> & {
     /** The reader's own rating, 1 to 100 (shown out of 10), or null. ManhuaReader 0.9.0 and later. */
     my_rating?: number | null;
+    /** Everyone credited, once each, with their person pages (1.8.0). */
+    credits?: SeriesCredit[];
     description: string | null;
     authors: string[];
     artists: string[];
@@ -936,6 +1011,24 @@ export class Client {
 
   series(id: number): Promise<SeriesDetail> {
     return this.request(`/api/series/${id}`);
+  }
+
+  /** Other titles, people, tags (1.8.0); the app matches titles itself. */
+  search(q: string, signal?: AbortSignal): Promise<SearchResult> {
+    return this.request(`/api/search?q=${encodeURIComponent(q)}`, { signal });
+  }
+
+  people(opts: { q?: string; role?: PeopleRole | null; sort?: 'name' | 'works'; limit?: number } = {}): Promise<{ total: number; people: PersonBrief[] }> {
+    const p = new URLSearchParams();
+    if (opts.q) p.set('q', opts.q);
+    if (opts.role) p.set('role', opts.role);
+    if (opts.sort) p.set('sort', opts.sort);
+    if (opts.limit) p.set('limit', String(opts.limit));
+    return this.request(`/api/people?${p.toString()}`);
+  }
+
+  person(id: number): Promise<PersonPage> {
+    return this.request(`/api/people/${id}`);
   }
 
   chapter(id: number): Promise<ChapterDetail> {

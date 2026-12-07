@@ -176,7 +176,16 @@ export function createApp(opts: AppOptions) {
   const showAdultDefault = () => settings.get('show_adult_default') === '1';
   const hides = (u: User) => hidesAdult(u, showAdultDefault());
   const metadataOn = () => settings.get('metadata') !== '0';
-  const library = new Library({ db, defaultPaths: opts.libraryPaths, onChange: () => metadata.schedule(2_000) });
+  const library = new Library({
+    db,
+    defaultPaths: opts.libraryPaths,
+    onChange: (ids) => {
+      metadata.schedule(2_000);
+      // new series get their credits; changed ones without metadata read their ComicInfo.xml again
+      people.backfill();
+      people.index(ids.filter((id) => !metadata.data(id)));
+    },
+  });
   if (!settings.get('book_libraries_seeded')) {
     for (const p of opts.bookPaths ?? []) if (p.trim()) library.addLibrary(p.trim(), false, 'books');
     settings.set('book_libraries_seeded', '1');

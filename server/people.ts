@@ -219,6 +219,8 @@ export class People {
   private bySeries = new Map<number, CreditRow[]>();
   private byPerson = new Map<number, CreditRow[]>();
   private fetching = new Map<number, Promise<void>>();
+  /** Series looked at by backfill() since the start. */
+  private tried = new Set<number>();
 
   constructor(opts: { db: Db; library: Library; meta: Metadata; dataDir: string }) {
     this.db = opts.db;
@@ -228,14 +230,26 @@ export class People {
     opts.meta.onStored = (id) => this.index([id]);
   }
 
-  /** Indexes every series once after an upgrade (or a change to how credits are worked out). */
+  /**
+   * Indexes every series once after an upgrade (or a change to how credits are worked out), and series
+   * new to the library that have no credits yet (their ComicInfo.xml, until metadata comes). Runs on
+   * start and after each scan that changed something.
+   */
   backfill(): void {
+    const all = this.library.allSeries();
     const done = this.db.prepare("SELECT value FROM settings WHERE key = 'people_index'").get() as { value: string } | undefined;
-    if (done?.value === INDEX_VERSION) return;
-    this.index(this.library.allSeries().map((s) => s.id));
-    this.db
-      .prepare("INSERT INTO settings (key, value) VALUES ('people_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .run(INDEX_VERSION);
+    if (done?.value !== INDEX_VERSION && all.length) {
+      this.index(all.map((s) => s.id));
+      this.db
+        .prepare("INSERT INTO settings (key, value) VALUES ('people_index', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+        .run(INDEX_VERSION);
+      for (const s of all) this.tried.add(s.id);
+      return;
+    }
+    this.load();
+    const fresh = all.filter((s) => !this.tried.has(s.id) && !this.bySeries.has(s.id)).map((s) => s.id);
+    for (const s of all) this.tried.add(s.id);
+    this.index(fresh);
   }
 
   private load(): Map<number, PersonRow> {
