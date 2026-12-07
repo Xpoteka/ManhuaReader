@@ -88,7 +88,7 @@ It keeps everything about readers:
 | `people`, `people_names`, `series_people` | People and companies behind the series (1.9.0): kind (`person`, `company`), name, AniList and MangaUpdates ids, picture, the details their page fetched; every name they are found by; who did what (role) on which series. |
 | `books` | Books and audiobooks the scans found (1.6.0): folder, kind (`ebook`, `audiobook`), title and facts, files (with durations), chapters, cover, Chaptarr's details (`extra`), `gone_at`. |
 | `book_progress`, `book_shelf` | Per account and book: the place (`position`: EPUB CFI, PDF page or audio time), how far (0 to 1), finished; and the books in their library. |
-| `requests` | Series readers asked for (MangaUpdates ids), who asked, `pending` / `approved` / `denied`, ManhuaScraper's id once added. |
+| `requests` | Series readers asked for (MangaUpdates ids), who asked, `pending` / `approved` / `denied`, ManhuaScraper's id once added. Books and audiobooks (1.10.0): indexer `chaptarr-ebook` / `chaptarr-audiobook`, the source's book id, `extra` = author and author id, Chaptarr's book id once added. |
 
 ## API
 
@@ -144,9 +144,10 @@ Everything is under `/api` and answers JSON (gzipped above 2 KB when the client 
 | Method | Path | What |
 | --- | --- | --- |
 | `GET` | `/api/discover?q=` | Search MangaUpdates: `indexer_id`, `title`, `year`, `type`, `cover`, `adult`, `series_id` (already here), `request` (asked already). 18+ left out for those who hide it. |
-| `GET` | `/api/requests` | `{"connected", "requests"}`: admins see everyone's, readers their own. Each: `title`, `status` (`pending`, `approved`, `denied`, `available` once it is in the library), `requested_by`, `mine`, `note`, `series_id`. |
-| `POST` | `/api/requests` | `{"indexer_id", "title", "cover", "year", "type", "adult", "note"}` (`201`). An admin's own request is added to ManhuaScraper at once. `409` asked already, `403` 18+ for an account without 18+, `503` ManhuaScraper not connected. |
-| `PUT` | `/api/requests/{id}` | Admins: `{"status": "approved"}` adds it to ManhuaScraper (monitor all), `{"status": "denied", "note"}`. |
+| `GET` | `/api/discover/books?q=&kind=ebook\|audiobook` | 1.10.0. Search Chaptarr's metadata sources (`/book/lookup`) for a book to ask for: `indexer` (`chaptarr-ebook`/`chaptarr-audiobook`), `indexer_id` (the source's book id), `title`, `author`, `foreign_author_id`, `year`, `cover` (only pictures on the web), `overview`, `book_id` (already here: same title, format and author), `request`. Study guides and summaries left out. `503` without Chaptarr. |
+| `GET` | `/api/requests` | `{"connected", "books", "requests"}` (`connected`: ManhuaScraper, `books`: Chaptarr): admins see everyone's, readers their own. Each: `kind` (`comics`, `ebook`, `audiobook`), `title`, `author` (books), `status` (`pending`, `approved`, `denied`, `available` once it is in the library), `requested_by`, `mine`, `note`, `series_id`, `book_id`. |
+| `POST` | `/api/requests` | `{"indexer_id", "title", "cover", "year", "type", "adult", "note"}` (`201`); books: `{"indexer": "chaptarr-ebook"\|"chaptarr-audiobook", "indexer_id", "title", "author", "foreign_author_id", "cover", "year"}`. An admin's own request is added at once. `409` asked already, `403` 18+ for an account without 18+, `503` ManhuaScraper (series) or Chaptarr (books) not connected. |
+| `PUT` | `/api/requests/{id}` | Admins: `{"status": "approved"}` adds it to ManhuaScraper (monitor all) or Chaptarr, `{"status": "denied", "note"}`. Chaptarr: the author is added with its catalogue unmonitored (both root folders and all four per-format profiles, picked from Chaptarr's own: root folder with "audio" in it for audiobooks, quality profiles by `profileType`, metadata profiles 2 = ebook, 1 = audiobook) and only this format turned on for new books; an author already there gets the format turned on. Then the book's row for that format (the requested title, a real edition over a "default-" placeholder; looked for up to 30 s while Chaptarr fetches the catalogue) is monitored (`PUT /book/monitor`) and searched (`BookSearch`). |
 | `DELETE` | `/api/requests/{id}` | Take a request back (admins: any). |
 | `GET` | `/api/calendar?start=&end=&scope=server` | ManhuaScraper's release calendar with `series_id` here; series not in the library (or 18+) are left out for those who hide 18+; `scope=mine` keeps only the account's library. `{"connected": false}` without ManhuaScraper. |
 

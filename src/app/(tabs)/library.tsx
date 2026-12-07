@@ -1,79 +1,62 @@
 /**
- * The Library: one page for the reader's own shelf ("My library") and everything on the server. Seals mark
- * what is on the shelf. Search, six sorts (Just released among them) and filters (reading state, newest
- * chapter, status, type, genres, tags), kept on this device. Offline, it shows what is saved on this device.
- * A link with `?tag=` (a tag on a series page, 1.9.0) shows everything with that tag.
+ * The Library (1.10.0): one list of everything, manhua, books and audiobooks mixed, from the reader's own
+ * shelf ("My library") or everything on the server. Seals mark what is on the shelf. Only two controls:
+ * Sort (six orders, ascending or descending) and Filter (which library, media, reading state, this device,
+ * 18+, newest chapter, status, type, genres, tags), all kept on this device. The search is the app's own
+ * (search.tsx, from the navigation); a search a link brings shows as a chip. Offline, it shows what is saved
+ * on this device.
+ *
+ * Links (linkStamp): `scope`, `sort` (Home's "See more"), `kind` (a media), `media` (the search's "Show all"), `tag` (a tag on a series page:
+ * everything with it), `q` (a search, as a chip), `focus` (opens the search).
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, TextInput, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { FlatList, View } from 'react-native';
 
-import { BookShelf } from '@/components/books/BookShelf';
-import { Refresh } from '@/components/Refresh';
-import { host, useTabBarSpace } from '@/components/AppNav';
 import { AdultChip } from '@/components/AdultSwitch';
+import { host, useTabBarSpace } from '@/components/AppNav';
+import { BookTile } from '@/components/books/BookTile';
 import { useDeviceSheet } from '@/components/DeviceSheet';
-import { ActiveFilters, FilterSheet, SortSheet } from '@/components/LibraryFilters';
+import { ActiveFilters, FilterSheet, Group, SortSheet } from '@/components/LibraryFilters';
 import { PageHeader } from '@/components/PageHeader';
+import { Refresh } from '@/components/Refresh';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { Balloon, useToast } from '@/components/ui/balloon';
-import { Button, IconButton } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { FilterChip, Segmented } from '@/components/ui/segmented';
+import { Button } from '@/components/ui/button';
 import { SealMark } from '@/components/ui/seal';
+import { FilterChip } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
-import type { SeriesCard } from '@/lib/api';
+import type { BookCard, SeriesCard } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
-import { useShelfGrid } from '@/lib/useShelfGrid';
-import { activeFilters, applyView, type LibraryFilters, type LibrarySort, NO_FILTERS, SORTS, withInLibrary } from '@/lib/library';
+import {
+  activeFilters,
+  applyView,
+  cardKey,
+  isAscending,
+  type LibraryCard,
+  type LibraryFilters,
+  type LibrarySort,
+  type MediaKind,
+  mixCards,
+  NO_FILTERS,
+  SORTS,
+  withInLibrary,
+} from '@/lib/library';
 import { linkStamp } from '@/lib/links';
 import { useMe } from '@/lib/me';
 import { groupBySeries } from '@/lib/offline-types';
-import { type LibraryKindPick, usePrefs } from '@/lib/prefs';
+import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
 import { useApi } from '@/lib/useApi';
+import { useShelfGrid } from '@/lib/useShelfGrid';
 
 type Scope = 'mine' | 'server';
+const KINDS: MediaKind[] = ['comics', 'ebook', 'audiobook'];
 
-/**
- * With books on the server (1.6.0), a switch on top picks the shelf: manhua, books or audiobooks. A link
- * with `?kind=` (Home's rows) opens that shelf.
- */
 export default function Library() {
-  const { me } = useMe();
-  const { prefs, update } = usePrefs();
-  const params = useLocalSearchParams<{ kind?: LibraryKindPick; t?: string }>();
-  const ebooks = me?.books?.ebooks ?? 0;
-  const audiobooks = me?.books?.audiobooks ?? 0;
-  const stamp = linkStamp(params);
-  const [picked, setPicked] = useState<{ stamp?: string; kind: LibraryKindPick } | null>(null);
-  const wanted = picked && (picked.stamp === stamp || !params.kind) ? picked.kind : (params.kind ?? prefs.libraryKind);
-  const options = [
-    { value: 'comics' as const, label: 'Manhua', testID: 'kind-comics' },
-    ...(ebooks ? [{ value: 'ebook' as const, label: 'Books', icon: 'book' as const, testID: 'kind-ebook' }] : []),
-    ...(audiobooks ? [{ value: 'audiobook' as const, label: 'Audiobooks', icon: 'headphones' as const, testID: 'kind-audiobook' }] : []),
-  ];
-  const kind = options.some((o) => o.value === wanted) ? wanted : 'comics';
-  const kindSwitch =
-    options.length > 1 ? (
-      <Segmented
-        label="What to show"
-        value={kind}
-        onChange={(k) => {
-          setPicked({ stamp, kind: k });
-          update({ libraryKind: k });
-        }}
-        options={options}
-      />
-    ) : null;
-  if (kind !== 'comics') return <BookShelf key={kind} kind={kind} kindSwitch={kindSwitch} />;
-  return <ComicLibrary kindSwitch={kindSwitch} />;
-}
-
-function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
-  const { account } = useSession();
+  const { account, client } = useSession();
   const { me, adultKey } = useMe();
   const { prefs, update } = usePrefs();
   const view = prefs.libraryView;
@@ -84,39 +67,57 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
   const downloads = useDownloads();
   const device = useDeviceSheet();
   const grid = useShelfGrid();
-  const params = useLocalSearchParams<{ q?: string; scope?: Scope; focus?: string; sort?: LibrarySort; tag?: string; t?: string }>();
-  const search = useRef<ComponentRef<typeof TextInput>>(null);
+  const params = useLocalSearchParams<{
+    q?: string;
+    scope?: Scope;
+    focus?: string;
+    sort?: LibrarySort;
+    kind?: MediaKind;
+    media?: MediaKind;
+    tag?: string;
+    t?: string;
+  }>();
   const [toast, say] = useToast();
   const barSpace = useTabBarSpace();
-  // A link (Home's search, "See more") says what to show: the scope, a search, the search field focused.
-  // Library stays open as a tab, so each link carries a fresh stamp `t`. What the reader picks or types
-  // afterwards is kept with the stamp it was made under, so the next link wins over it again.
+  const [pendingBook, setPendingBook] = useState<number | null>(null);
+
+  // A link says what to show; Library stays open as a tab, so each link carries a fresh stamp `t` and is
+  // applied once. A search it brings is kept with its stamp, so the next link replaces it.
   const stamp = linkStamp(params);
-  const [picked, setPicked] = useState<{ stamp?: string; scope: Scope } | null>(null);
-  const scope: Scope | null = picked && (picked.stamp === stamp || !params.scope) ? picked.scope : (params.scope ?? null);
-  const setScope = (v: Scope) => setPicked({ stamp, scope: v });
-  const [typed, setTyped] = useState<{ stamp?: string; q: string } | null>(null);
-  const query = typed && typed.stamp === stamp ? typed.q : (params.q ?? '');
-  const setQuery = (q: string) => setTyped({ stamp, q });
-  // "See more" on Home's rows: newest chapter first, nothing filtered away (kept on this device, so applied once per link)
-  const wantsSort = params.sort && SORTS.some((o) => o.value === params.sort) ? params.sort : null;
+  const [cleared, setCleared] = useState<string | undefined>(undefined);
+  const query = params.q && cleared !== stamp ? params.q : '';
   useEffect(() => {
-    if (wantsSort) update({ libraryView: { sort: wantsSort, reverse: false, filters: NO_FILTERS } });
-  }, [stamp, wantsSort, update]);
-  // A tag on a series page: everything with that tag, nothing else filtered (the sort stays)
-  const wantsTag = typeof params.tag === 'string' && params.tag ? params.tag : null;
-  useEffect(() => {
-    if (wantsTag) update({ libraryView: { ...view, filters: { ...NO_FILTERS, tags: [wantsTag] } } });
+    if (!stamp) return;
+    if (params.focus) {
+      router.push({ pathname: '/search', params: params.q ? { q: params.q } : {} });
+      return;
+    }
+    const patch: Partial<typeof view> = {};
+    const kind = params.kind && KINDS.includes(params.kind) ? params.kind : null;
+    const media = params.media && KINDS.includes(params.media) ? params.media : null;
+    if (params.scope === 'mine' || params.scope === 'server') patch.scope = params.scope;
+    if (params.sort && SORTS.some((o) => o.value === params.sort)) {
+      // "See more" on Home's rows: newest first, nothing filtered away
+      Object.assign(patch, { sort: params.sort, reverse: false, filters: { ...NO_FILTERS, media: kind ? [kind] : [] } });
+    } else if (params.tag) {
+      // a tag on a series page: everything with that tag, nothing else filtered (the sort stays)
+      Object.assign(patch, { scope: 'server', filters: { ...NO_FILTERS, tags: [params.tag], media: kind ? [kind] : [] } });
+    } else if (media) {
+      // "Show all" in the search: that media, the search as a chip, nothing else filtered
+      patch.filters = { ...NO_FILTERS, media: [media] };
+    } else if (kind && !params.q) {
+      patch.filters = { ...view.filters, media: [kind] };
+    }
+    if (Object.keys(patch).length) update({ libraryView: { ...view, ...patch } });
     // only when a link asks: `view` changes as the reader works with the Library
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stamp, wantsTag, update]);
-  const wantsFocus = !!params.focus;
-  useEffect(() => {
-    if (wantsFocus) search.current?.focus();
-  }, [stamp, wantsFocus]);
-  const [onDevice, setOnDevice] = useState(false);
-  const { data, error, loading, refreshing, reload, setData } = useApi(`library-${adultKey}`, (client) => client.library('server'));
-  const canAsk = !!me?.scraper;
+  }, [stamp]);
+
+  const hasBooks = !!(me?.books?.ebooks || me?.books?.audiobooks);
+  const series = useApi(`library-${adultKey}`, (c) => c.library('server'));
+  const books = useApi(`books-${adultKey}-${hasBooks}`, (c) => (hasBooks ? c.books(undefined, 'server') : Promise.resolve([] as BookCard[])));
+  const { data, error, loading, refreshing, setData } = series;
+  const canAsk = !!me?.scraper || !!me?.chaptarr;
 
   const savedBySeries = useMemo(() => {
     const m = new Map<number, number>();
@@ -148,56 +149,87 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
     [downloads.index],
   );
 
-  const all = useMemo(() => (offline ? offlineCards : (data ?? [])), [offline, offlineCards, data]);
+  const all = useMemo<LibraryCard[]>(() => (offline ? offlineCards : mixCards(data ?? [], books.data ?? [])), [offline, offlineCards, data, books.data]);
   const shelfCount = all.filter((s) => s.in_library).length;
-  const shownScope: Scope = scope ?? (shelfCount > 0 ? 'mine' : 'server');
-  // what the filters choose from: this scope, on this device when that chip is on
+  const scope: Scope = offline ? 'mine' : (view.scope ?? (shelfCount > 0 ? 'mine' : 'server'));
+  const onDevice = !!view.filters.onDevice || offline;
+  // what the filters choose from: this library, on this device when asked
   const pool = useMemo(() => {
     let list = all;
-    if (shownScope === 'mine' && !offline) list = list.filter((s) => s.in_library);
-    if (onDevice || offline) list = list.filter((s) => savedBySeries.has(s.id));
+    if (scope === 'mine' && !offline) list = list.filter((s) => s.in_library);
+    if (onDevice) list = list.filter((s) => !s.book && savedBySeries.has(s.id));
     return list;
-  }, [all, shownScope, onDevice, offline, savedBySeries]);
+  }, [all, scope, onDevice, offline, savedBySeries]);
   const shown = useMemo(() => applyView(pool, view, query), [pool, view, query]);
 
   if (loading) return <Loading />;
-  if (error && !data && !offline) return <ErrorView message={error} onRetry={() => reload()} />;
+  if (error && !data && !offline) return <ErrorView message={error} onRetry={() => void series.reload()} />;
 
-  async function toggle(s: SeriesCard) {
+  async function toggleSeries(s: SeriesCard) {
     const want = !s.in_library;
     setData((cur) => (cur ? withInLibrary(cur, s.id, want) : cur));
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) setData((cur) => (cur ? withInLibrary(cur, s.id, !want) : cur));
     else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
   }
+  const setBookIn = (id: number, want: boolean) => books.setData((cur) => (cur ? withInLibrary(cur, id, want) : cur));
+  async function toggleBook(b: BookCard) {
+    if (!client) return;
+    const want = !b.in_library;
+    setBookIn(b.id, want);
+    setPendingBook(b.id);
+    try {
+      await client.setBookInLibrary(b.id, want);
+      say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+    } catch {
+      setBookIn(b.id, !want);
+      say('That did not work. Try again.');
+    } finally {
+      setPendingBook(null);
+    }
+  }
 
   const where = grid.wide ? host(account?.server) || 'the server' : 'the server';
-  const line = offline ? `Offline, ${savedBySeries.size} series on this device` : `${shelfCount} on your shelf, ${all.length} on ${where}`;
+  const line = offline
+    ? `Offline, ${savedBySeries.size} series on this device`
+    : scope === 'mine'
+      ? `My library, ${shelfCount} of ${all.length} on ${where}`
+      : `Everything on ${where}, ${all.length}`;
   const sortNow = SORTS.find((o) => o.value === view.sort) ?? SORTS[0];
-  const unreadOnly = view.filters.read === 'unread';
-  const filterCount = activeFilters(view.filters) - (unreadOnly ? 1 : 0);
+  const filterCount = activeFilters(view.filters);
   const askFor = (q: string) => router.push({ pathname: '/requests', params: q ? { q } : {} });
+  const reload = (pull?: boolean) => {
+    void series.reload(pull);
+    void books.reload(pull);
+  };
 
-  const chips = (
+  // Groups at the top of the Filter sheet: which library, and what this device and this account show.
+  const filterTop = (
     <>
-      <FilterChip
-        testID="unread-only"
-        label="Unread only"
-        active={unreadOnly}
-        onPress={() => setFilters({ ...view.filters, read: unreadOnly ? 'any' : 'unread' })}
-      />
-      {downloads.supported ? (
-        <FilterChip
-          testID="on-device"
-          icon="downloaded"
-          label="On this device"
-          active={onDevice || offline}
-          onPress={() => (offline ? device.open() : setOnDevice(!onDevice))}
-        />
+      {!offline ? (
+        <Group title="Library">
+          <FilterChip testID="scope-mine" label={`My library ${shelfCount}`} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
+          <FilterChip testID="scope-server" label={`Everything ${all.length}`} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
+        </Group>
       ) : null}
-      {!offline ? <AdultChip /> : null}
+      {downloads.supported || (me?.allow_adult && !offline) ? (
+        <Group title="Show">
+          {downloads.supported ? (
+            <FilterChip
+              testID="on-device"
+              icon="downloaded"
+              label="On this device"
+              active={onDevice}
+              onPress={() => (offline ? device.open() : setFilters({ ...view.filters, onDevice: !view.filters.onDevice }))}
+            />
+          ) : null}
+          {!offline ? <AdultChip /> : null}
+        </Group>
+      ) : null}
     </>
   );
+
+  const searchChip = query ? <FilterChip testID="active-search" icon="search" label={`“${query}”`} active onPress={() => setCleared(stamp)} /> : null;
 
   const header = (
     <View className="gap-3 pb-4">
@@ -207,70 +239,42 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
         description={line}
         className="pb-0"
         right={
-          grid.wide || canAsk ? (
-            <>
-              {grid.wide ? (
-                <View style={{ width: 300 }}>
-                  <Input ref={search} testID="search" icon="search" value={query} onChangeText={setQuery} placeholder="Search everything" autoCorrect={false} />
-                </View>
-              ) : null}
-              {canAsk ? <Button testID="ask-for-series" title="Ask for a series" icon="plus" variant="outline" size="sm" onPress={() => askFor('')} /> : null}
-            </>
+          canAsk ? (
+            <Button
+              testID="ask-for-series"
+              title={grid.wide ? 'Ask for something' : 'Ask'}
+              icon="plus"
+              variant="outline"
+              size="sm"
+              accessibilityLabel="Ask for a series or a book"
+              onPress={() => askFor(query)}
+            />
           ) : null
         }
       />
-      {kindSwitch}
-      {!grid.wide ? (
-        <Input
-          ref={search}
-          testID="search"
-          icon="search"
-          value={query}
-          onChangeText={setQuery}
-          placeholder={offline ? 'Search this device' : 'Search everything'}
-          autoCorrect={false}
+      {/* the only two controls; the filters that are on sit between them, one line that scrolls sideways */}
+      <View className="flex-row items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          icon={isAscending(view) ? 'sort-up' : 'sort-down'}
+          title={`Sort, ${sortNow.label}`}
+          testID="sort"
+          onPress={() => setSheet('sort')}
+          accessibilityLabel={`Sort: ${sortNow.label}, ${isAscending(view) ? 'ascending' : 'descending'}`}
         />
-      ) : null}
-      <View className="flex-row flex-wrap items-center gap-2">
-        <Segmented
-          label="Which library"
-          value={shownScope}
-          onChange={setScope}
-          options={[
-            { value: 'mine', label: 'My library', testID: 'scope-mine' },
-            { value: 'server', label: 'Everything', testID: 'scope-server' },
-          ]}
-        />
-        <View className="flex-1" />
-        <View className="flex-row items-center">
-          <Button
-            variant="ghost"
-            size="sm"
-            icon="sort-az"
-            title={sortNow.label}
-            testID="sort"
-            onPress={() => setSheet('sort')}
-            accessibilityLabel={`Sort: ${sortNow.label}`}
-          />
-          <IconButton
-            testID="sort-direction"
-            icon={view.reverse ? 'sort-up' : 'sort-down'}
-            label={view.reverse ? 'Sorted the other way round' : 'Turn the order round'}
-            onPress={() => setView({ reverse: !view.reverse })}
-          />
+        <View className="min-w-0 flex-1">
+          <ActiveFilters filters={view.filters} onChange={setFilters} before={searchChip} />
         </View>
         <Button
           testID="filters"
           variant={filterCount ? 'default' : 'outline'}
           size="sm"
           icon="filter"
-          title={filterCount ? `Filters, ${filterCount}` : 'Filters'}
+          title={filterCount ? `Filter, ${filterCount}` : 'Filter'}
           onPress={() => setSheet('filters')}
         />
-        {grid.wide ? chips : null}
       </View>
-      {!grid.wide ? <View className="flex-row flex-wrap gap-2">{chips}</View> : null}
-      <ActiveFilters filters={view.filters} onChange={setFilters} />
       {shelf.error ? (
         <Text className="text-destructive" variant="ui">
           {shelf.error}
@@ -279,7 +283,8 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
     </View>
   );
 
-  const nothingOnShelf = shownScope === 'mine' && shelfCount === 0 && !offline;
+  const nothingOnShelf = scope === 'mine' && shelfCount === 0 && !offline;
+  const noun = hasBooks ? 'series or books' : 'series';
   return (
     <View className="flex-1 bg-background">
       <FlatList
@@ -289,7 +294,7 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
         onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
         data={shown}
         numColumns={grid.cols}
-        keyExtractor={(s) => String(s.id)}
+        keyExtractor={cardKey}
         contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: barSpace + 40 }}
         columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
         ListHeaderComponent={header}
@@ -298,8 +303,8 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
             <Empty
               testID="library-empty"
               title="Nothing on your shelf yet"
-              text="Add series from everything on your server. Your shelf keeps them apart from the rest.">
-              <Button testID="empty-browse" title="Show everything" onPress={() => setScope('server')} />
+              text={`Add ${noun} from everything on your server. Your shelf keeps them apart from the rest.`}>
+              <Button testID="empty-browse" title="Show everything" onPress={() => setView({ scope: 'server' })} />
             </Empty>
           ) : all.length === 0 ? (
             <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
@@ -308,7 +313,7 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
               testID="no-match"
               symbol="sweat"
               stock="tamago"
-              title="No series match"
+              title={`No ${noun} match`}
               text={canAsk && query.trim() ? 'Try another search, turn off a filter, or ask for it.' : 'Try another search, or turn off a filter.'}>
               <View className="flex-row flex-wrap justify-center gap-2">
                 {activeFilters(view.filters) ? (
@@ -322,6 +327,9 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
           )
         }
         renderItem={({ item }) => {
+          if (item.book) {
+            return <BookTile b={item.book} width={grid.tile} even onToggleLibrary={(b) => void toggleBook(b)} pending={pendingBook === item.id} />;
+          }
           const saved = savedBySeries.get(item.id);
           return (
             <SeriesTile
@@ -330,7 +338,7 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
               saved={saved}
               stamp={!offline}
               subtitle={offline ? `${saved} ${saved === 1 ? 'chapter' : 'chapters'} saved` : undefined}
-              onToggleLibrary={offline ? undefined : (s) => void toggle(s)}
+              onToggleLibrary={offline ? undefined : (s) => void toggleSeries(s)}
               pending={shelf.pending === item.id}
             />
           );
@@ -345,6 +353,7 @@ function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
         shown={shown.length}
         onChange={setFilters}
         onClose={() => setSheet(null)}
+        top={filterTop}
       />
       {toast && !offline ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: barSpace + 16 }} pointerEvents="none">

@@ -6,6 +6,17 @@
  *
  * Chaptarr is a Readarr fork: /api/v1 with an X-Api-Key header. It keeps one book record per format
  * (mediaType "ebook" or "audiobook") and file paths as its container sees them (/books/<Author>/…).
+ *
+ * Asking for a book (1.10.0): lookup() searches Chaptarr's metadata sources; request() adds the book the
+ * way Chaptarr wants it, which is not obvious (learned from DoplarrChaptarr's notes on its API):
+ * - Chaptarr is author-centric: POST /book creates the author with its whole catalogue, all unmonitored,
+ *   and needs all four per-format profile ids and both root folders on the body.
+ * - Per-book monitoring needs the author's `ebookMonitorFuture` / `audiobookMonitorFuture` on, or it is
+ *   dropped without an error; only the bulk PUT /book/monitor really changes the flag.
+ * - The book rows come a moment after the POST, one per edition and format; placeholders (foreignEditionId
+ *   "default-…") can't be monitored. The row's title is what Chaptarr searches for, so the best row has
+ *   the requested title and no marketing around it.
+ * Then a BookSearch command looks for a release at once.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,7 +47,48 @@ type CBook = {
   ebookMonitored?: boolean;
 };
 type CFile = { id: number; bookId: number; path: string; mediaType?: string };
-type CRoot = { id: number; path: string };
+type CRoot = { id: number; path: string; name?: string; mediaType?: string; defaultMediaType?: string };
+type CProfile = { id: number; name?: string; profileType?: string | number };
+type CAuthor = {
+  id: number;
+  authorName?: string;
+  foreignAuthorId?: string;
+  ebookMonitorFuture?: boolean;
+  audiobookMonitorFuture?: boolean;
+  monitored?: boolean;
+};
+type CLookup = CBook & {
+  foreignBookId?: string;
+  foreignEditionId?: string;
+  remoteCover?: string;
+  author?: { id?: number; authorName?: string; foreignAuthorId?: string };
+};
+
+/** A book Chaptarr's lookup found, to ask for. */
+export type BookCandidate = {
+  foreign_book_id: string;
+  title: string;
+  author: string | null;
+  foreign_author_id: string | null;
+  year: string | null;
+  overview: string | null;
+  /** A picture on the web (Chaptarr's own proxy paths are left out: phones can't reach it). */
+  cover: string | null;
+};
+
+/** What to ask Chaptarr for. */
+export type BookAsk = { foreignBookId: string; title: string; author: string | null; foreignAuthorId: string | null; kind: 'ebook' | 'audiobook' };
+
+/** Study guides and summaries that crowd the lookup (DoplarrChaptarr's list, the safest phrases). */
+const JUNK = ['study guide', 'sparknotes', 'cliffsnotes', 'supersummary', 'summary and analysis', 'summary of', 'conversation starters', 'unofficial summary'];
+
+const fold = (s: string | null | undefined) =>
+  (s ?? '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
 
 export type Upcoming = {
   id: number;
@@ -90,18 +142,37 @@ export class Chaptarr {
     return !!c.url && !!c.apiKey;
   }
 
-  private async get<T>(path: string, timeoutMs = 20_000): Promise<T> {
+  private get<T>(path: string, timeoutMs = 20_000): Promise<T> {
+    return this.call<T>('GET', path, undefined, timeoutMs);
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown, timeoutMs = 20_000): Promise<T> {
     const c = this.config();
     if (!c.url || !c.apiKey) throw new HttpError(400, 'Chaptarr is not connected');
     let res: Response;
     try {
-      res = await this.fetchImpl(`${c.url}${path}`, { headers: { 'X-Api-Key': c.apiKey, Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+      res = await this.fetchImpl(`${c.url}${path}`, {
+        method,
+        headers: { 'X-Api-Key': c.apiKey, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
     } catch {
       throw new HttpError(502, `Can't reach Chaptarr at ${c.url}`);
     }
     if (res.status === 401 || res.status === 403) throw new HttpError(502, 'Chaptarr refused the API key (Settings › General in Chaptarr shows it)');
-    if (!res.ok) throw new HttpError(502, `Chaptarr answered ${res.status} for ${path.split('?')[0]}`);
-    return (await res.json()) as T;
+    if (!res.ok) {
+      let why = '';
+      try {
+        const j = (await res.json()) as { message?: string } | { errorMessage?: string }[];
+        why = Array.isArray(j) ? (j[0]?.errorMessage ?? '') : (j.message ?? '');
+      } catch {
+        // no details
+      }
+      throw new HttpError(502, `Chaptarr answered ${res.status} for ${method} ${path.split('?')[0]}${why ? `: ${why}` : ''}`);
+    }
+    const text = await res.text();
+    return (text ? JSON.parse(text) : null) as T;
   }
 
   /** Checks the address and key. */
@@ -227,5 +298,159 @@ export class Chaptarr {
         };
       })
       .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.title.localeCompare(b.title));
+  }
+
+  // ---------------------------------------------------------------- asking for books (1.10.0)
+
+  /** Gaps between looks for the new book rows after adding an author (ms); the tests use 0. */
+  pollMs = 2_000;
+  pollTimes = 15;
+
+  /** Searches Chaptarr's metadata sources for books to ask for. */
+  async lookup(term: string): Promise<BookCandidate[]> {
+    const found = await this.get<CLookup[]>(`/api/v1/book/lookup?term=${encodeURIComponent(term)}`, 30_000);
+    const seen = new Set<string>();
+    const out: BookCandidate[] = [];
+    for (const b of Array.isArray(found) ? found : []) {
+      const id = asString(b.foreignBookId);
+      const title = asString(b.title);
+      if (!id || !title || seen.has(id)) continue;
+      const low = title.toLowerCase();
+      if (JUNK.some((j) => low.includes(j))) continue;
+      seen.add(id);
+      const web = [b.remoteCover, ...(b.images ?? []).flatMap((i) => [i.remoteUrl, i.url])].find((u) => typeof u === 'string' && /^https:\/\//.test(u));
+      out.push({
+        foreign_book_id: id,
+        title,
+        author: asString(b.author?.authorName) ?? (b.authorTitle ? b.authorTitle.replace(/^(.*), (.*)$/, '$2 $1') : null),
+        foreign_author_id: asString(b.author?.foreignAuthorId) ?? null,
+        year: asString(b.releaseDate)?.slice(0, 4) ?? null,
+        overview: asString(b.overview?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')) ?? null,
+        cover: web ?? null,
+      });
+    }
+    return out.slice(0, 30);
+  }
+
+  /** Adds a book in one format to Chaptarr, monitors it and starts a search. Returns Chaptarr's book id. */
+  async request(ask: BookAsk): Promise<number> {
+    const authors = await this.get<CAuthor[]>('/api/v1/author');
+    let author = authors.find((a) => ask.foreignAuthorId && a.foreignAuthorId === ask.foreignAuthorId);
+    if (!author && ask.author) {
+      const same = authors.filter((a) => fold(a.authorName) === fold(ask.author));
+      if (same.length === 1) author = same[0];
+    }
+    let authorId: number;
+    if (author) {
+      authorId = author.id;
+      await this.enableFormat(authorId, ask.kind);
+    } else {
+      if (!ask.author) throw new HttpError(502, 'Chaptarr needs the author of a book to add it');
+      authorId = await this.addAuthorWithBook(ask);
+    }
+    const row = await this.pickRow(authorId, ask);
+    await this.call('PUT', '/api/v1/book/monitor', { bookIds: [row], monitored: true });
+    await this.call('POST', '/api/v1/command', { name: 'BookSearch', bookIds: [row] });
+    return row;
+  }
+
+  /** Turns on new books of this format for an author already in Chaptarr (or the book's monitor flag is dropped). */
+  private async enableFormat(authorId: number, kind: 'ebook' | 'audiobook'): Promise<void> {
+    const a = await this.get<CAuthor & Record<string, unknown>>(`/api/v1/author/${authorId}`);
+    const flag = kind === 'audiobook' ? 'audiobookMonitorFuture' : 'ebookMonitorFuture';
+    if (a[flag]) return;
+    await this.call('PUT', `/api/v1/author/${authorId}`, { ...a, [flag]: true, monitored: true });
+  }
+
+  /** Root folders and profiles for each format, picked from what Chaptarr has. */
+  private async setup(): Promise<{ ebookRoot: string; audioRoot: string; eq: number; aq: number; em: number; am: number }> {
+    const [roots, quality, meta] = await Promise.all([
+      this.get<CRoot[]>('/api/v1/rootfolder'),
+      this.get<CProfile[]>('/api/v1/qualityprofile'),
+      this.get<CProfile[]>('/api/v1/metadataprofile'),
+    ]);
+    if (!roots.length) throw new HttpError(502, 'Chaptarr has no root folder yet (Settings › Media Management in Chaptarr)');
+    const isAudio = (r: CRoot) => /audio/i.test(`${r.mediaType ?? r.defaultMediaType ?? ''} ${r.name ?? ''} ${r.path}`);
+    const audioRoot = (roots.find(isAudio) ?? roots[0]).path;
+    const ebookRoot = (roots.find((r) => !isAudio(r)) ?? roots[0]).path;
+    // quality profiles say "ebook" / "audiobook"; metadata profiles 2 (ebook) / 1 (audiobook), or the words
+    const pick = (list: CProfile[], want: 'ebook' | 'audiobook') => {
+      const code = want === 'ebook' ? 2 : 1;
+      const p = list.find((x) => (typeof x.profileType === 'string' ? x.profileType.toLowerCase() === want : x.profileType === code));
+      return (p ?? list.find((x) => new RegExp(want === 'ebook' ? 'e-?book' : 'audio', 'i').test(x.name ?? '')) ?? list[0])?.id;
+    };
+    const eq = pick(quality, 'ebook');
+    const aq = pick(quality, 'audiobook');
+    const em = pick(meta, 'ebook');
+    const am = pick(meta, 'audiobook');
+    if ([eq, aq, em, am].some((x) => typeof x !== 'number')) throw new HttpError(502, 'Chaptarr has no quality or metadata profile yet');
+    return { ebookRoot, audioRoot, eq: eq!, aq: aq!, em: em!, am: am! };
+  }
+
+  /** POST /book: creates the author with its catalogue, everything unmonitored but this format for new books. */
+  private async addAuthorWithBook(ask: BookAsk): Promise<number> {
+    const s = await this.setup();
+    const root = ask.kind === 'audiobook' ? s.audioRoot : s.ebookRoot;
+    const profiles = { ebookQualityProfileId: s.eq, audiobookQualityProfileId: s.aq, ebookMetadataProfileId: s.em, audiobookMetadataProfileId: s.am };
+    const added = await this.call<{ authorId?: number; author?: { id?: number } } | null>(
+      'POST',
+      '/api/v1/book',
+      {
+        title: ask.title,
+        foreignBookId: ask.foreignBookId,
+        monitored: false,
+        ebookMonitored: false,
+        audiobookMonitored: false,
+        rootFolderPath: root,
+        ...profiles,
+        author: {
+          authorName: ask.author,
+          foreignAuthorId: ask.foreignAuthorId,
+          ...profiles,
+          rootFolderPath: root,
+          ebookRootFolderPath: s.ebookRoot,
+          audiobookRootFolderPath: s.audioRoot,
+          ebookMonitorFuture: ask.kind === 'ebook',
+          audiobookMonitorFuture: ask.kind === 'audiobook',
+          monitored: true,
+          monitorNewItems: 'none',
+          addOptions: { monitor: 'none', searchForMissingBooks: false },
+        },
+        addOptions: { searchForNewBook: false },
+      },
+      60_000,
+    );
+    const id = added?.authorId ?? added?.author?.id;
+    if (typeof id === 'number' && id > 0) return id;
+    // some versions answer without the author: find it now
+    const again = await this.get<CAuthor[]>('/api/v1/author');
+    const a = again.find((x) => (ask.foreignAuthorId && x.foreignAuthorId === ask.foreignAuthorId) || fold(x.authorName) === fold(ask.author));
+    if (!a) throw new HttpError(502, 'Chaptarr did not add the author');
+    return a.id;
+  }
+
+  /**
+   * The author's row for this book and format: the requested title exactly, else one that holds it, else
+   * any; within those, resolved rows over placeholders, then the title closest in length. Rows can take a
+   * while to appear after adding an author, so this looks a few times.
+   */
+  private async pickRow(authorId: number, ask: BookAsk): Promise<number> {
+    const want = fold(ask.title);
+    for (let i = 0; ; i++) {
+      const rows = await this.get<CLookup[]>(`/api/v1/book?authorId=${authorId}`);
+      const ofKind = rows.filter((r) => (r.mediaType ? r.mediaType === ask.kind : true));
+      const byId = ofKind.filter((r) => r.foreignBookId === ask.foreignBookId);
+      const exact = ofKind.filter((r) => fold(r.title) === want);
+      const holds = ofKind.filter((r) => fold(r.title).includes(want) || (want.includes(fold(r.title)) && fold(r.title).length > 3));
+      const tier = exact.length ? exact : byId.length ? byId : holds;
+      const resolved = (r: CLookup) => !!r.foreignEditionId && !r.foreignEditionId.startsWith('default-');
+      const best = [...tier].sort(
+        (a, b) => Number(resolved(b)) - Number(resolved(a)) || Math.abs(fold(a.title).length - want.length) - Math.abs(fold(b.title).length - want.length),
+      )[0];
+      if (best && (resolved(best) || i >= this.pollTimes)) return best.id;
+      if (i >= this.pollTimes) throw new HttpError(502, `Chaptarr has no ${ask.kind === 'audiobook' ? 'audiobook' : 'ebook'} edition of ${ask.title} yet`);
+      if (i === 2) await this.call('POST', '/api/v1/command', { name: 'RefreshAuthor', authorId }).catch(() => undefined);
+      await new Promise((r) => setTimeout(r, this.pollMs));
+    }
   }
 }

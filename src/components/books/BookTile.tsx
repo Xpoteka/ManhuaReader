@@ -25,8 +25,8 @@ const HOVER_LIFT = Platform.select({
   default: '',
 });
 
-/** Audiobook covers are square, ebook covers 2:3. */
-export const coverRatio = (b: Pick<BookCard, 'kind'>) => (b.kind === 'audiobook' ? 1 : 2 / 3);
+/** Audiobook covers are square, ebook covers 2:3; in a grid mixed with series (`even`), every tile is 2:3. */
+export const coverRatio = (b: Pick<BookCard, 'kind'>, even?: boolean) => (b.kind === 'audiobook' && !even ? 1 : 2 / 3);
 
 /** A book's cover from the server; without one, a stock with the title and author in the display face. */
 export function BookCover({
@@ -34,11 +34,14 @@ export function BookCover({
   style,
   className,
   small,
+  even,
 }: {
   b: Pick<BookCard, 'id' | 'kind' | 'title' | 'authors' | 'cover'>;
   style?: ViewStyle;
   className?: string;
   small?: boolean;
+  /** A 2:3 tile like a series' (1.8.0): an audiobook's square art sits at its foot, over its stock. */
+  even?: boolean;
 }) {
   const { client } = useSession();
   const c = useColors();
@@ -47,12 +50,14 @@ export function BookCover({
   return (
     <View
       className={cn('overflow-hidden border-rule border-keyline bg-muted', small ? 'rounded-sm' : 'rounded-md', className)}
-      style={[{ aspectRatio: coverRatio(b) }, style]}>
+      style={[{ aspectRatio: coverRatio(b, even) }, style]}>
       <View className={cn('absolute inset-0 justify-between overflow-hidden p-2.5', STOCK_BG[stockFor(`book${b.id}`)])}>
         <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
         {!small ? (
           <>
-            <Text numberOfLines={4} className="font-display text-base leading-[22px] text-stock-foreground">
+            <Text
+              numberOfLines={even && b.kind === 'audiobook' && uri && !failed ? 2 : 4}
+              className="font-display text-base leading-[22px] text-stock-foreground">
               {b.title}
             </Text>
             <Text numberOfLines={2} variant="caption" className="text-stock-foreground">
@@ -64,7 +69,7 @@ export function BookCover({
       {uri && !failed ? (
         <Image
           source={{ uri, cacheKey: `${client?.server}${b.cover}` }}
-          style={StyleSheet.absoluteFill}
+          style={even && b.kind === 'audiobook' ? { position: 'absolute', left: 0, right: 0, bottom: 0, aspectRatio: 1 } : StyleSheet.absoluteFill}
           contentFit="cover"
           transition={150}
           onError={() => setFailed(true)}
@@ -85,6 +90,7 @@ export function BookTile({
   subtitle,
   onToggleLibrary,
   pending,
+  even,
 }: {
   b: BookCard;
   width: number;
@@ -92,6 +98,8 @@ export function BookTile({
   subtitle?: string;
   onToggleLibrary?: (b: BookCard) => void;
   pending?: boolean;
+  /** Among series (the mixed Library): 2:3 like theirs. */
+  even?: boolean;
 }) {
   const p = b.progress;
   const fraction = p && !p.completed ? p.fraction : 0;
@@ -100,7 +108,7 @@ export function BookTile({
       <Link href={`/book/${b.id}`} asChild>
         <Pressable testID={`book-${b.id}`} accessibilityLabel={b.title} style={{ width }} className="gap-2">
           <View className={cn('rounded-md', HOVER_LIFT)}>
-            <BookCover b={b} />
+            <BookCover b={b} even={even} />
             {b.adult ? <Badge variant="adult" label="18+" className="absolute left-1.5 top-1.5" /> : null}
             {fraction > 0 ? <Progress variant="onart" value={fraction} /> : null}
           </View>
@@ -115,7 +123,7 @@ export function BookTile({
         </Pressable>
       </Link>
       {onToggleLibrary ? (
-        <View className="absolute right-1.5" style={{ top: width / coverRatio(b) - 40 }}>
+        <View className="absolute right-1.5" style={{ top: width / coverRatio(b, even) - 40 }}>
           <Seal
             testID={`toggle-book-${b.id}`}
             inLibrary={b.in_library}

@@ -1,4 +1,4 @@
-import type { ListStatus, SeriesCard } from './api';
+import type { BookCard, ListStatus, SeriesCard } from './api';
 import type { IconName } from '@/components/ui/icon';
 
 /** How the Library is sorted. Each has its natural order; `reverse` flips it. */
@@ -10,7 +10,7 @@ export type ReleasedWithin = 'any' | 'day' | 'week' | 'month';
 
 /**
  * `mine`: the reader's own statuses (Reading, Plan to read, ...); missing in views saved before 1.7.0.
- * `tags`: AniList and MangaUpdates tags (1.8.0), a tag on a series page opens the Library with it.
+ * `tags`: AniList and MangaUpdates tags (1.10.0), a tag on a series page opens the Library with it.
  */
 export type LibraryFilters = {
   read: ReadState;
@@ -20,7 +20,58 @@ export type LibraryFilters = {
   genres: string[];
   mine?: ListStatus[];
   tags?: string[];
+  /** Manhua, books, audiobooks (1.10.0): the Library mixes them; empty is all of them. */
+  media?: MediaKind[];
+  /** Only what is saved on this device (apps). */
+  onDevice?: boolean;
 };
+
+/** What a card in the Library is. */
+export type MediaKind = 'comics' | 'ebook' | 'audiobook';
+export const MEDIA: { value: MediaKind; label: string; icon: IconName }[] = [
+  { value: 'comics', label: 'Manhua', icon: 'library' },
+  { value: 'ebook', label: 'Books', icon: 'book' },
+  { value: 'audiobook', label: 'Audiobooks', icon: 'headphones' },
+];
+
+/**
+ * A card in the mixed Library (1.10.0): a series, or a book dressed as one so the same filters and sorts
+ * work on both. `book` is there for books; `media` says which (missing: a series).
+ */
+export type LibraryCard = SeriesCard & { media?: MediaKind; book?: BookCard; searchText?: string };
+export const mediaOf = (s: Pick<LibraryCard, 'media'>): MediaKind => s.media ?? 'comics';
+/** Series and books share ids; this one doesn't. */
+export const cardKey = (s: LibraryCard) => (s.book ? `b${s.id}` : `s${s.id}`);
+
+/** A book as a Library card: one "chapter", unread until finished; Just released and New on the server are when it came. */
+export function bookAsCard(b: BookCard): LibraryCard {
+  const p = b.progress;
+  const done = !!p?.completed;
+  return {
+    id: b.id,
+    title: b.title,
+    cover: '',
+    type: null,
+    status: '',
+    year: b.year,
+    genres: b.genres,
+    adult: b.adult,
+    chapters: 1,
+    read: done || (p?.fraction ?? 0) > 0 ? 1 : 0,
+    unread: done ? 0 : 1,
+    last_read_at: p?.updated_at ?? null,
+    latest_chapter: null,
+    added_at: b.added_at,
+    updated_at: b.added_at,
+    next: null,
+    in_library: b.in_library,
+    my_status: null,
+    tags: [],
+    media: b.kind,
+    book: b,
+    searchText: [b.title, ...b.authors, ...b.narrators, b.series ?? ''].join(' ').toLowerCase(),
+  };
+}
 
 /** The reader's own status for a series in My library, in the order the apps show them. */
 export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[] = [
@@ -32,9 +83,10 @@ export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[]
 ];
 
 export const myStatusLabel = (s: ListStatus | null | undefined) => MY_STATUSES.find((x) => x.value === s)?.label ?? null;
-export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters };
+/** `scope`: My library or everything (kept with the view since 1.10.0); missing: My library when it has anything. */
+export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters; scope?: 'mine' | 'server' | null };
 
-export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [], mine: [], tags: [] };
+export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [], mine: [], tags: [], media: [], onDevice: false };
 export const DEFAULT_VIEW: LibraryView = { sort: 'title', reverse: false, filters: NO_FILTERS };
 
 export const SORTS: { value: LibrarySort; label: string; line: string }[] = [
@@ -60,12 +112,15 @@ export function activeFilters(f: LibraryFilters): number {
     (f.types.length ? 1 : 0) +
     (f.genres.length ? 1 : 0) +
     (f.mine?.length ? 1 : 0) +
-    (f.tags?.length ? 1 : 0)
+    (f.tags?.length ? 1 : 0) +
+    (f.media?.length ? 1 : 0) +
+    (f.onDevice ? 1 : 0)
   );
 }
 
 /** A series passes when it matches every filter that is on; within a list (genres, ...) any one value is enough. */
-export function matches(s: SeriesCard, f: LibraryFilters, now = Date.now()): boolean {
+export function matches(s: LibraryCard, f: LibraryFilters, now = Date.now()): boolean {
+  if (f.media?.length && !f.media.includes(mediaOf(s))) return false;
   if (f.read === 'unread' && !(s.unread > 0)) return false;
   if (f.read !== 'any' && f.read !== 'unread' && readStateOf(s) !== f.read) return false;
   if (f.released !== 'any') {
@@ -87,41 +142,57 @@ const normal = (v: string | null | undefined) => (v ?? '').trim().toLowerCase() 
 export const labelOf = (v: string) => (v === 'unknown' ? 'Not known' : v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' '));
 
 /** The values a list of series has for status, type and genre, most common first, with their counts. */
-export function filterChoices(list: SeriesCard[]): {
+export function filterChoices(all: LibraryCard[]): {
   status: [string, number][];
   types: [string, number][];
   genres: [string, number][];
   mine: [ListStatus, number][];
   tags: [string, number][];
+  media: [MediaKind, number][];
 } {
-  const count = (pick: (s: SeriesCard) => string[]) => {
+  // status and type say something about series only: a book has neither
+  const list = all.filter((s) => mediaOf(s) === 'comics');
+  const count = (pick: (s: SeriesCard) => string[], from: LibraryCard[] = list) => {
     const m = new Map<string, number>();
-    for (const s of list) for (const v of pick(s)) m.set(v, (m.get(v) ?? 0) + 1);
+    for (const s of from) for (const v of pick(s)) m.set(v, (m.get(v) ?? 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
   return {
     status: count((s) => [normal(s.status)]),
     types: count((s) => [normal(s.type)]),
-    genres: count((s) => s.genres),
+    genres: count((s) => s.genres, all),
     // the reader's own statuses: always in this order, only those some series has
     mine: MY_STATUSES.map((m): [ListStatus, number] => [m.value, list.filter((s) => s.my_status === m.value).length]).filter(([, n]) => n > 0),
     tags: count((s) => s.tags ?? []),
+    media: MEDIA.map((m): [MediaKind, number] => [m.value, all.filter((s) => mediaOf(s) === m.value).length]).filter(([, n]) => n > 0),
   };
 }
+
+/** Series and books in one list, A to Z (what applyView's sorts keep for ties). */
+export function mixCards(series: SeriesCard[], books: BookCard[]): LibraryCard[] {
+  if (!books.length) return series;
+  const all: LibraryCard[] = [...series, ...books.map(bookAsCard)];
+  return all.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }));
+}
+
+/** A to Z goes up; every other sort's own order is biggest or newest first. */
+export const isAscending = (v: Pick<LibraryView, 'sort' | 'reverse'>) => (v.sort === 'title' ? !v.reverse : v.reverse);
+export const reverseFor = (sort: LibrarySort, ascending: boolean) => (sort === 'title' ? !ascending : ascending);
 
 /**
  * Search, filters and sorting of a library grid (the server sends it A to Z). The search matches titles;
  * `found` adds the series the server's search found by other titles, people and tags.
  */
-export function applyView(list: SeriesCard[], view: LibraryView, query = '', now = Date.now(), found?: Set<number>): SeriesCard[] {
+export function applyView<T extends LibraryCard>(list: T[], view: LibraryView, query = '', now = Date.now(), found?: Set<number>): T[] {
   const q = query.trim().toLowerCase();
-  const out = list.filter((s) => (!q || s.title.toLowerCase().includes(q) || !!found?.has(s.id)) && matches(s, view.filters, now));
-  const by = (key: (s: SeriesCard) => string | number) => (a: SeriesCard, b: SeriesCard) => {
+  const hit = (s: T) => (s.searchText ?? s.title.toLowerCase()).includes(q) || (!s.book && !!found?.has(s.id));
+  const out = list.filter((s) => (!q || hit(s)) && matches(s, view.filters, now));
+  const by = (key: (s: T) => string | number) => (a: T, b: T) => {
     const x = key(a);
     const y = key(b);
     return x < y ? 1 : x > y ? -1 : 0; // biggest or newest first; ties keep A to Z
   };
-  const cmp: Record<LibrarySort, ((a: SeriesCard, b: SeriesCard) => number) | null> = {
+  const cmp: Record<LibrarySort, ((a: T, b: T) => number) | null> = {
     title: null,
     released: by((s) => s.updated_at ?? ''),
     recent: by((s) => s.last_read_at ?? ''),

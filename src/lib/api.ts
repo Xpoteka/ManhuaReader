@@ -542,6 +542,11 @@ export type SeriesRequest = {
   mine: boolean;
   created_at: string;
   decided_at: string | null;
+  /** What was asked for (1.8.0; missing on older servers: a series). */
+  kind?: 'comics' | BookKind;
+  /** Books: the author, and the book once it is here. */
+  author?: string | null;
+  book_id?: number | null;
 };
 
 /** A MangaUpdates search result to ask for. */
@@ -556,6 +561,24 @@ export type Discovered = {
   adult: boolean;
   url: string;
   series_id: number | null;
+  request: { id: number; status: RequestStatus; mine: boolean } | null;
+};
+
+/** A book or audiobook Chaptarr's lookup found, to ask for (1.10.0). */
+export type DiscoveredBook = {
+  indexer: 'chaptarr-ebook' | 'chaptarr-audiobook';
+  indexer_id: string;
+  kind: BookKind;
+  title: string;
+  author: string | null;
+  foreign_author_id: string | null;
+  year: string | null;
+  type: string;
+  cover: string | null;
+  overview: string | null;
+  adult: boolean;
+  /** Already here. */
+  book_id: number | null;
   request: { id: number; status: RequestStatus; mine: boolean } | null;
 };
 
@@ -1133,11 +1156,20 @@ export class Client {
     return this.request(`/api/discover?q=${encodeURIComponent(q)}`);
   }
 
-  requests(): Promise<{ connected: boolean; requests: SeriesRequest[] }> {
+  /** `connected`: ManhuaScraper is there (series); `books`: Chaptarr is (1.10.0). */
+  requests(): Promise<{ connected: boolean; books?: boolean; requests: SeriesRequest[] }> {
     return this.request('/api/requests');
   }
 
+  discoverBooks(q: string, kind: BookKind): Promise<DiscoveredBook[]> {
+    return this.request(`/api/discover/books?q=${encodeURIComponent(q)}&kind=${kind}`);
+  }
+
   requestSeries(body: {
+    /** mangaupdates (the default), or chaptarr-ebook / chaptarr-audiobook for books (1.10.0). */
+    indexer?: string;
+    author?: string | null;
+    foreign_author_id?: string | null;
     indexer_id: string;
     title: string;
     cover?: string | null;

@@ -45,11 +45,19 @@ async function settings(page: Page, key: string, adminPage?: string) {
   await page.getByTestId(`settings-${key}`).click();
   if (adminPage) await page.getByTestId(`settings-${adminPage}`).click();
 }
+/** In the Library's Filter sheet (1.8.0): My library ("mine") or everything on the server ("server"). */
+async function pickScope(page: Page, scope: 'mine' | 'server') {
+  await page.getByTestId('filters').click();
+  await page.getByTestId(`scope-${scope}`).click();
+  await page.getByTestId('filters-done').click();
+}
 /** Library, showing my shelf ("mine") or everything on the server ("server"). */
 async function library(page: Page, scope: 'mine' | 'server') {
   await tab(page, 'library').click();
-  await page.getByTestId(`scope-${scope}`).click(); // only Library has it (visited tabs stay mounted, so no page-title here)
+  await pickScope(page, scope);
 }
+/** The line under the Library's title: "My library, …" or "Everything on …". */
+const libraryLine = (page: Page) => page.getByTestId('library').getByTestId('page-title-line');
 /** A series tile in the Library grid. */
 const tile = (page: Page, title: string) => page.getByTestId('library').getByLabel(title, { exact: true });
 /** A series on the server, from Library's "Everything" (a new user's own shelf starts empty). */
@@ -386,7 +394,7 @@ test('18+ series disappear when the server default hides them', async ({ page })
   await expect(await onServer(page, 'Night Garden')).toBeVisible();
   await api('/api/settings', { method: 'PUT', body: { show_adult_default: false } });
   await page.reload();
-  await page.getByTestId('scope-server').click();
+  await expect(libraryLine(page)).toContainText('Everything'); // the Library keeps the choice
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
   await expect(tile(page, 'Night Garden')).toHaveCount(0);
 });
@@ -400,12 +408,12 @@ test('my library and the server library are separate; series can be added and re
   await expect(tile(page, 'Paged Saga')).toHaveCount(0);
 
   // everything on the server, with a Seal on each tile to add it to my library
-  await page.getByTestId('scope-server').click();
+  await pickScope(page, 'server');
   await expect(tile(page, 'Paged Saga')).toBeVisible();
   await page.getByTestId(`toggle-library-${paged.id}`).click();
   await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).toContain(paged.id);
 
-  await page.getByTestId('scope-mine').click();
+  await pickScope(page, 'mine');
   await expect(tile(page, 'Paged Saga')).toBeVisible();
 
   // and out again from the series page
@@ -459,7 +467,7 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await expect(page.getByTestId('new-on-shelf')).toHaveCount(0);
   // See more on "Just released" opens Library on Everything, newest chapter first
   await page.getByTestId('just-released-more').click();
-  await expect(page.getByTestId('scope-server')).toHaveAttribute('aria-selected', 'true');
+  await expect(libraryLine(page)).toContainText('Everything');
   await expect(page.getByTestId('sort')).toContainText('Just released');
   await tab(page, 'index').click();
 
@@ -473,13 +481,19 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
       await expect(page.getByTestId('home-search')).toHaveValue('Paged', { timeout: 500 });
     }).toPass();
     await page.getByTestId('home-search').press('Enter');
-    await expect(page.getByTestId('search').first()).toHaveValue('Paged');
+    // the search shows as a chip in the Library, on everything
+    await expect(page.getByTestId('active-search')).toContainText('Paged');
     await expect(tile(page, 'Paged Saga')).toBeVisible();
+    await expect(tile(page, 'Tower of Tests')).toHaveCount(0);
+    await expect(libraryLine(page)).toContainText('Everything');
+    await page.getByTestId('active-search').click(); // off again
+    await expect(tile(page, 'Tower of Tests')).toBeVisible();
   } else {
+    // the search icon opens the app's search, ready to type
     await page.getByTestId('home-search').click();
-    await expect(page.getByTestId('search').first()).toBeFocused();
+    await expect(page.getByTestId('app-search')).toBeFocused();
+    await page.getByTestId('search-close').click();
   }
-  await expect(page.getByTestId('scope-server')).toHaveAttribute('aria-selected', 'true');
 
   // the Bookmark's artwork opens the series with all its chapters, the Obi the page itself
   await tab(page, 'index').click();
@@ -589,21 +603,29 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
   await signIn(page);
   await library(page, 'server');
   await expect(tile(page, 'Night Garden')).toBeVisible();
-  // the quick switch hides 18+ at once, and says so
+  // only Sort and Filter on the page; the quick 18+ switch is in Filter, hides 18+ at once and says so
+  await expect(page.getByTestId('adult-chip')).toHaveCount(0);
+  await expect(page.getByTestId('sort-direction')).toHaveCount(0);
+  await page.getByTestId('filters').click();
   await page.getByTestId('adult-chip').click();
   await expect(page.getByTestId('adult-toast')).toHaveText('18+ series are hidden.');
+  await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Night Garden')).toHaveCount(0);
   expect((await api('/api/me')).show_adult).toBe(false);
+  await page.getByTestId('filters').click();
   await page.getByTestId('adult-chip').click();
+  await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Night Garden')).toBeVisible();
-  // filters: only what is all read
+  // filters: only what is all read, only manhua
   await page.getByTestId('filters').click();
   await page.getByTestId('filter-read-finished').click();
+  await page.getByTestId('filter-media-comics').click();
   await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
   await expect(tile(page, 'Paged Saga')).toHaveCount(0);
-  await expect(page.getByTestId('filters')).toContainText('Filters, 1');
-  // the chip under the toolbar turns it off again
+  await expect(page.getByTestId('filters')).toContainText('Filter, 2');
+  await page.getByTestId('active-media-comics').click();
+  // the chip beside the toolbar turns it off again
   await page.getByTestId('active-read').click();
   await expect(tile(page, 'Paged Saga')).toBeVisible();
   // sort: most chapters first, then the other way round
@@ -616,11 +638,13 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
       .locator('[data-testid^="series-"]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
   await expect.poll(async () => (await titles())[0]).toBe('Tower of Tests');
-  await page.getByTestId('sort-direction').click();
+  // ascending and descending are in Sort too
+  await page.getByTestId('sort').click();
+  await page.getByTestId('order-ascending').click();
   await expect.poll(async () => (await titles()).at(-1)).toBe('Tower of Tests');
   // the choice is kept on this device
   await page.reload();
-  await page.getByTestId('scope-server').click();
+  await expect(libraryLine(page)).toContainText('Everything');
   await expect(page.getByTestId('sort')).toContainText('Most chapters');
   await page.getByTestId('sort').click();
   await page.getByTestId('sort-title').click();
@@ -796,19 +820,29 @@ test('with ManhuaScraper connected: what is still coming on a series page, and t
   await expect(page.getByTestId('series-scraper')).toContainText('Next: chapter 4');
   await page.getByTestId('series-back').click();
   await page.getByTestId('ask-for-series').click();
-  await expect(page.getByTestId('requests-title')).toHaveText('Ask for a series');
+  await expect(page.getByTestId('requests-title')).toHaveText('Ask for a series'); // no Chaptarr here: series only
+  await expect(page.getByTestId('ask-kind-ebook')).toHaveCount(0);
   await expect(page.getByTestId('discover-search')).toBeVisible();
 });
 
-test('books: the Library switch, an EPUB keeps its place, an audiobook keeps playing in the mini player', async ({ page }) => {
+test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps playing in the mini player', async ({ page }) => {
   const books: { id: number; kind: string; title: string }[] = await api('/api/books');
   for (const b of books) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
   const epub = books.find((b) => b.kind === 'ebook' && b.title === 'A Parade of Horribles')!;
+  const audio = books.find((b) => b.kind === 'audiobook' && b.title === 'A Parade of Horribles')!;
   await signIn(page);
-  await tab(page, 'library').click();
-  await page.getByTestId('kind-ebook').click();
-  await page.getByTestId('scope-server').click();
-  await page.getByTestId('book-library').getByLabel('A Parade of Horribles', { exact: true }).click();
+  await library(page, 'server');
+  // one list: series and books together, no switch; the Media filter narrows it
+  await expect(page.getByTestId('kind-ebook')).toHaveCount(0);
+  await expect(tile(page, 'Tower of Tests')).toBeVisible();
+  await expect(page.getByTestId('library').getByTestId(`book-${epub.id}`)).toBeVisible();
+  await page.getByTestId('filters').click();
+  await page.getByTestId('filter-media-ebook').click();
+  await page.getByTestId('filters-done').click();
+  await expect(tile(page, 'Tower of Tests')).toHaveCount(0);
+  await expect(page.getByTestId('library').getByTestId(`book-${audio.id}`)).toHaveCount(0);
+  await page.getByTestId('active-media-ebook').click();
+  await page.getByTestId('library').getByTestId(`book-${epub.id}`).click();
   await expect(page.getByTestId('book-title')).toHaveText('A Parade of Horribles');
   await expect(page.getByTestId('book-open')).toContainText('Start reading');
   await page.getByTestId('book-open').click();
@@ -884,14 +918,17 @@ test('books: the Library switch, an EPUB keeps its place, an audiobook keeps pla
 
   // an audiobook: plays, and keeps playing in the mini player
   await page.getByTestId('book-back').click();
-  await page.getByTestId('kind-audiobook').click();
-  await page.getByTestId('scope-server').click();
-  await page.getByTestId('book-library').getByLabel("Carl's Doomsday Scenario", { exact: true }).click();
+  // found with the app's search, by its author
+  await page.getByTestId('nav-search').click();
+  await page.getByTestId('app-search').fill('dinniman');
+  await expect(page.getByTestId('search-audiobook')).toContainText("Carl's Doomsday Scenario");
+  await page.getByTestId('search-audiobook').getByLabel("Carl's Doomsday Scenario", { exact: true }).click();
   await page.getByTestId('book-open').click();
   await expect(page.getByTestId('player-chapter')).toBeVisible();
   await expect(page.getByTestId('player-time')).not.toHaveText('0:00', { timeout: 15_000 });
   await page.getByTestId('player-back').click();
-  await page.getByTestId('book-back').click();
+  await page.getByTestId('book-back').click(); // back to the search
+  await page.getByTestId('search-close').click();
   await expect(page.getByTestId('mini-player')).toBeVisible();
   await page.getByTestId('mini-close').click();
   await expect(page.getByTestId('mini-player')).toHaveCount(0);

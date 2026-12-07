@@ -44,10 +44,6 @@ export type Prefs = {
   /** Audiobooks: playback speed, and how far the skip buttons jump (seconds). */
   audioRate: number;
   skipSeconds: number;
-  /** The Library's shelf: manhua, ebooks or audiobooks. */
-  libraryKind: LibraryKindPick;
-  /** The books shelf's order, and whether it is turned round. */
-  bookSort: { sort: 'title' | 'author' | 'added' | 'read' | 'series'; reverse: boolean };
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -68,8 +64,6 @@ export const DEFAULT_PREFS: Prefs = {
   bookFlow: 'pages',
   audioRate: 1,
   skipSeconds: 30,
-  libraryKind: 'comics',
-  bookSort: { sort: 'added', reverse: false },
 };
 
 const KEY = 'manhuareader.prefs';

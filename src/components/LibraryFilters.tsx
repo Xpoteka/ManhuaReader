@@ -3,13 +3,16 @@
  * reader's own status (My library), reading state, when the newest chapter came, status, type, genres and tags (only the values the
  * library has, most common first). Filters of different kinds all have to match; within one kind, any value does.
  */
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import {
   activeFilters,
   filterChoices,
+  isAscending,
+  type LibraryCard,
   labelOf,
+  MEDIA,
   type LibraryFilters,
   type LibrarySort,
   type LibraryView,
@@ -18,15 +21,16 @@ import {
   NO_FILTERS,
   type ReadState,
   type ReleasedWithin,
+  reverseFor,
   SORTS,
 } from '@/lib/library';
-import type { ListStatus, SeriesCard } from '@/lib/api';
+import type { ListStatus } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 import { SheetFrame } from './Sheet';
 import { Button } from './ui/button';
 import { Icon, type IconName } from './ui/icon';
-import { FilterChip } from './ui/segmented';
+import { FilterChip, Segmented } from './ui/segmented';
 import { Text } from './ui/text';
 
 const SORT_ICONS: Record<LibrarySort, IconName> = {
@@ -40,7 +44,7 @@ const SORT_ICONS: Record<LibrarySort, IconName> = {
 
 export const READ_STATES: { value: ReadState; label: string }[] = [
   { value: 'any', label: 'Any' },
-  { value: 'unread', label: 'Unread chapters' },
+  { value: 'unread', label: 'Unread' },
   { value: 'new', label: 'Not started' },
   { value: 'reading', label: 'Reading' },
   { value: 'finished', label: 'All read' },
@@ -89,18 +93,33 @@ export function SortSheet({
                 {on && view.reverse ? 'The other way round' : o.line}
               </Text>
             </View>
-            {on ? <Icon name={view.reverse ? 'sort-up' : 'sort-down'} size={18} /> : null}
+            {on ? <Icon name={isAscending(view) ? 'sort-up' : 'sort-down'} size={18} /> : null}
           </Pressable>
         );
       })}
-      <Text variant="caption" className="px-3 pt-1 text-muted-foreground">
-        Choose the same one again to turn it round.
-      </Text>
+      <View className="flex-row items-center justify-between gap-3 px-3 pb-1 pt-3">
+        <Text variant="caption-strong" className="text-muted-foreground">
+          Order
+        </Text>
+        <Segmented
+          label="Order"
+          size="sm"
+          value={isAscending(view) ? 'up' : 'down'}
+          onChange={(v) => {
+            onChange(view.sort, reverseFor(view.sort, v === 'up'));
+            onClose();
+          }}
+          options={[
+            { value: 'up', label: 'Ascending', icon: 'sort-up', testID: 'order-ascending' },
+            { value: 'down', label: 'Descending', icon: 'sort-down', testID: 'order-descending' },
+          ]}
+        />
+      </View>
     </SheetFrame>
   );
 }
 
-function Group({ title, children }: { title: string; children: React.ReactNode }) {
+export function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View className="gap-2 px-3 py-2.5">
       <Text variant="caption-strong" className="text-muted-foreground">
@@ -118,11 +137,14 @@ export function FilterSheet({
   shown,
   onChange,
   onClose,
+  top,
 }: {
   visible: boolean;
   filters: LibraryFilters;
-  /** The series the filters choose from (this scope), to offer only values that are there. */
-  series: SeriesCard[];
+  /** The series and books the filters choose from (this scope), to offer only values that are there. */
+  series: LibraryCard[];
+  /** Groups above the filters: which library, this device, 18+ (from the Library screen). */
+  top?: ReactNode;
   /** How many series show with these filters. */
   shown: number;
   onChange: (f: LibraryFilters) => void;
@@ -132,6 +154,7 @@ export function FilterSheet({
   const choices = filterChoices(series);
   const flip = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const mine: ListStatus[] = filters.mine ?? [];
+  const media = filters.media ?? [];
   const tags = filters.tags ?? [];
   const [allTags, setAllTags] = useState(false);
   // the picked tags first, then the most common ones; all of them on request
@@ -145,6 +168,21 @@ export function FilterSheet({
         <Button testID="filters-clear" title="Clear all" variant="link" size="sm" disabled={!n} onPress={() => onChange(NO_FILTERS)} />
       </View>
       <ScrollView style={{ maxHeight: Math.max(260, height * 0.62) }} contentContainerStyle={{ paddingBottom: 8 }}>
+        {top}
+        {choices.media.length > 1 || media.length ? (
+          <Group title="Media">
+            {MEDIA.filter((o) => media.includes(o.value) || choices.media.some(([v]) => v === o.value)).map((o) => (
+              <FilterChip
+                key={o.value}
+                testID={`filter-media-${o.value}`}
+                icon={o.icon}
+                label={`${o.label} ${choices.media.find(([v]) => v === o.value)?.[1] ?? 0}`}
+                active={media.includes(o.value)}
+                onPress={() => onChange({ ...filters, media: flip(media, o.value) })}
+              />
+            ))}
+          </Group>
+        ) : null}
         {choices.mine.length || mine.length ? (
           <Group title="My status">
             {MY_STATUSES.filter((o) => mine.includes(o.value) || choices.mine.some(([v]) => v === o.value)).map((o) => (
@@ -243,17 +281,26 @@ export function FilterSheet({
         ) : null}
       </ScrollView>
       <View className="px-3 pt-2">
-        <Button testID="filters-done" title={shown === 1 ? 'Show 1 series' : `Show ${shown} series`} onPress={onClose} />
+        <Button testID="filters-done" title={shown === 1 ? 'Show 1' : `Show ${shown}`} onPress={onClose} />
       </View>
     </SheetFrame>
   );
 }
 
-/** The filters that are on, as chips under the toolbar: tapping one turns it off. */
-export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; onChange: (f: LibraryFilters) => void }) {
+/**
+ * The filters that are on, as chips under the toolbar: tapping one turns it off. One line that scrolls
+ * sideways, so it never takes more than a row on a phone. `before`: more chips in front (the search).
+ */
+export function ActiveFilters({ filters, onChange, before }: { filters: LibraryFilters; onChange: (f: LibraryFilters) => void; before?: ReactNode }) {
   const chips: { key: string; label: string; off: LibraryFilters }[] = [];
-  if (filters.read !== 'any' && filters.read !== 'unread')
-    chips.push({ key: 'read', label: READ_STATES.find((r) => r.value === filters.read)!.label, off: { ...filters, read: 'any' } });
+  for (const v of filters.media ?? [])
+    chips.push({
+      key: `media-${v}`,
+      label: MEDIA.find((m) => m.value === v)?.label ?? v,
+      off: { ...filters, media: (filters.media ?? []).filter((x) => x !== v) },
+    });
+  if (filters.onDevice) chips.push({ key: 'device', label: 'On this device', off: { ...filters, onDevice: false } });
+  if (filters.read !== 'any') chips.push({ key: 'read', label: READ_STATES.find((r) => r.value === filters.read)!.label, off: { ...filters, read: 'any' } });
   if (filters.released !== 'any')
     chips.push({
       key: 'released',
@@ -267,12 +314,13 @@ export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; 
   for (const v of filters.genres) chips.push({ key: `g-${v}`, label: v, off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });
   for (const v of filters.tags ?? [])
     chips.push({ key: `tag-${v}`, label: `Tag: ${v}`, off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
-  if (!chips.length) return null;
+  if (!chips.length && !before) return null;
   return (
-    <View className="flex-row flex-wrap items-center gap-2" testID="active-filters">
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="active-filters" contentContainerClassName="items-center gap-2">
+      {before}
       {chips.map((c) => (
         <FilterChip key={c.key} testID={`active-${c.key}`} label={c.label} active onPress={() => onChange(c.off)} />
       ))}
-    </View>
+    </ScrollView>
   );
 }

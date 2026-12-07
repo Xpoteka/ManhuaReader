@@ -1,0 +1,228 @@
+/** 1.8.0: asking for books and audiobooks, sent to Chaptarr the way its API needs (see chaptarr.ts). */
+import assert from 'node:assert/strict';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { after, afterEach, describe, test } from 'node:test';
+
+import { makeBookLibrary } from './bookfixtures.ts';
+import { CHAPTARR_KEY, type Reader, readerServer, twoUsers } from './helpers.ts';
+
+let r: Reader | null = null;
+afterEach(async () => {
+  await r?.close();
+  r = null;
+});
+
+type Row = { id: number; authorId: number; title: string; mediaType: string; foreignBookId: string; foreignEditionId: string; monitored: boolean };
+type Fake = {
+  url: string;
+  calls: { method: string; path: string; body: any }[];
+  authors: any[];
+  rows: Row[];
+  close: () => Promise<void>;
+};
+
+/** A Chaptarr that behaves like the real one: authors with catalogues, rows per format, placeholders. */
+async function fakeChaptarr(): Promise<Fake> {
+  const fake: Fake = {
+    url: '',
+    calls: [],
+    authors: [{ id: 1, authorName: 'Pat Doc', foreignAuthorId: 'gr:1', ebookMonitorFuture: true, audiobookMonitorFuture: false }],
+    rows: [],
+    close: async () => {},
+  };
+  let nextRow = 100;
+  const server: Server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = raw ? JSON.parse(raw) : undefined;
+    const method = req.method ?? 'GET';
+    fake.calls.push({ method, path: url.pathname + url.search, body });
+    const json = (d: unknown, status = 200) => {
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(d));
+    };
+    if (req.headers['x-api-key'] !== CHAPTARR_KEY) return json({}, 401);
+    const p = url.pathname;
+    if (p === '/api/v1/book/lookup')
+      return json([
+        {
+          id: 0,
+          title: 'Crocodile',
+          foreignBookId: 'hc:900',
+          releaseDate: '2027-03-01T00:00:00Z',
+          overview: '<p>Book <b>nine</b>.</p>',
+          remoteCover: 'https://covers.example/croc.jpg',
+          author: { id: 0, authorName: 'Matt Dinniman', foreignAuthorId: 'hc:55' },
+        },
+        { id: 0, title: 'Crocodile: Study Guide', foreignBookId: 'hc:901', author: { authorName: 'Someone' } },
+        {
+          id: 0,
+          title: 'Second Manual',
+          foreignBookId: 'gr:77',
+          images: [{ url: '/MediaCoverProxy/x.jpg' }],
+          author: { authorName: 'Pat Doc', foreignAuthorId: 'gr:1' },
+        },
+        { id: 0, title: 'The Manual', foreignBookId: 'gr:7', author: { authorName: 'Pat Doc', foreignAuthorId: 'gr:1' } },
+      ]);
+    if (p === '/api/v1/author' && method === 'GET') return json(fake.authors);
+    const a = /^\/api\/v1\/author\/(\d+)$/.exec(p);
+    if (a && method === 'GET') return json(fake.authors.find((x) => x.id === Number(a[1])));
+    if (a && method === 'PUT') {
+      const i = fake.authors.findIndex((x) => x.id === Number(a[1]));
+      fake.authors[i] = body;
+      return json(body, 202);
+    }
+    if (p === '/api/v1/rootfolder')
+      return json([
+        { id: 1, path: '/books' },
+        { id: 2, path: '/audiobooks' },
+      ]);
+    if (p === '/api/v1/qualityprofile')
+      return json([
+        { id: 5, name: 'Audio', profileType: 'audiobook' },
+        { id: 4, name: 'E-Book', profileType: 'ebook' },
+      ]);
+    if (p === '/api/v1/metadataprofile')
+      return json([
+        { id: 8, name: 'Ebook Default', profileType: 2 },
+        { id: 9, name: 'Audiobook Default', profileType: 1 },
+      ]);
+    if (p === '/api/v1/book' && method === 'POST') {
+      // a new author, its catalogue unmonitored: rows per format, a placeholder and a resolved edition
+      const id = 2;
+      fake.authors.push({ id, ...body.author });
+      for (const mediaType of ['ebook', 'audiobook']) {
+        fake.rows.push({
+          id: nextRow++,
+          authorId: id,
+          title: 'Crocodile',
+          mediaType,
+          foreignBookId: 'hc:900',
+          foreignEditionId: 'default-1',
+          monitored: false,
+        });
+        fake.rows.push({ id: nextRow++, authorId: id, title: 'Crocodile', mediaType, foreignBookId: 'hc:900', foreignEditionId: 'hc:e1', monitored: false });
+        fake.rows.push({
+          id: nextRow++,
+          authorId: id,
+          title: 'Crocodile: A Novel of Dungeon Crawling Excellence',
+          mediaType,
+          foreignBookId: 'hc:900',
+          foreignEditionId: 'hc:e2',
+          monitored: false,
+        });
+      }
+      return json({ id: 100, authorId: id });
+    }
+    if (p === '/api/v1/book' && method === 'GET') return json(fake.rows.filter((x) => x.authorId === Number(url.searchParams.get('authorId'))));
+    if (p === '/api/v1/book/monitor' && method === 'PUT') {
+      for (const row of fake.rows) if (body.bookIds.includes(row.id)) row.monitored = body.monitored;
+      return json({}, 202);
+    }
+    if (p === '/api/v1/command' && method === 'POST') return json({ id: 1, name: body.name }, 201);
+    json({ message: 'not here' }, 404);
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  fake.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  fake.close = () =>
+    new Promise<void>((ok) => {
+      server.close(() => ok());
+      server.closeAllConnections();
+    });
+  return fake;
+}
+
+describe('asking for books (Chaptarr)', () => {
+  let fake: Fake;
+  after(async () => {
+    await fake?.close();
+  });
+
+  test('search leaves out study guides and Chaptarr-only covers, and says what is here already', async () => {
+    fake = await fakeChaptarr();
+    r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+    const { reader } = await twoUsers(r);
+    const found = (await r.call('GET', '/api/discover/books?q=croc&kind=ebook', { token: reader })).body as any[];
+    assert.deepEqual(
+      found.map((f) => [f.title, f.author, f.year, f.cover, f.indexer]),
+      [
+        ['Crocodile', 'Matt Dinniman', '2027', 'https://covers.example/croc.jpg', 'chaptarr-ebook'],
+        ['Second Manual', 'Pat Doc', null, null, 'chaptarr-ebook'],
+        ['The Manual', 'Pat Doc', null, null, 'chaptarr-ebook'],
+      ],
+    );
+    assert.equal(found[0].overview, 'Book nine .');
+    // The Manual (a PDF by Pat Doc) is in the books folder already
+    assert.ok(found[2].book_id);
+    assert.equal(found[0].book_id, null);
+    assert.equal((await r.call('GET', '/api/requests', { token: reader })).body.books, true);
+  });
+
+  test('a reader asks, an admin says yes: the author is added with this format only, the best row monitored and searched', async () => {
+    fake ??= await fakeChaptarr();
+    r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+    r.app.chaptarr.pollMs = 0;
+    const { admin, reader } = await twoUsers(r);
+    const asked = await r.call('POST', '/api/requests', {
+      token: reader,
+      body: { indexer: 'chaptarr-audiobook', indexer_id: 'hc:900', title: 'Crocodile', author: 'Matt Dinniman', foreign_author_id: 'hc:55' },
+    });
+    assert.equal(asked.status, 201);
+    assert.deepEqual([asked.body.status, asked.body.kind, asked.body.type, asked.body.author], ['pending', 'audiobook', 'Audiobook', 'Matt Dinniman']);
+    assert.equal(fake.calls.filter((c) => c.method !== 'GET').length, 0); // nothing sent before the yes
+    // asked twice: no
+    const again = await r.call('POST', '/api/requests', { token: reader, body: { indexer: 'chaptarr-audiobook', indexer_id: 'hc:900', title: 'Crocodile' } });
+    assert.equal(again.status, 409);
+
+    const yes = await r.call('PUT', `/api/requests/${asked.body.id}`, { token: admin, body: { status: 'approved' } });
+    assert.equal(yes.status, 200, JSON.stringify(yes.body));
+    assert.equal(yes.body.status, 'approved');
+    const post = fake.calls.find((c) => c.method === 'POST' && c.path === '/api/v1/book')!;
+    assert.equal(post.body.monitored, false);
+    assert.equal(post.body.rootFolderPath, '/audiobooks');
+    assert.deepEqual(
+      [post.body.ebookQualityProfileId, post.body.audiobookQualityProfileId, post.body.ebookMetadataProfileId, post.body.audiobookMetadataProfileId],
+      [4, 5, 8, 9],
+    );
+    assert.deepEqual([post.body.author.ebookMonitorFuture, post.body.author.audiobookMonitorFuture], [false, true]);
+    assert.deepEqual([post.body.author.ebookRootFolderPath, post.body.author.audiobookRootFolderPath], ['/books', '/audiobooks']);
+    // the resolved audiobook row with the plain title, not the placeholder or the long title
+    const monitored = fake.rows.filter((x) => x.monitored);
+    assert.deepEqual(
+      monitored.map((x) => [x.mediaType, x.foreignEditionId, x.title]),
+      [['audiobook', 'hc:e1', 'Crocodile']],
+    );
+    const search = fake.calls.find((c) => c.method === 'POST' && c.path === '/api/v1/command')!;
+    assert.deepEqual(search.body, { name: 'BookSearch', bookIds: [monitored[0].id] });
+  });
+
+  test("an admin's own ask goes straight to Chaptarr; a known author gets the format turned on first", async () => {
+    await fake?.close();
+    fake = await fakeChaptarr();
+    r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+    r.app.chaptarr.pollMs = 0;
+    const { admin } = await twoUsers(r);
+    fake.rows.push({ id: 7, authorId: 1, title: 'Second Manual', mediaType: 'audiobook', foreignBookId: 'gr:77', foreignEditionId: 'gr:e7', monitored: false });
+    const added = await r.call('POST', '/api/requests', {
+      token: admin,
+      body: { indexer: 'chaptarr-audiobook', indexer_id: 'gr:77', title: 'Second Manual', author: 'Pat Doc', foreign_author_id: 'gr:1' },
+    });
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    assert.equal(added.body.status, 'approved');
+    assert.ok(!fake.calls.some((c) => c.method === 'POST' && c.path === '/api/v1/book')); // the author was there
+    const put = fake.calls.find((c) => c.method === 'PUT' && c.path === '/api/v1/author/1')!;
+    assert.equal(put.body.audiobookMonitorFuture, true);
+    assert.equal(fake.rows.find((x) => x.id === 7)!.monitored, true);
+  });
+
+  test('without Chaptarr, book asks are refused and series asks still need ManhuaScraper', async () => {
+    r = await readerServer({ lib: null, books: makeBookLibrary() });
+    const { reader } = await twoUsers(r);
+    assert.equal((await r.call('GET', '/api/discover/books?q=croc', { token: reader })).status, 503);
+    const ask = await r.call('POST', '/api/requests', { token: reader, body: { indexer: 'chaptarr-ebook', indexer_id: 'hc:900', title: 'Crocodile' } });
+    assert.equal(ask.status, 503);
+    assert.equal((await r.call('GET', '/api/requests', { token: reader })).body.books, false);
+  });
+});
