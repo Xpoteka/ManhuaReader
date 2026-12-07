@@ -42,7 +42,7 @@ const MEDIA_FIELDS = `
   startDate { year month day } endDate { year month day }
   tags { name rank category isMediaSpoiler isGeneralSpoiler isAdult description }
   characters(sort: [ROLE, RELEVANCE, ID], perPage: 25) { edges { role node { id name { full native } image { large } siteUrl } } }
-  staff(sort: [RELEVANCE, ID], perPage: 12) { edges { role node { id name { full native } image { large } siteUrl } } }
+  staff(sort: [RELEVANCE, ID], perPage: 25) { edges { role node { id name { full native } image { large } siteUrl } } }
   relations { edges { relationType node { id type format isAdult siteUrl title { romaji english } coverImage { large } } } }
   externalLinks { site url type language }
 `;
@@ -50,7 +50,20 @@ const MEDIA_QUERY = `query ($id: Int, $mal: Int) { Media(id: $id, idMal: $mal, t
 const SEARCH_QUERY = `query ($q: String) { Page(perPage: 10) { media(search: $q, type: MANGA) {
   id idMal format countryOfOrigin isAdult synonyms title { romaji english native } startDate { year } coverImage { large } } } }`;
 
-type Person = { name: string; native: string | null; role: string | null; image: string | null; url: string | null };
+/** Someone in a series' cast or staff. `anilist_id` (staff only) and `mangaupdates_id` since 1.8.0. */
+type Person = {
+  name: string;
+  native: string | null;
+  role: string | null;
+  image: string | null;
+  url: string | null;
+  anilist_id?: number | null;
+  mangaupdates_id?: number | null;
+};
+/** An author or artist as MangaUpdates lists them, with its id there (1.8.0). */
+export type MuAuthor = { name: string; mangaupdates_id: number | null; type: 'Author' | 'Artist'; url: string | null };
+/** Bumped when MetaData gains fields worth fetching again for every series (1.8.0: people's ids). */
+export const META_VERSION = 2;
 type Relation = {
   relation: string;
   anilist_id: number | null;
@@ -66,6 +79,8 @@ type Tag = { name: string; rank: number | null; category: string | null; spoiler
 
 /** Everything fetched for one series (series_meta.data). */
 export type MetaData = {
+  /** META_VERSION when it was fetched; missing before 1.8.0. */
+  v?: number;
   title: string | null;
   alt_titles: string[];
   description: string | null;
@@ -87,7 +102,9 @@ export type MetaData = {
   start_date: string | null;
   end_date: string | null;
   volumes: number | null;
-  publishers: { name: string; type: string | null }[];
+  publishers: { name: string; type: string | null; mangaupdates_id?: number | null; url?: string | null }[];
+  /** MangaUpdates' authors and artists with their ids (1.8.0). */
+  mu_authors?: MuAuthor[];
   tags: Tag[];
   characters: Person[];
   staff: Person[];
@@ -175,12 +192,14 @@ function parseAnilist(m: AniMedia) {
       adult: !!t.isAdult,
     }))
     .sort((a: Tag, b: Tag) => (b.rank ?? 0) - (a.rank ?? 0));
-  const person = (e: AniMedia): Person | null => {
+  const person = (e: AniMedia, staff: boolean): Person | null => {
     const n = e?.node ?? {};
     const name = n.name?.full;
     if (!name) return null;
     const role = typeof e.role === 'string' && e.role === e.role.toUpperCase() ? words(e.role) : (e.role ?? null);
-    return { name, native: n.name?.native ?? null, role, image: picture(n.image?.large), url: n.siteUrl ?? null };
+    const out: Person = { name, native: n.name?.native ?? null, role, image: picture(n.image?.large), url: n.siteUrl ?? null };
+    if (staff && Number.isInteger(n.id)) out.anilist_id = n.id;
+    return out;
   };
   const relations: Relation[] = (m.relations?.edges ?? [])
     .filter((e: AniMedia) => e?.node?.id)
@@ -218,8 +237,8 @@ function parseAnilist(m: AniMedia) {
     end: dateOf(m.endDate),
     volumes: (m.volumes as number) ?? null,
     tags,
-    characters: (m.characters?.edges ?? []).map(person).filter(Boolean) as Person[],
-    staff: (m.staff?.edges ?? []).map(person).filter(Boolean) as Person[],
+    characters: (m.characters?.edges ?? []).map((e: AniMedia) => person(e, false)).filter(Boolean) as Person[],
+    staff: (m.staff?.edges ?? []).map((e: AniMedia) => person(e, true)).filter(Boolean) as Person[],
     relations,
     links: (m.externalLinks ?? [])
       .filter((x: AniMedia) => x?.site && x?.url)
@@ -250,7 +269,11 @@ function parseMangaUpdates(r: AniMedia) {
   ) as string[];
   const genres = (r.genres ?? []).map((g: AniMedia) => g.genre).filter(Boolean) as string[];
   const bayes = Number(r.bayesian_rating ?? 0);
+  const credits: MuAuthor[] = (r.authors ?? [])
+    .filter((a: AniMedia) => (a.type === 'Author' || a.type === 'Artist') && a.name)
+    .map((a: AniMedia) => ({ name: a.name as string, mangaupdates_id: Number(a.author_id) || null, type: a.type, url: (a.url as string) || null }));
   return {
+    credits,
     id: Number(r.series_id),
     title: cleanText(r.title),
     alt: (r.associated ?? []).map((a: AniMedia) => cleanText(a.title)).filter(Boolean) as string[],
@@ -266,7 +289,12 @@ function parseMangaUpdates(r: AniMedia) {
     rating: bayes && (r.rating_votes ?? 0) > 0 ? Math.round(bayes * 100) / 100 : null,
     publishers: (r.publishers ?? [])
       .filter((p: AniMedia) => p.publisher_name)
-      .map((p: AniMedia) => ({ name: p.publisher_name as string, type: (p.type as string) || null })),
+      .map((p: AniMedia) => ({
+        name: p.publisher_name as string,
+        type: (p.type as string) || null,
+        mangaupdates_id: Number(p.publisher_id) || null,
+        url: (p.url as string) || null,
+      })),
     related: (r.related_series ?? [])
       .filter((x: AniMedia) => x.related_series_id)
       .map((x: AniMedia) => ({
@@ -335,6 +363,8 @@ export class Metadata implements MetaSource {
   private throttles: Record<keyof MetadataUrls, Throttle>;
   enabled: () => boolean;
   private background: boolean;
+  /** Called after a series' details were stored (people.ts indexes its credits). */
+  onStored: ((seriesId: number) => void) | null = null;
 
   constructor(opts: MetadataOptions & { enabled?: () => boolean }) {
     this.db = opts.db;
@@ -405,7 +435,7 @@ export class Metadata implements MetaSource {
 
   // ------------------------------------------------------------------ HTTP
 
-  private async call(site: keyof MetadataUrls, path: string, init: RequestInit = {}): Promise<AniMedia | null> {
+  async call(site: keyof MetadataUrls, path: string, init: RequestInit = {}): Promise<AniMedia | null> {
     await this.throttles[site].wait();
     let res: Response;
     try {
@@ -423,13 +453,13 @@ export class Metadata implements MetaSource {
     return (await res.json()) as AniMedia;
   }
 
-  private async anilist(query: string, variables: Record<string, unknown>): Promise<AniMedia | null> {
+  async anilist(query: string, variables: Record<string, unknown>): Promise<AniMedia | null> {
     const body = await this.call('anilist', '', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, variables }),
     });
-    if (body?.errors?.length && !body.data?.Media && !body.data?.Page) {
+    if (body?.errors?.length && !Object.values(body.data ?? {}).some((v) => v != null)) {
       if (body.errors.some((e: AniMedia) => e.status === 404)) return null;
       throw new Error(`anilist: ${body.errors[0]?.message ?? 'error'}`);
     }
@@ -615,6 +645,7 @@ export class Metadata implements MetaSource {
         errors.join('; ').slice(0, 1000) || null,
       );
     this.reload();
+    this.onStored?.(seriesId);
   }
 
   private compose(
@@ -655,14 +686,21 @@ export class Metadata implements MetaSource {
     const staff: Person[] = al?.staff.length
       ? al.staff
       : [
-          ...(mu?.authors ?? []).map((n) => ({ name: n, native: null, role: 'Story', image: null, url: null })),
-          ...(mu?.artists ?? []).map((n) => ({ name: n, native: null, role: 'Art', image: null, url: null })),
+          ...(mu?.credits ?? []).map((a) => ({
+            name: a.name,
+            native: null,
+            role: a.type === 'Author' ? 'Story' : 'Art',
+            image: null,
+            url: a.url,
+            mangaupdates_id: a.mangaupdates_id,
+          })),
         ];
     const tags: Tag[] = al?.tags.length
       ? al.tags
       : (mu?.tags ?? []).map((n) => ({ name: n, rank: null, category: null, spoiler: false, description: null, adult: false }));
     const mdAdult = ['erotica', 'pornographic'].includes(mdAttrs.contentRating);
     return {
+      v: META_VERSION,
       title,
       alt_titles: alt,
       description: mu?.description ?? al?.description ?? cleanText(mdAttrs.description?.en),
@@ -685,6 +723,7 @@ export class Metadata implements MetaSource {
       end_date: al?.end ?? null,
       volumes: al?.volumes ?? null,
       publishers: mu?.publishers ?? [],
+      mu_authors: mu?.credits ?? [],
       tags,
       characters: al?.characters ?? [],
       staff,
@@ -776,6 +815,8 @@ export class Metadata implements MetaSource {
       const at = Date.parse(r.fetched_at);
       const wait = r.error ? RETRY_HOURS * 3_600_000 : DETAILS_DAYS * 86_400_000;
       if (now - at > wait) out.push({ id: s.id, at });
+      // fetched by an older ManhuaReader: again, once, after the new series (1.8.0 keeps people's ids)
+      else if (r.data && !r.error && (this.data(s.id)?.v ?? 1) < META_VERSION) out.push({ id: s.id, at: 1 });
     }
     return out.sort((a, b) => a.at - b.at).map((x) => x.id);
   }

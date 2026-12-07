@@ -45,6 +45,9 @@ export async function fakeMeta(): Promise<FakeMeta> {
   const calls: string[] = [];
   const anilist = new Map<number, AniMedia>();
   const mangaupdates = new Map<number, AniMedia>();
+  const staff = new Map<number, AniMedia>();
+  const authors = new Map<number, AniMedia>();
+  const publishers = new Map<number, AniMedia>();
   const s = await listen((req, res, body) => {
     const url = new URL(req.url ?? '/', 'http://x');
     const p = url.pathname;
@@ -55,7 +58,17 @@ export async function fakeMeta(): Promise<FakeMeta> {
       return res.end(png(10, 10, m[1]));
     }
     if (p === '/anilist') {
-      const { variables: v } = JSON.parse(body || '{}') as { variables: Record<string, unknown> };
+      const { variables: v, query } = JSON.parse(body || '{}') as { variables: Record<string, unknown>; query: string };
+      if (query.includes('staff(search')) {
+        calls.push(`anilist staff search ${v.q}`);
+        const q = String(v.q).toLowerCase();
+        return json(res, 200, { data: { Page: { staff: [...staff.values()].filter((x) => x.name.full.toLowerCase() === q) } } });
+      }
+      if (query.includes('Staff(id')) {
+        calls.push(`anilist staff ${v.id}`);
+        const hit = staff.get(Number(v.id));
+        return hit ? json(res, 200, { data: { Staff: hit } }) : json(res, 404, { data: { Staff: null }, errors: [{ message: 'Not Found.', status: 404 }] });
+      }
       if (typeof v.q === 'string') {
         calls.push(`anilist search ${v.q}`);
         const q = v.q.toLowerCase();
@@ -81,6 +94,24 @@ export async function fakeMeta(): Promise<FakeMeta> {
       calls.push(`mangaupdates ${m[1]}`);
       const r = mangaupdates.get(Number(m[1]));
       return r ? json(res, 200, r) : json(res, 404, { reason: 'not found' });
+    }
+    if (p === '/mu/authors/search' || p === '/mu/publishers/search') {
+      const q = String((JSON.parse(body || '{}') as { search?: string }).search ?? '').toLowerCase();
+      calls.push(`mangaupdates ${p.includes('authors') ? 'author' : 'publisher'} search ${q}`);
+      const pool = p.includes('authors') ? authors : publishers;
+      const results = [...pool.values()].filter((x) => x.name.toLowerCase() === q).map((record) => ({ record, hit_name: record.name }));
+      return json(res, 200, { results });
+    }
+    if ((m = /^\/mu\/authors\/(\d+)(\/series)?$/.exec(p))) {
+      calls.push(`mangaupdates author ${m[1]}${m[2] ?? ''}`);
+      const a = authors.get(Number(m[1]));
+      if (!a) return json(res, 404, {});
+      return json(res, 200, m[2] ? { series_list: a.series_list ?? [] } : a);
+    }
+    if ((m = /^\/mu\/publishers\/(\d+)$/.exec(p))) {
+      calls.push(`mangaupdates publisher ${m[1]}`);
+      const x = publishers.get(Number(m[1]));
+      return x ? json(res, 200, x) : json(res, 404, {});
     }
     if ((m = /^\/md\/manga\/([\w-]+)$/.exec(p))) {
       calls.push(`mangadex ${m[1]}`);
@@ -111,7 +142,12 @@ export async function fakeMeta(): Promise<FakeMeta> {
       { name: 'Nudity', rank: 50, isAdult: true },
     ],
     characters: { edges: [{ role: 'MAIN', node: { name: { full: 'Jin' }, image: { large: img('jin.png') } } }] },
-    staff: { edges: [] },
+    staff: {
+      edges: [
+        { role: 'Story', node: { id: 501, name: { full: 'Writer A', native: '작가' }, image: { large: img('writer.png') }, siteUrl: 'https://anilist.co/staff/501' } },
+        { role: 'Translator (English)', node: { id: 502, name: { full: 'Trans Lator' }, image: { large: null } } },
+      ],
+    },
     relations: {
       edges: [
         { relationType: 'SEQUEL', node: { id: 1002, title: { english: 'Next' }, type: 'MANGA', format: 'MANGA' } },
@@ -134,9 +170,10 @@ export async function fakeMeta(): Promise<FakeMeta> {
     countryOfOrigin: 'KR',
     isAdult: false,
     coverImage: { extraLarge: img('poster2.png') },
-    tags: [],
+    startDate: { year: 2020, month: 5 },
+    tags: [{ name: 'Dungeon', rank: 70 }],
     characters: { edges: [] },
-    staff: { edges: [] },
+    staff: { edges: [{ role: 'Story & Art', node: { id: 501, name: { full: 'Writer A' } } }] },
     relations: { edges: [] },
     externalLinks: [],
   });
@@ -153,7 +190,7 @@ export async function fakeMeta(): Promise<FakeMeta> {
     coverImage: {},
     tags: [],
     characters: { edges: [] },
-    staff: { edges: [] },
+    staff: { edges: [{ role: 'Original Story', node: { id: 501, name: { full: 'Writer A' } } }] },
     relations: { edges: [] },
     externalLinks: [],
   });
@@ -172,10 +209,10 @@ export async function fakeMeta(): Promise<FakeMeta> {
     genres: [{ genre: 'Action' }, { genre: 'Fantasy' }],
     categories: [{ category: 'Tower', votes: 5 }],
     authors: [
-      { name: 'Writer A', type: 'Author' },
-      { name: 'Artist B', type: 'Artist' },
+      { name: 'Writer-A', author_id: 7001, type: 'Author' },
+      { name: 'Artist B (Studio X)', author_id: 7002, type: 'Artist' },
     ],
-    publishers: [],
+    publishers: [{ publisher_name: 'Big Webtoon', publisher_id: 9001, type: 'Original' }],
     related_series: [],
     url: 'https://www.mangaupdates.com/series/tower',
   });
@@ -196,6 +233,43 @@ export async function fakeMeta(): Promise<FakeMeta> {
     url: 'https://www.mangaupdates.com/series/lone',
     image: { url: { original: img('lone.png') } },
   });
+  // Writer A: on AniList (picture, works) and MangaUpdates; Artist B only on MangaUpdates; one publisher
+  staff.set(501, {
+    id: 501,
+    siteUrl: 'https://anilist.co/staff/501',
+    name: { full: 'Writer A', native: '작가', alternative: ['Writer-A'] },
+    image: { large: img('writer.png') },
+    description: 'Writes **towers**.',
+    primaryOccupations: ['Writer'],
+    dateOfBirth: { year: 1985, month: 3, day: 4 },
+    dateOfDeath: {},
+    yearsActive: [2012],
+    homeTown: 'Seoul',
+    staffMedia: {
+      pageInfo: { hasNextPage: false },
+      edges: [
+        { staffRole: 'Story', node: { id: 1003, title: { english: 'Tower of Tests' }, format: 'MANGA', startDate: { year: 2024, month: 1 } } },
+        {
+          staffRole: 'Story',
+          node: { id: 1500, title: { romaji: 'First Steps' }, format: 'MANGA', countryOfOrigin: 'KR', startDate: { year: 2012, month: 7 }, coverImage: { large: img('first.png') } },
+        },
+        { staffRole: 'Story', node: { id: 1501, title: { english: 'Naughty' }, format: 'MANGA', isAdult: true, startDate: { year: 2015 } } },
+      ],
+    },
+  });
+  authors.set(7002, {
+    id: 7002,
+    name: 'Artist B (Studio X)',
+    associated: [{ name: 'B Artist' }],
+    image: { url: { original: img('artistb.png') } },
+    birthplace: 'Busan',
+    url: 'https://www.mangaupdates.com/author/b',
+    series_list: [
+      { series_id: 50003, title: 'Tower of Tests', year: 2024 },
+      { series_id: 80001, title: 'Old Sketches', year: 2010, genres: ['Drama'] },
+    ],
+  });
+  publishers.set(9001, { publisher_id: 9001, name: 'Big Webtoon', type: 'Korean', info: 'A *big* one', url: 'https://www.mangaupdates.com/publisher/big', stats: { total_series: 3196 } });
   return {
     url: s.url,
     urls: { anilist: `${s.url}/anilist`, mangaupdates: `${s.url}/mu`, mangadex: `${s.url}/md` },
