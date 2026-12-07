@@ -1,20 +1,25 @@
 /**
- * The About tab of a series page: what it is about, tags, the reader's rating and lists, "Keep on this
- * device", cast, staff, related series, links and the details. The chapters have their own tab, so this
+ * The About tab of a series page: what it is about, tags (each opens the Library filtered to it), the
+ * reader's rating and lists, "Keep on this device", cast, staff (each opens their page), related series,
+ * links and the details (authors, artists and publishers open their pages too). The chapters have their own tab, so this
  * can take the room it needs.
  */
-import { useState } from 'react';
-import { View } from 'react-native';
+import { router } from 'expo-router';
+import { Fragment, type ReactNode, useState } from 'react';
+import { Platform, Pressable, View } from 'react-native';
 
-import { Links, People, Related, Section, Tags } from '@/components/SeriesExtras';
+import { personHref } from '@/components/People';
+import { Credits, Links, People, Related, Section, Tags } from '@/components/SeriesExtras';
 import { SeriesLists } from '@/components/SeriesLists';
 import { Button } from '@/components/ui/button';
 import { Loader } from '@/components/ui/loader';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import type { SeriesDetail } from '@/lib/api';
+import type { SeriesCredit, SeriesDetail } from '@/lib/api';
 import { mainCastFirst, staffByName } from '@/lib/metadata';
 import { formatBytes } from '@/lib/offline-types';
+import { creditFacts, staffCredits } from '@/lib/people';
+import { cn } from '@/lib/utils';
 
 export type Keep = {
   supported: boolean;
@@ -24,16 +29,43 @@ export type Keep = {
   onChange: (v: boolean) => void;
 };
 
-/** One fact of the Details list: a label and its value, side by side on wide screens. */
-function Fact({ label, value, wide }: { label: string; value: string; wide: boolean }) {
+/**
+ * One fact of the Details list: a label and its value, side by side on wide screens, one under the other
+ * on phones. Only the side-by-side value grows (flex-1): in a column, a growing Text has no height in the
+ * apps (Yoga gives it a basis of 0), which hid every value on phones before 1.9.0.
+ */
+const ALT_SHOWN = 6;
+
+function Fact({ label, value, wide, people, children }: { label: string; value?: string; wide: boolean; people?: SeriesCredit[]; children?: ReactNode }) {
   return (
-    <View className={wide ? 'flex-row gap-4 border-b-hairline border-border py-2.5' : 'gap-0.5 border-b-hairline border-border py-2.5'}>
+    <View className={wide ? 'flex-row gap-4 border-b-hairline border-border py-2.5' : 'gap-1 border-b-hairline border-border py-2.5'}>
       <Text variant="caption-strong" className={wide ? 'w-40 text-muted-foreground' : 'text-muted-foreground'}>
         {label}
       </Text>
-      <Text variant="ui" className="min-w-0 flex-1">
-        {value}
-      </Text>
+      {people ? (
+        <View className={cn('flex-row flex-wrap items-center', wide && 'min-w-0 flex-1')}>
+          {people.map((p, i) => (
+            <Fragment key={p.id}>
+              <Pressable
+                testID={`fact-person-${p.id}`}
+                role="link"
+                accessibilityLabel={`${p.name}, open their page`}
+                onPress={() => router.push(personHref(p.id))}
+                className={Platform.select({ web: 'cursor-pointer' })}>
+                <Text variant="ui" className="underline">
+                  {p.name}
+                </Text>
+              </Pressable>
+              {i < people.length - 1 ? <Text variant="ui">, </Text> : null}
+            </Fragment>
+          ))}
+        </View>
+      ) : (
+        <View className={wide ? 'min-w-0 flex-1' : undefined}>
+          <Text variant="ui">{value}</Text>
+          {children}
+        </View>
+      )}
     </View>
   );
 }
@@ -45,6 +77,8 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
     sub: p.role,
     person: p,
   }));
+  // 1.9.0 servers send credits: people with pages of their own. Older ones: names, and AniList links.
+  const credits = s.credits;
   const staffList = staffByName(s.staff);
   const staff = staffList.some((x) => x.person.image)
     ? staffList.map((x) => ({
@@ -53,14 +87,23 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
         person: x.person,
       }))
     : [];
+  const staffPeople = staffCredits(credits);
   const alt = s.alt_titles.filter((t) => t && t !== s.title);
-  const facts: [string, string][] = [];
-  if (alt.length) facts.push(['Also known as', alt.join('\n')]);
-  if (s.authors.length) facts.push([s.authors.length === 1 ? 'Author' : 'Authors', s.authors.join(', ')]);
-  if (s.artists.length) facts.push([s.artists.length === 1 ? 'Artist' : 'Artists', s.artists.join(', ')]);
-  const publishers = (s.publishers ?? []).map((p) => p.name).filter(Boolean);
-  if (publishers.length) facts.push([publishers.length === 1 ? 'Publisher' : 'Publishers', publishers.join(', ')]);
-  if (s.volumes) facts.push(['Volumes', String(s.volumes)]);
+  const facts: { label: string; value?: string; people?: SeriesCredit[] }[] = [];
+  // some series have 40 other titles: the first few, all of them on request
+  const [allAlt, setAllAlt] = useState(false);
+  if (alt.length) facts.push({ label: 'Also known as', value: (allAlt ? alt : alt.slice(0, ALT_SHOWN)).join('\n') });
+  if (credits) {
+    for (const f of creditFacts(credits)) facts.push(f);
+  } else {
+    if (s.authors.length) facts.push({ label: s.authors.length === 1 ? 'Author' : 'Authors', value: s.authors.join(', ') });
+    if (s.artists.length) facts.push({ label: s.artists.length === 1 ? 'Artist' : 'Artists', value: s.artists.join(', ') });
+    const publishers = (s.publishers ?? []).map((p) => p.name).filter(Boolean);
+    if (publishers.length) facts.push({ label: publishers.length === 1 ? 'Publisher' : 'Publishers', value: publishers.join(', ') });
+  }
+  if (s.volumes) facts.push({ label: 'Volumes', value: String(s.volumes) });
+  const staffRow = credits ? <Credits title="Staff" people={staffPeople} testID="staff" /> : <People title="Staff" people={staff} testID="staff" />;
+  const hasStaff = credits ? staffPeople.length > 0 : staff.length > 0;
   const long = (s.description?.length ?? 0) > (wide ? 640 : 280); // about six lines
 
   return (
@@ -104,19 +147,17 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
         </View>
       ) : null}
 
-      {wide && cast.length && staff.length ? (
+      {wide && cast.length && hasStaff ? (
         <View className="flex-row gap-10">
           <View className="min-w-0 flex-[3]">
             <People title="Cast" people={cast} testID="characters" />
           </View>
-          <View className="min-w-0 flex-[2]">
-            <People title="Staff" people={staff} testID="staff" />
-          </View>
+          <View className="min-w-0 flex-[2]">{staffRow}</View>
         </View>
       ) : (
         <>
           <People title="Cast" people={cast} testID="characters" />
-          <People title="Staff" people={staff} testID="staff" />
+          {staffRow}
         </>
       )}
       <Related relations={s.relations} />
@@ -124,8 +165,19 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
       {facts.length ? (
         <Section title="Details">
           <View testID="series-details">
-            {facts.map(([label, value]) => (
-              <Fact key={label} label={label} value={value} wide={wide} />
+            {facts.map((f) => (
+              <Fact key={f.label} label={f.label} value={f.value} people={f.people} wide={wide}>
+                {f.label === 'Also known as' && alt.length > ALT_SHOWN ? (
+                  <Button
+                    testID="more-titles"
+                    variant="link"
+                    size="sm"
+                    title={allAlt ? 'Fewer titles' : `${alt.length - ALT_SHOWN} more titles`}
+                    onPress={() => setAllAlt(!allAlt)}
+                    className="h-7 self-start px-0"
+                  />
+                ) : null}
+              </Fact>
             ))}
           </View>
         </Section>

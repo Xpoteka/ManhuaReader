@@ -164,7 +164,7 @@ describe('the library folder', () => {
     assert.equal(s.status, 200);
     assert.equal(s.body.metadata, 'ready');
     assert.equal(s.body.description, 'A test');
-    assert.deepEqual(s.body.authors, ['Writer A']);
+    assert.deepEqual(s.body.authors, ['Writer-A', 'H-goon']);
     assert.match(s.body.banner, /^\/api\/series\/3\/art\/banner\?v=\w+$/);
     assert.match(s.body.characters[0].image, /^\/api\/series\/3\/art\/character-0\?v=/);
     assert.deepEqual(

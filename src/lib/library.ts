@@ -8,8 +8,19 @@ export type ReadState = 'any' | 'unread' | 'new' | 'reading' | 'finished';
 /** When the newest chapter arrived. */
 export type ReleasedWithin = 'any' | 'day' | 'week' | 'month';
 
-/** `mine`: the reader's own statuses (Reading, Plan to read, ...); missing in views saved before 1.7.0. */
-export type LibraryFilters = { read: ReadState; released: ReleasedWithin; status: string[]; types: string[]; genres: string[]; mine?: ListStatus[] };
+/**
+ * `mine`: the reader's own statuses (Reading, Plan to read, ...); missing in views saved before 1.7.0.
+ * `tags`: AniList and MangaUpdates tags (1.8.0), a tag on a series page opens the Library with it.
+ */
+export type LibraryFilters = {
+  read: ReadState;
+  released: ReleasedWithin;
+  status: string[];
+  types: string[];
+  genres: string[];
+  mine?: ListStatus[];
+  tags?: string[];
+};
 
 /** The reader's own status for a series in My library, in the order the apps show them. */
 export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[] = [
@@ -23,7 +34,7 @@ export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[]
 export const myStatusLabel = (s: ListStatus | null | undefined) => MY_STATUSES.find((x) => x.value === s)?.label ?? null;
 export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters };
 
-export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [], mine: [] };
+export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [], mine: [], tags: [] };
 export const DEFAULT_VIEW: LibraryView = { sort: 'title', reverse: false, filters: NO_FILTERS };
 
 export const SORTS: { value: LibrarySort; label: string; line: string }[] = [
@@ -48,7 +59,8 @@ export function activeFilters(f: LibraryFilters): number {
     (f.status.length ? 1 : 0) +
     (f.types.length ? 1 : 0) +
     (f.genres.length ? 1 : 0) +
-    (f.mine?.length ? 1 : 0)
+    (f.mine?.length ? 1 : 0) +
+    (f.tags?.length ? 1 : 0)
   );
 }
 
@@ -64,6 +76,8 @@ export function matches(s: SeriesCard, f: LibraryFilters, now = Date.now()): boo
   if (f.types.length && !f.types.includes(normal(s.type))) return false;
   if (f.genres.length && !s.genres.some((g) => f.genres.includes(g))) return false;
   if (f.mine?.length && !(s.my_status && f.mine.includes(s.my_status))) return false;
+  // a tag can also be a genre (MangaUpdates' categories): either counts
+  if (f.tags?.length && !f.tags.some((t) => s.tags?.includes(t) || s.genres.includes(t))) return false;
   return true;
 }
 
@@ -78,6 +92,7 @@ export function filterChoices(list: SeriesCard[]): {
   types: [string, number][];
   genres: [string, number][];
   mine: [ListStatus, number][];
+  tags: [string, number][];
 } {
   const count = (pick: (s: SeriesCard) => string[]) => {
     const m = new Map<string, number>();
@@ -90,13 +105,17 @@ export function filterChoices(list: SeriesCard[]): {
     genres: count((s) => s.genres),
     // the reader's own statuses: always in this order, only those some series has
     mine: MY_STATUSES.map((m): [ListStatus, number] => [m.value, list.filter((s) => s.my_status === m.value).length]).filter(([, n]) => n > 0),
+    tags: count((s) => s.tags ?? []),
   };
 }
 
-/** Search, filters and sorting of a library grid (the server sends it A to Z). */
-export function applyView(list: SeriesCard[], view: LibraryView, query = '', now = Date.now()): SeriesCard[] {
+/**
+ * Search, filters and sorting of a library grid (the server sends it A to Z). The search matches titles;
+ * `found` adds the series the server's search found by other titles, people and tags.
+ */
+export function applyView(list: SeriesCard[], view: LibraryView, query = '', now = Date.now(), found?: Set<number>): SeriesCard[] {
   const q = query.trim().toLowerCase();
-  const out = list.filter((s) => (!q || s.title.toLowerCase().includes(q)) && matches(s, view.filters, now));
+  const out = list.filter((s) => (!q || s.title.toLowerCase().includes(q) || !!found?.has(s.id)) && matches(s, view.filters, now));
   const by = (key: (s: SeriesCard) => string | number) => (a: SeriesCard, b: SeriesCard) => {
     const x = key(a);
     const y = key(b);

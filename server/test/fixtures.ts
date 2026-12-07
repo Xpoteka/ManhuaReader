@@ -74,9 +74,18 @@ export function zip(entries: { name: string; data: Buffer | string; deflate?: bo
   return Buffer.concat([...locals, cdBuf, end]);
 }
 
-export function comicInfo(f: { series?: string; number?: number; title?: string; age?: string; summary?: string; writer?: string }): string {
+export function comicInfo(f: {
+  series?: string;
+  number?: number;
+  title?: string;
+  age?: string;
+  summary?: string;
+  writer?: string;
+  penciller?: string;
+  genre?: string;
+}): string {
   const tag = (k: string, v: unknown) => (v === undefined ? '' : `  <${k}>${String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</${k}>\n`);
-  return `<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>\n${tag('Series', f.series)}${tag('Number', f.number)}${tag('Title', f.title)}${tag('Summary', f.summary)}${tag('Writer', f.writer)}${tag('AgeRating', f.age)}</ComicInfo>\n`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<ComicInfo>\n${tag('Series', f.series)}${tag('Number', f.number)}${tag('Title', f.title)}${tag('Summary', f.summary)}${tag('Writer', f.writer)}${tag('Penciller', f.penciller)}${tag('Genre', f.genre)}${tag('AgeRating', f.age)}</ComicInfo>\n`;
 }
 
 /** A chapter as a CBZ: `pages` pictures 100x200 (the last one 100x900), named so the pages differ. */

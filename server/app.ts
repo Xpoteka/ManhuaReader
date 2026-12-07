@@ -21,7 +21,8 @@ import { Chaptarr } from './chaptarr.ts';
 import { originOf } from './net.ts';
 import { Library, LIBRARY_KINDS, type LibraryKind, type Series } from './library.ts';
 import { ListSync } from './listsync.ts';
-import { Metadata, type MetadataUrls } from './metadata.ts';
+import { artVersion, Metadata, type MetadataUrls } from './metadata.ts';
+import { nameKey, People, type PeopleRole } from './people.ts';
 import {
   advanceStatus,
   brief,
@@ -175,7 +176,16 @@ export function createApp(opts: AppOptions) {
   const showAdultDefault = () => settings.get('show_adult_default') === '1';
   const hides = (u: User) => hidesAdult(u, showAdultDefault());
   const metadataOn = () => settings.get('metadata') !== '0';
-  const library = new Library({ db, defaultPaths: opts.libraryPaths, onChange: () => metadata.schedule(2_000) });
+  const library = new Library({
+    db,
+    defaultPaths: opts.libraryPaths,
+    onChange: (ids) => {
+      metadata.schedule(2_000);
+      // new series get their credits; changed ones without metadata read their ComicInfo.xml again
+      people.backfill();
+      people.index(ids.filter((id) => !metadata.data(id)));
+    },
+  });
   if (!settings.get('book_libraries_seeded')) {
     for (const p of opts.bookPaths ?? []) if (p.trim()) library.addLibrary(p.trim(), false, 'books');
     settings.set('book_libraries_seeded', '1');
@@ -195,6 +205,8 @@ export function createApp(opts: AppOptions) {
     background: opts.metadataBackground,
     enabled: metadataOn,
   });
+  const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir });
+  people.backfill();
   const lists = new ListSync({ db, settings, library, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
   const timers: ReturnType<typeof setInterval>[] = [];
   if (opts.listSyncEveryMs) timers.push(setInterval(() => void lists.syncAll(), opts.listSyncEveryMs));
@@ -880,7 +892,193 @@ export function createApp(opts: AppOptions) {
     const shelf = shelfIds(db, ctx.user.id);
     const pick = scope === 'mine' ? series.filter((s) => shelf.has(s.id)) : series.filter((s) => all || s.chapter_list.length);
     const statuses = shelfStatuses(db, ctx.user.id);
-    return pick.map((s) => card(s, progress, shelf, statuses));
+    const hide = hides(ctx.user);
+    return pick.map((s) => ({ ...card(s, progress, shelf, statuses), tags: tagNames(s.id, hide) }));
+  });
+
+  /** A series' tag names (1.8.0, for the Library's tag filter); 18+ tags not for those who hide 18+. */
+  function tagNames(seriesId: number, hide: boolean): string[] {
+    return (metadata.data(seriesId)?.tags ?? []).filter((t) => !(hide && t.adult)).map((t) => t.name);
+  }
+
+  /** May this user see this series? */
+  function seesSeries(user: User): (id: number) => boolean {
+    const hide = hides(user);
+    return (id) => {
+      const s = library.seriesById(id);
+      return !!s && !(hide && s.adult);
+    };
+  }
+
+  /**
+   * The Library's search beyond titles (1.8.0): other titles, people and companies, tags and genres.
+   * The app matches titles itself (also offline); this adds the rest, and the people who match.
+   */
+  router.get('/api/search', 'user', (ctx) => {
+    const q = (ctx.url.searchParams.get('q') ?? '').trim();
+    if (q.length < 2) return { series: [], people: [], people_total: 0, tags: [] };
+    const low = q.toLowerCase();
+    const sees = seesSeries(ctx.user);
+    const hide = hides(ctx.user);
+    const hits = new Map<number, { id: number; field: string; text: string }>();
+    const tagCounts = new Map<string, number>();
+    for (const s of visibleSeries(ctx.user)) {
+      if (s.title.toLowerCase().includes(low)) continue; // the app finds those
+      const facts = metadata.facts(s.id);
+      const alt = facts?.alt_titles.find((t) => t.toLowerCase().includes(low));
+      if (alt) {
+        hits.set(s.id, { id: s.id, field: 'title', text: alt });
+        continue;
+      }
+      const tag = tagNames(s.id, hide).find((t) => t.toLowerCase().includes(low)) ?? s.genres.find((g) => g.toLowerCase().includes(low));
+      if (tag) hits.set(s.id, { id: s.id, field: 'tag', text: tag });
+    }
+    for (const s of visibleSeries(ctx.user)) {
+      for (const t of new Set([...tagNames(s.id, hide), ...s.genres])) if (t.toLowerCase().includes(low)) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+    }
+    for (const [id, name] of people.seriesByName(q)) if (!hits.has(id) && sees(id) && !library.seriesById(id)!.title.toLowerCase().includes(low)) hits.set(id, { id, field: 'person', text: name });
+    const found = people.list({ visible: sees, q, sort: 'works' });
+    const k = nameKey(q);
+    return {
+      series: [...hits.values()],
+      people: found.slice(0, 12),
+      people_total: found.length,
+      tags: [...tagCounts.entries()]
+        .sort((a, b) => Number(nameKey(b[0]) === k) - Number(nameKey(a[0]) === k) || b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 8)
+        .map(([name, count]) => ({ name, count })),
+    };
+  });
+
+  // ------------------------------------------------------------------ people and companies (1.8.0)
+
+  router.get('/api/people', 'user', (ctx) => {
+    const q = ctx.url.searchParams;
+    const role = q.get('role') || null;
+    if (role && !['author', 'artist', 'staff', 'publisher'].includes(role)) throw new HttpError(400, 'role is author, artist, staff or publisher');
+    const sort = q.get('sort') === 'works' ? 'works' : 'name';
+    const limit = int(q.get('limit'), 'limit', { min: 1, max: 500, fallback: 100 });
+    const offset = int(q.get('offset'), 'offset', { min: 0, max: 1_000_000, fallback: 0 });
+    const all = people.list({ visible: seesSeries(ctx.user), q: q.get('q') ?? '', role: role as PeopleRole | null, sort });
+    return { total: all.length, people: all.slice(offset, offset + limit) };
+  });
+
+  /** Somebody visible to this user: credited on a series they may see. */
+  function personOr404(user: User, id: number) {
+    const r = people.row(id);
+    const sees = seesSeries(user);
+    if (!r || !people.credits(id).some((c) => sees(c.series_id))) throw new HttpError(404, 'Nobody by that id');
+    return r;
+  }
+
+  router.get('/api/people/:id', 'user', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    personOr404(ctx.user, id);
+    await people.ensure(id, 8_000);
+    const r = people.row(id)!;
+    const sees = seesSeries(ctx.user);
+    const hide = hides(ctx.user);
+    const credits = people.credits(id).filter((c) => sees(c.series_id));
+    const roles = new Map<number, string[]>();
+    for (const c of credits) {
+      const list = roles.get(c.series_id) ?? [];
+      if (!list.includes(c.role)) list.push(c.role);
+      roles.set(c.series_id, list);
+    }
+    const ids = [...roles.keys()];
+    const progress = progressMap(db, ctx.user.id, ids);
+    const shelf = shelfIds(db, ctx.user.id);
+    const statuses = shelfStatuses(db, ctx.user.id);
+    const d = people.details(r);
+    const onServer = new Map<string, number>();
+    const works: Record<string, unknown>[] = ids.map((sid) => {
+      const s = library.seriesById(sid)!;
+      const m = metadata.row(sid);
+      const md = metadata.data(sid);
+      if (m?.anilist_id) onServer.set(`al:${m.anilist_id}`, sid);
+      if (m?.mangaupdates_id) onServer.set(`mu:${m.mangaupdates_id}`, sid);
+      onServer.set(`t:${nameKey(s.title)}`, sid);
+      const c = card(s, progress, shelf, statuses);
+      return {
+        series_id: sid,
+        title: s.title,
+        date: md?.start_date ?? s.year ?? null,
+        roles: roles.get(sid)!,
+        type: s.type,
+        format: null,
+        status: s.status,
+        cover: s.cover,
+        poster: s.poster,
+        image: null,
+        url: null,
+        adult: !!s.adult,
+        chapters: c.chapters,
+        unread: c.unread,
+        in_library: c.in_library,
+        my_status: c.my_status,
+      };
+    });
+    (d?.works ?? []).forEach((w, i) => {
+      if (hide && w.adult) return;
+      const sid =
+        (w.anilist_id && onServer.get(`al:${w.anilist_id}`)) || (w.mangaupdates_id && onServer.get(`mu:${w.mangaupdates_id}`)) || onServer.get(`t:${nameKey(w.title)}`);
+      if (sid) {
+        // the same work: what the site knows fills in a date and roles the series doesn't have
+        const mine = works.find((x) => x.series_id === sid)!;
+        mine.date ??= w.date;
+        return;
+      }
+      works.push({
+        series_id: null,
+        title: w.title,
+        date: w.date,
+        roles: w.roles,
+        type: w.country ? ({ KR: 'Manhwa', CN: 'Manhua', TW: 'Manhua', HK: 'Manhua', JP: 'Manga' } as Record<string, string>)[w.country] ?? null : null,
+        format: w.format,
+        status: w.status,
+        cover: null,
+        poster: null,
+        image: w.image ? `/api/people/${id}/art/work-${i}?v=${artVersion(w.image)}` : null,
+        url: w.url,
+        adult: w.adult,
+      });
+    });
+    // oldest first; works without a date at the end, A to Z
+    const when = (w: Record<string, unknown>) => (typeof w.date === 'string' && w.date ? w.date : '9999');
+    works.sort((a, b) => when(a).localeCompare(when(b)) || String(a.title).localeCompare(String(b.title)));
+    const brief = people.list({ visible: sees }).find((p) => p.id === id) ?? null;
+    return {
+      ...(brief ?? { id, name: r.name, native: r.native, kind: r.kind, roles: [], author: false, artist: false, works: ids.length, image: people.pictureOf(r) }),
+      alt_names: d?.alt_names ?? [],
+      description: d?.description ?? null,
+      born: d?.born ?? null,
+      died: d?.died ?? null,
+      hometown: d?.hometown ?? null,
+      years_active: d?.years_active ?? null,
+      occupations: d?.occupations ?? [],
+      company_type: d?.company_type ?? null,
+      links: d?.links ?? [],
+      works_total: d?.works_total ?? null,
+      details: people.state(r),
+      works,
+    };
+  });
+
+  router.get('/api/people/:id/picture', 'media', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    personOr404(ctx.user, id);
+    const img = await people.image(id, 'picture');
+    if (!img) throw new HttpError(404, 'No picture');
+    return sendBytes(ctx, img.data, img.type, 'private, max-age=2592000, immutable');
+  });
+
+  router.get('/api/people/:id/art/:name', 'media', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    if (!/^work-\d{1,3}$/.test(ctx.params.name)) throw new HttpError(404, 'No such picture');
+    personOr404(ctx.user, id);
+    const img = await people.image(id, ctx.params.name);
+    if (!img) throw new HttpError(404, 'No such picture');
+    return sendBytes(ctx, img.data, img.type, 'private, max-age=2592000, immutable');
   });
 
   router.put('/api/shelf/:id', 'user', async (ctx) => {
@@ -1026,6 +1224,7 @@ export function createApp(opts: AppOptions) {
     return {
       ...d,
       ...card(s, progress, shelf, shelfStatuses(db, ctx.user.id)),
+      credits: people.forSeries(id, seesSeries(ctx.user)),
       total_chapters: Math.max(s.chapter_list.length, s.latest_chapter ? Math.floor(s.latest_chapter) : 0),
       my_rating: lists.rating(ctx.user.id, id),
       tags: d.tags.filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
@@ -1706,5 +1905,5 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     metadata.stop();
   }
 
-  return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, db, lists, close, setupCode: () => setupCode };
+  return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, people, db, lists, close, setupCode: () => setupCode };
 }

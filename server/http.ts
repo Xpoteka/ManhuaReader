@@ -1,5 +1,6 @@
 /** A small router and helpers on top of node:http (no framework, no dependencies). */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { gzipSync } from 'node:zlib';
 
 import type { Session, User } from './auth.ts';
 import type { Origin } from './net.ts';
@@ -110,11 +111,19 @@ export async function readJson(req: IncomingMessage, limit = 4 * 1024 * 1024): P
 }
 
 export function sendJson(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}): void {
-  const body = data === undefined ? '' : JSON.stringify(data);
+  let body: string | Buffer = data === undefined ? '' : JSON.stringify(data);
+  const extra: Record<string, string> = {};
+  // big answers (the library with tags, a person's works) go gzipped to apps that take it
+  if (body.length > 2048 && /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] ?? ''))) {
+    body = gzipSync(body, { level: 6 });
+    extra['Content-Encoding'] = 'gzip';
+    extra.Vary = 'Accept-Encoding';
+  }
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Content-Length': Buffer.byteLength(body),
+    ...extra,
     ...headers,
   });
   res.end(res.req?.method === 'HEAD' ? undefined : body);

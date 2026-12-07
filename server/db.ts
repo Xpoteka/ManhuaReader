@@ -240,6 +240,40 @@ const MIGRATIONS: string[] = [
   // 9: 1.7.0. The reader's own status for each series in My library (Reading, Plan to read, Completed,
   // Paused, Dropped). Empty: worked out from what was read, the first time it is needed.
   `ALTER TABLE shelf ADD COLUMN status TEXT;`,
+  // 10: 1.8.0. The people and companies behind the series (authors, artists, staff, publishers), one row
+  // each however many series and sites name them, and who did what on which series.
+  `CREATE TABLE people (
+     id INTEGER PRIMARY KEY,
+     kind TEXT NOT NULL CHECK (kind IN ('person', 'company')),
+     name TEXT NOT NULL,
+     native TEXT,
+     key TEXT NOT NULL,
+     sorted_key TEXT NOT NULL,
+     anilist_id INTEGER,
+     mangaupdates_id INTEGER,
+     image_url TEXT,
+     details TEXT,
+     fetched_at TEXT,
+     error TEXT
+   );
+   CREATE INDEX people_key ON people(kind, key);
+   CREATE INDEX people_sorted_key ON people(kind, sorted_key);
+   CREATE UNIQUE INDEX people_anilist ON people(anilist_id) WHERE anilist_id IS NOT NULL;
+   CREATE UNIQUE INDEX people_mangaupdates ON people(kind, mangaupdates_id) WHERE mangaupdates_id IS NOT NULL;
+   CREATE TABLE series_people (
+     series_id INTEGER NOT NULL REFERENCES lib_series(id) ON DELETE CASCADE,
+     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+     role TEXT NOT NULL,
+     position INTEGER NOT NULL,
+     PRIMARY KEY (series_id, person_id, role)
+   );
+   CREATE INDEX series_people_person ON series_people(person_id);
+   CREATE TABLE people_names (
+     key TEXT NOT NULL,
+     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+     PRIMARY KEY (key, person_id)
+   );
+   CREATE INDEX people_names_person ON people_names(person_id);`,
 ];
 
 export type Db = DatabaseSync;

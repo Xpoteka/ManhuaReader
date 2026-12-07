@@ -64,6 +64,8 @@ function Navigation() {
           <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Library' }} />
           <Stack.Screen name="series/[id]" options={{ title: '', headerShown: false }} />
           <Stack.Screen name="more/[kind]" options={{ title: '', headerShown: false }} />
+          <Stack.Screen name="people/index" options={{ title: 'People', headerShown: false }} />
+          <Stack.Screen name="people/[id]" options={{ title: '', headerShown: false }} />
           <Stack.Screen name="requests" options={{ title: 'Ask for a series', headerShown: false }} />
           <Stack.Screen name="updates" options={{ headerShown: false }} />
           <Stack.Screen name="read/[id]" options={{ headerShown: false, animation: 'fade' }} />

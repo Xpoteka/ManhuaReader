@@ -1,8 +1,9 @@
 /**
  * The Library's sort and filter sheets. Sort: one of six orders, and which way round. Filters: the
- * reader's own status (My library), reading state, when the newest chapter came, status, type and genres (only the values the library has, most
- * common first). Filters of different kinds all have to match; within one kind, any value does.
+ * reader's own status (My library), reading state, when the newest chapter came, status, type, genres and tags (only the values the
+ * library has, most common first). Filters of different kinds all have to match; within one kind, any value does.
  */
+import { useState } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import {
@@ -131,6 +132,11 @@ export function FilterSheet({
   const choices = filterChoices(series);
   const flip = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const mine: ListStatus[] = filters.mine ?? [];
+  const tags = filters.tags ?? [];
+  const [allTags, setAllTags] = useState(false);
+  // the picked tags first, then the most common ones; all of them on request
+  const tagChoices = [...choices.tags.filter(([v]) => tags.includes(v)), ...choices.tags.filter(([v]) => !tags.includes(v)).slice(0, allTags ? undefined : 30)];
+  for (const t of tags) if (!tagChoices.some(([v]) => v === t)) tagChoices.unshift([t, 0]);
   const n = activeFilters(filters);
   return (
     <SheetFrame visible={visible} onClose={onClose} testID="filter-sheet">
@@ -213,6 +219,28 @@ export function FilterSheet({
             ))}
           </Group>
         ) : null}
+        {tagChoices.length ? (
+          <Group title="Tags, any of">
+            {tagChoices.map(([v, count]) => (
+              <FilterChip
+                key={v}
+                testID={`filter-tag-${v}`}
+                label={`${v} ${count}`}
+                active={tags.includes(v)}
+                onPress={() => onChange({ ...filters, tags: flip(tags, v) })}
+              />
+            ))}
+            {choices.tags.length > 30 + tags.length ? (
+              <Button
+                testID="filter-tags-more"
+                variant="link"
+                size="sm"
+                title={allTags ? 'Fewer tags' : `All ${choices.tags.length} tags`}
+                onPress={() => setAllTags(!allTags)}
+              />
+            ) : null}
+          </Group>
+        ) : null}
       </ScrollView>
       <View className="px-3 pt-2">
         <Button testID="filters-done" title={shown === 1 ? 'Show 1 series' : `Show ${shown} series`} onPress={onClose} />
@@ -237,6 +265,8 @@ export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; 
   for (const v of filters.status) chips.push({ key: `s-${v}`, label: labelOf(v), off: { ...filters, status: filters.status.filter((x) => x !== v) } });
   for (const v of filters.types) chips.push({ key: `t-${v}`, label: labelOf(v), off: { ...filters, types: filters.types.filter((x) => x !== v) } });
   for (const v of filters.genres) chips.push({ key: `g-${v}`, label: v, off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });
+  for (const v of filters.tags ?? [])
+    chips.push({ key: `tag-${v}`, label: `Tag: ${v}`, off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
   if (!chips.length) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-2" testID="active-filters">

@@ -4,13 +4,15 @@ import { router } from 'expo-router';
 import { ReactNode, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
-import type { ExternalLink, Person, Relation, Tag } from '@/lib/api';
+import type { ExternalLink, Person, Relation, SeriesCredit, Tag } from '@/lib/api';
+import { libraryHref } from '@/lib/links';
 import { relationLabel, spoilerCount, visibleTags } from '@/lib/metadata';
 import { useSession } from '@/lib/session';
 import { stockFor, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
 import { BlankCover } from './Cover';
+import { PersonPicture, personHref } from './People';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Icon } from './ui/icon';
@@ -56,6 +58,23 @@ const open = (url: string | null) => {
   if (url) void Linking.openURL(url);
 };
 
+/** Everything on the server with this tag: the Library, Everything, only this tag filtered. */
+const openTag = (name: string) => router.push(libraryHref({ scope: 'server', tag: name, q: '' }));
+
+/** A tag that opens the Library filtered to it. */
+function TagLink({ name, children, label }: { name: string; children: ReactNode; label?: string }) {
+  return (
+    <Pressable
+      testID={`tag-${name}`}
+      role="link"
+      accessibilityLabel={label ?? `Everything tagged ${name}`}
+      onPress={() => openTag(name)}
+      className={cn('rounded-sm active:opacity-60', Platform.select({ web: 'cursor-pointer hover:opacity-70' }))}>
+      {children}
+    </Pressable>
+  );
+}
+
 export function Tags({ tags, genres }: { tags?: Tag[]; genres: string[] }) {
   const [spoilers, setSpoilers] = useState(false);
   const shown = visibleTags(tags, spoilers, spoilers ? undefined : 18);
@@ -64,13 +83,17 @@ export function Tags({ tags, genres }: { tags?: Tag[]; genres: string[] }) {
   return (
     <View className="flex-row flex-wrap items-center gap-1.5" testID="tags">
       {(shown.length ? [] : genres).map((g) => (
-        <Badge key={g} label={g} />
+        <TagLink key={g} name={g}>
+          <Badge label={g} />
+        </TagLink>
       ))}
       {shown.map((t) => (
-        <Badge key={t.name} variant={t.spoiler ? 'destructive' : 'outline'}>
-          <Text>{t.name}</Text>
-          {t.rank != null ? <Text className="font-sans text-muted-foreground">{t.rank}%</Text> : null}
-        </Badge>
+        <TagLink key={t.name} name={t.name}>
+          <Badge variant={t.spoiler ? 'destructive' : 'outline'}>
+            <Text>{t.name}</Text>
+            {t.rank != null ? <Text className="font-sans text-muted-foreground">{t.rank}%</Text> : null}
+          </Badge>
+        </TagLink>
       ))}
       {hidden ? (
         <Button
@@ -108,6 +131,38 @@ export function People({ title, people, testID }: { title: string; people: { nam
                   {sub}
                 </Text>
               ) : null}
+            </View>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </Section>
+  );
+}
+
+/** Staff with their own pages (1.9.0): 4:5 pictures, or initials, that open the person's page. */
+export function Credits({ title, people, testID }: { title: string; people: SeriesCredit[]; testID?: string }) {
+  if (!people.length) return null;
+  return (
+    <Section
+      title={title}
+      right={<Button testID="all-people" variant="link" size="sm" title="All people" onPress={() => router.push('/people')} className="h-[26px]" />}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 pr-4" testID={testID}>
+        {people.slice(0, 30).map((p) => (
+          <Pressable
+            key={p.id}
+            testID={`credit-${p.id}`}
+            role="link"
+            accessibilityLabel={`${p.name}, ${p.credited.join(', ')}`}
+            onPress={() => router.push(personHref(p.id))}
+            className={cn('w-[76px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
+            <PersonPicture person={p} size={76} />
+            <View>
+              <Text numberOfLines={2} variant="caption-strong">
+                {p.name}
+              </Text>
+              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                {p.credited.join(', ')}
+              </Text>
             </View>
           </Pressable>
         ))}
