@@ -509,7 +509,7 @@ test('calendar: one agenda, what arrived above Today and what is coming below it
   // no switches: everything on one list
   await expect(page.getByTestId('calendar-coming')).toHaveCount(0);
   await expect(page.getByTestId('calendar-mine')).toHaveCount(0);
-  // Today: what this server got today (the seed's chapters came 10 hours apart, so how many of them
+  // Today: what this server got today (the seed's chapters came 13 hours apart, so how many of them
   // fall on today depends on the time the test runs: only the newest is sure to)
   const today = page.getByTestId('agenda-day-today');
   await expect(today).toContainText('Today');
