@@ -9,6 +9,8 @@ export type Direction = 'ltr' | 'rtl';
 export type ThemeChoice = 'system' | 'dark' | 'light';
 /** The page of the book reader (1.6.0). */
 export type BookTheme = 'paper' | 'sepia' | 'night';
+/** How an EPUB is read: a page at a time, or one long scroll (1.6.1). */
+export type BookFlow = 'pages' | 'scroll';
 /** What the Library shows: manhua, ebooks or audiobooks (1.6.0). */
 export type LibraryKindPick = 'comics' | 'ebook' | 'audiobook';
 
@@ -38,6 +40,7 @@ export type Prefs = {
   /** Books: text size in percent, the page's colours, and the line spacing (1.6.0). */
   bookFont: number;
   bookTheme: BookTheme;
+  bookFlow: BookFlow;
   /** Audiobooks: playback speed, and how far the skip buttons jump (seconds). */
   audioRate: number;
   skipSeconds: number;
@@ -62,6 +65,7 @@ export const DEFAULT_PREFS: Prefs = {
   libraryView: DEFAULT_VIEW,
   bookFont: 100,
   bookTheme: 'paper',
+  bookFlow: 'pages',
   audioRate: 1,
   skipSeconds: 30,
   libraryKind: 'comics',

@@ -83,20 +83,38 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
     };
   }, []);
 
+  /** The reader dragged the strip since the last restore began: their place wins over the saved one. */
+  const dragged = useRef(false);
+  /** A scroll event came in since the restore began (the list moved: by the restore, or by the reader). */
+  const moved = useRef(false);
   const restore = useCallback(() => {
     const { tops: t, heights: h } = geometry.current;
     const y = scrollFor(t, h, place.current.index, place.current.offset);
     restoring.current = y;
+    dragged.current = false;
+    moved.current = false;
     list.current?.scrollToOffset({ offset: y, animated: false });
-    // The list may never get there (the strip is shorter, or it is there already and sends no event),
-    // or the reader scrolled meanwhile: soon, whatever is on screen is the place.
-    setTimeout(() => {
+    // The list may not take the scroll yet (on the phones a list that has not been laid out ignores it),
+    // never get there (the strip is shorter), or be there already and send no event. Ask again for a
+    // while (1.6.1: once was not enough on the phones, and the reader opened at the first page); once the
+    // reader drags, or time is up, whatever is on screen is the place.
+    let tries = 0;
+    const check = () => {
       if (!mounted.current || restoring.current !== y) return;
+      const there = Math.abs(seenY.current - y) <= 2;
+      // nothing moved at all: the list did not take the scroll, so ask again
+      if (!there && !dragged.current && !moved.current && tries < 12) {
+        tries++;
+        list.current?.scrollToOffset({ offset: y, animated: false });
+        setTimeout(check, 150);
+        return;
+      }
       restoring.current = null;
       scrollY.current = seenY.current;
       if (Math.abs(seenY.current - y) > 40) scrollStartRef.current(); // the reader scrolled meanwhile
       reportRef.current();
-    }, 250);
+    };
+    setTimeout(check, 250);
   }, []);
 
   // Open at the saved place, and keep it when the width changes or a page above it gets its real size.
@@ -135,6 +153,7 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       const y = e.nativeEvent.contentOffset.y;
       seenY.current = y;
+      moved.current = true;
       viewport.current = e.nativeEvent.layoutMeasurement.height || height;
       if (restoring.current !== null) {
         if (Math.abs(y - restoring.current) > 2) return; // still on the way to the saved place
@@ -173,7 +192,14 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
       maxToRenderPerBatch={4}
       windowSize={7}
       onScroll={onScroll}
-      onScrollBeginDrag={onScrollStart}
+      onScrollBeginDrag={() => {
+        dragged.current = true;
+        onScrollStart();
+      }}
+      onLayout={() => {
+        // laid out at last: the saved place can be scrolled to now
+        if (restoring.current !== null && Number.isFinite(restoring.current)) list.current?.scrollToOffset({ offset: restoring.current, animated: false });
+      }}
       scrollEventThrottle={32}
       renderItem={({ item, index }) =>
         item.kind === 'end' ? (

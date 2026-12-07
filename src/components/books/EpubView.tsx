@@ -2,14 +2,17 @@
 
 /**
  * The EPUB page (1.6.0): epub.js in a DOM component, so it is the page itself on the web and a web view
- * in the apps. Pages turn with taps on the left and right thirds, swipes, the arrow keys and the wheel;
- * a tap in the middle shows the reader's bars. It reports where the reader is (a CFI and how far into
- * the book) and the table of contents; it goes where `goto` says when that changes.
+ * in the apps. Two ways to read (1.6.1): pages, which turn with taps on the left and right thirds, swipes,
+ * the arrow keys, the wheel and the reader's buttons (`turn`), where a tap in the middle shows the bars;
+ * or one long scroll, where scrolling back up shows the bars and scrolling on hides them. It reports
+ * where the reader is (a CFI and how far into the book) and the table of contents; it goes where `goto`
+ * says when that changes.
  */
 import ePub, { type Book, type Location, type NavItem, type Rendition } from 'epubjs';
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type EpubTheme = 'paper' | 'sepia' | 'night';
+export type EpubFlow = 'pages' | 'scroll';
 export type TocItem = { label: string; href: string; depth: number };
 export type EpubPlace = { cfi: string; fraction: number; chapter: string | null; page: number | null; pages: number | null; atEnd: boolean };
 
@@ -29,10 +32,13 @@ export default function EpubView({
   start,
   fontSize,
   theme,
+  flow = 'pages',
   goto,
+  turn: turnAsk = null,
   onPlace,
   onToc,
   onTap,
+  onBars,
   onError,
 }: {
   url: string;
@@ -41,42 +47,103 @@ export default function EpubView({
   /** Percent. */
   fontSize: number;
   theme: EpubTheme;
+  /** A page at a time, or one long scroll. */
+  flow?: EpubFlow;
   /** A CFI or a table of contents href to go to; `n` makes the same place count again. */
   goto: { to: string; n: number } | null;
+  /** Turn a page (1 on, -1 back); `n` makes the same way count again. */
+  turn?: { dir: number; n: number } | null;
   onPlace: (place: EpubPlace) => Promise<void>;
   onToc: (toc: TocItem[]) => Promise<void>;
   onTap: (where: 'middle') => Promise<void>;
+  /** Scrolling: show the bars (scrolled back up) or hide them (read on). */
+  onBars?: (show: boolean) => Promise<void>;
   onError: (message: string) => Promise<void>;
   dom?: import('expo/dom').DOMProps;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const rendition = useRef<Rendition | null>(null);
   const book = useRef<Book | null>(null);
-  const [ready, setReady] = useState(false);
+  // the book's bytes, kept so that changing between pages and scrolling does not load it again
+  const bytes = useRef<{ url: string; data: ArrayBuffer } | null>(null);
+  // where the reader was, so that changing the way of reading stays at the same place
+  const here = useRef<{ url: string; cfi: string } | null>(null);
+  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const ready = readyFor === `${url}|${flow}`;
   const colours = THEMES[theme] ?? THEMES.paper;
+
+  // Taps, swipes and the wheel land on a clear layer over the page, not in the book's own frame: in the
+  // apps that frame comes from another origin, so its events never reach this page (1.6.1).
+  const press = useRef<{ x: number; y: number; t: number; id: number } | null>(null);
+  const wheelAt = useRef(0);
+  const turn = (dir: number) => {
+    const r = rendition.current;
+    if (r) void (dir > 0 ? r.next() : r.prev());
+  };
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    press.current = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId };
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const p = press.current;
+    press.current = null;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - p.t < 800) return turn(dx < 0 ? 1 : -1);
+    if (Math.abs(dx) > 12 || Math.abs(dy) > 12) return; // a drag, not a tap
+    const box = e.currentTarget.getBoundingClientRect();
+    const rel = (e.clientX - box.left) / Math.max(1, box.width);
+    if (rel < 0.3) turn(-1);
+    else if (rel > 0.7) turn(1);
+    else void onTap('middle');
+  };
+  const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Date.now() - wheelAt.current < 400 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 20) return;
+    wheelAt.current = Date.now();
+    turn(e.deltaY + e.deltaX);
+  };
 
   // open the book once
   useEffect(() => {
     let gone = false;
+    let keys: ((e: KeyboardEvent) => void) | null = null;
     const el = host.current;
     if (!el) return;
     (async () => {
       try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`The server answered ${res.status}`);
-        const data = await res.arrayBuffer();
+        let data = bytes.current?.url === url ? bytes.current.data : null;
+        if (!data) {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(`The server answered ${res.status}`);
+          data = await res.arrayBuffer();
+          bytes.current = { url, data: data.slice(0) };
+        } else data = data.slice(0);
         if (gone) return;
         const b = ePub(data);
         book.current = b;
-        const r = b.renderTo(el, {
-          width: '100%',
-          height: '100%',
-          flow: 'paginated',
-          spread: 'auto',
-          minSpreadWidth: 900,
-          allowScriptedContent: false,
-        } as never);
+        const r = b.renderTo(
+          el,
+          (flow === 'scroll'
+            ? { width: '100%', height: '100%', flow: 'scrolled', manager: 'continuous', spread: 'none', allowScriptedContent: false }
+            : { width: '100%', height: '100%', flow: 'paginated', spread: 'auto', minSpreadWidth: 900, allowScriptedContent: false }) as never,
+        );
         rendition.current = r;
+        if (flow === 'scroll') {
+          // a tap on the text shows or hides the bars, where the book's frame lets this page listen
+          r.hooks.content.register((contents: { document: Document }) => {
+            try {
+              let down: { x: number; y: number } | null = null;
+              contents.document.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
+              contents.document.addEventListener('pointerup', (e) => {
+                const d = down;
+                down = null;
+                if (d && Math.abs(e.clientX - d.x) <= 12 && Math.abs(e.clientY - d.y) <= 12) void onTap('middle');
+              });
+            } catch {
+              // a frame this page can't reach: scrolling still shows and hides the bars
+            }
+          });
+        }
         await b.ready;
         const nav = await b.loaded.navigation;
         const flat: TocItem[] = [];
@@ -89,6 +156,7 @@ export default function EpubView({
         walk(nav.toc, 0);
         void onToc(flat);
         r.on('relocated', (loc: Location) => {
+          here.current = { url, cfi: loc.start.cfi };
           const spine = (b.spine as unknown as { length: number }).length || 1;
           const displayed = loc.start.displayed;
           // how far: from the book's locations when they are ready, else from the chapter and its page
@@ -106,49 +174,36 @@ export default function EpubView({
             atEnd: !!loc.atEnd,
           });
         });
-        // turn pages: taps on the thirds, swipes, keys, the wheel
-        let touch: { x: number; y: number; t: number } | null = null;
+        // turn pages with the keys (taps, swipes and the wheel go through the layer over the page, below)
         const turn = (dx: number) => void (dx > 0 ? r.next() : r.prev());
-        r.on('click', (e: MouseEvent) => {
-          const frame = (e.view as Window | null)?.frameElement as HTMLElement | null;
-          const x = (frame?.getBoundingClientRect().left ?? 0) + e.clientX;
-          const w = el.getBoundingClientRect().width;
-          const rel = (x - el.getBoundingClientRect().left) / w;
-          if (window.getSelection()?.toString() || (e.view as Window | null)?.getSelection()?.toString()) return;
-          if (rel < 0.3) turn(-1);
-          else if (rel > 0.7) turn(1);
-          else void onTap('middle');
-        });
-        r.on('touchstart', (e: TouchEvent) => {
-          const p = e.changedTouches[0];
-          touch = { x: p.screenX, y: p.screenY, t: Date.now() };
-        });
-        r.on('touchend', (e: TouchEvent) => {
-          const p = e.changedTouches[0];
-          if (!touch) return;
-          const dx = p.screenX - touch.x;
-          const dy = p.screenY - touch.y;
-          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - touch.t < 800) turn(dx < 0 ? 1 : -1);
-          touch = null;
-        });
         const onKey = (e: KeyboardEvent) => {
           if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') turn(1);
           else if (e.key === 'ArrowLeft' || e.key === 'PageUp') turn(-1);
         };
         r.on('keyup', onKey);
         document.addEventListener('keyup', onKey);
-        let wheelAt = 0;
-        el.addEventListener(
-          'wheel',
-          (e) => {
-            if (Date.now() - wheelAt < 400 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 20) return;
-            wheelAt = Date.now();
-            turn(e.deltaY + e.deltaX);
-          },
-          { passive: true },
-        );
-        await r.display(start || undefined);
-        setReady(true);
+        keys = onKey;
+        await r.display((here.current?.url === url ? here.current.cfi : null) || start || undefined);
+        if (gone) return;
+        setReadyFor(`${url}|${flow}`);
+        if (flow === 'scroll') {
+          // scrolling back up shows the bars, reading on hides them
+          const box = (r as unknown as { manager?: { container?: HTMLElement } }).manager?.container;
+          if (box) {
+            let mark = box.scrollTop;
+            box.addEventListener(
+              'scroll',
+              () => {
+                const top = box.scrollTop;
+                if (top - mark > 48) void onBars?.(false);
+                else if (mark - top > 48) void onBars?.(true);
+                else return;
+                mark = top;
+              },
+              { passive: true },
+            );
+          }
+        }
         // the book's locations make "how far" exact; they take a moment for a long book, so they come after
         const key = `manhuareader.epub-locations.${url.split('?')[0]}`;
         const saved = (() => {
@@ -174,14 +229,15 @@ export default function EpubView({
     })();
     return () => {
       gone = true;
+      if (keys) document.removeEventListener('keyup', keys);
       rendition.current?.destroy();
       book.current?.destroy();
       rendition.current = null;
       book.current = null;
     };
-    // the book is opened once per address; the other props are applied below
+    // the book is opened once per address and way of reading; the other props are applied below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url]);
+  }, [url, flow]);
 
   // colours and size
   useEffect(() => {
@@ -200,9 +256,24 @@ export default function EpubView({
     if (goto && rendition.current) void rendition.current.display(goto.to);
   }, [goto]);
 
+  useEffect(() => {
+    const r = rendition.current;
+    if (turnAsk && r) void (turnAsk.dir > 0 ? r.next() : r.prev());
+  }, [turnAsk]);
+
   return (
     <div style={{ position: inApp() ? 'fixed' : 'absolute', inset: 0, background: colours.bg, display: 'flex', flexDirection: 'column' }}>
       <div ref={host} data-testid="epub-host" style={{ flex: 1, minHeight: 0, margin: '16px 4px 8px', overflow: 'hidden' }} />
+      {flow === 'pages' ? (
+        <div
+          data-testid="epub-touch"
+          onPointerDown={onPointerDown}
+          onPointerUp={onPointerUp}
+          onPointerCancel={() => (press.current = null)}
+          onWheel={onWheel}
+          style={{ position: 'absolute', inset: 0, zIndex: 1, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', cursor: 'default' }}
+        />
+      ) : null}
       {!ready ? (
         <div
           style={{

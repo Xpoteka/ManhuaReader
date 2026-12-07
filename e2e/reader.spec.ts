@@ -734,6 +734,27 @@ test('books: the Library switch, an EPUB keeps its place, an audiobook keeps pla
     if (!(await page.getByTestId('reader-back').isVisible())) await page.mouse.click(size.width * 0.5, size.height * 0.5);
     await expect(page.getByTestId('reader-back')).toBeVisible({ timeout: 1500 });
   }).toPass({ timeout: 15_000 });
+  // the button beside the progress line turns the page too (1.6.1)
+  const cfi = async () => (await api(`/api/books/${epub.id}`)).progress?.position?.cfi ?? '';
+  const before = await cfi();
+  await page.getByTestId('page-next').click();
+  await expect.poll(cfi, { timeout: 10_000 }).not.toBe(before);
+  // one long scroll instead of pages: no page buttons, and reading on hides the bars
+  await page.getByTestId('reader-look').click();
+  await page.getByTestId('flow-scroll').click();
+  await page.mouse.click(8, 8); // the scrim around the sheet closes it
+  await expect(page.getByTestId('look-sheet')).toBeHidden();
+  await expect(page.getByTestId('page-next')).toHaveCount(0);
+  await expect(page.locator('.epub-container')).toHaveCSS('overflow-y', 'scroll', { timeout: 15_000 });
+  const scrolled = await cfi();
+  await expect(async () => {
+    await page.mouse.move(size.width * 0.5, size.height * 0.5);
+    await page.mouse.wheel(0, 600);
+    await expect(page.getByTestId('reader-back')).toBeHidden({ timeout: 1500 });
+  }).toPass({ timeout: 15_000 });
+  await expect.poll(cfi, { timeout: 10_000 }).not.toBe(scrolled);
+  await page.mouse.wheel(0, -300); // back up shows them again
+  await expect(page.getByTestId('reader-back')).toBeVisible();
   await page.getByTestId('reader-back').click();
   await expect(page.getByTestId('book-open')).toContainText('Continue');
 
