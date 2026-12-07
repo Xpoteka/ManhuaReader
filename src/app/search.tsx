@@ -1,5 +1,5 @@
 /**
- * The app's search (1.8.0), opened from the navigation on every main screen. On phones the field sits at
+ * The app's search (1.10.0), opened from the navigation on every main screen. On phones the field sits at
  * the bottom where the tab bar was (the tab bar steps aside while searching) and the results grow above
  * it; on wide screens the field is at the top. Finds manhua, books and audiobooks by title (books also by
  * author, narrator and series), and through the server's search series by other titles, people and tags.

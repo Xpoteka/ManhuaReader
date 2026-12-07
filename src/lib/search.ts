@@ -1,4 +1,4 @@
-/** The app's search (1.8.0): what a search finds in the Library, by media, best matches first. */
+/** The app's search (1.10.0): what a search finds in the Library, by media, best matches first. */
 import type { Href } from 'expo-router';
 
 import type { SearchResult } from './api';

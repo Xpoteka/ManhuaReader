@@ -32,7 +32,7 @@ export type Keep = {
 /**
  * One fact of the Details list: a label and its value, side by side on wide screens, one under the other
  * on phones. Only the side-by-side value grows (flex-1): in a column, a growing Text has no height in the
- * apps (Yoga gives it a basis of 0), which hid every value on phones before 1.8.0.
+ * apps (Yoga gives it a basis of 0), which hid every value on phones before 1.9.0.
  */
 const ALT_SHOWN = 6;
 
@@ -77,7 +77,7 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
     sub: p.role,
     person: p,
   }));
-  // 1.8.0 servers send credits: people with pages of their own. Older ones: names, and AniList links.
+  // 1.9.0 servers send credits: people with pages of their own. Older ones: names, and AniList links.
   const credits = s.credits;
   const staffList = staffByName(s.staff);
   const staff = staffList.some((x) => x.person.image)

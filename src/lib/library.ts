@@ -10,7 +10,7 @@ export type ReleasedWithin = 'any' | 'day' | 'week' | 'month';
 
 /**
  * `mine`: the reader's own statuses (Reading, Plan to read, ...); missing in views saved before 1.7.0.
- * `tags`: AniList and MangaUpdates tags (1.8.0), a tag on a series page opens the Library with it.
+ * `tags`: AniList and MangaUpdates tags (1.10.0), a tag on a series page opens the Library with it.
  */
 export type LibraryFilters = {
   read: ReadState;
@@ -20,7 +20,7 @@ export type LibraryFilters = {
   genres: string[];
   mine?: ListStatus[];
   tags?: string[];
-  /** Manhua, books, audiobooks (1.8.0): the Library mixes them; empty is all of them. */
+  /** Manhua, books, audiobooks (1.10.0): the Library mixes them; empty is all of them. */
   media?: MediaKind[];
   /** Only what is saved on this device (apps). */
   onDevice?: boolean;
@@ -35,7 +35,7 @@ export const MEDIA: { value: MediaKind; label: string; icon: IconName }[] = [
 ];
 
 /**
- * A card in the mixed Library (1.8.0): a series, or a book dressed as one so the same filters and sorts
+ * A card in the mixed Library (1.10.0): a series, or a book dressed as one so the same filters and sorts
  * work on both. `book` is there for books; `media` says which (missing: a series).
  */
 export type LibraryCard = SeriesCard & { media?: MediaKind; book?: BookCard; searchText?: string };
@@ -83,7 +83,7 @@ export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[]
 ];
 
 export const myStatusLabel = (s: ListStatus | null | undefined) => MY_STATUSES.find((x) => x.value === s)?.label ?? null;
-/** `scope`: My library or everything (kept with the view since 1.8.0); missing: My library when it has anything. */
+/** `scope`: My library or everything (kept with the view since 1.10.0); missing: My library when it has anything. */
 export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters; scope?: 'mine' | 'server' | null };
 
 export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [], mine: [], tags: [], media: [], onDevice: false };

@@ -7,7 +7,7 @@
  * Chaptarr is a Readarr fork: /api/v1 with an X-Api-Key header. It keeps one book record per format
  * (mediaType "ebook" or "audiobook") and file paths as its container sees them (/books/<Author>/…).
  *
- * Asking for a book (1.8.0): lookup() searches Chaptarr's metadata sources; request() adds the book the
+ * Asking for a book (1.10.0): lookup() searches Chaptarr's metadata sources; request() adds the book the
  * way Chaptarr wants it, which is not obvious (learned from DoplarrChaptarr's notes on its API):
  * - Chaptarr is author-centric: POST /book creates the author with its whole catalogue, all unmonitored,
  *   and needs all four per-format profile ids and both root folders on the body.
@@ -300,7 +300,7 @@ export class Chaptarr {
       .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.title.localeCompare(b.title));
   }
 
-  // ---------------------------------------------------------------- asking for books (1.8.0)
+  // ---------------------------------------------------------------- asking for books (1.10.0)
 
   /** Gaps between looks for the new book rows after adding an author (ms); the tests use 0. */
   pollMs = 2_000;

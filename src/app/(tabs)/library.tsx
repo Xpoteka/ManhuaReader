@@ -1,5 +1,5 @@
 /**
- * The Library (1.8.0): one list of everything, manhua, books and audiobooks mixed, from the reader's own
+ * The Library (1.10.0): one list of everything, manhua, books and audiobooks mixed, from the reader's own
  * shelf ("My library") or everything on the server. Seals mark what is on the shelf. Only two controls:
  * Sort (six orders, ascending or descending) and Filter (which library, media, reading state, this device,
  * 18+, newest chapter, status, type, genres, tags), all kept on this device. The search is the app's own

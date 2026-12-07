@@ -1,5 +1,5 @@
 /**
- * Helpers for people and companies (1.8.0): initials, role lines, a series' credits as Details facts,
+ * Helpers for people and companies (1.9.0): initials, role lines, a series' credits as Details facts,
  * a person's facts and their works as a timeline. Pure functions, unit tested.
  */
 import type { PersonBrief, PersonPage, PersonWork, SeriesCredit } from './api';

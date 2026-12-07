@@ -564,7 +564,7 @@ export type Discovered = {
   request: { id: number; status: RequestStatus; mine: boolean } | null;
 };
 
-/** A book or audiobook Chaptarr's lookup found, to ask for (1.8.0). */
+/** A book or audiobook Chaptarr's lookup found, to ask for (1.10.0). */
 export type DiscoveredBook = {
   indexer: 'chaptarr-ebook' | 'chaptarr-audiobook';
   indexer_id: string;
@@ -1156,7 +1156,7 @@ export class Client {
     return this.request(`/api/discover?q=${encodeURIComponent(q)}`);
   }
 
-  /** `connected`: ManhuaScraper is there (series); `books`: Chaptarr is (1.8.0). */
+  /** `connected`: ManhuaScraper is there (series); `books`: Chaptarr is (1.10.0). */
   requests(): Promise<{ connected: boolean; books?: boolean; requests: SeriesRequest[] }> {
     return this.request('/api/requests');
   }
@@ -1166,7 +1166,7 @@ export class Client {
   }
 
   requestSeries(body: {
-    /** mangaupdates (the default), or chaptarr-ebook / chaptarr-audiobook for books (1.8.0). */
+    /** mangaupdates (the default), or chaptarr-ebook / chaptarr-audiobook for books (1.10.0). */
     indexer?: string;
     author?: string | null;
     foreign_author_id?: string | null;

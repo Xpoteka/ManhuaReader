@@ -274,7 +274,7 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (key, person_id)
    );
    CREATE INDEX people_names_person ON people_names(person_id);`,
-  // 11: 1.8.0. Asks for books and audiobooks (sent to Chaptarr): the author and their id at the source.
+  // 11: 1.10.0. Asks for books and audiobooks (sent to Chaptarr): the author and their id at the source.
   `ALTER TABLE requests ADD COLUMN extra TEXT;`,
 ];
 
