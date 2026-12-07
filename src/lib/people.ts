@@ -47,10 +47,7 @@ export function staffCredits(credits: SeriesCredit[] | undefined): SeriesCredit[
 /** Facts for the head of a person's page: "Born Mar 4, 1985", "From Seoul", "Active since 2012" ... */
 export function personFacts(p: Pick<PersonPage, 'born' | 'died' | 'hometown' | 'years_active' | 'company_type' | 'occupations' | 'kind'>): string[] {
   const out: string[] = [];
-  if (p.kind === 'company') {
-    if (p.company_type) out.push(p.company_type);
-    return out;
-  }
+  if (p.kind === 'company') return out; // their kind is on a badge
   const born = formatPartialDate(p.born);
   const died = formatPartialDate(p.died);
   if (born && died) out.push(`${born} – ${died}`);

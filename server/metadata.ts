@@ -42,7 +42,7 @@ const MEDIA_FIELDS = `
   startDate { year month day } endDate { year month day }
   tags { name rank category isMediaSpoiler isGeneralSpoiler isAdult description }
   characters(sort: [ROLE, RELEVANCE, ID], perPage: 25) { edges { role node { id name { full native } image { large } siteUrl } } }
-  staff(sort: [RELEVANCE, ID], perPage: 25) { edges { role node { id name { full native } image { large } siteUrl } } }
+  staff(sort: [RELEVANCE, ID], perPage: 25) { edges { role node { id name { full native alternative } image { large } siteUrl } } }
   relations { edges { relationType node { id type format isAdult siteUrl title { romaji english } coverImage { large } } } }
   externalLinks { site url type language }
 `;
@@ -59,6 +59,8 @@ type Person = {
   url: string | null;
   anilist_id?: number | null;
   mangaupdates_id?: number | null;
+  /** Other names AniList knows them by (staff only, 1.8.0): "DUBU" for Seong-Rak Jang. */
+  alt?: string[];
 };
 /** An author or artist as MangaUpdates lists them, with its id there (1.8.0). */
 export type MuAuthor = { name: string; mangaupdates_id: number | null; type: 'Author' | 'Artist'; url: string | null };
@@ -199,6 +201,7 @@ function parseAnilist(m: AniMedia) {
     const role = typeof e.role === 'string' && e.role === e.role.toUpperCase() ? words(e.role) : (e.role ?? null);
     const out: Person = { name, native: n.name?.native ?? null, role, image: picture(n.image?.large), url: n.siteUrl ?? null };
     if (staff && Number.isInteger(n.id)) out.anilist_id = n.id;
+    if (staff && Array.isArray(n.name?.alternative) && n.name.alternative.length) out.alt = n.name.alternative.filter((x: unknown) => typeof x === 'string' && x);
     return out;
   };
   const relations: Relation[] = (m.relations?.edges ?? [])

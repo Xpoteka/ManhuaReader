@@ -267,7 +267,13 @@ const MIGRATIONS: string[] = [
      position INTEGER NOT NULL,
      PRIMARY KEY (series_id, person_id, role)
    );
-   CREATE INDEX series_people_person ON series_people(person_id);`,
+   CREATE INDEX series_people_person ON series_people(person_id);
+   CREATE TABLE people_names (
+     key TEXT NOT NULL,
+     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+     PRIMARY KEY (key, person_id)
+   );
+   CREATE INDEX people_names_person ON people_names(person_id);`,
 ];
 
 export type Db = DatabaseSync;

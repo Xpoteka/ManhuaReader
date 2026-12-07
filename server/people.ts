@@ -31,6 +31,8 @@ const ADULT_GENRES = new Set(['adult', 'hentai', 'smut', 'pornographic', 'erotic
 type Credit = {
   name: string;
   native: string | null;
+  /** Other names they go by (AniList's alternative names). */
+  alt?: string[];
   kind: PersonKind;
   role: string;
   anilist_id: number | null;
@@ -111,6 +113,19 @@ export function sortedNameKey(name: string): string {
     .join('');
 }
 
+/** Every key a name is found by: as written, words in any order. */
+export function keysOf(...names: (string | null | undefined)[]): string[] {
+  const out = new Set<string>();
+  for (const n of names) {
+    if (!n) continue;
+    const k = nameKey(n);
+    if (k) out.add(k);
+    const s = sortedNameKey(n);
+    if (s) out.add(s);
+  }
+  return [...out];
+}
+
 /** "Art (chs 1-179)" -> "Art". */
 export function cleanRole(role: string): string {
   return role.replace(/\s*\((?:chs?\.?|chapters?|eps?\.?|vols?\.?|volumes?|seasons?|s\d)[^)]*\)/gi, '').trim() || role;
@@ -163,6 +178,7 @@ export function creditsOf(d: MetaData | null, comic: { writer?: string; pencille
       if (!p.name) continue;
       person(p.name, p.role ? cleanRole(p.role) : 'Staff', {
         native: p.native ?? null,
+        alt: p.alt ?? [],
         anilist_id: p.anilist_id ?? null,
         mangaupdates_id: p.mangaupdates_id ?? null,
         image: p.image ?? null,
@@ -216,6 +232,8 @@ export class People {
   meta: Metadata;
   artDir: string;
   private rows: Map<number, PersonRow> | null = null;
+  /** Every key each person is found by (people_names). */
+  private names = new Map<number, string[]>();
   private bySeries = new Map<number, CreditRow[]>();
   private byPerson = new Map<number, CreditRow[]>();
   private fetching = new Map<number, Promise<void>>();
@@ -257,6 +275,9 @@ export class People {
     this.rows = new Map((this.db.prepare('SELECT * FROM people').all() as PersonRow[]).map((r) => [r.id, r]));
     this.bySeries.clear();
     this.byPerson.clear();
+    this.names.clear();
+    for (const n of this.db.prepare('SELECT key, person_id FROM people_names').all() as { key: string; person_id: number }[])
+      (this.names.get(n.person_id) ?? this.names.set(n.person_id, []).get(n.person_id)!).push(n.key);
     for (const c of this.db.prepare('SELECT * FROM series_people ORDER BY series_id, position').all() as CreditRow[]) {
       (this.bySeries.get(c.series_id) ?? this.bySeries.set(c.series_id, []).get(c.series_id)!).push(c);
       (this.byPerson.get(c.person_id) ?? this.byPerson.set(c.person_id, []).get(c.person_id)!).push(c);
@@ -276,25 +297,29 @@ export class People {
     if (!row && c.mangaupdates_id) row = one('SELECT * FROM people WHERE kind = ? AND mangaupdates_id = ?', c.kind, c.mangaupdates_id);
     const key = nameKey(c.name);
     const sorted = sortedNameKey(c.name);
+    const keys = keysOf(c.name, c.native, ...(c.alt ?? []));
     if (!row) {
-      // by name, unless the ids say it is somebody else of the same name
+      // by any of their names, unless the ids say it is somebody else of the same name
       const fits = (r: PersonRow) =>
         !(c.anilist_id && r.anilist_id && r.anilist_id !== c.anilist_id) && !(c.mangaupdates_id && r.mangaupdates_id && r.mangaupdates_id !== c.mangaupdates_id);
-      const named = [
-        ...(this.db.prepare('SELECT * FROM people WHERE kind = ? AND key = ? ORDER BY id').all(c.kind, key) as PersonRow[]),
-        ...(this.db.prepare('SELECT * FROM people WHERE kind = ? AND sorted_key = ? ORDER BY id').all(c.kind, sorted) as PersonRow[]),
-        ...(c.native ? (this.db.prepare('SELECT * FROM people WHERE kind = ? AND native = ? ORDER BY id').all(c.kind, c.native) as PersonRow[]) : []),
-      ];
+      const named = this.db
+        .prepare(
+          `SELECT DISTINCT p.* FROM people_names n JOIN people p ON p.id = n.person_id WHERE p.kind = ? AND n.key IN (${keys.map(() => '?').join(', ')}) ORDER BY p.id`,
+        )
+        .all(c.kind, ...keys) as PersonRow[];
       row = named.find(fits);
     }
+    const addNames = this.db.prepare('INSERT OR IGNORE INTO people_names (key, person_id) VALUES (?, ?)');
     if (!row) {
       const r = this.db
         .prepare(
           'INSERT INTO people (kind, name, native, key, sorted_key, anilist_id, mangaupdates_id, image_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id',
         )
         .get(c.kind, c.name, c.native, key, sorted, c.anilist_id, c.mangaupdates_id, c.image) as { id: number };
+      for (const k of keys) addNames.run(k, r.id);
       return r.id;
     }
+    for (const k of keys) addNames.run(k, row.id);
     // fill in what this credit knows and the row doesn't (AniList's spelling wins for the name)
     const taken = (col: 'anilist_id' | 'mangaupdates_id', v: number | null) =>
       !v || !!this.db.prepare(`SELECT 1 FROM people WHERE ${col} = ? AND id != ?${col === 'mangaupdates_id' ? ' AND kind = ?' : ''}`).get(
@@ -304,8 +329,10 @@ export class People {
     const mu = row.mangaupdates_id ?? (taken('mangaupdates_id', c.mangaupdates_id) ? null : c.mangaupdates_id);
     const name = c.anilist_id && c.anilist_id === anilist ? c.name : row.name;
     this.db
-      .prepare('UPDATE people SET name = ?, native = COALESCE(native, ?), anilist_id = ?, mangaupdates_id = ?, image_url = COALESCE(image_url, ?) WHERE id = ?')
-      .run(name, c.native, anilist, mu, c.image, row.id);
+      .prepare(
+        'UPDATE people SET name = ?, key = ?, sorted_key = ?, native = COALESCE(native, ?), anilist_id = ?, mangaupdates_id = ?, image_url = COALESCE(image_url, ?) WHERE id = ?',
+      )
+      .run(name, nameKey(name), sortedNameKey(name), c.native, anilist, mu, c.image, row.id);
     return row.id;
   }
 
@@ -389,8 +416,7 @@ export class People {
       if (!credits.length) continue;
       let rank = 0;
       if (q) {
-        const alts = this.altNames(r).map(nameKey);
-        const hay = [r.key, r.sorted_key, r.native ? nameKey(r.native) : '', ...alts];
+        const hay = this.hay(r);
         if (hay.some((h) => h === q)) rank = 0;
         else if (hay.some((h) => h.startsWith(q))) rank = 1;
         else if (hay.some((h) => h.includes(q)) || (words.length > 1 && words.every((w) => hay.some((h) => h.includes(w))))) rank = 2;
@@ -417,8 +443,7 @@ export class People {
     const out = new Map<number, string>();
     if (k.length < 2) return out;
     for (const r of rows.values()) {
-      const hay = [r.key, r.sorted_key, r.native ? nameKey(r.native) : '', ...this.altNames(r).map(nameKey)];
-      if (!hay.some((h) => h.includes(k))) continue;
+      if (!this.hay(r).some((h) => h.includes(k))) continue;
       for (const c of this.byPerson.get(r.id) ?? []) if (!out.has(c.series_id)) out.set(c.series_id, r.name);
     }
     return out;
@@ -441,8 +466,9 @@ export class People {
     }
   }
 
-  private altNames(r: PersonRow): string[] {
-    return this.details(r)?.alt_names ?? [];
+  /** The keys a search looks at: every name they go by. */
+  private hay(r: PersonRow): string[] {
+    return this.names.get(r.id) ?? [r.key, r.sorted_key];
   }
 
   /** "ready" once details were fetched; "pending" while they are on their way. */
@@ -655,6 +681,8 @@ export class People {
       d.works_total = total;
     }
     d.alt_names = [...new Set(d.alt_names)].filter((n) => n !== r.name);
+    const addNames = this.db.prepare('INSERT OR IGNORE INTO people_names (key, person_id) VALUES (?, ?)');
+    for (const k of keysOf(...d.alt_names)) addNames.run(k, id);
     const failed = errors.length > 0 && !d.links.length;
     const old = this.details(r);
     const keep = failed && old ? old : d;
