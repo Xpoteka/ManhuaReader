@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+
 import { expect, Page, test } from '@playwright/test';
 
 /** ManhuaReader's own server, which also serves the web app. */
@@ -457,7 +459,8 @@ test('calendar: one agenda, what arrived above Today and what is coming below it
   // fall on today depends on the time the test runs: only the newest is sure to)
   const today = page.getByTestId('agenda-day-today');
   await expect(today).toContainText('Today');
-  await expect(today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' })).toContainText('Chapter 3');
+  // ("Chapter 3", or "Chapters 2 and 3" when both came today)
+  await expect(today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' })).toContainText(/Chapter 3|Chapters [\d.]+ and 3/);
   // one row per series a day, however many chapters it got that day
   for (const day of await page.getByTestId(/^agenda-day-/).all()) {
     expect(
@@ -571,6 +574,57 @@ test('a second user: own account, 18+ only when allowed, own password', async ({
   await settings(page, 'account');
   await page.getByTestId('sign-out').click();
   await signIn(page, 'alice', 'alice-new-pass');
+});
+
+/** The 6-digit code an authenticator app shows for a base32 secret (RFC 6238), `ahead` steps of 30 s from now. */
+function totp(secret: string, ahead = 0): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const ch of secret.replace(/\s/g, '').toUpperCase()) bits += alphabet.indexOf(ch).toString(2).padStart(5, '0');
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + ahead));
+  const mac = createHmac('sha1', key).update(counter).digest();
+  const o = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(o) & 0x7fffffff) % 1_000_000).padStart(6, '0');
+}
+
+test('two-step sign-in, signed-in devices, and the admin security page', async ({ page }) => {
+  await freshReader();
+  await signIn(page, 'alice', 'alice-pass');
+  await settings(page, 'account');
+  await expect(page.getByTestId('devices-settings')).toContainText('(this one)');
+  await expect(async () => {
+    await page.getByTestId('two-factor-password').fill('alice-pass');
+    await expect(page.getByTestId('two-factor-password')).toHaveValue('alice-pass', { timeout: 500 });
+  }).toPass();
+  await page.getByTestId('two-factor-start').click();
+  await expect(page.getByTestId('two-factor-qr')).toBeVisible();
+  const secret = (await page.getByTestId('two-factor-secret').textContent()) ?? '';
+  await page.getByTestId('two-factor-confirm-code').fill(totp(secret));
+  await page.getByTestId('two-factor-confirm').click();
+  await expect(page.getByTestId('recovery-codes')).toBeVisible();
+  await expect(page.getByTestId('two-factor-settings')).toContainText('10 recovery codes left');
+
+  // signing in again asks for a code after the password
+  await page.getByTestId('sign-out').click();
+  await page.getByTestId('username').fill('alice');
+  await page.getByTestId('password').fill('alice-pass');
+  await page.getByTestId('sign-in').click();
+  await expect(page.getByTestId('two-factor-code')).toBeVisible();
+  await page.getByTestId('two-factor-code').fill(totp(secret, 1));
+  await page.getByTestId('sign-in').click();
+  await expect(page.getByTestId('page-title').first()).toHaveText(/^(Good (morning|afternoon|evening)|Welcome)$/);
+
+  // an admin sees it in the security log, and the 18+ check
+  await settings(page, 'account');
+  await page.getByTestId('sign-out').click();
+  await signIn(page);
+  await settings(page, 'admin', 'security');
+  await expect(page.getByTestId('internet-settings')).toContainText('On the home network');
+  await expect(page.getByTestId('security-log')).toContainText('Turned on two-step sign-in');
+  await settings(page, 'admin', 'library');
+  await expect(page.getByTestId('adult-check')).toContainText('18+ check');
 });
 
 test("each user's reading progress is their own", async ({ page }) => {
