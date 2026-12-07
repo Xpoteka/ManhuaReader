@@ -7,7 +7,7 @@
  * the book) and the table of contents; it goes where `goto` says when that changes.
  */
 import ePub, { type Book, type Location, type NavItem, type Rendition } from 'epubjs';
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 export type EpubTheme = 'paper' | 'sepia' | 'night';
 export type TocItem = { label: string; href: string; depth: number };
@@ -55,9 +55,41 @@ export default function EpubView({
   const [ready, setReady] = useState(false);
   const colours = THEMES[theme] ?? THEMES.paper;
 
+  // Taps, swipes and the wheel land on a clear layer over the page, not in the book's own frame: in the
+  // apps that frame comes from another origin, so its events never reach this page (1.6.1).
+  const press = useRef<{ x: number; y: number; t: number; id: number } | null>(null);
+  const wheelAt = useRef(0);
+  const turn = (dir: number) => {
+    const r = rendition.current;
+    if (r) void (dir > 0 ? r.next() : r.prev());
+  };
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    press.current = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId };
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const p = press.current;
+    press.current = null;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = e.clientX - p.x;
+    const dy = e.clientY - p.y;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - p.t < 800) return turn(dx < 0 ? 1 : -1);
+    if (Math.abs(dx) > 12 || Math.abs(dy) > 12) return; // a drag, not a tap
+    const box = e.currentTarget.getBoundingClientRect();
+    const rel = (e.clientX - box.left) / Math.max(1, box.width);
+    if (rel < 0.3) turn(-1);
+    else if (rel > 0.7) turn(1);
+    else void onTap('middle');
+  };
+  const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Date.now() - wheelAt.current < 400 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 20) return;
+    wheelAt.current = Date.now();
+    turn(e.deltaY + e.deltaX);
+  };
+
   // open the book once
   useEffect(() => {
     let gone = false;
+    let keys: ((e: KeyboardEvent) => void) | null = null;
     const el = host.current;
     if (!el) return;
     (async () => {
@@ -106,47 +138,15 @@ export default function EpubView({
             atEnd: !!loc.atEnd,
           });
         });
-        // turn pages: taps on the thirds, swipes, keys, the wheel
-        let touch: { x: number; y: number; t: number } | null = null;
+        // turn pages with the keys (taps, swipes and the wheel go through the layer over the page, below)
         const turn = (dx: number) => void (dx > 0 ? r.next() : r.prev());
-        r.on('click', (e: MouseEvent) => {
-          const frame = (e.view as Window | null)?.frameElement as HTMLElement | null;
-          const x = (frame?.getBoundingClientRect().left ?? 0) + e.clientX;
-          const w = el.getBoundingClientRect().width;
-          const rel = (x - el.getBoundingClientRect().left) / w;
-          if (window.getSelection()?.toString() || (e.view as Window | null)?.getSelection()?.toString()) return;
-          if (rel < 0.3) turn(-1);
-          else if (rel > 0.7) turn(1);
-          else void onTap('middle');
-        });
-        r.on('touchstart', (e: TouchEvent) => {
-          const p = e.changedTouches[0];
-          touch = { x: p.screenX, y: p.screenY, t: Date.now() };
-        });
-        r.on('touchend', (e: TouchEvent) => {
-          const p = e.changedTouches[0];
-          if (!touch) return;
-          const dx = p.screenX - touch.x;
-          const dy = p.screenY - touch.y;
-          if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5 && Date.now() - touch.t < 800) turn(dx < 0 ? 1 : -1);
-          touch = null;
-        });
         const onKey = (e: KeyboardEvent) => {
           if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') turn(1);
           else if (e.key === 'ArrowLeft' || e.key === 'PageUp') turn(-1);
         };
         r.on('keyup', onKey);
         document.addEventListener('keyup', onKey);
-        let wheelAt = 0;
-        el.addEventListener(
-          'wheel',
-          (e) => {
-            if (Date.now() - wheelAt < 400 || Math.abs(e.deltaY) + Math.abs(e.deltaX) < 20) return;
-            wheelAt = Date.now();
-            turn(e.deltaY + e.deltaX);
-          },
-          { passive: true },
-        );
+        keys = onKey;
         await r.display(start || undefined);
         setReady(true);
         // the book's locations make "how far" exact; they take a moment for a long book, so they come after
@@ -174,6 +174,7 @@ export default function EpubView({
     })();
     return () => {
       gone = true;
+      if (keys) document.removeEventListener('keyup', keys);
       rendition.current?.destroy();
       book.current?.destroy();
       rendition.current = null;
@@ -203,6 +204,14 @@ export default function EpubView({
   return (
     <div style={{ position: inApp() ? 'fixed' : 'absolute', inset: 0, background: colours.bg, display: 'flex', flexDirection: 'column' }}>
       <div ref={host} data-testid="epub-host" style={{ flex: 1, minHeight: 0, margin: '16px 4px 8px', overflow: 'hidden' }} />
+      <div
+        data-testid="epub-touch"
+        onPointerDown={onPointerDown}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => (press.current = null)}
+        onWheel={onWheel}
+        style={{ position: 'absolute', inset: 0, zIndex: 1, touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none', cursor: 'default' }}
+      />
       {!ready ? (
         <div
           style={{
