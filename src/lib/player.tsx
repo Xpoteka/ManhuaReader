@@ -1,5 +1,5 @@
 /**
- * The audiobook player (1.4.0): one player for the whole app, so a book keeps playing while the reader
+ * The audiobook player (1.6.0): one player for the whole app, so a book keeps playing while the reader
  * moves around (the MiniPlayer shows it). A book of several files plays them in a row on one clock: its
  * chapters, the place saved for each account and the progress bar all use seconds into the whole book.
  * Speed, skip length and the sleep timer are kept on this device; the place is kept on the server.
@@ -10,10 +10,10 @@ import { Platform } from 'react-native';
 
 import type { BookDetail } from './api';
 import { chapterAt, fileStarts, locate } from './books';
-
-export { chapterAt, clock, fileStarts, lengthText, locate } from './books';
 import { usePrefs } from './prefs';
 import { useSession } from './session';
+
+export { chapterAt, clock, fileStarts, lengthText, locate } from './books';
 
 export type SleepTimer = { until: number | null; chapterEnd: boolean };
 

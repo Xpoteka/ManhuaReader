@@ -7,7 +7,7 @@ import type { Href } from 'expo-router';
 export type LibraryScope = 'mine' | 'server';
 export type MoreKind = 'discover' | 'new-series' | 'short-reads' | 'read-again';
 
-/** `kind` picks the shelf (1.4.0): manhua unless said otherwise. */
+/** `kind` picks the shelf (1.6.0): manhua unless said otherwise. */
 export function libraryHref(
   opts: { scope?: LibraryScope; q?: string; focus?: boolean; sort?: 'released'; kind?: 'comics' | 'ebook' | 'audiobook' } = {},
 ): Href {

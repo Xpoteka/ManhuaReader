@@ -58,7 +58,7 @@ async function main(root: string) {
     }
     writeJson(join(folder, 'manhua.json'), sidecar({ title: s.title, scraperId: k + 1, adult: s.adult, latest: s.chapters, chapters }));
   }
-  // books and audiobooks (1.4.0), laid out the way Chaptarr does it
+  // books and audiobooks (1.6.0), laid out the way Chaptarr does it
   makeBookLibrary(join(root, 'books'));
   // ManhuaReader 0.9: its database before 1.0.0
   const db = openDb(join(root, 'reader', 'reader.db'), 5);

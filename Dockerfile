@@ -4,7 +4,8 @@
 # The server is plain TypeScript run by Node (type stripping, node:sqlite): no dependencies and no
 # native modules, so the final stage only copies files (no RUN: it builds for arm64 without QEMU).
 
-FROM --platform=$BUILDPLATFORM node:22-alpine AS build
+# Node 24 LTS: security fixes until April 2028 (Node 22: April 2027).
+FROM --platform=$BUILDPLATFORM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -12,13 +13,14 @@ COPY . .
 RUN npx expo export -p web \
  && mkdir -p /out/root/data && chmod 777 /out/root/data
 
-FROM node:22-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=8080 \
     MANHUAREADER_DATA=/data \
     MANHUAREADER_WEB=/app/dist \
     MANHUAREADER_LIBRARY=/library \
+    MANHUAREADER_LIBRARY_ROOTS=/library \
     MANHUASCRAPER_URL="" \
     MANHUASCRAPER_API_KEY=""
 COPY package.json ./

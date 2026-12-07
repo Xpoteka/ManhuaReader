@@ -1,5 +1,5 @@
 /**
- * Chaptarr, optional (1.4.0). ManhuaReader reads book folders itself and needs nothing from Chaptarr.
+ * Chaptarr, optional (1.6.0). ManhuaReader reads book folders itself and needs nothing from Chaptarr.
  * When an admin connects it (address and API key, Settings › Admin › Books), it adds what a folder
  * can't say: descriptions, series, narrators and covers of the books it imported (matched by file path
  * inside the root folder), and upcoming releases for the Calendar. Everything here fails soft.

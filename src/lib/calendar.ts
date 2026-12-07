@@ -14,7 +14,7 @@ export type AgendaRow =
   | { type: 'book'; key: string; b: BookCard }
   | { type: 'upcoming'; key: string; u: UpcomingBook };
 
-/** Books and audiobooks on the agenda (1.4.0): what arrived (this server), what Chaptarr expects. */
+/** Books and audiobooks on the agenda (1.6.0): what arrived (this server), what Chaptarr expects. */
 export type AgendaBooks = { arrived: ArrivedDay[]; upcoming: UpcomingBook[] };
 
 export type AgendaSection = { key: string; when: 'past' | 'today' | 'future' | 'break'; title: string; rows: AgendaRow[] };

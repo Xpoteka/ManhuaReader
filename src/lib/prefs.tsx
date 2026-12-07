@@ -7,9 +7,9 @@ import { load, save } from './store';
 export type ReadingMode = 'vertical' | 'paged';
 export type Direction = 'ltr' | 'rtl';
 export type ThemeChoice = 'system' | 'dark' | 'light';
-/** The page of the book reader (1.4.0). */
+/** The page of the book reader (1.6.0). */
 export type BookTheme = 'paper' | 'sepia' | 'night';
-/** What the Library shows: manhua, ebooks or audiobooks (1.4.0). */
+/** What the Library shows: manhua, ebooks or audiobooks (1.6.0). */
 export type LibraryKindPick = 'comics' | 'ebook' | 'audiobook';
 
 export type Prefs = {
@@ -35,7 +35,7 @@ export type Prefs = {
   tidyUp: boolean;
   /** The Library's sort and filters. */
   libraryView: LibraryView;
-  /** Books: text size in percent, the page's colours, and the line spacing (1.4.0). */
+  /** Books: text size in percent, the page's colours, and the line spacing (1.6.0). */
   bookFont: number;
   bookTheme: BookTheme;
   /** Audiobooks: playback speed, and how far the skip buttons jump (seconds). */

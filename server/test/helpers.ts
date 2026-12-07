@@ -48,6 +48,7 @@ export type ReaderOptions = {
   books?: string;
   /** Chaptarr's address (a fake one); its key is CHAPTARR_KEY. */
   chaptarrUrl?: string;
+  libraryRoots?: string[];
 };
 
 export const CHAPTARR_KEY = 'chaptarr-test-key';
@@ -78,6 +79,8 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
     metadataUrls: opts.metadataUrls ?? NOWHERE,
     metadataGaps: { anilist: 0, mangaupdates: 0, mangadex: 0 },
     metadataBackground: false,
+    quiet: true,
+    libraryRoots: opts.libraryRoots,
   });
   if (opts.scan !== false) await app.library.scan();
   if (opts.scan !== false && opts.books) await app.books.scan();

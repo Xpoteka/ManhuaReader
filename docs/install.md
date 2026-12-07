@@ -2,7 +2,7 @@
 
 ManhuaReader has two parts:
 
-- **The ManhuaReader server** (Docker image `ghcr.io/xpoteka/manhuareader`). It reads the library folder itself (a folder per series, with CBZ/ZIP files or folders of pictures; since 1.4.0 also books and audiobooks), looks up covers and details on AniList, MangaUpdates and MangaDex, keeps the accounts, sign-ins, reading progress, everyone's library and 18+ choices in its own database, and serves the web app.
+- **The ManhuaReader server** (Docker image `ghcr.io/xpoteka/manhuareader`). It reads the library folder itself (a folder per series, with CBZ/ZIP files or folders of pictures; since 1.6.0 also books and audiobooks), looks up covers and details on AniList, MangaUpdates and MangaDex, keeps the accounts, sign-ins, reading progress, everyone's library and 18+ choices in its own database, and serves the web app.
 - **The apps**: the web app (served by the server), Android and iOS. They only talk to the ManhuaReader server.
 
 ManhuaReader works on its own. **ManhuaScraper is optional**: it downloads into the library folder (and writes a `manhua.json` per series that makes matching sure and keeps chapter names), and when connected it adds requests for new series and "next chapter" dates. ManhuaReader never needs it to read. Any other tool that puts CBZ files in folders works too.
@@ -23,9 +23,10 @@ docker run -d --name manhuareader -p 8788:8080 \
 | Variable | What |
 | --- | --- |
 | `MANHUAREADER_LIBRARY` | Library folders inside the container, separated by `:` (default `/library`). Added on the first start; admins add or remove folders in **Settings › Library**. |
-| `MANHUAREADER_BOOKS` | Book and audiobook folders inside the container, separated by `:` (1.4.0), like `/books:/audiobooks`. Added on the first start; admins add more in **Settings › Admin › Library folders** (kind **Books and audiobooks**). |
-| `CHAPTARR_URL`, `CHAPTARR_API_KEY` | Optional (1.4.0). Chaptarr's address and API key: book details, covers and the books it expects on the Calendar. Better set in **Settings › Admin › Chaptarr**; what is saved there wins. |
+| `MANHUAREADER_BOOKS` | Book and audiobook folders inside the container, separated by `:` (1.6.0), like `/books:/audiobooks`. Added on the first start; admins add more in **Settings › Admin › Library folders** (kind **Books and audiobooks**). |
+| `CHAPTARR_URL`, `CHAPTARR_API_KEY` | Optional (1.6.0). Chaptarr's address and API key: book details, covers and the books it expects on the Calendar. Better set in **Settings › Admin › Chaptarr**; what is saved there wins. |
 | `MANHUAREADER_METADATA` | `off`: never look anything up on AniList, MangaUpdates or MangaDex. Also a switch in **Settings › Library**. |
+| `MANHUAREADER_LIBRARY_ROOTS` | Folders admins may add libraries in, separated by `:` (`/library` in the image). Empty: any folder. |
 | `MANHUASCRAPER_URL` | Optional. ManhuaScraper's address, as the container reaches it (not `localhost`). |
 | `MANHUASCRAPER_API_KEY` | Optional. ManhuaScraper's API key. |
 | `PORT` | 8080. |
@@ -51,13 +52,13 @@ With the `:stable` tag TrueNAS shows **Update available** for each release.
 | `X.Y.Z`, `X.Y` | A release. |
 | `latest` | The newest build of `main`. |
 
-### HTTPS
+### HTTPS and the internet
 
-Put the ManhuaReader server behind your reverse proxy like any web app. ManhuaScraper doesn't need to be reachable from outside: only the ManhuaReader server talks to it.
+See [On the internet](internet.md): a Cloudflare Tunnel or a reverse proxy with https in front, the public address, two-step sign-in for admins. ManhuaScraper doesn't need to be reachable from outside: only the ManhuaReader server talks to it.
 
 ## First start
 
-- **New install**: the sign-in screen asks to **Create the first account**. It is an admin, who adds the others in **Settings › Users**. The library shows up while the first scan runs; covers and details follow, a few series a minute.
+- **New install**: the sign-in screen asks to **Create the first account**. It is an admin, who adds the others in **Settings › Users**. Do this from the home network; from anywhere else it also asks for the setup code printed in the server's log (TrueNAS: **Apps › manhuareader › Logs**). The library shows up while the first scan runs; covers and details follow, a few series a minute.
 - **Updating from 0.9 or earlier** (when the library came from ManhuaScraper's content API): update ManhuaScraper to 4.0.0 first, so every series folder has its `manhua.json`, then ManhuaReader. The first start keeps a copy of the old database (`reader.db.pre-1.0`), and series and chapters keep the ids they had, so reading progress, My library, ratings and chapters saved on phones stay where they were. Series that were never in a folder keep their progress in the database until they show up.
 
 ## Android

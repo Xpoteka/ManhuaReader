@@ -1,4 +1,4 @@
-/** 1.4.0: book libraries (ebooks and audiobooks), their files, places, shelves, and the optional Chaptarr. */
+/** 1.6.0: book libraries (ebooks and audiobooks), their files, places, shelves, and the optional Chaptarr. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';

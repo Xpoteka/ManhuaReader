@@ -107,7 +107,7 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
       key: 'account',
       href: '/settings/account',
       label: account?.username ?? 'Account',
-      line: `${admin ? 'Admin' : 'Reader'}, password and 18+`,
+      line: `${admin ? 'Admin' : 'Reader'}, password, two-step sign-in, devices`,
       icon: 'user',
       lead: <Avatar name={account?.username} />,
     },
@@ -178,6 +178,7 @@ export function adminItems(scraper: boolean): MenuItem[] {
     { key: 'scraper', href: '/settings/admin/scraper', label: 'ManhuaScraper', line: scraper ? 'Connected' : 'Optional, not connected', icon: 'plug' },
     { key: 'list-sites', href: '/settings/admin/list-sites', label: 'List sites', line: 'Let readers link AniList and MyAnimeList', icon: 'link' },
     { key: 'users', href: '/settings/admin/users', label: 'Users', line: 'Accounts, roles and who may see 18+', icon: 'user-plus' },
+    { key: 'security', href: '/settings/admin/security', label: 'Security', line: 'Public address, admin pages from the internet, security log', icon: 'lock' },
     ...(scraper
       ? [{ key: 'requests', href: '/requests' as Href, label: 'Requests', line: 'Asks for new series to say yes or no to', icon: 'plus' as IconName }]
       : []),

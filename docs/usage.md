@@ -25,7 +25,7 @@ On a computer or a tablet held sideways, Home, Library, Updates and Settings are
 
 ## Books and audiobooks
 
-When the server has book folders (1.4.0), Library gets a switch on top: **Manhua**, **Books** and **Audiobooks**. Each has My library and Everything, a search (titles, authors, narrators, series) and five sorts; the Seal adds a book to your library. Home shows the books you are reading, **Continue listening** and **New books**; the Calendar shows the books that arrived each day and, with Chaptarr connected, the ones it expects.
+When the server has book folders (1.6.0), Library gets a switch on top: **Manhua**, **Books** and **Audiobooks**. Each has My library and Everything, a search (titles, authors, narrators, series) and five sorts; the Seal adds a book to your library. Home shows the books you are reading, **Continue listening** and **New books**; the Calendar shows the books that arrived each day and, with Chaptarr connected, the ones it expects.
 
 - **A book's page**: **Start reading** or **Continue**, the description, the same book as an audiobook (or the other way round), the rest of its series, and its files to download.
 - **Reading** (EPUB and PDF): tap the left or right side, swipe, or use the arrow keys to turn the page; tap the middle for the menu. **Contents** jumps to a chapter; **Text and colours** sets the size and the page (paper, sepia, night). Your place is kept per account, on every device. Other formats (MOBI, AZW3…) can be downloaded.

@@ -1,5 +1,5 @@
 /**
- * The audiobook that is playing, at hand on every tab (1.4.0): its cover, the chapter, play and pause, and
+ * The audiobook that is playing, at hand on every tab (1.6.0): its cover, the chapter, play and pause, and
  * a thin bar of how far in. A tap opens the player; the cross stops and saves the place.
  */
 import { router } from 'expo-router';

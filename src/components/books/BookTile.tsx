@@ -1,4 +1,4 @@
-/** A book on a shelf (1.4.0): its cover (square for audiobooks), how far the reader is, the Seal for My library. */
+/** A book on a shelf (1.6.0): its cover (square for audiobooks), how far the reader is, the Seal for My library. */
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { useState } from 'react';

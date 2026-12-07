@@ -1,7 +1,7 @@
 'use dom';
 
 /**
- * The EPUB page (1.4.0): epub.js in a DOM component, so it is the page itself on the web and a web view
+ * The EPUB page (1.6.0): epub.js in a DOM component, so it is the page itself on the web and a web view
  * in the apps. Pages turn with taps on the left and right thirds, swipes, the arrow keys and the wheel;
  * a tap in the middle shows the reader's bars. It reports where the reader is (a CFI and how far into
  * the book) and the table of contents; it goes where `goto` says when that changes.

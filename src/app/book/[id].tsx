@@ -1,5 +1,5 @@
 /**
- * A book or audiobook (1.4.0): the cover, who wrote (and reads) it, its series, the Obi that opens it where
+ * A book or audiobook (1.6.0): the cover, who wrote (and reads) it, its series, the Obi that opens it where
  * the reader left off, My library, what it is about, an audiobook's chapters, the same book in the other
  * form, the rest of its series here, and its files to download.
  */

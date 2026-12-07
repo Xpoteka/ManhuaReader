@@ -37,7 +37,7 @@ import { useApi } from '@/lib/useApi';
 type Scope = 'mine' | 'server';
 
 /**
- * With books on the server (1.4.0), a switch on top picks the shelf: manhua, books or audiobooks. A link
+ * With books on the server (1.6.0), a switch on top picks the shelf: manhua, books or audiobooks. A link
  * with `?kind=` (Home's rows) opens that shelf.
  */
 export default function Library() {

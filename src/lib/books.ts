@@ -1,4 +1,4 @@
-/** Books and audiobooks (1.4.0): the words and sorts the screens share. */
+/** Books and audiobooks (1.6.0): the words and sorts the screens share. */
 import type { AudioChapter, BookCard } from './api';
 
 export type BookSort = 'title' | 'author' | 'added' | 'read' | 'series';

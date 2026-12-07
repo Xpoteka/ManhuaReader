@@ -1,5 +1,5 @@
 /**
- * The audiobook player (1.4.0): the cover, the chapter playing, a seek bar over the whole book (or the
+ * The audiobook player (1.6.0): the cover, the chapter playing, a seek bar over the whole book (or the
  * chapter), play and pause, skip back and forward, previous and next chapter, speed, the sleep timer and
  * the chapter list. Playing goes on when the page closes: the MiniPlayer keeps it at hand.
  */

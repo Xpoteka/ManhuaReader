@@ -3,8 +3,9 @@
  * That server keeps the accounts, reading progress and libraries, and reads series, chapters and
  * pages from ManhuaScraper with its API key. The apps never talk to ManhuaScraper themselves.
  *
- * The token goes in the `Authorization` header for JSON calls and in `?token=` for image URLs,
- * because `<img>` tags (web) cannot send headers.
+ * The token goes in the `Authorization` header for JSON calls. Image URLs carry a picture token in
+ * `?token=` instead (1.5.0: signed, read-only, two days), because `<img>` tags (web) cannot send
+ * headers; servers before 1.5.0 take the sign-in token there.
  */
 
 export type Progress = {
@@ -199,6 +200,10 @@ export type ServerInfo = {
   setup_required: boolean;
   authenticated: boolean;
   min_password?: number;
+  /** The first account needs the setup code from the server's log (asked from outside the home network) (1.5.0). */
+  setup_code_required?: boolean;
+  /** Pictures load with a picture token from /api/media-token (1.5.0). */
+  media_tokens?: boolean;
 };
 
 export type LoginResult = {
@@ -208,7 +213,40 @@ export type LoginResult = {
   role: Role;
   expires_at: string;
   version: string;
+  /** The picture token that goes with this sign-in (1.5.0). */
+  media_token?: string;
+  media_expires_at?: string;
 };
+
+export type MediaToken = { token: string; expires_at: string };
+
+/** A signed-in device (1.5.0). */
+export type DeviceSession = {
+  id: string;
+  device: string | null;
+  ip: string | null;
+  created_at: string;
+  last_used_at: string;
+  /** Signed in with two-step sign-in. */
+  two_factor: boolean;
+  current: boolean;
+};
+
+export type TwoFactorStart = { secret: string; otpauth_url: string };
+
+/** An entry of the security log (admins, 1.5.0). */
+export type SecurityEvent = {
+  id: number;
+  at: string;
+  user_id: number | null;
+  username: string | null;
+  ip: string | null;
+  event: string;
+  detail: string | null;
+};
+
+/** Series that show to accounts without 18+ but might be 18+ (1.5.0). */
+export type AdultCheck = { series: { series_id: number; title: string; reasons: string[] }[]; checked: number };
 
 /** Admins manage accounts and the connection to ManhuaScraper; readers only read. */
 export type Role = 'admin' | 'reader';
@@ -226,6 +264,8 @@ export type User = {
   created_at: string;
   /** Came over from ManhuaScraper 2.x. */
   imported: boolean;
+  /** Two-step sign-in is on (1.5.0). */
+  two_factor?: boolean;
 };
 
 export type UserRow = User & { you: boolean; chapters_read: number; last_read_at: string | null; devices: number };
@@ -241,10 +281,16 @@ export type Me = Omit<User, 'show_adult'> & {
   can_change_password: boolean;
   /** ManhuaScraper is connected (1.0.0): requests and the release calendar are there. */
   scraper?: boolean;
-  /** Books and audiobooks this account can see (1.4.0); none: the apps hide Books. */
+  /** Books and audiobooks this account can see (1.6.0); none: the apps hide Books. */
   books?: { ebooks: number; audiobooks: number };
-  /** Chaptarr is connected (1.4.0): upcoming books on the Calendar. */
+  /** Chaptarr is connected (1.6.0): upcoming books on the Calendar. */
   chaptarr?: boolean;
+  /** Recovery codes not used yet (two-step sign-in on) (1.5.0). */
+  recovery_codes_left?: number | null;
+  /** Admin pages work from here: home network, or signed in with two-step sign-in (1.5.0). */
+  admin_here?: boolean;
+  /** This request came straight from the home network (1.5.0). */
+  home_network?: boolean;
 };
 
 export type MeUpdate = {
@@ -257,7 +303,7 @@ export type MeUpdate = {
 /** The answer to a change; `token` is set when the password changed (the old token stopped working). */
 export type MeUpdated = Me & { token?: string };
 
-/** What a library folder holds: manhua (series of chapters) or books and audiobooks (1.4.0). */
+/** What a library folder holds: manhua (series of chapters) or books and audiobooks (1.6.0). */
 export type LibraryKind = 'comics' | 'books';
 
 /** A folder on the server that ManhuaReader reads series (or books) from (1.0.0). */
@@ -282,7 +328,7 @@ export type LibraryStatus = {
   metadata: boolean;
 };
 
-// ---------------------------------------------------------------- books and audiobooks (1.4.0)
+// ---------------------------------------------------------------- books and audiobooks (1.6.0)
 
 export type BookKind = 'ebook' | 'audiobook';
 
@@ -511,10 +557,14 @@ export type ServerSettings = {
   /** The address readers open ManhuaReader at, for the list sites' way back ('' = the one in use). */
   public_url?: string;
   lists?: Record<ListService, ListSiteSettings>;
-  /** Chaptarr, optional (1.4.0); the key itself is never sent back. */
+  /** Chaptarr, optional (1.6.0); the key itself is never sent back. */
   chaptarr_url?: string;
   chaptarr_api_key_set?: boolean;
   chaptarr_api_key_hint?: string | null;
+  /** Admin pages from outside the home network: with two-step sign-in, or never (1.5.0). */
+  admin_remote?: 'two_factor' | 'never';
+  /** Folders libraries may be in ([] = anywhere) (1.5.0). */
+  library_roots?: string[];
 };
 
 export type SettingsUpdate = {
@@ -523,6 +573,7 @@ export type SettingsUpdate = {
   show_adult_default?: boolean;
   metadata?: boolean;
   public_url?: string;
+  admin_remote?: 'two_factor' | 'never';
   anilist_client_id?: string;
   anilist_client_secret?: string;
   anilist_redirect_url?: string;
@@ -628,6 +679,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    /** The rest of the server's answer (`two_factor_required`, `setup_code_required`, `admin_needs`). */
+    public body: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = 'ApiError';
@@ -669,18 +722,20 @@ export function compareVersions(a: string, b: string): number {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-async function errorMessage(res: Response): Promise<string> {
+async function errorOf(res: Response): Promise<ApiError> {
+  let body: Record<string, unknown> = {};
   try {
-    const body = await res.json();
-    const detail = body?.detail;
-    if (typeof detail === 'string') return detail;
-    if (detail?.message) return String(detail.message);
+    const parsed = await res.json();
+    if (parsed && typeof parsed === 'object') body = parsed;
+    const detail = parsed?.detail;
+    if (typeof detail === 'string') return new ApiError(detail, res.status, body);
+    if (detail?.message) return new ApiError(String(detail.message), res.status, body);
   } catch {
     // not JSON
   }
-  if (res.status === 401) return 'Signed out. Sign in again.';
-  if (res.status === 404) return 'Not found';
-  return `The server answered ${res.status}`;
+  if (res.status === 401) return new ApiError('Signed out. Sign in again.', res.status, body);
+  if (res.status === 404) return new ApiError('Not found', res.status, body);
+  return new ApiError(`The server answered ${res.status}`, res.status, body);
 }
 
 export class Client {
@@ -688,10 +743,16 @@ export class Client {
     public readonly server: string,
     public readonly token: string | null,
     private readonly fetchImpl: FetchLike = (input, init) => fetch(input, init),
+    /**
+     * The picture token for image URLs, read at each call (it is renewed without a new Client): a
+     * string; null while the app fetches one (images wait); or undefined for servers before 1.5.0,
+     * which take the sign-in token there.
+     */
+    private readonly media?: () => string | null | undefined,
   ) {}
 
   withToken(token: string | null): Client {
-    return new Client(this.server, token, this.fetchImpl);
+    return new Client(this.server, token, this.fetchImpl, this.media);
   }
 
   /** Absolute URL of an API path ("/api/...") or of a URL the API returned. */
@@ -700,11 +761,13 @@ export class Client {
     return `${this.server}${path.startsWith('/') ? '' : '/'}${path}`;
   }
 
-  /** URL for an image: absolute, with the token as a query parameter. */
+  /** URL for an image or file: absolute, with the picture token (older servers: the sign-in token) as a query parameter. */
   imageUrl(path: string): string {
     const url = this.url(path);
-    if (!this.token) return url;
-    return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(this.token)}`;
+    const media = this.media ? this.media() : undefined;
+    const token = media === undefined ? this.token : media;
+    if (!token) return url;
+    return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
   }
 
   headers(json = false): Record<string, string> {
@@ -727,7 +790,7 @@ export class Client {
       if ((e as Error)?.name === 'AbortError') throw e;
       throw new ApiError(`Can't reach ${this.server}. Check the address and your connection.`, 0);
     }
-    if (!res.ok) throw new ApiError(await errorMessage(res), res.status);
+    if (!res.ok) throw await errorOf(res);
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
@@ -749,17 +812,78 @@ export class Client {
     return info;
   }
 
-  login(username: string, password: string, device?: string): Promise<LoginResult> {
-    return this.request('/api/login', { method: 'POST', body: { username, password, device } });
+  /** Signs in; `code` is the two-step sign-in code (or a recovery code) when the server asks for one. */
+  login(username: string, password: string, device?: string, code?: string): Promise<LoginResult> {
+    return this.request('/api/login', { method: 'POST', body: { username, password, device, ...(code ? { code } : {}) } });
   }
 
-  /** Creates the first account (an admin), only while there is none. */
-  async setup(username: string, password: string, device?: string): Promise<LoginResult> {
-    const res = await this.request<{ token: string; expires_at: string; user: User; version: string }>('/api/setup', {
-      method: 'POST',
-      body: { username, password, device },
-    });
-    return { token: res.token, username: res.user.username, user_id: res.user.id, role: res.user.role, expires_at: res.expires_at, version: res.version };
+  /** Creates the first account (an admin), only while there is none. `setupCode`: from the server's log, outside the home network. */
+  async setup(username: string, password: string, device?: string, setupCode?: string): Promise<LoginResult> {
+    const res = await this.request<{ token: string; expires_at: string; user: User; version: string; media_token?: string; media_expires_at?: string }>(
+      '/api/setup',
+      { method: 'POST', body: { username, password, device, ...(setupCode ? { setup_code: setupCode } : {}) } },
+    );
+    return {
+      token: res.token,
+      username: res.user.username,
+      user_id: res.user.id,
+      role: res.user.role,
+      expires_at: res.expires_at,
+      version: res.version,
+      media_token: res.media_token,
+      media_expires_at: res.media_expires_at,
+    };
+  }
+
+  /** A fresh picture token (1.5.0; older servers answer 404). */
+  newMediaToken(): Promise<MediaToken> {
+    return this.request('/api/media-token');
+  }
+
+  /** This account's signed-in devices (1.5.0). */
+  sessions(): Promise<DeviceSession[]> {
+    return this.request('/api/me/sessions');
+  }
+
+  endSession(id: string): Promise<{ ok: boolean }> {
+    return this.request(`/api/me/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  endOtherSessions(): Promise<{ ok: boolean }> {
+    return this.request('/api/me/sessions/logout-others', { method: 'POST' });
+  }
+
+  /** Two-step sign-in, step 1: a secret for the authenticator app. */
+  startTwoFactor(currentPassword: string): Promise<TwoFactorStart> {
+    return this.request('/api/me/two-factor', { method: 'POST', body: { current_password: currentPassword } });
+  }
+
+  /** Step 2: the first code turns it on; the answer has the recovery codes (shown once). */
+  confirmTwoFactor(code: string): Promise<Me & { recovery_codes: string[] }> {
+    return this.request('/api/me/two-factor/confirm', { method: 'POST', body: { code } });
+  }
+
+  disableTwoFactor(currentPassword: string, code: string): Promise<Me> {
+    return this.request('/api/me/two-factor/disable', { method: 'POST', body: { current_password: currentPassword, code } });
+  }
+
+  newRecoveryCodes(currentPassword: string): Promise<{ recovery_codes: string[] }> {
+    return this.request('/api/me/two-factor/recovery-codes', { method: 'POST', body: { current_password: currentPassword } });
+  }
+
+  /** Admins: sign-ins, wrong passwords and admin changes, newest first. */
+  securityLog(before?: number | null, limit = 100): Promise<SecurityEvent[]> {
+    return this.request(`/api/admin/security-log?limit=${limit}${before ? `&before=${before}` : ''}`);
+  }
+
+  /** Admins: series that might be 18+ but aren't marked. */
+  adultCheck(): Promise<AdultCheck> {
+    return this.request('/api/admin/adult-check');
+  }
+
+  /** Admins: 18+ (true), not 18+ (false) or automatic (null) for many series. */
+  setAdultMany(seriesIds: number[], adult: boolean | null): Promise<{ changed: number }> {
+    return this.request('/api/admin/adult', { method: 'POST', body: { series_ids: seriesIds, adult } });
   }
 
   logout(): Promise<{ ok: boolean }> {
@@ -830,7 +954,7 @@ export class Client {
     return this.request('/api/users', { method: 'POST', body });
   }
 
-  updateUser(id: number, body: { username?: string; password?: string; role?: Role; allow_adult?: boolean }): Promise<UserRow> {
+  updateUser(id: number, body: { username?: string; password?: string; role?: Role; allow_adult?: boolean; reset_two_factor?: boolean }): Promise<UserRow> {
     return this.request(`/api/users/${id}`, { method: 'PUT', body });
   }
 
@@ -989,7 +1113,7 @@ export class Client {
     return this.request(`/api/series/${seriesId}/rating`, { method: 'PUT', body: { score } });
   }
 
-  // ---------------------------------------------------------------- books and audiobooks (1.4.0)
+  // ---------------------------------------------------------------- books and audiobooks (1.6.0)
 
   books(kind?: BookKind, scope: Scope = 'server'): Promise<BookCard[]> {
     const q = new URLSearchParams({ scope });

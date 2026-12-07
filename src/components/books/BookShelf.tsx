@@ -1,5 +1,5 @@
 /**
- * The Library's books and audiobooks (1.4.0): My library or everything on the server, a search, five sorts
+ * The Library's books and audiobooks (1.6.0): My library or everything on the server, a search, five sorts
  * kept on this device, the Seal to put a book on the shelf. The switch between manhua, books and
  * audiobooks comes from the Library screen.
  */

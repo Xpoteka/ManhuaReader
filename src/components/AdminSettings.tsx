@@ -55,7 +55,7 @@ function countText(st: LibraryStatus): string {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "12 books and 3 audiobooks, last read 07/12/2026, 10:20:00" (1.4.0). */
+/** "12 books and 3 audiobooks, last read 07/12/2026, 10:20:00" (1.6.0). */
 function booksLine(st: LibraryStatus): string | null {
   if (!st.libraries.some((l) => l.kind === 'books')) return null;
   const b = st.books_scan;
@@ -382,7 +382,7 @@ export function ScraperSettings() {
 }
 
 /**
- * Chaptarr, optional (1.4.0): better titles, series and covers for books it downloaded, and the books it
+ * Chaptarr, optional (1.6.0): better titles, series and covers for books it downloaded, and the books it
  * expects on the Calendar. The books folders are read without it.
  */
 export function ChaptarrSettings() {
@@ -787,6 +787,7 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
           <View className="flex-row flex-wrap items-center gap-2">
             <Text variant="ui-strong">{u.username}</Text>
             <Badge variant={u.admin ? 'solid' : 'outline'} label={u.admin ? 'Admin' : 'Reader'} />
+            {u.two_factor ? <Badge variant="outline" label="Two-step" /> : null}
             {u.you ? (
               <Text variant="caption" className="text-muted-foreground">
                 you
@@ -853,6 +854,22 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
               size="sm"
               onPress={() => void onAct(() => client!.signOutUser(u.id), `${u.username} is signed out everywhere.`)}
             />
+            {u.two_factor && !u.you ? (
+              <Button
+                testID={`reset-two-factor-${u.username}`}
+                title="Turn off two-step sign-in"
+                variant="outline"
+                size="sm"
+                onPress={async () => {
+                  const ok = await ask({
+                    title: `Turn off two-step sign-in for ${u.username}?`,
+                    text: 'For when they lost their phone and their recovery codes. They sign in with the password alone until they turn it on again.',
+                    ok: 'Turn off',
+                  });
+                  if (ok) await onAct(() => client!.updateUser(u.id, { reset_two_factor: true }), `Two-step sign-in is off for ${u.username}.`);
+                }}
+              />
+            ) : null}
             {!u.you ? (
               <Button
                 testID={`remove-${u.username}`}

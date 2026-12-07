@@ -1,7 +1,7 @@
 'use dom';
 
 /**
- * The PDF page (1.4.0): pdf.js in a DOM component (the page on the web, a web view in the apps). Pages run
+ * The PDF page (1.6.0): pdf.js in a DOM component (the page on the web, a web view in the apps). Pages run
  * down in one column at the screen's width and are drawn when they come near. It reports the page at the
  * top of the screen; it scrolls to `goto` (a page) when that changes. A tap shows the reader's bars.
  */

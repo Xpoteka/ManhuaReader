@@ -11,6 +11,7 @@
  *   MANHUASCRAPER_URL       optional: ManhuaScraper's address, as this server reaches it
  *   MANHUASCRAPER_API_KEY   optional: its API key (Settings › Security there)
  *   MANHUAREADER_METADATA   "off": never look details up on AniList, MangaUpdates or MangaDex
+ *   MANHUAREADER_LIBRARY_ROOTS  folders an admin may add libraries in, separated by ":" (/library in Docker)
  *
  * The library folders and ManhuaScraper are defaults: an admin can change them in the app's Settings.
  */
@@ -39,6 +40,7 @@ const app = createApp({
   bookPaths: (process.env.MANHUAREADER_BOOKS ?? '').split(':').filter(Boolean),
   chaptarrUrl: process.env.CHAPTARR_URL ?? '',
   chaptarrApiKey: process.env.CHAPTARR_API_KEY ?? '',
+  libraryRoots: (process.env.MANHUAREADER_LIBRARY_ROOTS ?? '').split(':').filter(Boolean),
   // Every library: a quick look every 15 minutes (only changed folders are read again).
   scanEveryMs: 15 * 60_000,
   metadataBackground: true,

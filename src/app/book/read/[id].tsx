@@ -1,5 +1,5 @@
 /**
- * Reading a book (1.4.0): EPUB pages (EpubView) or a PDF (PdfView) fill the screen; a tap in the middle shows
+ * Reading a book (1.6.0): EPUB pages (EpubView) or a PDF (PdfView) fill the screen; a tap in the middle shows
  * the bars: Back and the title on top, the contents, text size and colours, and how far in at the bottom.
  * The place is saved for the account a moment after each page turn, and when leaving.
  */

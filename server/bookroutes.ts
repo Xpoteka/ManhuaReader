@@ -1,5 +1,5 @@
 /**
- * The books API (1.4.0): ebooks and audiobooks from book libraries, each account's place in them and
+ * The books API (1.6.0): ebooks and audiobooks from book libraries, each account's place in them and
  * its shelf, files streamed with Range (audio seeks), and Chaptarr's upcoming books when connected.
  */
 import { createReadStream } from 'node:fs';
@@ -189,7 +189,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     }
   });
 
-  router.get('/api/chaptarr/covers/:id', 'user', async (ctx) => {
+  router.get('/api/chaptarr/covers/:id', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id', { min: 1 });
     const data = await chaptarr.coverBytes(id);
     if (!data) throw new HttpError(404, 'No cover');
@@ -227,7 +227,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     };
   });
 
-  router.get('/api/books/:id/cover', 'user', (ctx) => {
+  router.get('/api/books/:id/cover', 'media', (ctx) => {
     const id = int(ctx.params.id, 'id');
     bookOr404(ctx.user, id);
     const w = books.where(id);
@@ -260,7 +260,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
   });
 
   /** A file of the book: streamed with Range for players; ?download=1 to save it. */
-  router.get('/api/books/:id/files/:index', 'user', (ctx) => {
+  router.get('/api/books/:id/files/:index', 'media', (ctx) => {
     const id = int(ctx.params.id, 'id');
     const b = bookOr404(ctx.user, id);
     const f = books.filePath(id, int(ctx.params.index, 'index', { min: 0 }));

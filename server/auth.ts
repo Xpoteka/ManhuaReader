@@ -6,11 +6,12 @@
  * Each sign-in gets a random token; only its SHA-256 is stored. A token lasts a year, and ends with
  * signing out, a new password, or an admin signing the account out.
  */
-import { createHash, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, pbkdf2, randomBytes, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
 import { type Db, nowIso } from './db.ts';
 import { HttpError } from './http.ts';
+import { checkCode, hashRecovery, newRecoveryCodes, newSecret, otpauthUrl } from './totp.ts';
 
 const pbkdf2Async = promisify(pbkdf2);
 
@@ -18,8 +19,18 @@ export const ITERATIONS = { value: 600_000 };
 export const MIN_PASSWORD = 8;
 export const MAX_USERNAME = 64;
 export const SESSION_DAYS = 365;
+/** A sign-in unused this long ends (1.5.0). */
+export const SESSION_IDLE_DAYS = 90;
 export const MAX_FAILURES = 10;
 export const LOCKOUT_MS = 15 * 60 * 1000;
+/** Wrong passwords for one account before each further try has to wait (1, 2, 4... up to 60 seconds). */
+export const ACCOUNT_FREE_FAILURES = 5;
+export const ACCOUNT_MAX_WAIT_MS = 60_000;
+/** Picture links: how long one works, and when the apps fetch a new one. */
+export const MEDIA_TOKEN_HOURS = 48;
+/** Security log: kept this long, at most this many entries. */
+export const LOG_DAYS = 180;
+export const LOG_MAX = 20_000;
 
 export type Role = 'admin' | 'reader';
 
@@ -34,14 +45,37 @@ export type User = {
   show_adult: boolean | null;
   created_at: string;
   imported_from: number | null;
+  /** Two-step sign-in is on (1.5.0). */
+  two_factor: boolean;
+  totp_secret: string | null;
+  totp_pending: string | null;
+  totp_step: number | null;
+  recovery_codes: string | null;
 };
 
-type Row = Omit<User, 'allow_adult' | 'show_adult'> & { allow_adult: number; show_adult: number | null };
+type Row = Omit<User, 'allow_adult' | 'show_adult' | 'two_factor'> & { allow_adult: number; show_adult: number | null };
 
 function fromRow(r: Row | undefined): User | null {
   if (!r) return null;
-  return { ...r, allow_adult: !!r.allow_adult || r.role === 'admin', show_adult: r.show_adult === null ? null : !!r.show_adult };
+  return {
+    ...r,
+    allow_adult: !!r.allow_adult || r.role === 'admin',
+    show_adult: r.show_adult === null ? null : !!r.show_adult,
+    two_factor: !!r.totp_secret,
+  };
 }
+
+/** A signed-in device. `id` is the start of its token's hash: safe to show, enough to name it. */
+export type Session = { id: string; user: User; two_factor: boolean };
+
+export type SessionRow = {
+  id: string;
+  device: string | null;
+  ip: string | null;
+  created_at: string;
+  last_used_at: string;
+  two_factor: boolean;
+};
 
 export async function hashPassword(password: string, iterations = ITERATIONS.value): Promise<string> {
   const salt = randomBytes(16);
@@ -82,6 +116,7 @@ export function publicUser(u: User) {
     has_password: !!u.password_hash,
     created_at: u.created_at,
     imported: u.imported_from !== null,
+    two_factor: u.two_factor,
   };
 }
 
@@ -205,33 +240,39 @@ export class Accounts {
 
   // ---------------------------------------------------------------- sessions
 
-  startSession(user: User, device: string | null): { token: string; expires_at: string } {
+  startSession(user: User, device: string | null, opts: { ip?: string | null; twoFactor?: boolean } = {}): { token: string; expires_at: string } {
     const token = randomBytes(32).toString('base64url');
     const now = new Date();
     const expires = new Date(now.getTime() + SESSION_DAYS * 86_400_000).toISOString();
     this.db
-      .prepare('INSERT INTO sessions (token_hash, user_id, device, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(tokenHash(token), user.id, device ? device.slice(0, 100) : null, now.toISOString(), now.toISOString(), expires);
+      .prepare('INSERT INTO sessions (token_hash, user_id, device, created_at, last_used_at, expires_at, ip, two_factor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(tokenHash(token), user.id, device ? device.slice(0, 100) : null, now.toISOString(), now.toISOString(), expires, opts.ip ?? null, opts.twoFactor ? 1 : 0);
     return { token, expires_at: expires };
+  }
+
+  /** The sign-in of a token, or null. Ends sign-ins that expired or went unused for SESSION_IDLE_DAYS. */
+  session(token: string | null, ip: string | null = null): Session | null {
+    if (!token) return null;
+    const hash = tokenHash(token);
+    const row = this.db.prepare('SELECT user_id, expires_at, last_used_at, two_factor, ip FROM sessions WHERE token_hash = ?').get(hash) as
+      | { user_id: number; expires_at: string; last_used_at: string; two_factor: number; ip: string | null }
+      | undefined;
+    if (!row) return null;
+    const now = Date.now();
+    if (Date.parse(row.expires_at) <= now || now - Date.parse(row.last_used_at) > SESSION_IDLE_DAYS * 86_400_000) {
+      this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash);
+      return null;
+    }
+    if (now - Date.parse(row.last_used_at) > 3_600_000 || (ip && ip !== row.ip)) {
+      this.db.prepare('UPDATE sessions SET last_used_at = ?, ip = COALESCE(?, ip) WHERE token_hash = ?').run(new Date(now).toISOString(), ip, hash);
+    }
+    const user = this.get(row.user_id);
+    return user ? { id: hash.slice(0, 16), user, two_factor: !!row.two_factor } : null;
   }
 
   /** The user of a token, or null. */
   sessionUser(token: string | null): User | null {
-    if (!token) return null;
-    const hash = tokenHash(token);
-    const row = this.db.prepare('SELECT user_id, expires_at, last_used_at FROM sessions WHERE token_hash = ?').get(hash) as
-      | { user_id: number; expires_at: string; last_used_at: string }
-      | undefined;
-    if (!row) return null;
-    const now = Date.now();
-    if (Date.parse(row.expires_at) <= now) {
-      this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hash);
-      return null;
-    }
-    if (now - Date.parse(row.last_used_at) > 3_600_000) {
-      this.db.prepare('UPDATE sessions SET last_used_at = ? WHERE token_hash = ?').run(new Date(now).toISOString(), hash);
-    }
-    return this.get(row.user_id);
+    return this.session(token)?.user ?? null;
   }
 
   endSession(token: string | null): void {
@@ -247,21 +288,211 @@ export class Accounts {
     return Number((this.db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').get(userId) as { n: number }).n);
   }
 
+  /** The user's signed-in devices, most recently used first. */
+  sessions(userId: number): SessionRow[] {
+    const rows = this.db
+      .prepare('SELECT substr(token_hash, 1, 16) AS id, device, ip, created_at, last_used_at, two_factor FROM sessions WHERE user_id = ? ORDER BY last_used_at DESC')
+      .all(userId) as (Omit<SessionRow, 'two_factor'> & { two_factor: number })[];
+    return rows.map((r) => ({ ...r, two_factor: !!r.two_factor }));
+  }
+
+  /** Ends one of the user's sessions by its id; false when there is no such session. */
+  endSessionById(userId: number, id: string): boolean {
+    if (!/^[0-9a-f]{16}$/.test(id)) return false;
+    const r = this.db.prepare('DELETE FROM sessions WHERE user_id = ? AND substr(token_hash, 1, 16) = ?').run(userId, id);
+    return Number(r.changes) > 0;
+  }
+
+  /** Marks a session as signed in with two-step sign-in (it just turned it on). */
+  markTwoFactor(token: string | null): void {
+    if (token) this.db.prepare('UPDATE sessions SET two_factor = 1 WHERE token_hash = ?').run(tokenHash(token));
+  }
+
+  // ---------------------------------------------------------------- picture links
+
+  private mediaSecret(): Buffer {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = 'media_secret'").get() as { value: string } | undefined;
+    if (row?.value) return Buffer.from(row.value, 'base64url');
+    const secret = randomBytes(32).toString('base64url');
+    this.db.prepare("INSERT INTO settings (key, value) VALUES ('media_secret', ?) ON CONFLICT(key) DO NOTHING").run(secret);
+    return this.mediaSecret();
+  }
+
+  private mediaSignature(payload: string): string {
+    return createHmac('sha256', this.mediaSecret()).update(payload).digest('base64url');
+  }
+
+  /**
+   * A picture token for a session: works only for pictures and files (`?token=` on GET), for
+   * MEDIA_TOKEN_HOURS, and ends with the session. Picture addresses carry it, not the sign-in.
+   */
+  mediaToken(session: Session, now = Date.now()): { token: string; expires_at: string } {
+    const exp = Math.floor(now / 1000) + MEDIA_TOKEN_HOURS * 3600;
+    const payload = `m1.${session.user.id}.${exp}.${session.id}`;
+    return { token: `${payload}.${this.mediaSignature(payload)}`, expires_at: new Date(exp * 1000).toISOString() };
+  }
+
+  static isMediaToken(token: string): boolean {
+    return token.startsWith('m1.');
+  }
+
+  /** The session behind a picture token, or null (bad signature, expired, or the session ended). */
+  mediaSession(token: string, now = Date.now()): Session | null {
+    const parts = token.split('.');
+    if (parts.length !== 5 || parts[0] !== 'm1') return null;
+    const [, userId, exp, id, sig] = parts;
+    if (!/^\d+$/.test(userId) || !/^\d+$/.test(exp) || !/^[0-9a-f]{16}$/.test(id)) return null;
+    const want = Buffer.from(this.mediaSignature(parts.slice(0, 4).join('.')));
+    const got = Buffer.from(sig);
+    if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
+    if (Number(exp) * 1000 <= now) return null;
+    const row = this.db
+      .prepare('SELECT token_hash, two_factor, expires_at, last_used_at FROM sessions WHERE user_id = ? AND token_hash >= ? AND token_hash < ?')
+      .get(Number(userId), id, `${id}g`) as { token_hash: string; two_factor: number; expires_at: string; last_used_at: string } | undefined;
+    if (!row || Date.parse(row.expires_at) <= now || now - Date.parse(row.last_used_at) > SESSION_IDLE_DAYS * 86_400_000) return null;
+    const user = this.get(Number(userId));
+    return user ? { id, user, two_factor: !!row.two_factor } : null;
+  }
+
+  // ---------------------------------------------------------------- two-step sign-in
+
+  /** Starts turning two-step sign-in on: a new secret, kept aside until a code confirms it. */
+  startTwoFactor(user: User): { secret: string; otpauth_url: string } {
+    const secret = newSecret();
+    this.db.prepare('UPDATE users SET totp_pending = ? WHERE id = ?').run(secret, user.id);
+    return { secret, otpauth_url: otpauthUrl(secret, user.username) };
+  }
+
+  /** Turns it on when the code matches the pending secret; returns the recovery codes (shown once). */
+  confirmTwoFactor(user: User, code: string): string[] {
+    if (!user.totp_pending) throw new HttpError(400, 'Start again: there is no new secret to confirm');
+    const step = checkCode(user.totp_pending, code, null);
+    if (step === null) throw new HttpError(400, "That code doesn't match. Check the time on your phone and try the newest code.");
+    const codes = newRecoveryCodes();
+    this.db
+      .prepare('UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_step = ?, recovery_codes = ? WHERE id = ?')
+      .run(step, JSON.stringify(codes.map(hashRecovery)), user.id);
+    return codes;
+  }
+
+  disableTwoFactor(userId: number): void {
+    this.db.prepare('UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_step = NULL, recovery_codes = NULL WHERE id = ?').run(userId);
+    this.db.prepare('UPDATE sessions SET two_factor = 0 WHERE user_id = ?').run(userId);
+  }
+
+  /** Checks a code from the authenticator app, or a recovery code (used up). */
+  checkSecondFactor(user: User, code: string): 'code' | 'recovery' | null {
+    if (!user.totp_secret) return null;
+    const step = checkCode(user.totp_secret, code, user.totp_step);
+    if (step !== null) {
+      this.db.prepare('UPDATE users SET totp_step = ? WHERE id = ?').run(step, user.id);
+      return 'code';
+    }
+    const hashes = JSON.parse(user.recovery_codes ?? '[]') as string[];
+    const h = hashRecovery(code);
+    if (code.replace(/[^a-z0-9]/gi, '').length === 8 && hashes.includes(h)) {
+      this.db.prepare('UPDATE users SET recovery_codes = ? WHERE id = ?').run(JSON.stringify(hashes.filter((x) => x !== h)), user.id);
+      return 'recovery';
+    }
+    return null;
+  }
+
+  /** Replaces the recovery codes; returns the new ones (shown once). */
+  newRecoveryCodes(userId: number): string[] {
+    const codes = newRecoveryCodes();
+    this.db.prepare('UPDATE users SET recovery_codes = ? WHERE id = ?').run(JSON.stringify(codes.map(hashRecovery)), userId);
+    return codes;
+  }
+
+  recoveryCodesLeft(user: User): number {
+    return (JSON.parse(user.recovery_codes ?? '[]') as string[]).length;
+  }
+
+  // ---------------------------------------------------------------- security log
+
+  log(event: string, opts: { user?: User | null; username?: string | null; ip?: string | null; detail?: string | null } = {}): void {
+    this.db
+      .prepare('INSERT INTO security_log (at, user_id, username, ip, event, detail) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(nowIso(), opts.user?.id ?? null, (opts.user?.username ?? opts.username ?? null)?.slice(0, 100) ?? null, opts.ip ?? null, event, opts.detail?.slice(0, 500) ?? null);
+    if (++this.logWrites % 100 === 0) this.trimLog();
+  }
+
+  private logWrites = 0;
+
+  trimLog(): void {
+    this.db.prepare('DELETE FROM security_log WHERE at < ?').run(new Date(Date.now() - LOG_DAYS * 86_400_000).toISOString());
+    this.db.prepare('DELETE FROM security_log WHERE id <= (SELECT id FROM security_log ORDER BY id DESC LIMIT 1 OFFSET ?)').run(LOG_MAX);
+  }
+
+  logEntries(opts: { limit?: number; before?: number | null; userId?: number | null } = {}): {
+    id: number;
+    at: string;
+    user_id: number | null;
+    username: string | null;
+    ip: string | null;
+    event: string;
+    detail: string | null;
+  }[] {
+    const where: string[] = [];
+    const args: (number | string)[] = [];
+    if (opts.before) {
+      where.push('id < ?');
+      args.push(opts.before);
+    }
+    if (opts.userId) {
+      where.push('user_id = ?');
+      args.push(opts.userId);
+    }
+    return this.db
+      .prepare(`SELECT id, at, user_id, username, ip, event, detail FROM security_log ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC LIMIT ?`)
+      .all(...args, Math.min(500, Math.max(1, opts.limit ?? 100))) as never;
+  }
+
   // ---------------------------------------------------------------- wrong passwords
+
+  /** Wrong passwords per account (lower-cased name): their times. */
+  accountFailures = new Map<string, number[]>();
+
+  private static trim(map: Map<string, number[]>, key: string, now: number): number[] {
+    const tries = (map.get(key) ?? []).filter((t) => now - t < LOCKOUT_MS);
+    if (tries.length) map.set(key, tries);
+    else map.delete(key);
+    return tries;
+  }
+
+  private static add(map: Map<string, number[]>, key: string, now: number): void {
+    // Forget the oldest addresses rather than everything, so a flood of addresses can't wipe the counts.
+    while (map.size >= 10_000) map.delete(map.keys().next().value as string);
+    const tries = map.get(key) ?? [];
+    map.delete(key); // re-insert: newest last
+    map.set(key, [...tries, now]);
+  }
 
   /** Milliseconds this address must wait before trying again (0: go ahead). */
   lockedOut(ip: string, now = Date.now()): number {
-    const tries = (this.failures.get(ip) ?? []).filter((t) => now - t < LOCKOUT_MS);
-    this.failures.set(ip, tries);
+    const tries = Accounts.trim(this.failures, ip, now);
     return tries.length >= MAX_FAILURES ? LOCKOUT_MS - (now - tries[0]) : 0;
   }
 
-  failed(ip: string, now = Date.now()): void {
-    if (this.failures.size > 10_000) this.failures.clear();
-    this.failures.set(ip, [...(this.failures.get(ip) ?? []), now]);
+  /**
+   * Milliseconds before this account may be tried again: after ACCOUNT_FREE_FAILURES wrong passwords
+   * each try waits longer (1 s, 2 s, 4 s... at most a minute) from whatever address it comes. Never a
+   * hard lock, so a stranger can slow an account down but not lock its owner out.
+   */
+  accountWait(username: string, now = Date.now()): number {
+    const tries = Accounts.trim(this.accountFailures, username.trim().toLowerCase(), now);
+    if (tries.length < ACCOUNT_FREE_FAILURES) return 0;
+    const wait = Math.min(ACCOUNT_MAX_WAIT_MS, 1000 * 2 ** (tries.length - ACCOUNT_FREE_FAILURES));
+    return Math.max(0, wait - (now - tries[tries.length - 1]));
   }
 
-  succeeded(ip: string): void {
+  failed(ip: string, username: string | null = null, now = Date.now()): void {
+    Accounts.add(this.failures, ip, now);
+    if (username?.trim()) Accounts.add(this.accountFailures, username.trim().toLowerCase(), now);
+  }
+
+  succeeded(ip: string, username: string | null = null): void {
     this.failures.delete(ip);
+    if (username) this.accountFailures.delete(username.trim().toLowerCase());
   }
 }

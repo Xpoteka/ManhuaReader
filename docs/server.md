@@ -42,7 +42,7 @@ Written by ManhuaScraper 4.0.0 into each series folder; any tool may write it. E
 
 `metadata.ts` looks every series up in the background, a few requests a second at most: the ids in `manhua.json` first, else a title search on MangaUpdates and AniList (sure matches only: the same title scoring as ManhuaScraper). Then MangaDex (links to the other sites), AniList (banner, cover, tags, cast, staff, relations, score) and MangaUpdates (description, authors, genres, latest chapter). Again after a week; after 12 hours when a site failed. A series opened in the app goes first. Pictures are fetched on first use and kept in `<data>/artwork`. Admins fix matches in the app (series menu › Fix match) and see the rest in **Settings › Library › Needs a match**.
 
-## Books and audiobooks (1.4.0)
+## Books and audiobooks (1.6.0)
 
 Book folders are libraries of kind `books` (`books.ts`), read the same way, on their own: Chaptarr, Readarr, Audiobookshelf or anything that keeps a folder per book.
 
@@ -70,39 +70,50 @@ It keeps everything about readers:
 
 | Table | What |
 | --- | --- |
-| `users` | Accounts: user name (not case sensitive), password hash (PBKDF2-SHA256, 600,000 rounds, the same format as ManhuaScraper 2.x), role (`admin` or `reader`), `allow_adult` (set by an admin), `show_adult` (their own choice, `null` follows the server default), `imported_from` (their id in ManhuaScraper 2.x). |
-| `sessions` | One per signed-in device: the SHA-256 of a random token, the device, when it ends (a year). |
+| `users` | Accounts: user name (not case sensitive), password hash (PBKDF2-SHA256, 600,000 rounds, the same format as ManhuaScraper 2.x), role (`admin` or `reader`), `allow_adult` (set by an admin), `show_adult` (their own choice, `null` follows the server default), `imported_from` (their id in ManhuaScraper 2.x)., two-step sign-in (`totp_secret`, the last code's step so a code works once, SHA-256 of the recovery codes; 1.5.0). |
+| `sessions` | One per signed-in device: the SHA-256 of a random token, the device, its last address, whether it signed in with two-step sign-in, when it ends (a year, or 90 days unused). |
+| `security_log` | Sign-ins, wrong passwords and admin changes (1.5.0). |
 | `progress` | Per account and chapter: page, `page_offset` (how far into the page, 0 to 1), pages, completed, when, and `completed_at`: when it was first finished. |
 | `shelf` | Per account: the series in their library ("My library"). |
-| `settings` | ManhuaScraper's address and API key, the 18+ default, metadata on or off, the webhook secret, the id floors of the upgrade, the public address and the AniList / MyAnimeList client ids and secrets. |
+| `settings` | ManhuaScraper's address and API key, the 18+ default, metadata on or off, the webhook secret, the id floors of the upgrade, the public address, admin pages from the internet (`admin_remote`), the picture-token key (`media_secret`) and the AniList / MyAnimeList client ids and secrets. |
 | `trackers` | Per account and list site (0.9.0): the account's name there, its sign-in tokens, what to sync, the last sync. |
 | `tracker_entries` | What each linked list held at the last sync: status, chapters read, score, and the series it matched here. Lets a sync tell which side changed. |
 | `ratings` | Per account and series: their rating, 1 to 100 (shown out of 10). |
 | `libraries`, `lib_series`, `lib_chapters` | The library folders and what the scans found (1.0.0): folder, title, `manhua.json`, ComicInfo, pages and their sizes, a fingerprint per chapter (to follow renamed files), `gone_at`. |
 | `series_meta` | Per series: the AniList, MyAnimeList, MangaDex and MangaUpdates ids, how they were found (`sidecar`, `search`, `manual`, `none`), the details fetched, an admin's 18+ choice. |
-| `books` | Books and audiobooks the scans found (1.4.0): folder, kind (`ebook`, `audiobook`), title and facts, files (with durations), chapters, cover, Chaptarr's details (`extra`), `gone_at`. |
+| `books` | Books and audiobooks the scans found (1.6.0): folder, kind (`ebook`, `audiobook`), title and facts, files (with durations), chapters, cover, Chaptarr's details (`extra`), `gone_at`. |
 | `book_progress`, `book_shelf` | Per account and book: the place (`position`: EPUB CFI, PDF page or audio time), how far (0 to 1), finished; and the books in their library. |
 | `requests` | Series readers asked for (MangaUpdates ids), who asked, `pending` / `approved` / `denied`, ManhuaScraper's id once added. |
 
 ## API
 
-Everything is under `/api` and answers JSON. Send the token as `Authorization: Bearer <token>`, or `?token=` on `GET` (images, which can't send headers). CORS is open (`*`): no cookies are used, so only a token gets in.
+Everything is under `/api` and answers JSON. Send the token as `Authorization: Bearer <token>`. CORS is open (`*`): no cookies are used, so only a token gets in.
+
+**Pictures and files** (covers, artwork, pages, `/api/chapters/{id}/file`) also take `?token=` on `GET`, because `<img>` can't send headers. Since 1.5.0 that is a **picture token** (`GET /api/media-token`, also returned by sign-in): signed, read-only, valid 48 hours, only for these routes, and it ends with the sign-in it came from. The sign-in token itself still works there from the home network only (older apps). Nothing else takes `?token=`.
+
+**Home network or internet** (1.5.0): a request counts as the home network when it comes straight from a private address (10.x, 192.168.x, 172.16-31.x, loopback, link-local, Tailscale's 100.64/10, IPv6 ULA) with no proxy headers. Anything through a tunnel or reverse proxy (`X-Forwarded-For`, `CF-Connecting-IP`...) is the internet; behind one on the home network, the visitor's address is the last `X-Forwarded-For` entry. Admin routes from the internet need an admin signed in with two-step sign-in (or never work, by the admin's choice); the first account and the download webhook only come from the home network (the first account also with the setup code from the server log). Every answer carries `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex` and a Content-Security-Policy; HSTS when a proxy says the visitor used https. See [On the internet](internet.md).
 
 **Open**
 
 | Method | Path | What |
 | --- | --- | --- |
-| `GET` | `/api/server` | `{"app": "ManhuaReader", "version", "setup_required", "authenticated", "min_password"}`. |
-| `POST` | `/api/setup` | `{"username", "password"}`: the first account, an admin, only while there is none (`409` after). Returns `{"token", "expires_at", "user"}`. |
-| `POST` | `/api/login` | `{"username", "password", "device"}` → `{"token", "expires_at", "username", "user_id", "role", "version"}`. `401` wrong password, `429` (with `Retry-After`) after 10 wrong ones in 15 minutes from one address, `409` while there is no account. |
-| `POST` | `/api/library/changed` | For ManhuaScraper's download webhook (or any tool): `Authorization: Bearer <secret from Settings › Library>`, body `{"series": {"folder"}, "chapter": {"file"}}`. Scans that folder now (everything when it names none). Chaptarr's or Readarr's webhook (HTTP Basic, any user name, the secret as the password; or `?secret=`) reads the book folders again. `401` without the secret. |
+| `GET` | `/api/server` | `{"app": "ManhuaReader", "version", "setup_required", "setup_code_required", "authenticated", "min_password", "media_tokens", "two_factor"}`. |
+| `POST` | `/api/setup` | `{"username", "password", "setup_code"}`: the first account, an admin, only while there is none (`409` after). From the home network, or with `setup_code` (printed in the server log; `403` with `setup_code_required` without it). Returns `{"token", "expires_at", "media_token", "media_expires_at", "user"}`. |
+| `POST` | `/api/login` | `{"username", "password", "device", "code"}` → `{"token", "expires_at", "media_token", "media_expires_at", "username", "user_id", "role", "two_factor", "version"}`. `401` wrong password; `401` with `two_factor_required: true` when the account has two-step sign-in and `code` (6 digits, or a recovery code) is missing or wrong; `429` (with `Retry-After`) after 10 wrong ones in 15 minutes from one address, or for one account after 5 (from any address: waits of 1 s, 2 s, 4 s... at most a minute); `409` while there is no account. |
+| `POST` | `/api/library/changed` | For ManhuaScraper's download webhook (or any tool), from the home network only (`403` otherwise): `Authorization: Bearer <secret from Settings › Library>`, body `{"series": {"folder"}, "chapter": {"file"}}`. Scans that folder now (everything when it names none). `401` without the secret. Chaptarr's or Readarr's webhook (HTTP Basic, any user name, the secret as the password; or `?secret=`) reads the book folders again. |
 
 **Signed in**
 
 | Method | Path | What |
 | --- | --- | --- |
 | `POST` | `/api/logout` | Ends this device's sign-in. |
-| `GET` | `/api/me` | The account: `id`, `username`, `role`, `admin`, `allow_adult`, `show_adult` (shown now), `show_adult_choice`, `server_shows_adult`, `version`, `scraper` (ManhuaScraper is connected: requests and the calendar work). |
+| `GET` | `/api/media-token` | `{"token", "expires_at", "hours"}`: a new picture token for this sign-in (1.5.0). |
+| `GET` | `/api/me` | The account: `id`, `username`, `role`, `admin`, `allow_adult`, `show_adult` (shown now), `show_adult_choice`, `server_shows_adult`, `version`, `scraper` (ManhuaScraper is connected: requests and the calendar work), `two_factor`, `recovery_codes_left`, `admin_here` (admin routes work from where this request came), `home_network`. |
+| `GET` | `/api/me/sessions` | Signed-in devices: `[{"id", "device", "ip", "created_at", "last_used_at", "two_factor", "current"}]`. A sign-in unused for 90 days ends (1.5.0). |
+| `DELETE` | `/api/me/sessions/{id}` | Signs that device out. `POST /api/me/sessions/logout-others`: every device but this one. |
+| `POST` | `/api/me/two-factor` | `{"current_password"}` → `{"secret", "otpauth_url"}`: step 1 of two-step sign-in (TOTP, 6 digits, 30 s). |
+| `POST` | `/api/me/two-factor/confirm` | `{"code"}`: the first code turns it on; the answer is the account plus `recovery_codes` (10 one-time codes, shown once). This device counts as signed in with it. |
+| `POST` | `/api/me/two-factor/disable` | `{"current_password", "code"}` (a code or a recovery code). `POST /api/me/two-factor/recovery-codes` `{"current_password"}`: new recovery codes. |
 | `PUT` | `/api/me` | `{"show_adult": true/false}` or `{"reset_show_adult": true}` (`403` when not allowed); `{"password", "current_password"}` changes the password, signs out every device and returns a new `token` for this one. |
 | `GET` | `/api/library?scope=server&all=false` | The server library (series with chapters; `all=true`: also those without), or `scope=mine`: the account's library (also series without downloads). Cards: `id`, `title`, `cover`, `poster`, `type`, `status`, `year`, `genres`, `adult`, `chapters`, `read`, `unread`, `last_read_at`, `latest_chapter`, `next` (where to continue), `in_library`. |
 | `PUT`, `DELETE` | `/api/shelf/{series_id}` | Add a series to the account's library, or take it out. |
@@ -130,7 +141,7 @@ Everything is under `/api` and answers JSON. Send the token as `Authorization: B
 | `DELETE` | `/api/requests/{id}` | Take a request back (admins: any). |
 | `GET` | `/api/calendar?start=&end=&scope=server` | ManhuaScraper's release calendar with `series_id` here; series not in the library (or 18+) are left out for those who hide 18+; `scope=mine` keeps only the account's library. `{"connected": false}` without ManhuaScraper. |
 
-### Books and audiobooks (1.4.0)
+### Books and audiobooks (1.6.0)
 
 Book cards: `id`, `kind` (`ebook`, `audiobook`), `title`, `authors`, `narrators`, `series`, `series_index`, `year`, `genres`, `adult`, `cover`, `duration` (seconds), `pages`, `format` (`epub`, `pdf`, `audio`; `null`: download only), `added_at`, `progress` (`position`, `fraction`, `completed`, `updated_at`), `in_library`. 18+ books are left out for those who hide 18+.
 
@@ -172,9 +183,11 @@ See [AniList and MyAnimeList](lists.md). `{site}` is `anilist` or `mal`.
 | --- | --- | --- |
 | `GET` | `/api/users` | Accounts with `you`, `chapters_read`, `last_read_at`, `devices`. |
 | `POST` | `/api/users` | `{"username", "password", "role": "reader", "allow_adult": false}` (`201`). |
-| `PUT` | `/api/users/{id}` | Any of `username`, `password` (signs their devices out), `role`, `allow_adult`. There is always an admin. |
+| `PUT` | `/api/users/{id}` | Any of `username`, `password` (signs their devices out), `role`, `allow_adult`, `reset_two_factor: true` (turns their two-step sign-in off). There is always an admin. |
 | `POST` | `/api/users/{id}/logout` | Signs the account out everywhere. |
 | `DELETE` | `/api/users/{id}` | Removes the account with its progress and library (not yourself, not the last admin). |
+| `GET` | `/api/admin/security-log?limit=100&before=&user=` | Sign-ins, wrong passwords and admin changes, newest first (`id`, `at`, `user_id`, `username`, `ip`, `event`, `detail`); 180 days, at most 20,000 entries (1.5.0). Secrets in settings changes are never logged. |
+| `GET` | `/api/admin/adult-check` | `{"series": [{"series_id", "title", "reasons"}], "checked"}`: series not marked 18+ (and no admin choice) that are not matched on any site or have mature genres or tags (1.5.0). `POST /api/admin/adult` `{"series_ids", "adult": true/false/null}` sets many at once. |
 | `GET`, `PUT` | `/api/settings` | `scraper_url`, `scraper_api_key` (write only: answers say `scraper_api_key_set` and the last 4 characters), `show_adult_default`, `metadata`, `public_url`, `anilist_client_id`, `anilist_client_secret`, `mal_client_id`, `mal_client_secret` (secrets write only), `anilist_redirect_url`, `mal_redirect_url` (the redirect URL registered on the site, a whole `http(s)://` address; empty: this server's own), `chaptarr_url`, `chaptarr_api_key` (write only, like ManhuaScraper's). Answers have `libraries`, `library_hook` (`url` and `secret` for ManhuaScraper's webhook) and `lists.{site}`: `client_id`, `client_secret_set`, `ready`, `redirect_url` (the one sent), `registered_url`, `callback_url`, `pin_url` (AniList's copy-the-code page) and `paste`. |
 | `POST` | `/api/settings/test` | Checks the connection to ManhuaScraper: `{"app", "version"}`. |
 | `POST` | `/api/settings/chaptarr/test` | Checks the connection to Chaptarr (`{"app", "version"}`) and matches the books with it. |

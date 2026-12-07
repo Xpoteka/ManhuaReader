@@ -98,7 +98,7 @@ function Row({
   );
 }
 
-/** A row of books (1.4.0): the same shape as Row, with book covers (square ones for audiobooks). */
+/** A row of books (1.6.0): the same shape as Row, with book covers (square ones for audiobooks). */
 function BookRow({
   title,
   note,
@@ -193,7 +193,7 @@ export default function Home() {
       api.updates(40, 'mine'),
       api.updates(30, 'mine', true),
       api.updates(40, 'server', true),
-      // books (1.4.0) never stop Home from opening
+      // books (1.6.0) never stop Home from opening
       hasBooks ? api.continueBooks(undefined, 20).catch(() => none) : none,
       hasBooks ? api.recentBooks(undefined, 20).catch(() => none) : none,
     ]);
@@ -413,7 +413,7 @@ export default function Home() {
     />
   );
 
-  // Books and audiobooks (1.4.0): what is open, then what arrived
+  // Books and audiobooks (1.6.0): what is open, then what arrived
   const reading = data.bookCont.filter((b) => b.kind === 'ebook');
   const listening = data.bookCont.filter((b) => b.kind === 'audiobook');
   const openIds = new Set(data.bookCont.map((b) => b.id));

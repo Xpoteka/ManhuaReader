@@ -1,5 +1,5 @@
 /**
- * Books and audiobooks (1.4.0): ManhuaReader reads book library folders itself, like Audiobookshelf or
+ * Books and audiobooks (1.6.0): ManhuaReader reads book library folders itself, like Audiobookshelf or
  * Calibre-Web. Nothing here needs Chaptarr (chaptarr.ts only adds details when an admin connects it).
  *
  *   <library>/<Author>/<Book Title>[ - Narrator]/   what Chaptarr (and Readarr) make; any depth works

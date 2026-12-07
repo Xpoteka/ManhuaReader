@@ -63,7 +63,7 @@ export default function Calendar() {
       c.releases(undefined, 14),
       // the release calendar is an extra: the agenda goes on without it
       connected ? c.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY))).catch(() => null) : Promise.resolve(null),
-      // books (1.4.0): what came in the last months, and what Chaptarr expects; extras too
+      // books (1.6.0): what came in the last months, and what Chaptarr expects; extras too
       hasBooks ? c.arrivedBooks(isoDay(new Date(now - 120 * DAY))).catch(() => []) : Promise.resolve([]),
       chaptarr
         ? c
