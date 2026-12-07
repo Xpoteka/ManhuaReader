@@ -30,7 +30,7 @@ test('one list on a series page', () => {
   const i = { name: 'AniList', remote_id: 1, matched_by: 'id', on_list: true, status: 'reading', progress: 12, total_chapters: 40, score: 85 } as SeriesListInfo;
   expect(entryLine(i)).toBe('Reading, chapter 12 of 40, 8.5 out of 10');
   expect(entryLine({ ...i, on_list: false })).toBe('Not on your AniList list yet');
-  expect(entryLine({ ...i, remote_id: null })).toBe('Not found on AniList');
+  expect(entryLine({ ...i, remote_id: null })).toBe("Not found on AniList, so it doesn't sync");
   expect(entryLine({ ...i, matched_by: 'none' })).toBe('Not on AniList');
   expect(entryLine({ ...i, adult_off: true })).toBe('18+, not synced with AniList');
   expect(statusLabel(null)).toBe('Not on the list');

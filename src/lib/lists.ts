@@ -59,7 +59,7 @@ export function ago(iso: string, now = Date.now()): string {
 export function entryLine(i: SeriesListInfo): string {
   if (i.adult_off) return `18+, not synced with ${i.name}`;
   if (i.matched_by === 'none') return `Not on ${i.name}`;
-  if (!i.remote_id) return `Not found on ${i.name}`;
+  if (!i.remote_id) return `Not found on ${i.name}, so it doesn't sync`;
   if (!i.on_list) return `Not on your ${i.name} list yet`;
   const parts = [statusLabel(i.status)];
   if (i.progress) parts.push(i.total_chapters ? `chapter ${i.progress} of ${i.total_chapters}` : `chapter ${i.progress}`);

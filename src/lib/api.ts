@@ -90,6 +90,8 @@ export type SeriesCard = {
   next: ChapterBrief | null;
   /** In the user's own library (ManhuaScraper 2.4.0+; missing on older servers). */
   in_library?: boolean;
+  /** The reader's own status, for series in My library (1.7.0; missing on older servers). */
+  my_status?: ListStatus | null;
 };
 
 /** Which library: the user's own ("My library") or everything on the server. */
@@ -905,8 +907,16 @@ export class Client {
   }
 
   /** Adds a series to the user's own library, or takes it out. */
-  setInLibrary(seriesId: number, inLibrary: boolean): Promise<{ series_id: number; in_library: boolean; added_at: string | null }> {
+  setInLibrary(
+    seriesId: number,
+    inLibrary: boolean,
+  ): Promise<{ series_id: number; in_library: boolean; added_at: string | null; my_status?: ListStatus | null }> {
     return this.request(`/api/shelf/${seriesId}`, { method: inLibrary ? 'PUT' : 'DELETE' });
+  }
+
+  /** Sets the reader's own status for a series (1.7.0); puts it in My library when it isn't. */
+  setMyStatus(seriesId: number, status: ListStatus): Promise<{ series_id: number; in_library: boolean; my_status: ListStatus }> {
+    return this.request(`/api/shelf/${seriesId}/status`, { method: 'PUT', body: { status } });
   }
 
   continueReading(limit = 20): Promise<SeriesCard[]> {

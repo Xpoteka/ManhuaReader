@@ -16,7 +16,7 @@ When you have read everything, Home says so; on your first day it welcomes you a
 
 Library holds both your shelf and everything on the server. **My library** / **Everything** switches between them.
 
-- **My library** is yours: the series you added. The red Stamp on a cover counts unread chapters.
+- **My library** is yours: the series you added. The red Stamp on a cover counts unread chapters. Each series there has your own status: **Plan to read** when you add it, **Reading** once you finish a chapter, **Completed** once you have read every chapter of a series that has ended (it never goes back by itself). Change it, or set **Paused** or **Dropped**, with the status button next to **In my library** on the series page. **Filters › My status** shows only the series with the statuses you pick.
 - **Everything** is all that is in the server's library folders. The Seal in the corner of a cover is stamped when the series is on your shelf and dashed when it isn't (on a computer it shows when you point at the cover). Tap it to add the series or take it out.
 
 Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread only** hides series you've finished, and **On this device** (apps) shows only what is saved. A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf keeps its chapters on the server and your reading progress.
@@ -54,7 +54,7 @@ The red band across the page starts or continues where you are: the chapter in p
 
 ## Lists (AniList, MyAnimeList)
 
-In **Settings › Lists**, link your own AniList or MyAnimeList: you sign in on the site itself. Series saved there come into your library, and chapters read and ratings sync both ways, every hour and right after you read. Choose which statuses to bring over, and switch progress, ratings, 18+ series or adding your library to the list on or off. See [AniList and MyAnimeList](lists.md); an admin sets the sites up once.
+In **Settings › Lists**, link your own AniList or MyAnimeList: you sign in on the site itself. Series saved there come into your library with their status, and chapters read, statuses and ratings sync both ways: what you do here goes there a few seconds later, changes there come here every 15 minutes. Choose which statuses to bring over, and switch progress, ratings, 18+ series or adding your library to the list on or off. See [AniList and MyAnimeList](lists.md); an admin sets the sites up once.
 
 ## Reader
 

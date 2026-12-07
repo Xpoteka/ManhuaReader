@@ -305,10 +305,32 @@ describe('saved series', () => {
     await r.call('PUT', '/api/shelf/3', { token: alice });
     await r.app.lists.idle();
     assert.deepEqual(sites.al.list, [{ mediaId: 1003, status: 'PLANNING', progress: 0, score: 0 }]);
-    // A series AniList has no id for here stays off the list
+    // A series the library has no AniList id for is looked up by its title: one exact hit is taken
     await r.call('PUT', '/api/shelf/4', { token: alice });
     await r.app.lists.idle();
-    assert.equal(sites.al.list.length, 1);
+    assert.deepEqual(sites.al.list[1], { mediaId: 1004, status: 'PLANNING', progress: 0, score: 0 });
+    const al = (await r.call('GET', '/api/series/4/lists', { token: alice })).body.lists.find((x: any) => x.service === 'anilist');
+    assert.equal(al.matched_by, 'search');
+    // ... and the next sync keeps that match although the library still has no id for it
+    await r.call('POST', '/api/lists/anilist/sync', { token: alice });
+    const entries = (await r.call('GET', '/api/lists/anilist/entries', { token: alice })).body;
+    assert.equal(entries.find((e: any) => e.remote_id === 1004).series_id, 4);
+  });
+
+  test('a series not found by its exact title stays off the list, and is not looked up again right away', async () => {
+    sites.al.media.find((m) => m.id === 1004)!.title = 'Waiting Room';
+    try {
+      await link('anilist');
+      await r.call('PUT', '/api/shelf/4', { token: alice });
+      await r.app.lists.idle();
+      assert.equal(sites.al.list.length, 0);
+      const searches = sites.calls.length;
+      await r.call('PUT', '/api/shelf/4', { token: alice });
+      await r.app.lists.idle();
+      assert.equal(sites.calls.length, searches);
+    } finally {
+      sites.al.media.find((m) => m.id === 1004)!.title = 'Waiting';
+    }
   });
 
   test('without list-site ids in manhua.json titles still match', async () => {
@@ -319,6 +341,162 @@ describe('saved series', () => {
     const all = (await r.call('GET', '/api/lists/anilist/entries', { token: alice })).body;
     assert.equal(all[0].series_id, 3);
     assert.equal(all[0].matched_by, 'title');
+  });
+});
+
+describe('taking a series out of My library', () => {
+  test('never read: it comes off both lists, and the next sync does not bring it back', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'PLANNING', progress: 0, score: 0 }];
+    sites.mal.list = [{ id: 3003, status: 'plan_to_read', num_chapters_read: 0, score: 0 }];
+    await link('anilist');
+    await link('mal');
+    assert.ok((await r.call('GET', '/api/library?scope=mine', { token: alice })).body.some((s: any) => s.id === 3));
+    await r.call('DELETE', '/api/shelf/3', { token: alice });
+    await r.app.lists.idle();
+    assert.deepEqual(sites.al.list, []);
+    assert.deepEqual(sites.mal.list, []);
+    await r.call('POST', '/api/lists/anilist/sync', { token: alice });
+    await r.call('POST', '/api/lists/mal/sync', { token: alice });
+    assert.ok(!(await r.call('GET', '/api/library?scope=mine', { token: alice })).body.some((s: any) => s.id === 3));
+    assert.equal((await r.call('GET', '/api/series/3/lists', { token: alice })).body.lists[0].on_list, false);
+    // Put back: on the list again
+    await r.call('PUT', '/api/shelf/3', { token: alice });
+    await r.app.lists.idle();
+    assert.deepEqual(sites.al.list, [{ mediaId: 1003, status: 'PLANNING', progress: 0, score: 0 }]);
+  });
+
+  test('partly read: marked Dropped with what was read; put back, it is Reading again', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'CURRENT', progress: 1, score: 0 }];
+    await link('anilist');
+    await r.call('PUT', '/api/progress/31', { token: alice, body: { page: 3, pages: 4 } });
+    await r.call('DELETE', '/api/shelf/3', { token: alice });
+    await r.app.lists.idle();
+    assert.deepEqual(sites.al.list, [{ mediaId: 1003, status: 'DROPPED', progress: 2, score: 0 }]);
+    await r.call('POST', '/api/lists/anilist/sync', { token: alice });
+    assert.ok(!(await r.call('GET', '/api/library?scope=mine', { token: alice })).body.some((s: any) => s.id === 3));
+    await r.call('PUT', '/api/shelf/3', { token: alice });
+    await r.app.lists.idle();
+    assert.equal(sites.al.list[0].status, 'CURRENT');
+  });
+
+  test('completed series are left alone, and so is everything when "Keep my library" is off', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'COMPLETED', progress: 3, score: 0 }];
+    sites.mal.list = [{ id: 3003, status: 'plan_to_read', num_chapters_read: 0, score: 0 }];
+    await link('anilist');
+    await link('mal');
+    await r.call('PUT', '/api/lists/mal', { token: alice, body: { add_to_list: false } });
+    await r.app.lists.idle();
+    sites.al.saves = [];
+    sites.mal.saves = [];
+    await r.call('DELETE', '/api/shelf/3', { token: alice });
+    await r.app.lists.idle();
+    assert.equal(sites.al.list[0].status, 'COMPLETED');
+    assert.equal(sites.mal.list.length, 1);
+    assert.equal(sites.al.saves.length + sites.mal.saves.length, 0);
+  });
+
+  test('taken out and put back before it was sent: nothing changes on the list', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'PLANNING', progress: 0, score: 0 }];
+    await link('anilist');
+    r.app.lists.pushDelayMs = 60_000;
+    await r.call('DELETE', '/api/shelf/3', { token: alice });
+    await r.call('PUT', '/api/shelf/3', { token: alice });
+    await r.app.lists.idle();
+    assert.deepEqual(sites.al.list, [{ mediaId: 1003, status: 'PLANNING', progress: 0, score: 0 }]);
+    assert.deepEqual(sites.al.saves, []);
+  });
+
+  test('without a wait: reading sends progress by itself a moment later', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'PLANNING', progress: 0, score: 0 }];
+    await link('anilist');
+    r.app.lists.pushDelayMs = 20;
+    await r.call('PUT', '/api/progress/30', { token: alice, body: { page: 3, pages: 4 } });
+    for (let i = 0; i < 50 && sites.al.list[0].progress === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    assert.deepEqual(sites.al.list[0], { mediaId: 1003, status: 'CURRENT', progress: 1, score: 0 });
+  });
+});
+
+describe('my status', () => {
+  const status = async (id: number) => (await r.call('GET', `/api/series/${id}`, { token: alice })).body.my_status;
+  const finished = () =>
+    writeJson(
+      join(r.lib, 'Tower of Tests', 'manhua.json'),
+      sidecar({
+        title: 'Tower of Tests',
+        scraperId: 3,
+        ids: { anilist: 1003 },
+        status: 'completed',
+        latest: 3,
+        chapters: [1, 2, 3].map((n) => ({ file: `Chapter ${n}.cbz`, number: n, scraper_chapter_id: 29 + n })),
+      }),
+    );
+
+  test('added: Plan to read; a chapter read: Reading; an ongoing series read to the end stays Reading', async () => {
+    assert.equal(await status(3), null);
+    assert.equal((await r.call('PUT', '/api/shelf/3', { token: alice })).body.my_status, 'planning');
+    assert.equal(await status(3), 'planning');
+    await r.call('PUT', '/api/progress/30', { token: alice, body: { page: 3, pages: 4 } });
+    assert.equal(await status(3), 'reading');
+    await r.call('POST', '/api/progress', { token: alice, body: { series_id: 3, read: true } });
+    assert.equal(await status(3), 'reading');
+    const mine = (await r.call('GET', '/api/library?scope=mine', { token: alice })).body;
+    assert.equal(mine.find((x: any) => x.id === 3).my_status, 'reading');
+  });
+
+  test('a finished series read to its end is Completed, and reading never moves it back; by hand it can', async () => {
+    finished();
+    await r.app.library.scan();
+    await r.call('PUT', '/api/shelf/3', { token: alice });
+    await r.call('POST', '/api/progress', { token: alice, body: { series_id: 3, read: true } });
+    assert.equal(await status(3), 'completed');
+    await r.call('POST', '/api/progress', { token: alice, body: { chapter_ids: [32], read: false } });
+    await r.call('PUT', '/api/progress/32', { token: alice, body: { page: 3, pages: 4 } });
+    assert.equal(await status(3), 'completed');
+    assert.equal((await r.call('PUT', '/api/shelf/3/status', { token: alice, body: { status: 'dropped' } })).body.my_status, 'dropped');
+    assert.equal(await status(3), 'dropped');
+    assert.equal((await r.call('PUT', '/api/shelf/3/status', { token: alice, body: { status: 'later' } })).status, 400);
+  });
+
+  test('dropped, then read again: Reading; setting a status puts the series in My library', async () => {
+    const put = await r.call('PUT', '/api/shelf/2/status', { token: alice, body: { status: 'dropped' } });
+    assert.equal(put.body.in_library, true);
+    assert.ok((await r.call('GET', '/api/library?scope=mine', { token: alice })).body.some((x: any) => x.id === 2));
+    await r.call('PUT', '/api/progress/20', { token: alice, body: { page: 4, pages: 5 } });
+    assert.equal(await status(2), 'reading');
+  });
+
+  test('the status goes to the lists, and a status changed on the site comes here', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'PLANNING', progress: 0, score: 0 }];
+    sites.mal.list = [{ id: 3003, status: 'plan_to_read', num_chapters_read: 0, score: 0 }];
+    await link('anilist');
+    await link('mal');
+    assert.equal(await status(3), 'planning');
+    await r.call('PUT', '/api/shelf/3/status', { token: alice, body: { status: 'paused' } });
+    await r.app.lists.idle();
+    assert.equal(sites.al.list[0].status, 'PAUSED');
+    assert.equal(sites.mal.list[0].status, 'on_hold');
+    // Reading a chapter: Reading here and there
+    await r.call('PUT', '/api/progress/30', { token: alice, body: { page: 3, pages: 4 } });
+    await r.app.lists.idle();
+    assert.equal(await status(3), 'reading');
+    assert.deepEqual(sites.al.list[0], { mediaId: 1003, status: 'CURRENT', progress: 1, score: 0 });
+    assert.equal(sites.mal.list[0].status, 'reading');
+    // Dropped on AniList: comes here at the next sync, then goes on to MyAnimeList
+    sites.al.list[0].status = 'DROPPED';
+    await r.call('POST', '/api/lists/anilist/sync', { token: alice });
+    assert.equal(await status(3), 'dropped');
+    await r.app.lists.idle();
+    assert.equal(sites.mal.list[0].status, 'dropped');
+    // No ping-pong
+    const saves = sites.al.saves.length;
+    await r.call('POST', '/api/lists/anilist/sync', { token: alice });
+    assert.equal(sites.al.saves.length, saves);
+  });
+
+  test('a series brought in from a list keeps its status there', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'PAUSED', progress: 0, score: 0 }];
+    await link('anilist');
+    assert.equal(await status(3), 'paused');
   });
 });
 

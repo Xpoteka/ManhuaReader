@@ -237,6 +237,9 @@ const MIGRATIONS: string[] = [
      added_at TEXT NOT NULL,
      PRIMARY KEY (user_id, book_id)
    );`,
+  // 9: 1.7.0. The reader's own status for each series in My library (Reading, Plan to read, Completed,
+  // Paused, Dropped). Empty: worked out from what was read, the first time it is needed.
+  `ALTER TABLE shelf ADD COLUMN status TEXT;`,
 ];
 
 export type Db = DatabaseSync;

@@ -31,6 +31,64 @@ export function progressMap(db: Db, userId: number, seriesIds?: number[]): Map<n
   );
 }
 
+/** The reader's own status for a series in My library; the same words as the list sites (trackers.ts). */
+export const SHELF_STATUSES = ['reading', 'planning', 'completed', 'paused', 'dropped'] as const;
+export type ShelfStatus = (typeof SHELF_STATUSES)[number];
+
+export function isShelfStatus(v: unknown): v is ShelfStatus {
+  return typeof v === 'string' && (SHELF_STATUSES as readonly string[]).includes(v);
+}
+
+/** Status per series in My library, as stored (null: never set, see `derivedStatus`). */
+export function shelfStatuses(db: Db, userId: number): Map<number, ShelfStatus | null> {
+  const rows = db.prepare('SELECT series_id, status FROM shelf WHERE user_id = ?').all(userId) as { series_id: number; status: string | null }[];
+  return new Map(rows.map((r) => [r.series_id, isShelfStatus(r.status) ? r.status : null]));
+}
+
+/** Every chapter here read, and the series has ended with nothing missing (its last chapter is here). */
+export function readToTheEnd(series: Series | undefined, progress: Map<number, Progress>): boolean {
+  const ch = series?.chapter_list ?? [];
+  if (!ch.length || !/^(completed|finished)$/i.test(series?.status ?? '')) return false;
+  if (!ch.every((c) => progress.get(c.id)?.completed)) return false;
+  const last = Math.max(...ch.map((c) => c.number));
+  return !series?.latest_chapter || last >= Math.floor(series.latest_chapter);
+}
+
+/** What the status would be from reading alone: Completed, Reading once a chapter is read, else Plan to read. */
+export function derivedStatus(series: Series | undefined, progress: Map<number, Progress>): ShelfStatus {
+  if (readToTheEnd(series, progress)) return 'completed';
+  return (series?.chapter_list ?? []).some((c) => progress.get(c.id)?.completed) ? 'reading' : 'planning';
+}
+
+/**
+ * After chapters were read: Plan to read (or Paused, Dropped) becomes Reading, and a finished series read to
+ * its end becomes Completed. Completed never changes by itself. Returns the new status when it changed
+ * (null: not in My library, or no change).
+ */
+export function advanceStatus(db: Db, userId: number, series: Series): ShelfStatus | null {
+  const row = db.prepare('SELECT status FROM shelf WHERE user_id = ? AND series_id = ?').get(userId, series.id) as { status: string | null } | undefined;
+  if (!row) return null;
+  const progress = progressMap(db, userId, [series.id]);
+  const now = derivedStatus(series, progress);
+  const current = isShelfStatus(row.status) ? row.status : null;
+  let next: ShelfStatus = current ?? now;
+  if (current !== 'completed') {
+    if (now === 'completed') next = 'completed';
+    else if (now === 'reading' && current !== 'reading') next = 'reading';
+  }
+  if (next === current) return null;
+  db.prepare('UPDATE shelf SET status = ? WHERE user_id = ? AND series_id = ?').run(next, userId, series.id);
+  return next;
+}
+
+/** Sets the reader's status by hand (adding the series to My library when it isn't there). */
+export function setShelfStatus(db: Db, userId: number, seriesId: number, status: ShelfStatus): void {
+  db.prepare(
+    `INSERT INTO shelf (user_id, series_id, added_at, status) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, series_id) DO UPDATE SET status = excluded.status`,
+  ).run(userId, seriesId, new Date().toISOString(), status);
+}
+
 export function shelfIds(db: Db, userId: number): Set<number> {
   return new Set((db.prepare('SELECT series_id FROM shelf WHERE user_id = ?').all(userId) as { series_id: number }[]).map((r) => r.series_id));
 }
@@ -56,7 +114,7 @@ export function brief(c: Chapter | null | undefined, progress: Map<number, Progr
   return { id: c.id, number: c.number, title: c.title, volume: c.volume ?? null, label: c.label, progress: progressJson(progress.get(c.id)) };
 }
 
-export function card(s: Series, progress: Map<number, Progress>, shelf: Set<number>) {
+export function card(s: Series, progress: Map<number, Progress>, shelf: Set<number>, statuses?: Map<number, ShelfStatus | null>) {
   const chapters = s.chapter_list;
   const read = chapters.filter((c) => progress.get(c.id)?.completed).length;
   const touched = chapters
@@ -82,6 +140,8 @@ export function card(s: Series, progress: Map<number, Progress>, shelf: Set<numb
     updated_at: s.updated_at,
     next: brief(nextUp(chapters, progress), progress),
     in_library: shelf.has(s.id),
+    /** The reader's own status, in My library only (1.7.0). */
+    my_status: shelf.has(s.id) ? (statuses?.get(s.id) ?? derivedStatus(s, progress)) : null,
   };
 }
 

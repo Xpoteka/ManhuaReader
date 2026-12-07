@@ -29,8 +29,9 @@ import { Segmented } from '@/components/ui/segmented';
 import { UnreadDot } from '@/components/ui/stamp';
 import { Text } from '@/components/ui/text';
 import { DotRow, ToneFade } from '@/components/ui/tone';
-import type { ChapterItem, SeriesDetail } from '@/lib/api';
+import type { ChapterItem, ListStatus, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
+import { MY_STATUSES, myStatusLabel } from '@/lib/library';
 import { publishedRange, scoreLabel, volumeLabel } from '@/lib/metadata';
 import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
@@ -181,10 +182,37 @@ export default function SeriesScreen() {
 
   async function toggleLibrary() {
     const want = !s.in_library;
-    setData((cur) => (cur ? { ...cur, in_library: want } : cur));
+    const was = s.my_status ?? null;
+    // the server says the same: Reading once a chapter is read, else Plan to read (Completed shows after reload)
+    setData((cur) => (cur ? { ...cur, in_library: want, my_status: want ? (cur.read > 0 ? 'reading' : 'planning') : null } : cur));
     const result = await shelf.setInLibrary(s.id, want);
-    if (result === null) setData((cur) => (cur ? { ...cur, in_library: !want } : cur));
+    if (result === null) setData((cur) => (cur ? { ...cur, in_library: !want, my_status: was } : cur));
     else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+  }
+
+  /** The reader's own status, picked from the menu. */
+  function pickStatus() {
+    setMenu({
+      title: 'My status',
+      actions: MY_STATUSES.map((o) => ({
+        label: o.value === s.my_status ? `${o.label} (now)` : o.label,
+        icon: o.value === s.my_status ? 'check' : o.icon,
+        testID: `my-status-${o.value}`,
+        onPress: () => void setStatus(o.value),
+      })),
+    });
+  }
+
+  async function setStatus(status: ListStatus) {
+    const was = { in_library: s.in_library, my_status: s.my_status ?? null };
+    setData((cur) => (cur ? { ...cur, in_library: true, my_status: status } : cur));
+    try {
+      await client!.setMyStatus(s.id, status);
+      say(`Marked ${myStatusLabel(status)}.`);
+    } catch (e) {
+      setData((cur) => (cur ? { ...cur, ...was } : cur));
+      setNotice(handleError(e));
+    }
   }
 
   function save(list: ChapterItem[]) {
@@ -386,6 +414,18 @@ export default function SeriesScreen() {
             accessibilityLabel={s.in_library ? `${s.title} is in my library. Remove it` : `Add ${s.title} to my library`}>
             {s.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
             <Text>{s.in_library ? 'In my library' : 'Add to library'}</Text>
+          </Button>
+        ) : null}
+        {s.in_library && s.my_status ? (
+          <Button
+            testID="my-status"
+            variant="outline"
+            size="sm"
+            onPress={pickStatus}
+            accessibilityLabel={`My status: ${myStatusLabel(s.my_status)}. Change it`}>
+            <Icon name={MY_STATUSES.find((o) => o.value === s.my_status)?.icon ?? 'clock'} size={16} />
+            <Text>{myStatusLabel(s.my_status)}</Text>
+            <Icon name="chevron" size={14} className="text-muted-foreground" style={{ transform: [{ rotate: '90deg' }] }} />
           </Button>
         ) : null}
         <Text variant="caption" className="text-muted-foreground" testID="series-facts">

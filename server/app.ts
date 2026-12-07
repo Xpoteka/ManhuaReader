@@ -22,7 +22,21 @@ import { originOf } from './net.ts';
 import { Library, LIBRARY_KINDS, type LibraryKind, type Series } from './library.ts';
 import { ListSync } from './listsync.ts';
 import { Metadata, type MetadataUrls } from './metadata.ts';
-import { brief, card, finishedSince, markRead, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
+import {
+  advanceStatus,
+  brief,
+  card,
+  derivedStatus,
+  finishedSince,
+  isShelfStatus,
+  markRead,
+  progressJson,
+  progressMap,
+  saveProgress,
+  setShelfStatus,
+  shelfIds,
+  shelfStatuses,
+} from './reading.ts';
 import { normalizeUrl, Scraper } from './scraper.ts';
 import { DEFAULT_URLS, services, SERVICES, STATUSES, type ServiceKey, type Status, type TrackerUrls } from './trackers.ts';
 
@@ -865,21 +879,41 @@ export function createApp(opts: AppOptions) {
     const progress = progressMap(db, ctx.user.id);
     const shelf = shelfIds(db, ctx.user.id);
     const pick = scope === 'mine' ? series.filter((s) => shelf.has(s.id)) : series.filter((s) => all || s.chapter_list.length);
-    return pick.map((s) => card(s, progress, shelf));
+    const statuses = shelfStatuses(db, ctx.user.id);
+    return pick.map((s) => card(s, progress, shelf, statuses));
   });
 
   router.put('/api/shelf/:id', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
+    const series = seriesOr404(ctx.user, id);
+    // Plan to read, or Reading (Completed) when some (all) of it is read already
+    const status = derivedStatus(series, progressMap(db, ctx.user.id, [id]));
+    db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at, status) VALUES (?, ?, ?, ?)').run(ctx.user.id, id, new Date().toISOString(), status);
+    const row = db.prepare('SELECT added_at, status FROM shelf WHERE user_id = ? AND series_id = ?').get(ctx.user.id, id) as {
+      added_at: string;
+      status: string | null;
+    };
+    lists.schedule(ctx.user.id, id, 'added');
+    return { series_id: id, in_library: true, added_at: row.added_at, my_status: row.status ?? status };
+  });
+
+  /** The reader's own status for a series, set by hand; puts it in My library when it isn't there. */
+  router.put('/api/shelf/:id/status', 'user', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
     seriesOr404(ctx.user, id);
-    db.prepare('INSERT OR IGNORE INTO shelf (user_id, series_id, added_at) VALUES (?, ?, ?)').run(ctx.user.id, id, new Date().toISOString());
+    const body = await readJson(ctx.req);
+    if (!isShelfStatus(body.status)) throw new HttpError(400, 'status is reading, planning, completed, paused or dropped');
+    const was = shelfIds(db, ctx.user.id).has(id);
+    setShelfStatus(db, ctx.user.id, id, body.status);
+    lists.schedule(ctx.user.id, id, was ? 'status' : 'added');
     const row = db.prepare('SELECT added_at FROM shelf WHERE user_id = ? AND series_id = ?').get(ctx.user.id, id) as { added_at: string };
-    lists.schedule(ctx.user.id, id, true);
-    return { series_id: id, in_library: true, added_at: row.added_at };
+    return { series_id: id, in_library: true, added_at: row.added_at, my_status: body.status };
   });
 
   router.delete('/api/shelf/:id', 'user', (ctx) => {
     const id = int(ctx.params.id, 'id');
-    db.prepare('DELETE FROM shelf WHERE user_id = ? AND series_id = ?').run(ctx.user.id, id);
+    const gone = db.prepare('DELETE FROM shelf WHERE user_id = ? AND series_id = ?').run(ctx.user.id, id).changes;
+    if (gone) lists.schedule(ctx.user.id, id, 'removed');
     return { series_id: id, in_library: false, added_at: null };
   });
 
@@ -991,7 +1025,7 @@ export function createApp(opts: AppOptions) {
     );
     return {
       ...d,
-      ...card(s, progress, shelf),
+      ...card(s, progress, shelf, shelfStatuses(db, ctx.user.id)),
       total_chapters: Math.max(s.chapter_list.length, s.latest_chapter ? Math.floor(s.latest_chapter) : 0),
       my_rating: lists.rating(ctx.user.id, id),
       tags: d.tags.filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
@@ -1523,7 +1557,10 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       offset = body.offset;
     }
     const saved = saveProgress(db, ctx.user.id, id, series.id, page, pages, completed, offset);
-    if (saved.completed) lists.schedule(ctx.user.id, series.id);
+    if (saved.completed) {
+      if (advanceStatus(db, ctx.user.id, series)) lists.schedule(ctx.user.id, series.id, 'status');
+      lists.schedule(ctx.user.id, series.id);
+    }
     return progressJson(saved);
   });
 
@@ -1542,7 +1579,12 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     }
     for (const s of series) for (const c of s.chapter_list) if (ids.has(c.id)) picked.push({ id: c.id, series_id: s.id, pages: c.pages });
     const changed = markRead(db, ctx.user.id, picked, read);
-    if (read) for (const sid of new Set(picked.map((c) => c.series_id))) lists.schedule(ctx.user.id, sid);
+    if (read)
+      for (const sid of new Set(picked.map((c) => c.series_id))) {
+        const s = series.find((x) => x.id === sid);
+        if (s && advanceStatus(db, ctx.user.id, s)) lists.schedule(ctx.user.id, sid, 'status');
+        lists.schedule(ctx.user.id, sid);
+      }
     return { changed };
   });
 

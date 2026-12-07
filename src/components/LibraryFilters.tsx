@@ -1,6 +1,6 @@
 /**
- * The Library's sort and filter sheets. Sort: one of six orders, and which way round. Filters: reading
- * state, when the newest chapter came, status, type and genres (only the values the library has, most
+ * The Library's sort and filter sheets. Sort: one of six orders, and which way round. Filters: the
+ * reader's own status (My library), reading state, when the newest chapter came, status, type and genres (only the values the library has, most
  * common first). Filters of different kinds all have to match; within one kind, any value does.
  */
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
@@ -12,12 +12,14 @@ import {
   type LibraryFilters,
   type LibrarySort,
   type LibraryView,
+  MY_STATUSES,
+  myStatusLabel,
   NO_FILTERS,
   type ReadState,
   type ReleasedWithin,
   SORTS,
 } from '@/lib/library';
-import type { SeriesCard } from '@/lib/api';
+import type { ListStatus, SeriesCard } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
 import { SheetFrame } from './Sheet';
@@ -127,7 +129,8 @@ export function FilterSheet({
 }) {
   const { height } = useWindowDimensions();
   const choices = filterChoices(series);
-  const flip = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const flip = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const mine: ListStatus[] = filters.mine ?? [];
   const n = activeFilters(filters);
   return (
     <SheetFrame visible={visible} onClose={onClose} testID="filter-sheet">
@@ -136,6 +139,19 @@ export function FilterSheet({
         <Button testID="filters-clear" title="Clear all" variant="link" size="sm" disabled={!n} onPress={() => onChange(NO_FILTERS)} />
       </View>
       <ScrollView style={{ maxHeight: Math.max(260, height * 0.62) }} contentContainerStyle={{ paddingBottom: 8 }}>
+        {choices.mine.length || mine.length ? (
+          <Group title="My status">
+            {MY_STATUSES.filter((o) => mine.includes(o.value) || choices.mine.some(([v]) => v === o.value)).map((o) => (
+              <FilterChip
+                key={o.value}
+                testID={`filter-mine-${o.value}`}
+                label={`${o.label} ${choices.mine.find(([v]) => v === o.value)?.[1] ?? 0}`}
+                active={mine.includes(o.value)}
+                onPress={() => onChange({ ...filters, mine: flip(mine, o.value) })}
+              />
+            ))}
+          </Group>
+        ) : null}
         <Group title="Reading">
           {READ_STATES.map((o) => (
             <FilterChip
@@ -216,6 +232,8 @@ export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; 
       label: { day: 'New today', week: 'New this week', month: 'New this month' }[filters.released],
       off: { ...filters, released: 'any' },
     });
+  for (const v of filters.mine ?? [])
+    chips.push({ key: `m-${v}`, label: myStatusLabel(v) ?? v, off: { ...filters, mine: (filters.mine ?? []).filter((x) => x !== v) } });
   for (const v of filters.status) chips.push({ key: `s-${v}`, label: labelOf(v), off: { ...filters, status: filters.status.filter((x) => x !== v) } });
   for (const v of filters.types) chips.push({ key: `t-${v}`, label: labelOf(v), off: { ...filters, types: filters.types.filter((x) => x !== v) } });
   for (const v of filters.genres) chips.push({ key: `g-${v}`, label: v, off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });

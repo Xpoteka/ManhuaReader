@@ -88,6 +88,30 @@ test('library filters and sorts', () => {
   ]);
 });
 
+test('the My status filter', () => {
+  const list: SeriesCard[] = [
+    { ...card(1, 'Alpha', 0, null), my_status: 'completed' },
+    { ...card(2, 'Beta', 5, null), my_status: 'planning' },
+    { ...card(3, 'Gamma', 2, null), my_status: 'reading' },
+    { ...card(4, 'Delta', 2, null), my_status: 'reading' },
+    card(5, 'Epsilon', 1, null), // not in My library
+  ];
+  const ids = (mine: SeriesCard['my_status'][]) =>
+    applyView(list, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, mine: mine as NonNullable<SeriesCard['my_status']>[] } }).map((s) => s.id);
+  expect(ids(['reading'])).toEqual([3, 4]);
+  expect(ids(['planning', 'completed'])).toEqual([1, 2]);
+  expect(ids([])).toEqual([1, 2, 3, 4, 5]);
+  expect(activeFilters({ ...NO_FILTERS, mine: ['dropped'] })).toBe(1);
+  // views saved before 1.7.0 have no `mine`
+  const { mine: _, ...old } = NO_FILTERS;
+  expect(applyView(list, { ...DEFAULT_VIEW, filters: old }).length).toBe(5);
+  expect(filterChoices(list).mine).toEqual([
+    ['reading', 2],
+    ['planning', 1],
+    ['completed', 1],
+  ]);
+});
+
 test('own library support, optimistic toggles and card lines', () => {
   const old = card(1, 'Alpha', 0, null);
   expect(hasOwnLibrary([old])).toBe(false);

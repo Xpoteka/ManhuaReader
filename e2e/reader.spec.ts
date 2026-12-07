@@ -374,6 +374,30 @@ test('my library and the server library are separate; series can be added and re
   await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).not.toContain(paged.id);
 });
 
+test('my status: set on the series page, and the Library filters by it', async ({ page }) => {
+  const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
+  await api(`/api/shelf/${tower.id}`, { method: 'PUT' });
+  await signIn(page);
+  await library(page, 'mine');
+  await tile(page, 'Tower of Tests').click();
+  await expect(page.getByTestId('my-status')).toBeVisible();
+  await page.getByTestId('my-status').click();
+  await page.getByTestId('my-status-dropped').click();
+  await expect(page.getByTestId('my-status')).toHaveText(/Dropped/);
+  await expect.poll(async () => (await api(`/api/series/${tower.id}`)).my_status).toBe('dropped');
+
+  await page.goBack();
+  await expect(tile(page, 'Tower of Tests')).toBeVisible();
+  await page.getByTestId('filters').click();
+  await page.getByTestId('filter-mine-dropped').click();
+  await page.getByTestId('filters-done').click();
+  await expect(tile(page, 'Tower of Tests')).toBeVisible();
+  await expect(page.getByTestId('library').locator('[data-testid^="series-"]')).toHaveCount(1);
+  await page.getByTestId('active-m-dropped').click();
+  await expect(page.getByTestId('active-filters')).toHaveCount(0);
+  await api(`/api/shelf/${tower.id}/status`, { method: 'PUT', body: { status: 'reading' } });
+});
+
 test('Home: rows lead to the right place, and the artwork opens all chapters', async ({ page }, info) => {
   const all = await api('/api/library');
   const tower = all.find((x: { title: string }) => x.title === 'Tower of Tests');

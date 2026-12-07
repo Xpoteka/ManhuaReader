@@ -72,6 +72,8 @@ export interface Service {
   get(token: string, remoteId: number): Promise<Remote | null>;
   search(token: string, query: string): Promise<Remote[]>;
   save(token: string, remoteId: number, change: Change): Promise<Pick<Remote, 'status' | 'progress' | 'score'>>;
+  /** Takes the series off the reader's list (nothing happens when it isn't on it). */
+  remove(token: string, remoteId: number): Promise<void>;
   /** What the site keeps of a score of 1 to 100 (MyAnimeList only has whole points out of 10). */
   stored(score: number | null): number | null;
   url(remoteId: number): string;
@@ -291,6 +293,17 @@ export function anilist(urls: TrackerUrls): Service {
       const e = d.SaveMediaListEntry;
       return { status: e.status ? (AL_STATUS[e.status] ?? null) : null, progress: e.progress ?? 0, score: e.score ? e.score : null };
     },
+    async remove(token, remoteId) {
+      // AniList deletes by the list entry's own id, not the series'.
+      const d = await gql<{ Media: { mediaListEntry: { id: number } | null } | null }>(
+        token,
+        'query ($id: Int) { Media(id: $id, type: MANGA) { mediaListEntry { id } } }',
+        { id: remoteId },
+      );
+      const entry = d.Media?.mediaListEntry?.id;
+      if (!entry) return;
+      await gql(token, 'mutation ($id: Int) { DeleteMediaListEntry(id: $id) { deleted } }', { id: entry });
+    },
     stored(score) {
       return score;
     },
@@ -435,6 +448,16 @@ export function myanimelist(urls: TrackerUrls): Service {
         progress: s?.num_chapters_read ?? 0,
         score: s?.score ? s.score * 10 : null,
       };
+    },
+    async remove(tok, remoteId) {
+      const res = await call(`${urls.malApi}/manga/${remoteId}/my_list_status`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${tok}`, Accept: 'application/json' },
+        what: 'MyAnimeList',
+      });
+      // 404: it wasn't on the list
+      if (!res.ok && res.status !== 404) throw await failure(res, 'MyAnimeList');
+      await res.body?.cancel();
     },
     stored(score) {
       return score === null ? null : Math.min(10, Math.max(1, Math.round(score / 10))) * 10;

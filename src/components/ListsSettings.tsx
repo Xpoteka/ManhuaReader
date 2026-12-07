@@ -319,10 +319,13 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                   />
                 </SettingRow>
               ) : null}
-              <SettingRow title={`Add my library to ${l.name}`} description="Series you add here, or start reading, go on the list too." last>
+              <SettingRow
+                title={`Keep my library on ${l.name}`}
+                description="Series you add here, or start reading, go on the list too. Taken out here, they come off the list, or are marked Dropped if you read some. Completed ones stay."
+                last>
                 <Switch
                   testID={`list-${l.service}-add`}
-                  label={`Add my library to ${l.name}`}
+                  label={`Keep my library on ${l.name}`}
                   value={l.add_to_list}
                   onValueChange={(v) => void change(l, { add_to_list: v })}
                 />
