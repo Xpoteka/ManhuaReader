@@ -258,7 +258,7 @@ export default function Library() {
           variant="outline"
           size="sm"
           icon={isAscending(view) ? 'sort-up' : 'sort-down'}
-          title={sortNow.label}
+          title={`Sort, ${sortNow.label}`}
           testID="sort"
           onPress={() => setSheet('sort')}
           accessibilityLabel={`Sort: ${sortNow.label}, ${isAscending(view) ? 'ascending' : 'descending'}`}
