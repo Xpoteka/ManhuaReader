@@ -755,7 +755,34 @@ test('books: the Library switch, an EPUB keeps its place, an audiobook keeps pla
   await expect.poll(cfi, { timeout: 10_000 }).not.toBe(scrolled);
   await page.mouse.wheel(0, -300); // back up shows them again
   await expect(page.getByTestId('reader-back')).toBeVisible();
+  // leaving and coming back opens at the same line, not the top of the chapter (1.6.2)
+  const topLine = () =>
+    page.evaluate(() => {
+      const host = document.querySelector('[data-testid=epub-host]')!.getBoundingClientRect();
+      for (const f of Array.from(document.querySelectorAll<HTMLIFrameElement>('.epub-container iframe'))) {
+        const r = f.getBoundingClientRect();
+        if (r.bottom <= host.top + 4 || r.top > host.top + 4) continue;
+        for (let y = host.top + 4 - r.top; y < host.top + 200 - r.top; y += 4) {
+          const c = f.contentDocument!.caretRangeFromPoint(40, y);
+          if (!c || c.startContainer.nodeType !== 3) continue;
+          const one = c.cloneRange();
+          one.setEnd(c.startContainer, Math.min(c.startOffset + 1, c.startContainer.textContent!.length));
+          const line = one.getBoundingClientRect();
+          if (line.height && line.top + line.height / 2 < host.top - r.top) continue; // mostly above the top
+          return `${c.startContainer.textContent!.slice(0, 30)}@${c.startOffset}`;
+        }
+      }
+      return null;
+    });
+  await page.waitForTimeout(1000); // the scroll settles
+  const left = await topLine();
+  expect(left).toBeTruthy();
   await page.getByTestId('reader-back').click();
+  await expect(page.getByTestId('book-open')).toContainText('Continue');
+  await page.getByTestId('book-open').click();
+  await expect(page.locator('.epub-container')).toHaveCSS('overflow-y', 'scroll', { timeout: 15_000 });
+  await expect.poll(topLine, { timeout: 15_000 }).toBe(left);
+  await page.goBack();
   await expect(page.getByTestId('book-open')).toContainText('Continue');
 
   // an audiobook: plays, and keeps playing in the mini player

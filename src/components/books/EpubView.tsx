@@ -27,6 +27,17 @@ const THEMES: Record<EpubTheme, { bg: string; fg: string; link: string }> = {
   night: { bg: '#000000', fg: '#e8e4dc', link: '#ff7a5c' },
 };
 
+/** The page's colours, line spacing and text size. Set before the book is shown, so that the place it opens at is not moved by the text flowing again (1.6.2). */
+function applyLook(r: Rendition, colours: { bg: string; fg: string; link: string }, fontSize: number) {
+  r.themes.default({
+    body: { background: `${colours.bg} !important`, color: `${colours.fg} !important`, 'line-height': '1.6' },
+    'p, li, div, span, h1, h2, h3, h4, h5, h6, blockquote': { color: `${colours.fg} !important`, background: 'transparent !important' },
+    a: { color: `${colours.link} !important` },
+    img: { 'max-width': '100% !important', 'max-height': '95vh !important', 'object-fit': 'contain' },
+  });
+  r.themes.fontSize(`${fontSize}%`);
+}
+
 export default function EpubView({
   url,
   start,
@@ -71,6 +82,11 @@ export default function EpubView({
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const ready = readyFor === `${url}|${flow}`;
   const colours = THEMES[theme] ?? THEMES.paper;
+  // the look when the book opens (later changes are applied by the effect below)
+  const look = useRef({ colours, fontSize });
+  useEffect(() => {
+    look.current = { colours, fontSize };
+  }, [colours, fontSize]);
 
   // Taps, swipes and the wheel land on a clear layer over the page, not in the book's own frame: in the
   // apps that frame comes from another origin, so its events never reach this page (1.6.1).
@@ -128,6 +144,7 @@ export default function EpubView({
             : { width: '100%', height: '100%', flow: 'paginated', spread: 'auto', minSpreadWidth: 900, allowScriptedContent: false }) as never,
         );
         rendition.current = r;
+        applyLook(r, look.current.colours, look.current.fontSize);
         if (flow === 'scroll') {
           // a tap on the text shows or hides the bars, where the book's frame lets this page listen
           r.hooks.content.register((contents: { document: Document }) => {
@@ -155,24 +172,76 @@ export default function EpubView({
         };
         walk(nav.toc, 0);
         void onToc(flat);
+        // Pages: epub.js names the place it opened at by the start of the page, a little before the saved words;
+        // until the reader turns, the place stays the saved one, so that it does not creep back (1.6.2)
+        let settle: { target: string; seen?: string } | null = null;
+        // Scroll: the place is the line at the top of the screen, to the word (1.6.2); epub.js only knows the
+        // paragraph there, and says nothing while the reader scrolls within one
+        const container = () => (r as unknown as { manager?: { container?: HTMLElement } }).manager?.container;
+        const topLine = (): string | null => {
+          const box = container();
+          if (!box) return null;
+          const top = box.getBoundingClientRect().top + 2;
+          try {
+            for (const c of r.getContents() as unknown as { document: Document; cfiFromRange: (range: Range) => string }[]) {
+              const frame = c.document?.defaultView?.frameElement as HTMLElement | null | undefined;
+              if (!frame) continue;
+              const f = frame.getBoundingClientRect();
+              if (f.top > top || f.bottom <= top) continue;
+              const d = c.document as Document & {
+                caretRangeFromPoint?: (x: number, y: number) => Range | null;
+                caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+              };
+              for (let y = top - f.top; y < top - f.top + 160; y += 6) {
+                let range: Range | null = null;
+                if (d.caretRangeFromPoint) range = d.caretRangeFromPoint(f.width / 2, y);
+                else if (d.caretPositionFromPoint) {
+                  const at = d.caretPositionFromPoint(f.width / 2, y);
+                  if (at) {
+                    range = d.createRange();
+                    range.setStart(at.offsetNode, at.offset);
+                  }
+                }
+                if (!range || range.startContainer.nodeType !== Node.TEXT_NODE) continue;
+                // a line mostly above the top is not the one being read: look further down
+                const one = range.cloneRange();
+                if (one.startOffset < (one.startContainer.textContent?.length ?? 0)) one.setEnd(one.startContainer, one.startOffset + 1);
+                const line = one.getBoundingClientRect();
+                if (line.height && line.top + line.height / 2 < top - f.top) continue;
+                return c.cfiFromRange(range);
+              }
+            }
+          } catch {
+            // a frame this page can't reach: the paragraph epub.js knows
+          }
+          return null;
+        };
+        let last: EpubPlace | null = null;
         r.on('relocated', (loc: Location) => {
-          here.current = { url, cfi: loc.start.cfi };
+          if (settle && settle.seen === undefined) settle.seen = loc.start.cfi;
+          const cfi = (flow === 'scroll' ? topLine() : null) ?? (settle && loc.start.cfi === settle.seen ? settle.target : loc.start.cfi);
+          here.current = { url, cfi };
           const spine = (b.spine as unknown as { length: number }).length || 1;
           const displayed = loc.start.displayed;
           // how far: from the book's locations when they are ready, else from the chapter and its page
           let fraction = b.locations.length()
             ? b.locations.percentageFromCfi(loc.start.cfi)
             : (loc.start.index + (displayed.page - 1) / Math.max(1, displayed.total)) / spine;
-          if (loc.atEnd) fraction = 1;
+          // read as a scroll, epub.js says "at the end" as soon as the last chapter is in view; the end is
+          // the bottom of that chapter (1.6.2: a book was marked finished, and so opened at its start again)
+          const box = container();
+          const atEnd = !!loc.atEnd && (flow !== 'scroll' || !box || box.scrollTop + box.clientHeight >= box.scrollHeight - 4);
+          if (atEnd) fraction = 1;
           const item = flat.find((t) => t.href.split('#')[0] === loc.start.href) ?? null;
-          void onPlace({
-            cfi: loc.start.cfi,
+          last = {
+            cfi,
             fraction: Math.max(0, Math.min(1, fraction)),
             chapter: item?.label ?? null,
             page: displayed.page ?? null,
             pages: displayed.total ?? null,
-            atEnd: !!loc.atEnd,
-          });
+            atEnd,
+          };
+          void onPlace(last);
         });
         // turn pages with the keys (taps, swipes and the wheel go through the layer over the page, below)
         const turn = (dx: number) => void (dx > 0 ? r.next() : r.prev());
@@ -183,17 +252,38 @@ export default function EpubView({
         r.on('keyup', onKey);
         document.addEventListener('keyup', onKey);
         keys = onKey;
-        await r.display((here.current?.url === url ? here.current.cfi : null) || start || undefined);
+        const target = (here.current?.url === url ? here.current.cfi : null) || start || undefined;
+        if (flow === 'scroll' && target) {
+          // read as a scroll, the chapters around the place are added after it is shown, and one added above
+          // pushes the text down; once they are there, go to the place again (1.6.2)
+          await r.display(target);
+          await new Promise((done) => setTimeout(done, 500));
+          if (gone) return;
+        }
+        if (target && flow === 'pages') settle = { target };
+        await r.display(target);
         if (gone) return;
+        // epub.js says nothing when the place did not change: then the place it shows now is the one to keep
+        const shownAt = (r as unknown as { location?: { start?: { cfi?: string } } }).location?.start?.cfi;
+        if (settle && settle.seen === undefined) settle.seen = shownAt ?? '';
         setReadyFor(`${url}|${flow}`);
         if (flow === 'scroll') {
-          // scrolling back up shows the bars, reading on hides them
-          const box = (r as unknown as { manager?: { container?: HTMLElement } }).manager?.container;
+          // scrolling back up shows the bars, reading on hides them; when the scrolling stops, the line at the top is the place
+          const box = container();
           if (box) {
             let mark = box.scrollTop;
+            let still: ReturnType<typeof setTimeout> | null = null;
             box.addEventListener(
               'scroll',
               () => {
+                if (still) clearTimeout(still);
+                still = setTimeout(() => {
+                  const cfi = gone ? null : topLine();
+                  if (!cfi || !last || cfi === here.current?.cfi) return;
+                  here.current = { url, cfi };
+                  last = { ...last, cfi };
+                  void onPlace(last);
+                }, 300);
                 const top = box.scrollTop;
                 if (top - mark > 48) void onBars?.(false);
                 else if (mark - top > 48) void onBars?.(true);
@@ -239,18 +329,18 @@ export default function EpubView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url, flow]);
 
-  // colours and size
+  // colours and size, changed while reading: the text flows again, so go back to the same words
+  const shown = useRef<{ colours: typeof colours; fontSize: number } | null>(null);
   useEffect(() => {
     const r = rendition.current;
     if (!r || !ready) return;
-    r.themes.default({
-      body: { background: `${colours.bg} !important`, color: `${colours.fg} !important`, 'line-height': '1.6' },
-      'p, li, div, span, h1, h2, h3, h4, h5, h6, blockquote': { color: `${colours.fg} !important`, background: 'transparent !important' },
-      a: { color: `${colours.link} !important` },
-      img: { 'max-width': '100% !important', 'max-height': '95vh !important', 'object-fit': 'contain' },
-    });
-    r.themes.fontSize(`${fontSize}%`);
-  }, [ready, colours, fontSize]);
+    const was = shown.current;
+    shown.current = { colours, fontSize };
+    if (!was || (was.colours === colours && was.fontSize === fontSize)) return; // already applied when the book opened
+    applyLook(r, colours, fontSize);
+    const at = here.current?.url === url ? here.current.cfi : null;
+    if (at && was.fontSize !== fontSize) void r.display(at);
+  }, [ready, colours, fontSize, url]);
 
   useEffect(() => {
     if (goto && rendition.current) void rendition.current.display(goto.to);
