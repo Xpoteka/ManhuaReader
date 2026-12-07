@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write   # create GitHub Releases
   packages: write
+  actions: write    # start the iOS build (ios.yml) for a new release
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/manhuareader
@@ -184,3 +185,6 @@ jobs:
             if [ -f "docs/releases/$v.md" ]; then cat "docs/releases/$v.md"; echo; fi
           } > notes.md
           gh release create "v$v" out/*.apk --target "$GITHUB_SHA" --title "ManhuaReader $v" --notes-file notes.md --generate-notes
+          # A release made with GITHUB_TOKEN starts no other workflow, so ios.yml's `release` trigger
+          # never fires: start the TestFlight build by hand (workflow_dispatch is allowed).
+          gh workflow run ios.yml --ref "$GITHUB_REF_NAME"
