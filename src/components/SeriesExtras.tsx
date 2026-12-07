@@ -139,7 +139,7 @@ export function People({ title, people, testID }: { title: string; people: { nam
   );
 }
 
-/** Staff with their own pages (1.8.0): 4:5 pictures, or initials, that open the person's page. */
+/** Staff with their own pages (1.9.0): 4:5 pictures, or initials, that open the person's page. */
 export function Credits({ title, people, testID }: { title: string; people: SeriesCredit[]; testID?: string }) {
   if (!people.length) return null;
   return (

@@ -2,7 +2,7 @@
  * The Library: one page for the reader's own shelf ("My library") and everything on the server. Seals mark
  * what is on the shelf. Search, six sorts (Just released among them) and filters (reading state, newest
  * chapter, status, type, genres, tags), kept on this device. Offline, it shows what is saved on this device.
- * A link with `?tag=` (a tag on a series page, 1.8.0) shows everything with that tag.
+ * A link with `?tag=` (a tag on a series page, 1.9.0) shows everything with that tag.
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';

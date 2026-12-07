@@ -1,5 +1,5 @@
 /**
- * People and companies (1.8.0): their picture (or their initials on a stock in tone), a row in a list,
+ * People and companies (1.9.0): their picture (or their initials on a stock in tone), a row in a list,
  * and the strip of matches in the Library's search. Tapping one opens their page (people/[id]).
  */
 import { Image } from 'expo-image';
