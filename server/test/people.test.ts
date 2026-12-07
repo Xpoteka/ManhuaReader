@@ -69,6 +69,11 @@ describe('people and companies', () => {
     const company = credits.find((c) => c.kind === 'company')!;
     assert.deepEqual([company.name, company.credited], ['Big Webtoon', ['Original publisher']]);
     assert.ok(credits.some((c) => c.name === 'Trans Lator' && !c.author && !c.artist));
+    // MangaUpdates' "H-goon" is AniList's Hyeon-Gun (one of their other names there); "(chs 93-201)" is dropped
+    assert.deepEqual(
+      credits.filter((c) => /h(yeon)?-?g(u|oo)n/i.test(c.name)).map((c) => [c.name, c.credited]),
+      [['Hyeon-Gun', ['Story']]],
+    );
 
     // a reader who hides 18+ doesn't count Night Garden
     const forReader = (await r.call('GET', '/api/series/3', { token: reader })).body.credits.find((c: Brief) => c.name === 'Writer A');
@@ -82,7 +87,7 @@ describe('people and companies', () => {
     );
     assert.deepEqual(
       (await list('role=author')).people.map((p: Brief) => p.name),
-      ['Writer A'],
+      ['Hyeon-Gun', 'Writer A'],
     );
     assert.deepEqual(
       (await list('role=staff')).people.map((p: Brief) => p.name),

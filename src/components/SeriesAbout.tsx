@@ -5,7 +5,7 @@
  * can take the room it needs.
  */
 import { router } from 'expo-router';
-import { Fragment, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
 import { personHref } from '@/components/People';
@@ -34,7 +34,9 @@ export type Keep = {
  * on phones. Only the side-by-side value grows (flex-1): in a column, a growing Text has no height in the
  * apps (Yoga gives it a basis of 0), which hid every value on phones before 1.8.0.
  */
-function Fact({ label, value, wide, people }: { label: string; value?: string; wide: boolean; people?: SeriesCredit[] }) {
+const ALT_SHOWN = 6;
+
+function Fact({ label, value, wide, people, children }: { label: string; value?: string; wide: boolean; people?: SeriesCredit[]; children?: ReactNode }) {
   return (
     <View className={wide ? 'flex-row gap-4 border-b-hairline border-border py-2.5' : 'gap-1 border-b-hairline border-border py-2.5'}>
       <Text variant="caption-strong" className={wide ? 'w-40 text-muted-foreground' : 'text-muted-foreground'}>
@@ -59,9 +61,10 @@ function Fact({ label, value, wide, people }: { label: string; value?: string; w
           ))}
         </View>
       ) : (
-        <Text variant="ui" className={wide ? 'min-w-0 flex-1' : undefined}>
-          {value}
-        </Text>
+        <View className={wide ? 'min-w-0 flex-1' : undefined}>
+          <Text variant="ui">{value}</Text>
+          {children}
+        </View>
       )}
     </View>
   );
@@ -87,7 +90,9 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
   const staffPeople = staffCredits(credits);
   const alt = s.alt_titles.filter((t) => t && t !== s.title);
   const facts: { label: string; value?: string; people?: SeriesCredit[] }[] = [];
-  if (alt.length) facts.push({ label: 'Also known as', value: alt.join('\n') });
+  // some series have 40 other titles: the first few, all of them on request
+  const [allAlt, setAllAlt] = useState(false);
+  if (alt.length) facts.push({ label: 'Also known as', value: (allAlt ? alt : alt.slice(0, ALT_SHOWN)).join('\n') });
   if (credits) {
     for (const f of creditFacts(credits)) facts.push(f);
   } else {
@@ -161,7 +166,18 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
         <Section title="Details">
           <View testID="series-details">
             {facts.map((f) => (
-              <Fact key={f.label} label={f.label} value={f.value} people={f.people} wide={wide} />
+              <Fact key={f.label} label={f.label} value={f.value} people={f.people} wide={wide}>
+                {f.label === 'Also known as' && alt.length > ALT_SHOWN ? (
+                  <Button
+                    testID="more-titles"
+                    variant="link"
+                    size="sm"
+                    title={allAlt ? 'Fewer titles' : `${alt.length - ALT_SHOWN} more titles`}
+                    onPress={() => setAllAlt(!allAlt)}
+                    className="h-7 self-start px-0"
+                  />
+                ) : null}
+              </Fact>
             ))}
           </View>
         </Section>

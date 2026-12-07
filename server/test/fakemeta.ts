@@ -146,6 +146,7 @@ export async function fakeMeta(): Promise<FakeMeta> {
       edges: [
         { role: 'Story', node: { id: 501, name: { full: 'Writer A', native: '작가' }, image: { large: img('writer.png') }, siteUrl: 'https://anilist.co/staff/501' } },
         { role: 'Translator (English)', node: { id: 502, name: { full: 'Trans Lator' }, image: { large: null } } },
+        { role: 'Story (chs 93-201)', node: { id: 504, name: { full: 'Hyeon-Gun', alternative: ['h-goon'] } } },
       ],
     },
     relations: {
@@ -211,6 +212,7 @@ export async function fakeMeta(): Promise<FakeMeta> {
     authors: [
       { name: 'Writer-A', author_id: 7001, type: 'Author' },
       { name: 'Artist B (Studio X)', author_id: 7002, type: 'Artist' },
+      { name: 'H-goon', author_id: 7003, type: 'Author' },
     ],
     publishers: [{ publisher_name: 'Big Webtoon', publisher_id: 9001, type: 'Original' }],
     related_series: [],

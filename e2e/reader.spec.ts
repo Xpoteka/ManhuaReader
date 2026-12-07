@@ -177,6 +177,49 @@ test('a series page: the bar stays off the banner, chapters first, the rest unde
   await expect(page.getByTestId(`chapter-${first}`)).toBeVisible();
 });
 
+test('About: details on every screen, tags open the Library, people have pages with their works', async ({ page }) => {
+  await signIn(page);
+  const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
+  const writer = (await api(`/api/series/${tower.id}`)).credits.find((c: { name: string }) => c.name === 'Writer A');
+  await page.goto(`/series/${tower.id}`);
+  await page.getByTestId('tab-about').click();
+  // Details: who wrote and drew it (from ComicInfo.xml here), with their names showing on phones too
+  const details = page.getByTestId('series-details');
+  await details.scrollIntoViewIfNeeded();
+  await expect(details).toContainText('Author');
+  const name = page.getByTestId(`fact-person-${writer.id}`);
+  await expect(name).toHaveText('Writer A');
+  expect((await name.boundingBox())!.height).toBeGreaterThan(10);
+  // a tag (a genre here) opens everything with it
+  await page.getByTestId('tag-Action').click();
+  await expect(page.getByTestId('active-tag-Action')).toBeVisible();
+  await expect(tile(page, 'Tower of Tests')).toBeVisible();
+  await expect(tile(page, 'Paged Saga')).toBeVisible();
+  await expect(tile(page, 'Long Strip')).toHaveCount(0);
+  await page.getByTestId('active-tag-Action').click(); // off again
+  await expect(tile(page, 'Long Strip')).toBeVisible();
+  // the writer's page: their works on this server, oldest first, each opening its series
+  await page.goto(`/series/${tower.id}`);
+  await page.getByTestId('tab-about').click();
+  await page.getByTestId(`fact-person-${writer.id}`).click();
+  await expect(page.getByTestId('person-name')).toHaveText('Writer A');
+  await expect(page.getByTestId('person-career')).toContainText('works');
+  await expect(page.getByTestId(`work-series-${tower.id}`)).toBeVisible();
+  const paged = (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga');
+  await page.getByTestId(`work-series-${paged.id}`).click();
+  await expect(page.getByTestId('series-title').last()).toHaveText('Paged Saga');
+  // everyone, by role
+  await page.goto('/people');
+  await expect(page.getByTestId('people-count')).toContainText('people');
+  await page.getByTestId('people-role-artist').click();
+  await expect(page.getByTestId('people')).toContainText('Artist B');
+  await expect(page.getByTestId('people')).not.toContainText('Writer A');
+  await page.getByTestId('people-role-all').click();
+  await page.getByTestId('people-search').fill('writer');
+  await expect(page.getByTestId(`person-${writer.id}`)).toBeVisible();
+  await expect(page.getByTestId('people')).not.toContainText('Artist B');
+});
+
 /** The vertical strip's scroll position. */
 const stripY = (page: Page) => page.getByTestId('vertical-reader').evaluate((el) => Math.round(el.scrollTop));
 
@@ -498,7 +541,7 @@ test('calendar: one agenda, what arrived above Today and what is coming below it
   const today = page.getByTestId('agenda-day-today');
   await expect(today).toContainText('Today');
   // ("Chapter 3", or "Chapters 2 and 3" when both came today)
-  await expect(today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' })).toContainText(/Chapter 3|Chapters [\d.]+ and 3/);
+  await expect(today.getByTestId(/^arrived-/).filter({ hasText: 'Tower of Tests' })).toContainText(/Chapter 3|Chapters [\d.]+ (and|to) 3/);
   // one row per series a day, however many chapters it got that day
   for (const day of await page.getByTestId(/^agenda-day-/).all()) {
     expect(

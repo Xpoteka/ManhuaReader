@@ -192,13 +192,14 @@ export default function PersonScreen() {
 
   const controls = (
     <View className="bg-background" style={{ paddingHorizontal: pad }}>
-      <View className="flex-row flex-wrap items-center gap-3 border-b-hairline border-border pb-3 pt-5">
-        <View className="min-w-0 flex-1">
+      <View className={cn('border-b-hairline border-border pb-3 pt-5', wide ? 'flex-row items-center gap-3' : 'gap-3')}>
+        <View className={wide ? 'min-w-0 flex-1' : undefined}>
           <Text variant="heading">{company ? 'Published' : 'Works'}</Text>
           <Text variant="caption" className="text-muted-foreground" testID="person-career">
             {careerLine(p.works)}
           </Text>
         </View>
+        <View className="flex-row items-center gap-2">
         {here > 0 && here < p.works.length ? (
           <Segmented
             size="sm"
@@ -221,6 +222,7 @@ export default function PersonScreen() {
             onPress={() => setNewestFirst(!newestFirst)}
           />
         ) : null}
+        </View>
       </View>
     </View>
   );
