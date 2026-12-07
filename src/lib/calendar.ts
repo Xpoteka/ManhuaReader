@@ -3,14 +3,19 @@
  * above Today, what is expected after it below (from ManhuaScraper's release calendar, when connected), and
  * series on a break at the end. Pure, unit tested.
  */
-import type { CalendarEntry, ReleaseCalendar, ReleaseDay, ReleaseGroup, WatchItem } from './api';
+import type { ArrivedDay, BookCard, CalendarEntry, ReleaseCalendar, ReleaseDay, ReleaseGroup, UpcomingBook, WatchItem } from './api';
 import { longDate } from './dates';
 
 export type AgendaRow =
   | { type: 'arrived'; key: string; g: ReleaseGroup }
   | { type: 'due'; key: string; e: CalendarEntry }
   | { type: 'late'; key: string; w: WatchItem }
-  | { type: 'break'; key: string; w: WatchItem };
+  | { type: 'break'; key: string; w: WatchItem }
+  | { type: 'book'; key: string; b: BookCard }
+  | { type: 'upcoming'; key: string; u: UpcomingBook };
+
+/** Books and audiobooks on the agenda (1.6.0): what arrived (this server), what Chaptarr expects. */
+export type AgendaBooks = { arrived: ArrivedDay[]; upcoming: UpcomingBook[] };
 
 export type AgendaSection = { key: string; when: 'past' | 'today' | 'future' | 'break'; title: string; rows: AgendaRow[] };
 
@@ -77,18 +82,28 @@ export function arrivedLine(g: ReleaseGroup): string {
  * arrived today, late series, what is due today), the days ahead from the release calendar (`cal`, null
  * without ManhuaScraper), then series on a break. Today is always there, so the list can open on it.
  */
-export function timeline(past: ReleaseDay[], cal: ReleaseCalendar | null, now = new Date()): AgendaSection[] {
+export function timeline(past: ReleaseDay[], cal: ReleaseCalendar | null, now = new Date(), books?: AgendaBooks): AgendaSection[] {
   const today = ymd(now);
   const mineFirst = (rows: AgendaRow[]) =>
     rows.sort((a, b) => (a.type === 'arrived' && b.type === 'arrived' ? Number(b.g.in_library) - Number(a.g.in_library) : 0));
   const arrived = (d: ReleaseDay): AgendaRow[] => mineFirst(d.items.map((g) => ({ type: 'arrived' as const, key: `a${d.day}-${g.series_id}`, g })));
+  // books that arrived go after the day's manhua, each day only once
+  const bookDays = new Map<string, AgendaRow[]>();
+  for (const d of books?.arrived ?? [])
+    if (!bookDays.has(d.day))
+      bookDays.set(
+        d.day,
+        d.items.map((b) => ({ type: 'book' as const, key: `k${d.day}-${b.id}`, b })),
+      );
   const seen = new Set<string>();
-  const before = [...past]
-    .filter((d) => d.day < today && !seen.has(d.day) && seen.add(d.day))
-    .sort((a, b) => a.day.localeCompare(b.day))
-    .map((d): AgendaSection => ({ key: `d${d.day}`, when: 'past', title: dayTitle(d.day, now), rows: arrived(d) }));
+  const pastDays = new Map<string, AgendaRow[]>();
+  for (const d of past) if (d.day < today && !seen.has(d.day) && seen.add(d.day)) pastDays.set(d.day, arrived(d));
+  for (const [day, rows] of bookDays) if (day < today) pastDays.set(day, [...(pastDays.get(day) ?? []), ...rows]);
+  const before = [...pastDays.keys()]
+    .sort()
+    .map((day): AgendaSection => ({ key: `d${day}`, when: 'past', title: dayTitle(day, now), rows: pastDays.get(day)! }));
 
-  const todayRows: AgendaRow[] = past.filter((d) => d.day === today).flatMap(arrived);
+  const todayRows: AgendaRow[] = [...past.filter((d) => d.day === today).flatMap(arrived), ...(bookDays.get(today) ?? [])];
   const ahead = new Map<string, AgendaRow[]>();
   for (const w of cal?.watch ?? []) if (w.status === 'delayed') todayRows.push({ type: 'late', key: `l${w.scraper_series_id}`, w });
   for (const e of cal?.entries ?? []) {
@@ -102,6 +117,14 @@ export function timeline(past: ReleaseDay[], cal: ReleaseCalendar | null, now = 
     }
     const row: AgendaRow = { type: 'due', key: `e${e.scraper_series_id}-${e.at}`, e };
     if (day === today) todayRows.push(row);
+    else ahead.set(day, [...(ahead.get(day) ?? []), row]);
+  }
+  // Chaptarr's dates: a day (or midnight UTC); one already on the server is in what arrived
+  for (const u of books?.upcoming ?? []) {
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(u.release_date) ? u.release_date : u.release_date.slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || (day < today && u.has_file)) continue;
+    const row: AgendaRow = { type: 'upcoming', key: `u${u.id}`, u };
+    if (day <= today) todayRows.push(row);
     else ahead.set(day, [...(ahead.get(day) ?? []), row]);
   }
   const byTime = (a: AgendaRow, b: AgendaRow) =>

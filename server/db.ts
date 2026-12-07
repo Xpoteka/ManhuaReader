@@ -197,6 +197,46 @@ const MIGRATIONS: string[] = [
      detail TEXT
    );
    CREATE INDEX security_log_at ON security_log(at);`,
+  // 8: 1.6.0. Books and audiobooks: a library is either manhua (series of chapters) or books (ebooks and
+  // audiobooks, told apart per folder). A book is one folder of audio files, or one ebook (its formats).
+  `ALTER TABLE libraries ADD COLUMN kind TEXT NOT NULL DEFAULT 'comics';
+   CREATE TABLE books (
+     id INTEGER PRIMARY KEY,
+     library_id INTEGER NOT NULL REFERENCES libraries(id) ON DELETE CASCADE,
+     folder TEXT NOT NULL,
+     stem TEXT NOT NULL DEFAULT '',
+     kind TEXT NOT NULL CHECK (kind IN ('ebook', 'audiobook')),
+     title TEXT NOT NULL,
+     facts TEXT NOT NULL DEFAULT '{}',
+     files TEXT NOT NULL DEFAULT '[]',
+     chapters TEXT NOT NULL DEFAULT '[]',
+     cover TEXT,
+     content_key TEXT,
+     signature TEXT,
+     extra TEXT,
+     added_at TEXT NOT NULL,
+     gone_at TEXT,
+     UNIQUE (library_id, folder, kind, stem)
+   );
+   CREATE INDEX books_added ON books(added_at);
+   CREATE INDEX books_content ON books(content_key);
+   CREATE TABLE book_progress (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     book_id INTEGER NOT NULL,
+     position TEXT,
+     fraction REAL NOT NULL DEFAULT 0,
+     completed INTEGER NOT NULL DEFAULT 0,
+     updated_at TEXT NOT NULL,
+     completed_at TEXT,
+     PRIMARY KEY (user_id, book_id)
+   );
+   CREATE INDEX book_progress_updated ON book_progress(user_id, updated_at);
+   CREATE TABLE book_shelf (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     book_id INTEGER NOT NULL,
+     added_at TEXT NOT NULL,
+     PRIMARY KEY (user_id, book_id)
+   );`,
 ];
 
 export type Db = DatabaseSync;

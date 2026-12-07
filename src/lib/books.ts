@@ -1,0 +1,111 @@
+/** Books and audiobooks (1.6.0): the words and sorts the screens share. */
+import type { AudioChapter, BookCard } from './api';
+
+export type BookSort = 'title' | 'author' | 'added' | 'read' | 'series';
+
+export const BOOK_SORTS: { value: BookSort; label: string }[] = [
+  { value: 'added', label: 'Newest' },
+  { value: 'read', label: 'Last read' },
+  { value: 'title', label: 'Title' },
+  { value: 'author', label: 'Author' },
+  { value: 'series', label: 'Series' },
+];
+
+/** "Matt Dinniman", "A and B", "A, B and C". */
+export function names(list: string[]): string {
+  if (list.length <= 1) return list[0] ?? '';
+  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+
+/** "Dungeon Crawler Carl, book 8". */
+export function seriesLine(b: Pick<BookCard, 'series' | 'series_index'>): string | null {
+  if (!b.series) return null;
+  return b.series_index !== null && b.series_index !== undefined ? `${b.series}, book ${b.series_index}` : b.series;
+}
+
+/** What a book is in a word: Audiobook, EPUB, PDF, or its files' format. */
+export function formatLabel(b: Pick<BookCard, 'kind' | 'format'>): string {
+  if (b.kind === 'audiobook') return 'Audiobook';
+  return b.format ? b.format.toUpperCase() : 'Download only';
+}
+
+/** The second line under a cover: the author, or how far the reader is. */
+export function bookSubtitle(b: BookCard): string {
+  const p = b.progress;
+  if (p?.completed) return 'Finished';
+  if (p && p.fraction > 0) {
+    if (b.kind === 'audiobook' && b.duration) return `${lengthText(b.duration * (1 - p.fraction))} left`;
+    return `${Math.round(p.fraction * 100)}% read`;
+  }
+  return names(b.authors) || formatLabel(b);
+}
+
+const norm = (s: string | null | undefined) => (s ?? '').toLowerCase();
+
+export function sortBooks(list: BookCard[], sort: BookSort): BookCard[] {
+  const out = [...list];
+  const byTitle = (a: BookCard, b: BookCard) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
+  if (sort === 'title') out.sort(byTitle);
+  else if (sort === 'author') out.sort((a, b) => norm(a.authors[0]).localeCompare(norm(b.authors[0])) || byTitle(a, b));
+  else if (sort === 'added') out.sort((a, b) => b.added_at.localeCompare(a.added_at) || byTitle(a, b));
+  else if (sort === 'read') out.sort((a, b) => (b.progress?.updated_at ?? '').localeCompare(a.progress?.updated_at ?? '') || byTitle(a, b));
+  else out.sort((a, b) => norm(a.series || '￿').localeCompare(norm(b.series || '￿')) || (a.series_index ?? 1e9) - (b.series_index ?? 1e9) || byTitle(a, b));
+  return out;
+}
+
+/** Search in titles, authors, narrators and series. */
+export function searchBooks(list: BookCard[], q: string): BookCard[] {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return list;
+  return list.filter((b) => {
+    const hay = [b.title, ...b.authors, ...b.narrators, b.series ?? ''].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+// ---------------------------------------------------------------- the audiobook clock
+
+/** Where each file starts on the book's clock, and the whole length (null while a length is unknown). */
+export function fileStarts(durations: (number | null)[]): { starts: number[]; total: number | null } {
+  const starts: number[] = [];
+  let t = 0;
+  let known = true;
+  for (const d of durations) {
+    starts.push(t);
+    if (d === null || !Number.isFinite(d)) known = false;
+    t += d ?? 0;
+  }
+  return { starts, total: known ? t : null };
+}
+
+/** The file and the time in it for a time on the book's clock. */
+export function locate(starts: number[], time: number): { file: number; offset: number } {
+  let file = 0;
+  for (let i = 0; i < starts.length; i++) if (starts[i] <= time + 0.001) file = i;
+  return { file, offset: Math.max(0, time - (starts[file] ?? 0)) };
+}
+
+/** The chapter playing at `time` (index), or -1. */
+export function chapterAt(chapters: AudioChapter[], time: number): number {
+  let at = -1;
+  for (let i = 0; i < chapters.length; i++) if (chapters[i].start <= time + 0.25) at = i;
+  return at;
+}
+
+/** "1:02:03" or "2:03". */
+export function clock(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '--:--';
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+}
+
+/** "20 h 2 min", "45 min". */
+export function lengthText(seconds: number | null | undefined): string | null {
+  if (!seconds) return null;
+  const h = Math.floor(seconds / 3600);
+  const m = Math.round((seconds % 3600) / 60);
+  return h ? `${h} h${m ? ` ${m} min` : ''}` : `${Math.max(1, m)} min`;
+}

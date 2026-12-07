@@ -1,0 +1,224 @@
+/**
+ * Reading a book (1.6.0): EPUB pages (EpubView) or a PDF (PdfView) fill the screen; a tap in the middle shows
+ * the bars: Back and the title on top, the contents, text size and colours, and how far in at the bottom.
+ * The place is saved for the account a moment after each page turn, and when leaving.
+ */
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import EpubView, { type EpubPlace, type TocItem } from '@/components/books/EpubView';
+import PdfView, { type PdfPlace } from '@/components/books/PdfView';
+import { SheetFrame } from '@/components/Sheet';
+import { ErrorView, Loading } from '@/components/states';
+import { Button, IconButton } from '@/components/ui/button';
+import { Progress } from '@/components/ui/misc';
+import { Segmented } from '@/components/ui/segmented';
+import { Text } from '@/components/ui/text';
+import type { BookPosition } from '@/lib/api';
+import { type BookTheme, usePrefs } from '@/lib/prefs';
+import { useSession } from '@/lib/session';
+import { useApi } from '@/lib/useApi';
+import { cn } from '@/lib/utils';
+
+const CHROME: Record<BookTheme, { bg: string; fg: string }> = {
+  paper: { bg: '#fbfaf6', fg: '#1a1817' },
+  sepia: { bg: '#f4ecd8', fg: '#3b2f22' },
+  night: { bg: '#000000', fg: '#e8e4dc' },
+};
+
+export default function ReadBook() {
+  const insets = useSafeAreaInsets();
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const bookId = Number(id);
+  const { client } = useSession();
+  const { prefs, update } = usePrefs();
+  const { data, error, loading } = useApi(`book-${bookId}`, (cl) => cl.book(bookId));
+  const [chrome, setChrome] = useState(true);
+  const [sheet, setSheet] = useState<'toc' | 'look' | null>(null);
+  const [toc, setToc] = useState<TocItem[]>([]);
+  const [goto, setGoto] = useState<{ to: string; n: number } | null>(null);
+  const [pdfGoto, setPdfGoto] = useState<{ page: number; n: number } | null>(null);
+  const [place, setPlace] = useState<{ fraction: number; label: string | null; position: BookPosition; done: boolean } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const pendingSave = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latest = useRef(place);
+  useEffect(() => {
+    latest.current = place;
+  }, [place]);
+  // the place the book opened at: the server's, fixed once (later saves must not move the page)
+  const [start, setStart] = useState<BookPosition | null | undefined>(undefined);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- once, when the book first loads
+    if (data && start === undefined) setStart(data.progress && !data.progress.completed ? (data.progress.position ?? null) : null);
+  }, [data, start]);
+
+  // hide the bars a moment after opening
+  useEffect(() => {
+    const t = setTimeout(() => setChrome(false), 2500);
+    return () => clearTimeout(t);
+  }, []);
+
+  function saveSoon(p: NonNullable<typeof place>) {
+    setPlace(p);
+    if (pendingSave.current) clearTimeout(pendingSave.current);
+    pendingSave.current = setTimeout(() => {
+      pendingSave.current = null;
+      void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done || undefined }).catch(() => {});
+    }, 1500);
+  }
+
+  // leaving: save what is waiting
+  useEffect(
+    () => () => {
+      if (pendingSave.current && latest.current) {
+        clearTimeout(pendingSave.current);
+        const p = latest.current;
+        void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done || undefined }, true).catch(() => {});
+      }
+    },
+    [client, bookId],
+  );
+
+  if (loading || start === undefined) return <Loading label="Opening the book" />;
+  if (error && !data) return <ErrorView title="The book did not load" message={error} onRetry={() => router.back()} />;
+  if (!data || !client) return null;
+  const b = data;
+  const fileIndex = b.files.findIndex((f) => f.format === b.format);
+  if (fileIndex < 0 || (b.format !== 'epub' && b.format !== 'pdf')) {
+    return <ErrorView title="Can't open this book here" message="Download it from the book's page for another app." onRetry={() => router.back()} />;
+  }
+  const url = client.bookFileUrl(b.id, fileIndex);
+  const theme = prefs.bookTheme;
+  const colours = CHROME[theme];
+  const back = () => (router.canGoBack() ? router.back() : router.replace(`/book/${b.id}`));
+
+  const onEpubPlace = async (p: EpubPlace) => {
+    saveSoon({
+      fraction: p.fraction,
+      label: p.chapter,
+      position: { cfi: p.cfi, chapter: p.chapter ?? undefined },
+      done: p.atEnd,
+    });
+  };
+  const onPdfPlace = async (p: PdfPlace) => {
+    saveSoon({ fraction: p.fraction, label: `Page ${p.page + 1} of ${p.pages}`, position: { page: p.page }, done: p.fraction >= 1 });
+  };
+
+  return (
+    <View className="flex-1" style={{ backgroundColor: b.format === 'pdf' ? '#2a2927' : colours.bg }} testID="book-reader">
+      <View className="flex-1" style={{ paddingTop: chrome ? 0 : insets.top, paddingBottom: chrome ? 0 : insets.bottom }}>
+        {failed ? (
+          <ErrorView title="This book did not open" message={failed} onRetry={back} />
+        ) : b.format === 'epub' ? (
+          <EpubView
+            url={url}
+            start={start?.cfi ?? null}
+            fontSize={prefs.bookFont}
+            theme={theme}
+            goto={goto}
+            onPlace={onEpubPlace}
+            onToc={async (t) => setToc(t)}
+            onTap={async () => setChrome((v) => !v)}
+            onError={async (m) => setFailed(m)}
+            dom={{ style: { flex: 1 }, scrollEnabled: false, bounces: false }}
+          />
+        ) : (
+          <PdfView
+            url={url}
+            start={start?.page ?? 0}
+            goto={pdfGoto}
+            night={theme === 'night'}
+            onPlace={onPdfPlace}
+            onTap={async () => setChrome((v) => !v)}
+            onError={async (m) => setFailed(m)}
+            dom={{ style: { flex: 1 } }}
+          />
+        )}
+      </View>
+      {chrome ? (
+        <>
+          <View className="absolute inset-x-0 top-0 border-b-hairline border-border bg-background" style={{ paddingTop: insets.top }}>
+            <View className="h-14 flex-row items-center gap-2 px-3">
+              <IconButton icon="back" label="Back" onPress={back} testID="reader-back" />
+              <View className="min-w-0 flex-1">
+                <Text variant="subheading" numberOfLines={1}>
+                  {b.title}
+                </Text>
+                {place?.label ? (
+                  <Text variant="caption" numberOfLines={1} className="text-muted-foreground" testID="reader-place">
+                    {place.label}
+                  </Text>
+                ) : null}
+              </View>
+              {b.format === 'epub' && toc.length ? <IconButton icon="rows" label="Contents" onPress={() => setSheet('toc')} testID="reader-toc" /> : null}
+              <IconButton icon="settings" label="Text and colours" onPress={() => setSheet('look')} testID="reader-look" />
+            </View>
+          </View>
+          <View
+            className="absolute inset-x-0 bottom-0 gap-2 border-t-hairline border-border bg-background px-5 pt-3"
+            style={{ paddingBottom: insets.bottom + 12 }}>
+            <Progress value={place?.fraction ?? b.progress?.fraction ?? 0} variant="thin" testID="reader-progress" />
+            <Text variant="caption" className="text-muted-foreground" testID="reader-percent">
+              {Math.round((place?.fraction ?? b.progress?.fraction ?? 0) * 100)}% of the book
+            </Text>
+          </View>
+        </>
+      ) : null}
+      <SheetFrame visible={sheet === 'toc'} onClose={() => setSheet(null)} testID="toc-sheet">
+        <Text variant="subheading" className="px-5 pb-2 pt-4">
+          Contents
+        </Text>
+        <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ paddingBottom: 16 }}>
+          {toc.map((t, i) => (
+            <Pressable
+              key={`${t.href}-${i}`}
+              testID={`toc-${i}`}
+              onPress={() => {
+                setGoto({ to: t.href, n: Date.now() });
+                setSheet(null);
+                setChrome(false);
+              }}
+              className="border-b-hairline border-border py-3 pr-5 active:bg-accent"
+              style={{ paddingLeft: 20 + t.depth * 16 }}>
+              <Text numberOfLines={2} className={cn('font-sans text-sm', place?.label === t.label && 'font-strong text-seal')}>
+                {t.label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </SheetFrame>
+      <SheetFrame visible={sheet === 'look'} onClose={() => setSheet(null)} testID="look-sheet">
+        <View className="gap-5 p-5">
+          <Text variant="subheading">Text and colours</Text>
+          {b.format === 'epub' ? (
+            <View className="flex-row items-center gap-3">
+              <Button variant="outline" size="sm" title="A−" testID="font-smaller" onPress={() => update({ bookFont: Math.max(70, prefs.bookFont - 10) })} />
+              <Text variant="ui-strong" className="w-14 text-center" testID="font-size">
+                {prefs.bookFont}%
+              </Text>
+              <Button variant="outline" size="sm" title="A+" testID="font-bigger" onPress={() => update({ bookFont: Math.min(200, prefs.bookFont + 10) })} />
+            </View>
+          ) : null}
+          <Segmented
+            value={theme}
+            onChange={(v) => update({ bookTheme: v })}
+            label="Page colours"
+            options={[
+              { value: 'paper', label: 'Paper', testID: 'theme-paper' },
+              { value: 'sepia', label: 'Sepia', testID: 'theme-sepia' },
+              { value: 'night', label: 'Night', testID: 'theme-night' },
+            ]}
+          />
+          {b.format === 'pdf' && b.pages ? (
+            <View className="flex-row flex-wrap gap-2">
+              <Button variant="outline" size="sm" title="First page" onPress={() => setPdfGoto({ page: 0, n: Date.now() })} />
+              <Button variant="outline" size="sm" title="Last page" onPress={() => setPdfGoto({ page: b.pages! - 1, n: Date.now() })} />
+            </View>
+          ) : null}
+        </View>
+      </SheetFrame>
+    </View>
+  );
+}

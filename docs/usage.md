@@ -23,6 +23,14 @@ Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; *
 
 On a computer or a tablet held sideways, Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone or a tablet held upright they are in the bar floating at the bottom. Pull down (apps) to refresh.
 
+## Books and audiobooks
+
+When the server has book folders (1.6.0), Library gets a switch on top: **Manhua**, **Books** and **Audiobooks**. Each has My library and Everything, a search (titles, authors, narrators, series) and five sorts; the Seal adds a book to your library. Home shows the books you are reading, **Continue listening** and **New books**; the Calendar shows the books that arrived each day and, with Chaptarr connected, the ones it expects.
+
+- **A book's page**: **Start reading** or **Continue**, the description, the same book as an audiobook (or the other way round), the rest of its series, and its files to download.
+- **Reading** (EPUB and PDF): tap the left or right side, swipe, or use the arrow keys to turn the page; tap the middle for the menu. **Contents** jumps to a chapter; **Text and colours** sets the size and the page (paper, sepia, night). Your place is kept per account, on every device. Other formats (MOBI, AZW3…) can be downloaded.
+- **Listening** (M4B, MP3 and the other audio formats): play and pause, jump back and forward (10 to 60 seconds), previous and next chapter, the speed (0.8× to 2×) and a sleep timer (minutes, or the end of the chapter). The little player above the navigation keeps playing while you look around; on Android and iOS it keeps playing in the background with the lock screen controls. Your place is saved every few seconds.
+
 ## Asking for a series
 
 With ManhuaScraper connected, **Library › Ask for a series** searches MangaUpdates. **Ask** sends the request to the admins; they see it on the same page and say **Yes, add it** (ManhuaScraper downloads it into the library) or **No**. An admin's own **Add** goes straight through. The page shows what happened to each request, and **In the library** once its chapters arrive.

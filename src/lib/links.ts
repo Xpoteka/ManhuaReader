@@ -7,8 +7,11 @@ import type { Href } from 'expo-router';
 export type LibraryScope = 'mine' | 'server';
 export type MoreKind = 'discover' | 'new-series' | 'short-reads' | 'read-again';
 
-export function libraryHref(opts: { scope?: LibraryScope; q?: string; focus?: boolean; sort?: 'released' } = {}): Href {
-  const params: Record<string, string> = { t: String(Date.now()) };
+/** `kind` picks the shelf (1.6.0): manhua unless said otherwise. */
+export function libraryHref(
+  opts: { scope?: LibraryScope; q?: string; focus?: boolean; sort?: 'released'; kind?: 'comics' | 'ebook' | 'audiobook' } = {},
+): Href {
+  const params: Record<string, string> = { t: String(Date.now()), kind: opts.kind ?? 'comics' };
   if (opts.sort) params.sort = opts.sort;
   if (opts.scope) params.scope = opts.scope;
   if (opts.q !== undefined) params.q = opts.q;

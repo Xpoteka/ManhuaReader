@@ -20,6 +20,7 @@ import {
 } from 'react-native';
 
 import { useTabBarSpace } from '@/components/AppNav';
+import { BookCover } from '@/components/books/BookTile';
 import { Cover } from '@/components/Cover';
 import { PageHeader } from '@/components/PageHeader';
 import { Empty, ErrorView, Loading } from '@/components/states';
@@ -31,7 +32,8 @@ import { Loader } from '@/components/ui/loader';
 import { UnreadDot } from '@/components/ui/stamp';
 import { Text } from '@/components/ui/text';
 import type { ReleaseCalendar, ReleaseDay, ReleasePage } from '@/lib/api';
-import { type AgendaRow as Row, type AgendaSection, arrivedLine, chaptersLabel, entryNote, lateLine, timeline } from '@/lib/calendar';
+import { formatLabel, names } from '@/lib/books';
+import { type AgendaBooks, type AgendaRow as Row, type AgendaSection, arrivedLine, chaptersLabel, entryNote, lateLine, timeline } from '@/lib/calendar';
 import { dayLabel } from '@/lib/dates';
 import { WIDE_SCREEN } from '@/lib/layout';
 import { useMe } from '@/lib/me';
@@ -51,16 +53,26 @@ export default function Calendar() {
   const { client, handleError } = useSession();
   const { me, adultKey } = useMe();
   const connected = !!me?.scraper;
-  const key = `agenda-${adultKey}-${connected}`;
+  const hasBooks = !!(me?.books && me.books.ebooks + me.books.audiobooks > 0);
+  const chaptarr = !!me?.chaptarr;
+  const key = `agenda-${adultKey}-${connected}-${hasBooks}-${chaptarr}`;
 
   const { data, error, loading, reload } = useApi(key, async (c) => {
     const now = Date.now();
-    const [first, cal] = await Promise.all([
+    const [first, cal, arrived, upcoming] = await Promise.all([
       c.releases(undefined, 14),
       // the release calendar is an extra: the agenda goes on without it
       connected ? c.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY))).catch(() => null) : Promise.resolve(null),
+      // books (1.6.0): what came in the last months, and what Chaptarr expects; extras too
+      hasBooks ? c.arrivedBooks(isoDay(new Date(now - 120 * DAY))).catch(() => []) : Promise.resolve([]),
+      chaptarr
+        ? c
+            .upcomingBooks(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 120 * DAY)))
+            .then((r) => r.items)
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
-    return { first, cal: cal as ReleaseCalendar | null };
+    return { first, cal: cal as ReleaseCalendar | null, books: { arrived, upcoming } as AgendaBooks };
   });
 
   // the days before the first page, loaded while scrolling up; they belong to `key`
@@ -109,7 +121,10 @@ export default function Calendar() {
   if (error && !data) return <ErrorView title="The calendar did not load" message={error} onRetry={() => reload()} />;
 
   const days: ReleaseDay[] = [...(data?.first.days ?? []), ...older.flatMap((p) => p.days)];
-  const sections = timeline(days, data?.cal ?? null, new Date());
+  // books that arrived before the oldest manhua day shown wait until those days load
+  const oldest = cursor && days.length ? days.map((d) => d.day).sort()[0] : null;
+  const books = data ? { ...data.books, arrived: oldest ? data.books.arrived.filter((d) => d.day >= oldest) : data.books.arrived } : undefined;
+  const sections = timeline(days, data?.cal ?? null, new Date(), books);
   const empty = !days.length && sections.length === 1 && !sections[0].rows.length;
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -139,7 +154,13 @@ export default function Calendar() {
           title="Calendar"
           testID="page-title"
           className="pb-2"
-          description={connected ? 'What came in, and when the next chapters are due.' : 'Chapters as your server gets them.'}
+          description={
+            connected || chaptarr
+              ? 'What came in, and what is due next.'
+              : hasBooks
+                ? 'Chapters and books as your server gets them.'
+                : 'Chapters as your server gets them.'
+          }
           right={<Button variant="outline" size="sm" title="Today" icon="calendar" testID="agenda-today" onPress={toToday} />}
         />
       </View>
@@ -210,6 +231,36 @@ function Section({ s }: { s: AgendaSection }) {
 }
 
 function AgendaItem({ r }: { r: Row }) {
+  if (r.type === 'book') {
+    const b = r.b;
+    const done = !!b.progress?.completed;
+    return (
+      <AgendaRow
+        href={`/book/${b.id}`}
+        testID={`arrived-book-${b.id}`}
+        art={<BookCover b={b} style={{ width: 40 }} small />}
+        title={b.title}
+        line={[formatLabel(b), names(b.authors)].filter(Boolean).join(', ')}
+        dim={done}
+        right={<Icon name={b.kind === 'audiobook' ? 'headphones' : 'book'} size={14} className="text-muted-foreground" />}
+        label={b.kind === 'audiobook' ? 'audiobook' : 'book'}
+      />
+    );
+  }
+  if (r.type === 'upcoming') {
+    const u = r.u;
+    return (
+      <AgendaRow
+        href={null}
+        testID={`upcoming-book-${u.id}`}
+        art={<BookCover b={{ id: -u.id, kind: u.kind, title: u.title, authors: u.author ? [u.author] : [], cover: u.cover }} style={{ width: 40 }} small />}
+        title={u.title}
+        line={[u.kind === 'audiobook' ? 'Audiobook' : 'Book', u.author, u.series].filter(Boolean).join(', ')}
+        right={<Badge variant="outline" label={u.has_file ? 'Here' : 'Expected'} />}
+        label={u.has_file ? 'here' : 'expected'}
+      />
+    );
+  }
   if (r.type === 'arrived') {
     const g = r.g;
     const one = g.count === 1;
@@ -269,6 +320,7 @@ function AgendaRow({
   testID,
   seriesId,
   poster,
+  art,
   title,
   line,
   right,
@@ -277,7 +329,9 @@ function AgendaRow({
 }: {
   href: string | null;
   testID?: string;
-  seriesId: number | null;
+  seriesId?: number | null;
+  /** In place of a series cover: a book's. */
+  art?: React.ReactNode;
   poster?: string | null;
   title: string;
   line: string;
@@ -294,7 +348,11 @@ function AgendaRow({
         'min-h-[52px] flex-row items-center gap-3 border-b-hairline border-border py-2 pl-2 pr-1',
         href ? Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }) : '',
       )}>
-      {seriesId ? (
+      {art ? (
+        <View style={{ width: 40, height: 60 }} className="justify-center">
+          {art}
+        </View>
+      ) : seriesId ? (
         <Cover seriesId={seriesId} poster={poster} style={{ width: 40 }} small />
       ) : (
         <View className="rounded-sm bg-muted" style={{ width: 40, height: 60 }} />

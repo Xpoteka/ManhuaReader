@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 
 import { hashPassword } from '../server/auth.ts';
 import { openDb } from '../server/db.ts';
+import { makeBookLibrary } from '../server/test/bookfixtures.ts';
 import { comicInfo, png, sidecar, writeJson, zip } from '../server/test/fixtures.ts';
 
 export const USER = 'reader';
@@ -57,6 +58,8 @@ async function main(root: string) {
     }
     writeJson(join(folder, 'manhua.json'), sidecar({ title: s.title, scraperId: k + 1, adult: s.adult, latest: s.chapters, chapters }));
   }
+  // books and audiobooks (1.6.0), laid out the way Chaptarr does it
+  makeBookLibrary(join(root, 'books'));
   // ManhuaReader 0.9: its database before 1.0.0
   const db = openDb(join(root, 'reader', 'reader.db'), 5);
   db.prepare("INSERT INTO users (id, username, password_hash, role, allow_adult, created_at) VALUES (1, ?, ?, 'admin', 1, '2026-12-01T00:00:00Z')").run(

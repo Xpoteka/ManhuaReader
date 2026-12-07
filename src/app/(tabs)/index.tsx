@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BookTile } from '@/components/books/BookTile';
 import { Refresh } from '@/components/Refresh';
 import { host, useTabBarSpace } from '@/components/AppNav';
 import { SectionTitle } from '@/components/PageHeader';
@@ -18,7 +19,7 @@ import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { Skeleton } from '@/components/ui/misc';
 import { Text } from '@/components/ui/text';
-import type { SeriesCard, Update } from '@/lib/api';
+import type { BookCard, SeriesCard, Update } from '@/lib/api';
 import { dayLabel } from '@/lib/dates';
 import { useDownloads } from '@/lib/downloads';
 import { discover, greeting, homeLine, newSeriesOf, readAgain, seriesOf, shortReads } from '@/lib/home';
@@ -97,6 +98,54 @@ function Row({
   );
 }
 
+/** A row of books (1.6.0): the same shape as Row, with book covers (square ones for audiobooks). */
+function BookRow({
+  title,
+  note,
+  items,
+  tileW,
+  wide,
+  onMore,
+  testID,
+}: {
+  title: string;
+  note?: string;
+  items: BookCard[];
+  tileW: number;
+  wide: boolean;
+  onMore: () => void;
+  testID: string;
+}) {
+  const [w, setW] = useState(0);
+  if (!items.length) return null;
+  const fit = Math.max(1, Math.floor((w + TILE_GAP) / (tileW + TILE_GAP)));
+  const tiles = (list: BookCard[]) => list.map((b) => <BookTile key={b.id} b={b} width={tileW} />);
+  return (
+    <View className="gap-2" testID={testID}>
+      <SectionTitle
+        title={title}
+        right={
+          <View className="flex-row items-center gap-3">
+            {note && wide ? (
+              <Text variant="caption" className="text-muted-foreground">
+                {note}
+              </Text>
+            ) : null}
+            <LinkButton title="See more" onPress={onMore} testID={`${testID}-more`} />
+          </View>
+        }
+      />
+      {wide ? (
+        <View className="flex-row items-start pt-2" style={{ gap: TILE_GAP }} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+          {w ? tiles(items.slice(0, fit)) : null}
+        </View>
+      ) : (
+        <Strip gap={TILE_GAP}>{tiles(items)}</Strip>
+      )}
+    </View>
+  );
+}
+
 function HomeSkeleton({ wide }: { wide: boolean }) {
   const insets = useSafeAreaInsets();
   return (
@@ -133,17 +182,22 @@ export default function Home() {
   const downloads = useDownloads();
   const [search, setSearch] = useState('');
   const [banner, setBanner] = useState<{ series: number; url: string | null } | null>(null);
-  const { adultKey } = useMe();
-  const { data, error, loading, refreshing, reload } = useApi(`home-${adultKey}`, async (api) => {
+  const { me, adultKey } = useMe();
+  const hasBooks = !!(me?.books && me.books.ebooks + me.books.audiobooks > 0);
+  const { data, error, loading, refreshing, reload } = useApi(`home-${adultKey}-${hasBooks}`, async (api) => {
     // the rows take the newest chapter of each series, so one big download doesn't fill a row by itself
-    const [all, cont, mine, mineRow, server] = await Promise.all([
+    const none: BookCard[] = [];
+    const [all, cont, mine, mineRow, server, bookCont, bookNew] = await Promise.all([
       api.library('server'),
       api.continueReading(12),
       api.updates(40, 'mine'),
       api.updates(30, 'mine', true),
       api.updates(40, 'server', true),
+      // books (1.6.0) never stop Home from opening
+      hasBooks ? api.continueBooks(undefined, 20).catch(() => none) : none,
+      hasBooks ? api.recentBooks(undefined, 20).catch(() => none) : none,
     ]);
-    return { all, cont, mine, mineRow, server };
+    return { all, cont, mine, mineRow, server, bookCont, bookNew };
   });
 
   // The Bookmark shows the series' artwork: its banner when it has one.
@@ -359,6 +413,38 @@ export default function Home() {
     />
   );
 
+  // Books and audiobooks (1.6.0): what is open, then what arrived
+  const reading = data.bookCont.filter((b) => b.kind === 'ebook');
+  const listening = data.bookCont.filter((b) => b.kind === 'audiobook');
+  const openIds = new Set(data.bookCont.map((b) => b.id));
+  const books = (
+    <>
+      <BookRow
+        {...row}
+        title={derived.shelf.length || data.cont.length ? 'Your books' : 'Continue reading'}
+        note="Books you are reading"
+        items={reading}
+        onMore={() => router.navigate(libraryHref({ kind: 'ebook' }))}
+        testID="continue-books"
+      />
+      <BookRow
+        {...row}
+        title="Continue listening"
+        items={listening}
+        onMore={() => router.navigate(libraryHref({ kind: 'audiobook' }))}
+        testID="continue-listening"
+      />
+      <BookRow
+        {...row}
+        title="New books"
+        note="Books and audiobooks that arrived lately"
+        items={data.bookNew.filter((b) => !openIds.has(b.id))}
+        onMore={() => router.navigate(libraryHref({ kind: me?.books?.ebooks ? 'ebook' : 'audiobook', scope: 'server' }))}
+        testID="new-books"
+      />
+    </>
+  );
+
   let bottom: ReactNode;
   if (firstDay) {
     bottom = (
@@ -404,7 +490,9 @@ export default function Home() {
       refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}>
       {header}
       {top}
+      {reading.length || listening.length ? books : null}
       {bottom}
+      {reading.length || listening.length ? null : books}
     </ScrollView>
   );
 }

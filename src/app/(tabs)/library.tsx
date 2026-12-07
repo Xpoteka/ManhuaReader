@@ -4,9 +4,10 @@
  * chapter, status, type, genres), kept on this device. Offline, it shows what is saved on this device.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { type ComponentRef, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, TextInput, View } from 'react-native';
 
+import { BookShelf } from '@/components/books/BookShelf';
 import { Refresh } from '@/components/Refresh';
 import { host, useTabBarSpace } from '@/components/AppNav';
 import { AdultChip } from '@/components/AdultSwitch';
@@ -28,14 +29,49 @@ import { activeFilters, applyView, type LibraryFilters, type LibrarySort, NO_FIL
 import { linkStamp } from '@/lib/links';
 import { useMe } from '@/lib/me';
 import { groupBySeries } from '@/lib/offline-types';
-import { usePrefs } from '@/lib/prefs';
+import { type LibraryKindPick, usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
 import { useApi } from '@/lib/useApi';
 
 type Scope = 'mine' | 'server';
 
+/**
+ * With books on the server (1.6.0), a switch on top picks the shelf: manhua, books or audiobooks. A link
+ * with `?kind=` (Home's rows) opens that shelf.
+ */
 export default function Library() {
+  const { me } = useMe();
+  const { prefs, update } = usePrefs();
+  const params = useLocalSearchParams<{ kind?: LibraryKindPick; t?: string }>();
+  const ebooks = me?.books?.ebooks ?? 0;
+  const audiobooks = me?.books?.audiobooks ?? 0;
+  const stamp = linkStamp(params);
+  const [picked, setPicked] = useState<{ stamp?: string; kind: LibraryKindPick } | null>(null);
+  const wanted = picked && (picked.stamp === stamp || !params.kind) ? picked.kind : (params.kind ?? prefs.libraryKind);
+  const options = [
+    { value: 'comics' as const, label: 'Manhua', testID: 'kind-comics' },
+    ...(ebooks ? [{ value: 'ebook' as const, label: 'Books', icon: 'book' as const, testID: 'kind-ebook' }] : []),
+    ...(audiobooks ? [{ value: 'audiobook' as const, label: 'Audiobooks', icon: 'headphones' as const, testID: 'kind-audiobook' }] : []),
+  ];
+  const kind = options.some((o) => o.value === wanted) ? wanted : 'comics';
+  const kindSwitch =
+    options.length > 1 ? (
+      <Segmented
+        label="What to show"
+        value={kind}
+        onChange={(k) => {
+          setPicked({ stamp, kind: k });
+          update({ libraryKind: k });
+        }}
+        options={options}
+      />
+    ) : null;
+  if (kind !== 'comics') return <BookShelf key={kind} kind={kind} kindSwitch={kindSwitch} />;
+  return <ComicLibrary kindSwitch={kindSwitch} />;
+}
+
+function ComicLibrary({ kindSwitch }: { kindSwitch: ReactNode }) {
   const { account } = useSession();
   const { me, adultKey } = useMe();
   const { prefs, update } = usePrefs();
@@ -175,6 +211,7 @@ export default function Library() {
           ) : null
         }
       />
+      {kindSwitch}
       {!grid.wide ? (
         <Input
           ref={search}

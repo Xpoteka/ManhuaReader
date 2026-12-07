@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import type { LibraryStatus, ListService, Role, ServerSettings, Unmatched, UserRow } from '@/lib/api';
+import type { LibraryKind, LibraryStatus, ListService, Role, ServerSettings, Unmatched, UserRow } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -37,6 +37,7 @@ export function AdminSettings() {
     <>
       <LibrarySettings />
       <ScraperSettings />
+      <ChaptarrSettings />
       <ListSitesSettings />
       <UsersSettings />
     </>
@@ -52,6 +53,20 @@ function countText(st: LibraryStatus): string {
   return parts.join(', ');
 }
 
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** "12 books and 3 audiobooks, last read 07/12/2026, 10:20:00" (1.6.0). */
+function booksLine(st: LibraryStatus): string | null {
+  if (!st.libraries.some((l) => l.kind === 'books')) return null;
+  const b = st.books_scan;
+  if (b?.running) return 'Reading the books folders…';
+  if (b?.error) return b.error;
+  const what = `${plural(st.counts.ebooks ?? 0, 'book', 'books')} and ${plural(st.counts.audiobooks ?? 0, 'audiobook', 'audiobooks')}`;
+  return b?.finished_at ? `Books: ${what}, last read ${new Date(b.finished_at).toLocaleString()}.` : `Books: ${what}.`;
+}
+
+const KIND_WORDS: Record<LibraryKind, string> = { comics: 'Manhua', books: 'Books and audiobooks' };
+
 /**
  * The library folders ManhuaReader reads itself, the scan, metadata, and the series it could not
  * match. ManhuaScraper is not needed for any of it; its manhua.json files only make it faster and surer.
@@ -62,6 +77,7 @@ export function LibrarySettings() {
   const [s, setS] = useState<ServerSettings | null>(null);
   const [todo, setTodo] = useState<Unmatched[]>([]);
   const [path, setPath] = useState('');
+  const [kind, setKind] = useState<LibraryKind>('comics');
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [showSecret, setShowSecret] = useState(false);
@@ -81,7 +97,7 @@ export function LibrarySettings() {
 
   // While a scan runs, look again every few seconds.
   useEffect(() => {
-    if (!st?.scan.running) return;
+    if (!st?.scan.running && !st?.books_scan?.running) return;
     const t = setTimeout(load, 3000);
     return () => clearTimeout(t);
   }, [st, load]);
@@ -101,8 +117,9 @@ export function LibrarySettings() {
 
   const add = () =>
     run('add', async () => {
-      if (!path.trim()) throw new Error('Type the folder as the server sees it, like /library.');
-      setSt(await client!.addLibrary(path.trim()));
+      if (!path.trim())
+        throw new Error(kind === 'books' ? 'Type the folder as the server sees it, like /books.' : 'Type the folder as the server sees it, like /library.');
+      setSt(await client!.addLibrary(path.trim(), kind));
       setPath('');
       return 'Added. Reading it now.';
     });
@@ -135,14 +152,19 @@ export function LibrarySettings() {
     <SettingsCard
       title="Library"
       testID="library-settings"
-      description="The folders this server reads series from: a folder per series, with CBZ or ZIP files or folders of pictures. ManhuaScraper can write into them, so can any other tool.">
+      description="The folders this server reads from. Manhua: a folder per series, with CBZ or ZIP files or folders of pictures. Books and audiobooks: a folder per book, with EPUB, PDF, M4B or MP3 files (the way Chaptarr, Readarr and Audiobookshelf keep them). Any tool can write into them.">
       {dialog}
       {(st?.libraries ?? []).map((l) => (
         <View key={l.id} testID={`library-${l.id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-3">
-          <Icon name="drive" size={16} className="text-muted-foreground" />
-          <Text variant="ui" selectable className="min-w-0 flex-1">
-            {l.path}
-          </Text>
+          <Icon name={l.kind === 'books' ? 'book' : 'drive'} size={16} className="text-muted-foreground" />
+          <View className="min-w-0 flex-1">
+            <Text variant="ui" selectable>
+              {l.path}
+            </Text>
+            <Text variant="caption" className="text-muted-foreground">
+              {KIND_WORDS[l.kind ?? 'comics']}
+            </Text>
+          </View>
           <Button
             title="Remove"
             variant="link"
@@ -150,7 +172,10 @@ export function LibrarySettings() {
             onPress={async () => {
               const ok = await ask({
                 title: `Stop reading ${l.path}?`,
-                text: 'Its series disappear from the app; the files stay where they are. Added back within 30 days, everything picks up where it was.',
+                text:
+                  l.kind === 'books'
+                    ? 'Its books disappear from the app; the files stay where they are. Added back within 30 days, everyone picks up where they were.'
+                    : 'Its series disappear from the app; the files stay where they are. Added back within 30 days, everything picks up where it was.',
                 ok: 'Remove',
                 destructive: true,
               });
@@ -160,6 +185,16 @@ export function LibrarySettings() {
         </View>
       ))}
       <View className="gap-2.5 border-b-hairline border-border py-3">
+        <Segmented
+          size="sm"
+          label="What the folder holds"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: 'comics', label: 'Manhua', testID: 'library-kind-comics' },
+            { value: 'books', label: 'Books and audiobooks', testID: 'library-kind-books' },
+          ]}
+        />
         <View className="flex-row flex-wrap items-center gap-2">
           <Input
             testID="library-path"
@@ -167,7 +202,13 @@ export function LibrarySettings() {
             containerClassName="min-w-[200px] flex-1"
             value={path}
             onChangeText={setPath}
-            placeholder={st?.libraries.length ? 'Another folder, like /library2' : 'The folder on the server, like /library'}
+            placeholder={
+              kind === 'books'
+                ? 'The books folder on the server, like /books'
+                : st?.libraries.length
+                  ? 'Another folder, like /library2'
+                  : 'The folder on the server, like /library'
+            }
             autoCapitalize="none"
             autoCorrect={false}
           />
@@ -179,13 +220,18 @@ export function LibrarySettings() {
             title="Read the folders now"
             icon="refresh"
             size="sm"
-            busy={busy === 'scan' || !!st?.scan.running}
+            busy={busy === 'scan' || !!st?.scan.running || !!st?.books_scan?.running}
             onPress={() => void scan()}
           />
         </View>
         <Text testID="library-status" variant="caption" className={cn(st?.scan.error ? 'text-destructive' : 'text-muted-foreground')}>
           {scanLine}
         </Text>
+        {st && booksLine(st) ? (
+          <Text testID="books-status" variant="caption" className={cn(st.books_scan?.error ? 'text-destructive' : 'text-muted-foreground')}>
+            {booksLine(st)}
+          </Text>
+        ) : null}
         <NoteText note={note} testID="library-message" />
       </View>
       <SettingRow title="Look up details" description="Covers, descriptions, tags and cast from AniList, MangaUpdates and MangaDex, a few series a minute.">
@@ -203,8 +249,8 @@ export function LibrarySettings() {
         <View className="gap-2 border-b-hairline border-border py-3">
           <Text variant="ui-strong">New chapters at once</Text>
           <Text variant="caption" className="text-muted-foreground">
-            Optional. Paste these into ManhuaScraper, Settings, Reader apps, so each download shows up right away. Without them the folders are read every 15
-            minutes.
+            Optional. Paste these into ManhuaScraper, Settings, Reader apps, so each download shows up right away. For Chaptarr: Settings, Connect, add a
+            Webhook with this address, any user name, and the secret as the password. Without them the folders are read every 15 minutes.
           </Text>
           <Text testID="library-hook-url" variant="caption-strong" selectable className="rounded-sm bg-muted px-2 py-1.5">
             {s.library_hook.url}
@@ -330,6 +376,131 @@ export function ScraperSettings() {
           </View>
         ) : null}
         <NoteText note={note} testID="scraper-message" />
+      </View>
+    </SettingsCard>
+  );
+}
+
+/**
+ * Chaptarr, optional (1.6.0): better titles, series and covers for books it downloaded, and the books it
+ * expects on the Calendar. The books folders are read without it.
+ */
+export function ChaptarrSettings() {
+  const { client, handleError } = useSession();
+  const [s, setS] = useState<ServerSettings | null>(null);
+  const [st, setSt] = useState<LibraryStatus | null>(null);
+  const [url, setUrl] = useState('');
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<Note>(null);
+  const [connected, setConnected] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    if (!client) return;
+    Promise.all([client.settings(), client.libraryStatus()])
+      .then(([x, y]) => {
+        setS(x);
+        setUrl(x.chaptarr_url ?? '');
+        setSt(y);
+      })
+      .catch((e) => setNote({ text: handleError(e), error: true }));
+  }, [client, handleError]);
+  useEffect(load, [load]);
+
+  async function run(what: string, fn: () => Promise<string>) {
+    setBusy(what);
+    setNote(null);
+    try {
+      setNote({ text: await fn(), error: false });
+    } catch (e) {
+      setConnected(null);
+      setNote({ text: handleError(e), error: true });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const check = async () => {
+    const t = await client!.testChaptarr();
+    setConnected(`${t.app || 'Chaptarr'} ${t.version}`);
+    // the books are matched in the background: look again in a moment
+    setTimeout(load, 4000);
+    return `Connected to ${t.app || 'Chaptarr'} ${t.version}. Matching your books with it now.`;
+  };
+  const save = () =>
+    run('save', async () => {
+      const next = await client!.updateSettings({ chaptarr_url: url, ...(key.trim() ? { chaptarr_api_key: key.trim() } : {}) });
+      setS(next);
+      setUrl(next.chaptarr_url ?? '');
+      setKey('');
+      if (!next.chaptarr_url) return 'Saved. Chaptarr is off; the books folders are still read.';
+      return check();
+    });
+  const test = () => run('test', check);
+
+  const sync = st?.chaptarr;
+  const syncLine = sync?.error
+    ? `Last try: ${sync.error}`
+    : sync?.at
+      ? `Last matched ${new Date(sync.at).toLocaleString()}: ${plural(sync.matched, 'book', 'books')} found in Chaptarr.`
+      : null;
+
+  return (
+    <SettingsCard
+      title="Chaptarr (optional)"
+      testID="chaptarr-settings"
+      description="Not needed to read: the books folders are read without it. Connected, books it downloaded get its titles, series and covers, and the Calendar shows the books it expects.">
+      <View className="gap-2.5 pb-1">
+        <Input
+          testID="chaptarr-url"
+          icon="link"
+          value={url}
+          onChangeText={setUrl}
+          placeholder="http://10.10.10.47:30465"
+          autoCapitalize="none"
+          autoCorrect={false}
+          inputMode="url"
+        />
+        <Input
+          testID="chaptarr-key"
+          icon="key"
+          value={key}
+          onChangeText={setKey}
+          placeholder={s?.chaptarr_api_key_set ? `API key set, ending ${s.chaptarr_api_key_hint ?? ''}` : 'API key, from Chaptarr Settings, General'}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+        />
+        <View className="flex-row flex-wrap gap-2">
+          <Button testID="chaptarr-save" title="Save" size="sm" busy={busy === 'save'} onPress={() => void save()} />
+          <Button
+            testID="chaptarr-test"
+            title="Test"
+            icon="plug"
+            variant="outline"
+            size="sm"
+            disabled={!s?.chaptarr_url}
+            busy={busy === 'test'}
+            onPress={() => void test()}
+          />
+        </View>
+        {connected ? (
+          <View className="flex-row flex-wrap items-center gap-2" testID="chaptarr-connected">
+            <Badge variant="success">
+              <Icon name="check" size={12} className="text-success" />
+              <Text>Connected</Text>
+            </Badge>
+            <Text variant="caption" className="text-muted-foreground">
+              {connected}
+            </Text>
+          </View>
+        ) : null}
+        {s?.chaptarr_url && syncLine ? (
+          <Text testID="chaptarr-sync" variant="caption" className={cn(sync?.error ? 'text-destructive' : 'text-muted-foreground')}>
+            {syncLine}
+          </Text>
+        ) : null}
+        <NoteText note={note} testID="chaptarr-message" />
       </View>
     </SettingsCard>
   );

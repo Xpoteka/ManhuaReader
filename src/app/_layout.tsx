@@ -13,6 +13,7 @@ import { ToastProvider } from '@/components/Toast';
 import { DownloadsProvider } from '@/lib/downloads';
 import { useKeepOnDevice } from '@/lib/keep';
 import { MeProvider } from '@/lib/me';
+import { PlayerProvider } from '@/lib/player';
 import { PrefsProvider, usePrefs } from '@/lib/prefs';
 import { SessionProvider, useSession } from '@/lib/session';
 import { useColors, useSyncColorScheme } from '@/lib/theme';
@@ -66,6 +67,9 @@ function Navigation() {
           <Stack.Screen name="requests" options={{ title: 'Ask for a series', headerShown: false }} />
           <Stack.Screen name="updates" options={{ headerShown: false }} />
           <Stack.Screen name="read/[id]" options={{ headerShown: false, animation: 'fade' }} />
+          <Stack.Screen name="book/[id]" options={{ title: '', headerShown: false }} />
+          <Stack.Screen name="book/read/[id]" options={{ headerShown: false, animation: 'fade' }} />
+          <Stack.Screen name="book/listen/[id]" options={{ headerShown: false, animation: 'slide_from_bottom' }} />
         </Stack.Protected>
         <Stack.Protected guard={status !== 'signedIn'}>
           <Stack.Screen name="login" options={{ headerShown: false, title: 'Sign in' }} />
@@ -82,13 +86,15 @@ export default function RootLayout() {
         <SessionProvider>
           <MeProvider>
             <PrefsProvider>
-              <DownloadsProvider>
-                <DeviceSheetProvider>
-                  <ToastProvider>
-                    <Navigation />
-                  </ToastProvider>
-                </DeviceSheetProvider>
-              </DownloadsProvider>
+              <PlayerProvider>
+                <DownloadsProvider>
+                  <DeviceSheetProvider>
+                    <ToastProvider>
+                      <Navigation />
+                    </ToastProvider>
+                  </DeviceSheetProvider>
+                </DownloadsProvider>
+              </PlayerProvider>
             </PrefsProvider>
           </MeProvider>
         </SessionProvider>
