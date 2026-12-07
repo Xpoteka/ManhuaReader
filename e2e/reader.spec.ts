@@ -409,19 +409,16 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await signIn(page);
   await expect(page.getByTestId('week')).toHaveCount(0); // no reading-week tally
 
-  // "New on your shelf" has the series in my library; "Just released" the rest of the server
-  await expect(page.getByTestId('new-on-shelf')).toContainText('Tower of Tests');
+  // Just released has every series with new chapters, on the shelf or not, mixed with the books that arrived
+  await expect(page.getByTestId('just-released')).toContainText('Tower of Tests');
   await expect(page.getByTestId('just-released')).toContainText('Paged Saga');
-  await expect(page.getByTestId('just-released')).not.toContainText('Tower of Tests');
+  await expect(page.getByTestId('just-released')).toContainText('Audiobook, today');
+  await expect(page.getByTestId('new-on-shelf')).toHaveCount(0);
   // See more on "Just released" opens Library on Everything, newest chapter first
   await page.getByTestId('just-released-more').click();
   await expect(page.getByTestId('scope-server')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('sort')).toContainText('Just released');
-  // "New on your shelf": See more opens My library, newest chapter first
   await tab(page, 'index').click();
-  await page.getByTestId('new-on-shelf-more').click();
-  await expect(page.getByTestId('scope-mine')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('sort')).toContainText('Just released');
 
   // Home's search looks through everything, even after Library was left on My library
   await library(page, 'mine');
@@ -445,6 +442,39 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await tab(page, 'index').click();
   await page.getByTestId('bookmark-series').click();
   await expect(page.getByTestId('series-title')).toBeVisible();
+});
+
+test('Home: one Continue row, the last open first, then series and books two to a column', async ({ page }) => {
+  const all = await api('/api/library');
+  const tower = all.find((x: { title: string }) => x.title === 'Tower of Tests');
+  const paged = all.find((x: { title: string }) => x.title === 'Paged Saga');
+  const books: { id: number; kind: string; title: string }[] = await api('/api/books');
+  for (const b of books) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
+  const epub = books.find((b) => b.kind === 'ebook' && b.title === 'A Parade of Horribles')!;
+  const audio = books.find((b) => b.kind === 'audiobook' && b.title === 'A Parade of Horribles')!;
+  const second = async (id: number) => (await api(`/api/series/${id}`)).chapter_list[1].id;
+  await api(`/api/progress/${await second(paged.id)}`, { method: 'PUT', body: { page: 1, completed: false } });
+  await api(`/api/books/${epub.id}/progress`, { method: 'PUT', body: { fraction: 0.3 } });
+  await api(`/api/books/${audio.id}/progress`, { method: 'PUT', body: { fraction: 0.2 } });
+  await api(`/api/progress/${await second(tower.id)}`, { method: 'PUT', body: { page: 1, completed: false } }); // read last
+  await signIn(page);
+
+  // the Bookmark is the series read last; the rest follow in columns of two, books among them
+  await expect(page.getByTestId('bookmark')).toContainText('Tower of Tests');
+  const row = page.getByTestId('continue');
+  await expect(row.getByTestId(`continue-book-${audio.id}`)).toContainText('Audiobook');
+  await expect(row.getByTestId(`continue-book-${epub.id}`)).toContainText('30% read');
+  await expect(row.getByTestId(`continue-${paged.id}`)).toBeAttached();
+  const columns = row.getByTestId('continue-column');
+  await expect(columns.first().locator('[data-testid^="continue-"][data-testid$="-read"], [data-testid^="continue-book-"][data-testid$="-open"]')).toHaveCount(2);
+  // Discover rows for books and audiobooks
+  await expect(page.getByTestId('discover-books')).toBeVisible();
+  await expect(page.getByTestId('discover-audiobooks')).toBeVisible();
+
+  // a book in the row goes on reading or listening; its cover opens the book's page
+  await row.getByTestId(`continue-book-${audio.id}-book`).click();
+  await expect(page).toHaveURL(new RegExp(`/book/${audio.id}$`));
+  for (const b of [epub, audio]) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
 });
 
 test('See more opens the whole list, where a series can be added', async ({ page }) => {
@@ -479,7 +509,7 @@ test('calendar: one agenda, what arrived above Today and what is coming below it
   // no switches: everything on one list
   await expect(page.getByTestId('calendar-coming')).toHaveCount(0);
   await expect(page.getByTestId('calendar-mine')).toHaveCount(0);
-  // Today: what this server got today (the seed's chapters came 10 hours apart, so how many of them
+  // Today: what this server got today (the seed's chapters came 13 hours apart, so how many of them
   // fall on today depends on the time the test runs: only the newest is sure to)
   const today = page.getByTestId('agenda-day-today');
   await expect(today).toContainText('Today');
