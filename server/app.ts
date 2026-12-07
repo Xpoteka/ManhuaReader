@@ -322,7 +322,9 @@ export function createApp(opts: AppOptions) {
       const s = Math.ceil(wait / 1000);
       throw new HttpError(
         429,
-        s >= 60 ? `Too many wrong passwords. Try again in ${Math.max(1, Math.round(s / 60))} minute(s).` : `Too many wrong passwords. Try again in ${s} second(s).`,
+        s >= 60
+          ? `Too many wrong passwords. Try again in ${Math.max(1, Math.round(s / 60))} minute(s).`
+          : `Too many wrong passwords. Try again in ${s} second(s).`,
         { 'Retry-After': String(s) },
       );
     }
@@ -416,9 +418,7 @@ export function createApp(opts: AppOptions) {
 
   // ------------------------------------------------------------------ own devices and two-step sign-in
 
-  router.get('/api/me/sessions', 'user', (ctx) =>
-    accounts.sessions(ctx.user.id).map((s) => ({ ...s, current: s.id === ctx.session.id })),
-  );
+  router.get('/api/me/sessions', 'user', (ctx) => accounts.sessions(ctx.user.id).map((s) => ({ ...s, current: s.id === ctx.session.id })));
 
   router.delete('/api/me/sessions/:id', 'user', (ctx) => {
     if (!accounts.endSessionById(ctx.user.id, ctx.params.id)) throw new HttpError(404, 'No such device');
@@ -576,7 +576,7 @@ export function createApp(opts: AppOptions) {
       chaptarr_url: chaptarrConfig().url,
       chaptarr_api_key_set: !!chaptarrConfig().apiKey,
       chaptarr_api_key_hint: chaptarrConfig().apiKey ? `…${chaptarrConfig().apiKey.slice(-4)}` : null,
-            library_hook: { url: `${publicBase(req) || 'http://<this server>'}/api/library/changed`, secret: hookSecret() },
+      library_hook: { url: `${publicBase(req) || 'http://<this server>'}/api/library/changed`, secret: hookSecret() },
       public_url: settings.get('public_url') ?? '',
       admin_remote: adminRemote(),
       library_roots: libraryRoots,
@@ -753,12 +753,14 @@ export function createApp(opts: AppOptions) {
    */
   router.get('/api/admin/adult-check', 'admin', () => {
     const rows = new Map(
-      (db.prepare('SELECT series_id, data, matched_by, adult_override FROM series_meta').all() as {
-        series_id: number;
-        data: string | null;
-        matched_by: string | null;
-        adult_override: number | null;
-      }[]).map((r) => [r.series_id, r]),
+      (
+        db.prepare('SELECT series_id, data, matched_by, adult_override FROM series_meta').all() as {
+          series_id: number;
+          data: string | null;
+          matched_by: string | null;
+          adult_override: number | null;
+        }[]
+      ).map((r) => [r.series_id, r]),
     );
     const out: { series_id: number; title: string; reasons: string[] }[] = [];
     for (const s of library.allSeries()) {
@@ -838,7 +840,11 @@ export function createApp(opts: AppOptions) {
     const v = body.adult === null ? null : bool(body.adult, 'adult');
     metadata.setAdult(id, v ?? null);
     library.touch();
-    accounts.log('series_adult', { user: ctx.user, ip: ctx.ip, detail: `${library.seriesById(id)!.title}: ${v === null ? 'automatic' : v ? '18+' : 'not 18+'}` });
+    accounts.log('series_adult', {
+      user: ctx.user,
+      ip: ctx.ip,
+      detail: `${library.seriesById(id)!.title}: ${v === null ? 'automatic' : v ? '18+' : 'not 18+'}`,
+    });
     return { series_id: id, adult: library.seriesById(id)!.adult, override: v ?? null };
   });
 
@@ -936,7 +942,8 @@ export function createApp(opts: AppOptions) {
     for (const s of visibleSeries(ctx.user)) {
       for (const t of new Set([...tagNames(s.id, hide), ...s.genres])) if (t.toLowerCase().includes(low)) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
     }
-    for (const [id, name] of people.seriesByName(q)) if (!hits.has(id) && sees(id) && !library.seriesById(id)!.title.toLowerCase().includes(low)) hits.set(id, { id, field: 'person', text: name });
+    for (const [id, name] of people.seriesByName(q))
+      if (!hits.has(id) && sees(id) && !library.seriesById(id)!.title.toLowerCase().includes(low)) hits.set(id, { id, field: 'person', text: name });
     const found = people.list({ visible: sees, q, sort: 'works' });
     const k = nameKey(q);
     return {
@@ -1021,7 +1028,9 @@ export function createApp(opts: AppOptions) {
     (d?.works ?? []).forEach((w, i) => {
       if (hide && w.adult) return;
       const sid =
-        (w.anilist_id && onServer.get(`al:${w.anilist_id}`)) || (w.mangaupdates_id && onServer.get(`mu:${w.mangaupdates_id}`)) || onServer.get(`t:${nameKey(w.title)}`);
+        (w.anilist_id && onServer.get(`al:${w.anilist_id}`)) ||
+        (w.mangaupdates_id && onServer.get(`mu:${w.mangaupdates_id}`)) ||
+        onServer.get(`t:${nameKey(w.title)}`);
       if (sid) {
         // the same work: what the site knows fills in a date and roles the series doesn't have
         const mine = works.find((x) => x.series_id === sid)!;
@@ -1033,7 +1042,7 @@ export function createApp(opts: AppOptions) {
         title: w.title,
         date: w.date,
         roles: w.roles,
-        type: w.country ? ({ KR: 'Manhwa', CN: 'Manhua', TW: 'Manhua', HK: 'Manhua', JP: 'Manga' } as Record<string, string>)[w.country] ?? null : null,
+        type: w.country ? (({ KR: 'Manhwa', CN: 'Manhua', TW: 'Manhua', HK: 'Manhua', JP: 'Manga' } as Record<string, string>)[w.country] ?? null) : null,
         format: w.format,
         status: w.status,
         cover: null,
@@ -1048,7 +1057,17 @@ export function createApp(opts: AppOptions) {
     works.sort((a, b) => when(a).localeCompare(when(b)) || String(a.title).localeCompare(String(b.title)));
     const brief = people.list({ visible: sees }).find((p) => p.id === id) ?? null;
     return {
-      ...(brief ?? { id, name: r.name, native: r.native, kind: r.kind, roles: [], author: false, artist: false, works: ids.length, image: people.pictureOf(r) }),
+      ...(brief ?? {
+        id,
+        name: r.name,
+        native: r.native,
+        kind: r.kind,
+        roles: [],
+        author: false,
+        artist: false,
+        works: ids.length,
+        image: people.pictureOf(r),
+      }),
       alt_names: d?.alt_names ?? [],
       description: d?.description ?? null,
       born: d?.born ?? null,
@@ -1291,7 +1310,27 @@ export function createApp(opts: AppOptions) {
     decided_by: number | null;
     decided_at: string | null;
     adult: number;
+    /** Book asks (1.8.0): { author, foreign_author_id } as JSON. */
+    extra: string | null;
   };
+
+  /** Book asks are kept as indexer "chaptarr-ebook" or "chaptarr-audiobook". */
+  const bookKindOf = (r: Pick<RequestRow, 'indexer'>): 'ebook' | 'audiobook' | null =>
+    r.indexer === 'chaptarr-ebook' ? 'ebook' : r.indexer === 'chaptarr-audiobook' ? 'audiobook' : null;
+  const foldTitle = (s: string | null | undefined) =>
+    (s ?? '')
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  /** A book here with this title and format (and author, when known), for book asks that came in. */
+  function bookHere(title: string, kind: 'ebook' | 'audiobook', author: string | null, user: User): number | null {
+    const t = foldTitle(title);
+    const a = foldTitle(author);
+    const hit = books.all().find((b) => b.kind === kind && foldTitle(b.title) === t && (!a || !b.authors.length || b.authors.some((x) => foldTitle(x) === a)));
+    return hit && !(hit.adult && hides(user)) ? hit.id : null;
+  }
 
   /** Library series by their MangaUpdates id, and by ManhuaScraper's id (from manhua.json). */
   function libraryLookups() {
@@ -1308,7 +1347,13 @@ export function createApp(opts: AppOptions) {
   function requestJson(r: RequestRow, user: User, byMu: Map<string, number>, names: Map<number, string>) {
     const sid = r.indexer === 'mangaupdates' ? (byMu.get(r.indexer_id) ?? null) : null;
     const s = sid !== null ? library.seriesById(sid) : null;
+    const kind = bookKindOf(r);
+    const extra = kind ? (JSON.parse(r.extra ?? '{}') as { author?: string | null }) : {};
+    const bookId = kind ? bookHere(r.title, kind, extra.author ?? null, user) : null;
     return {
+      kind: kind ?? 'comics',
+      author: extra.author ?? null,
+      book_id: bookId,
       id: r.id,
       indexer: r.indexer,
       indexer_id: r.indexer_id,
@@ -1317,7 +1362,7 @@ export function createApp(opts: AppOptions) {
       year: r.year,
       type: r.type,
       adult: !!r.adult,
-      status: s && s.chapter_list.length ? 'available' : r.status,
+      status: (s && s.chapter_list.length) || bookId !== null ? 'available' : r.status,
       note: r.note,
       series_id: s && !(s.adult && hides(user)) ? s.id : null,
       requested_by: names.get(r.user_id) ?? null,
@@ -1341,6 +1386,24 @@ export function createApp(opts: AppOptions) {
   }
 
   async function approve(r: RequestRow, by: User): Promise<void> {
+    const kind = bookKindOf(r);
+    if (kind) {
+      const extra = JSON.parse(r.extra ?? '{}') as { author?: string | null; foreign_author_id?: string | null };
+      const bookId = await chaptarr.request({
+        foreignBookId: r.indexer_id,
+        title: r.title,
+        author: extra.author ?? null,
+        foreignAuthorId: extra.foreign_author_id ?? null,
+        kind,
+      });
+      db.prepare("UPDATE requests SET status = 'approved', scraper_series_id = ?, decided_by = ?, decided_at = ? WHERE id = ?").run(
+        bookId,
+        by.id,
+        nowIso(),
+        r.id,
+      );
+      return;
+    }
     const added = await scraper.addSeries(r.indexer as 'mangaupdates' | 'mangadex', r.indexer_id);
     db.prepare("UPDATE requests SET status = 'approved', scraper_series_id = ?, decided_by = ?, decided_at = ? WHERE id = ?").run(
       added.id,
@@ -1385,15 +1448,47 @@ export function createApp(opts: AppOptions) {
       });
   });
 
-  router.get('/api/requests', 'user', (ctx) => ({ connected: scraper.configured, requests: requestsFor(ctx.user) }));
+  /** Search Chaptarr for a book or audiobook to ask for (1.8.0); says what is here or asked for already. */
+  router.get('/api/discover/books', 'user', async (ctx) => {
+    if (!chaptarr.configured) throw new HttpError(503, 'Asking for books needs Chaptarr. An admin can connect it in Settings.');
+    const q = (ctx.url.searchParams.get('q') ?? '').trim();
+    if (q.length < 2) throw new HttpError(400, 'Type at least two letters');
+    const kind = ctx.url.searchParams.get('kind') === 'audiobook' ? 'audiobook' : 'ebook';
+    const found = await chaptarr.lookup(q);
+    const asked = new Map((db.prepare('SELECT * FROM requests WHERE indexer = ?').all(`chaptarr-${kind}`) as RequestRow[]).map((r) => [r.indexer_id, r]));
+    return found.map((c) => {
+      const req = asked.get(c.foreign_book_id);
+      return {
+        indexer: `chaptarr-${kind}`,
+        indexer_id: c.foreign_book_id,
+        kind,
+        title: c.title,
+        author: c.author,
+        foreign_author_id: c.foreign_author_id,
+        year: c.year,
+        type: kind === 'audiobook' ? 'Audiobook' : 'Book',
+        cover: c.cover,
+        overview: c.overview,
+        adult: false,
+        series_id: null,
+        book_id: bookHere(c.title, kind, c.author, ctx.user),
+        request: req ? { id: req.id, status: req.status, mine: req.user_id === ctx.user.id } : null,
+      };
+    });
+  });
+
+  router.get('/api/requests', 'user', (ctx) => ({ connected: scraper.configured, books: chaptarr.configured, requests: requestsFor(ctx.user) }));
 
   router.post('/api/requests', 'user', async (ctx) => {
-    if (!scraper.configured) throw new HttpError(503, 'Requests need ManhuaScraper. An admin can connect it in Settings.');
     const body = await readJson(ctx.req);
     const indexer = body.indexer === undefined ? 'mangaupdates' : str(body.indexer, 'indexer');
-    if (indexer !== 'mangaupdates' && indexer !== 'mangadex') throw new HttpError(400, 'indexer is mangaupdates or mangadex');
+    const forBooks = indexer === 'chaptarr-ebook' || indexer === 'chaptarr-audiobook';
+    if (!forBooks && indexer !== 'mangaupdates' && indexer !== 'mangadex')
+      throw new HttpError(400, 'indexer is mangaupdates, mangadex, chaptarr-ebook or chaptarr-audiobook');
+    if (forBooks && !chaptarr.configured) throw new HttpError(503, 'Asking for books needs Chaptarr. An admin can connect it in Settings.');
+    if (!forBooks && !scraper.configured) throw new HttpError(503, 'Requests need ManhuaScraper. An admin can connect it in Settings.');
     const indexerId = String(body.indexer_id ?? '').trim();
-    if (!/^[\w-]{1,64}$/.test(indexerId)) throw new HttpError(400, 'indexer_id is missing');
+    if (!(forBooks ? /^[\w:.-]{1,100}$/ : /^[\w-]{1,64}$/).test(indexerId)) throw new HttpError(400, 'indexer_id is missing');
     const title = (str(body.title, 'title') ?? '').trim().slice(0, 300);
     if (!title) throw new HttpError(400, 'title is missing');
     const adult = bool(body.adult, 'adult') ?? false;
@@ -1401,11 +1496,14 @@ export function createApp(opts: AppOptions) {
     const text = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
     const old = db.prepare('SELECT * FROM requests WHERE indexer = ? AND indexer_id = ?').get(indexer, indexerId) as RequestRow | undefined;
     if (old && old.status !== 'denied') {
-      throw new HttpError(409, old.status === 'approved' ? 'This series was added already' : 'Someone asked for this series already');
+      const what = forBooks ? (indexer === 'chaptarr-audiobook' ? 'audiobook' : 'book') : 'series';
+      throw new HttpError(409, old.status === 'approved' ? `This ${what} was added already` : `Someone asked for this ${what} already`);
     }
     if (old) db.prepare('DELETE FROM requests WHERE id = ?').run(old.id); // asked again after a no
     const res = db
-      .prepare('INSERT INTO requests (user_id, indexer, indexer_id, title, cover, year, type, note, adult, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .prepare(
+        'INSERT INTO requests (user_id, indexer, indexer_id, title, cover, year, type, note, adult, created_at, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
       .run(
         ctx.user.id,
         indexer,
@@ -1413,10 +1511,11 @@ export function createApp(opts: AppOptions) {
         title,
         text(body.cover, 1000),
         text(body.year, 10),
-        text(body.type, 40),
+        forBooks ? (indexer === 'chaptarr-audiobook' ? 'Audiobook' : 'Book') : text(body.type, 40),
         text(body.note, 500),
         adult ? 1 : 0,
         nowIso(),
+        forBooks ? JSON.stringify({ author: text(body.author, 300), foreign_author_id: text(body.foreign_author_id, 100) }) : null,
       );
     const id = Number(res.lastInsertRowid);
     if (ctx.user.role === 'admin') {

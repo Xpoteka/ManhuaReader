@@ -42,7 +42,7 @@ function useAdultSwitch() {
 export function AdultChip() {
   const a = useAdultSwitch();
   if (!a.allowed) return null;
-  return <FilterChip testID="adult-chip" icon={a.value ? 'eye' : 'eye-off'} label="18+" active={a.value} onPress={() => void a.toggle(!a.value)} />;
+  return <FilterChip testID="adult-chip" icon={a.value ? 'eye' : 'eye-off'} label="18+ series" active={a.value} onPress={() => void a.toggle(!a.value)} />;
 }
 
 /** A row with a Switch, for the sidebar and Settings. */

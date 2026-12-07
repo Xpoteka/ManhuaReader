@@ -268,6 +268,8 @@ const MIGRATIONS: string[] = [
      PRIMARY KEY (series_id, person_id, role)
    );
    CREATE INDEX series_people_person ON series_people(person_id);`,
+  // 11: 1.8.0. Asks for books and audiobooks (sent to Chaptarr): the author and their id at the source.
+  `ALTER TABLE requests ADD COLUMN extra TEXT;`,
 ];
 
 export type Db = DatabaseSync;

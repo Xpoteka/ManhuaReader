@@ -4,6 +4,9 @@
  *
  * On phones the tab bar floats over the page instead of closing it off: an inset capsule of translucent paper
  * with a hairline edge, so the page runs on underneath it. Screens leave room for it with useTabBarSpace().
+ *
+ * Search (1.8.0) is there on every main screen: a round button beside the capsule on phones, a field-like
+ * row at the top of the sidebar. It opens search.tsx, which takes the tab bar's place while searching.
  */
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
@@ -91,6 +94,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
     setPlayed((p) => ({ ...p, [name]: (p[name] ?? 0) + 1 }));
     go(name);
   };
+  const openSearch = () => router.push('/search');
   const go = (name: string) => {
     const route = state.routes.find((r) => r.name === name);
     if (!route) return;
@@ -159,6 +163,23 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
             <Icon name="sidebar" size={18} className="text-muted-foreground" />
           </Pressable>
         </View>
+        <Pressable
+          testID="nav-search"
+          role="button"
+          accessibilityLabel="Search"
+          onPress={openSearch}
+          className={cn(
+            'flex-row items-center rounded-md border-rule border-input bg-card',
+            folded ? 'h-11 w-11 justify-center self-center' : 'h-10 gap-2.5 px-3',
+            Platform.select({ web: 'hover:border-ring' }),
+          )}>
+          <Icon name="search" size={18} className="text-muted-foreground" />
+          {!folded ? (
+            <Text variant="ui" className="flex-1 text-muted-foreground">
+              Search
+            </Text>
+          ) : null}
+        </Pressable>
         <View className="gap-1">{NAV_ITEMS.map(item)}</View>
         <View className="flex-1" />
         <SavingBand className={folded ? 'hidden' : 'overflow-hidden rounded-md border border-border'} />
@@ -193,34 +214,48 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
       className="absolute bottom-0 left-0 right-0 items-center gap-2"
       style={{ paddingBottom: Math.max(insets.bottom, BAR_INSET), paddingLeft: insets.left + BAR_INSET, paddingRight: insets.right + BAR_INSET }}>
       <SavingBand className="w-full max-w-[520px] overflow-hidden rounded-xl border-hairline border-border" />
-      <View
-        role="tablist"
-        className={cn(
-          'w-full max-w-[520px] flex-row items-center rounded-full border-hairline border-border bg-background/90 px-1.5',
-          Platform.select({ web: 'backdrop-blur-md' }),
-        )}
-        style={{ height: BAR_HEIGHT }}>
-        {[...NAV_ITEMS, SETTINGS].map((i) => {
-          const active = current === i.name;
-          return (
-            <Pressable
-              key={i.name}
-              testID={`nav-${i.name}`}
-              role="tab"
-              aria-selected={active}
-              accessibilityLabel={i.label}
-              onPress={() => press(i.name)}
-              className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
-              <View>
-                <NavIcon name={i.icon} play={played[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
-                {i.name === 'calendar' && fresh ? (
-                  <View className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')} />
-                ) : null}
-              </View>
-              <Text className={cn('font-strong text-[10px] leading-[13px]', active ? 'text-primary-foreground' : 'text-muted-foreground')}>{i.label}</Text>
-            </Pressable>
-          );
-        })}
+      <View className="w-full max-w-[520px] flex-row items-center gap-2">
+        <View
+          role="tablist"
+          className={cn(
+            'min-w-0 flex-1 flex-row items-center rounded-full border-hairline border-border bg-background/90 px-1.5',
+            Platform.select({ web: 'backdrop-blur-md' }),
+          )}
+          style={{ height: BAR_HEIGHT }}>
+          {[...NAV_ITEMS, SETTINGS].map((i) => {
+            const active = current === i.name;
+            return (
+              <Pressable
+                key={i.name}
+                testID={`nav-${i.name}`}
+                role="tab"
+                aria-selected={active}
+                accessibilityLabel={i.label}
+                onPress={() => press(i.name)}
+                className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
+                <View>
+                  <NavIcon name={i.icon} play={played[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
+                  {i.name === 'calendar' && fresh ? (
+                    <View className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')} />
+                  ) : null}
+                </View>
+                <Text className={cn('font-strong text-[10px] leading-[13px]', active ? 'text-primary-foreground' : 'text-muted-foreground')}>{i.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Pressable
+          testID="nav-search"
+          role="button"
+          accessibilityLabel="Search"
+          onPress={openSearch}
+          className={cn(
+            'items-center justify-center rounded-full border-hairline border-border bg-background/90 active:bg-accent',
+            Platform.select({ web: 'backdrop-blur-md' }),
+          )}
+          style={{ width: BAR_HEIGHT, height: BAR_HEIGHT }}>
+          <Icon name="search" size={21} className="text-foreground" />
+        </Pressable>
       </View>
     </View>
   );
