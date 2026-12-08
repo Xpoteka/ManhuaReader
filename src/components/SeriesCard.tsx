@@ -1,7 +1,7 @@
 /** The ways a series shows up in lists: SeriesTile, ContinueCard, Bookmark, UpdateRow, and a sideways Strip. */
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import type { SeriesCard as Card, Update } from '@/lib/api';
@@ -29,7 +29,7 @@ const HOVER_LIFT = Platform.select({
  * and with `onToggleLibrary` the Seal in its lower right (stamped when in the library; the empty one shows on
  * hover on the web, or always with `showEmptySeal`).
  */
-export function SeriesTile({
+export const SeriesTile = memo(function SeriesTile({
   s,
   width,
   subtitle,
@@ -92,7 +92,7 @@ export function SeriesTile({
       ) : null}
     </View>
   );
-}
+});
 
 /** "page 6 of 20" for a chapter in progress, or null. */
 export function placeIn(next: Card['next']): string | null {
@@ -208,7 +208,7 @@ export function Strip({ children, gap = 12 }: { children: ReactNode; gap?: numbe
 }
 
 /** A new chapter: small cover, series, "Chapter 5, The ninth floor", the day (wide) and the seal dot or a tick. */
-export function UpdateRow({ u, showDay, testID }: { u: Update; showDay?: boolean; testID?: string }) {
+export const UpdateRow = memo(function UpdateRow({ u, showDay, testID }: { u: Update; showDay?: boolean; testID?: string }) {
   const read = !!u.progress?.completed;
   return (
     <Link href={`/read/${u.id}`} asChild>
@@ -239,4 +239,4 @@ export function UpdateRow({ u, showDay, testID }: { u: Update; showDay?: boolean
       </Pressable>
     </Link>
   );
-}
+});

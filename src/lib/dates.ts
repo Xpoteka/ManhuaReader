@@ -1,7 +1,23 @@
+// Formatters are slow to make (each toLocaleDateString with options makes one): keep each kind once (1.11.0).
+const FORMATS = {
+  weekdayGB: ['en-GB', { weekday: 'long' }],
+  dateGB: ['en-GB', { day: 'numeric', month: 'long' }],
+  dateYearGB: ['en-GB', { day: 'numeric', month: 'long', year: 'numeric' }],
+  weekday: [undefined, { weekday: 'long' }],
+  short: [undefined, { day: 'numeric', month: 'short' }],
+  shortYear: [undefined, { day: 'numeric', month: 'short', year: 'numeric' }],
+} as const satisfies Record<string, [string | undefined, Intl.DateTimeFormatOptions]>;
+const formats = new Map<keyof typeof FORMATS, Intl.DateTimeFormat>();
+function format(d: Date, kind: keyof typeof FORMATS): string {
+  let f = formats.get(kind);
+  if (!f) formats.set(kind, (f = new Intl.DateTimeFormat(FORMATS[kind][0], FORMATS[kind][1])));
+  return f.format(d);
+}
+
 /** The date written out: "Thursday 3 December" (with the year when it is not this year). */
 export function longDate(d: Date, now = new Date()): string {
-  const weekday = d.toLocaleDateString('en-GB', { weekday: 'long' });
-  const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  const weekday = format(d, 'weekdayGB');
+  const date = format(d, d.getFullYear() === now.getFullYear() ? 'dateGB' : 'dateYearGB');
   return `${weekday} ${date}`;
 }
 
@@ -20,8 +36,8 @@ export function dayLabel(iso: string | null, now = new Date()): string {
   const days = Math.round((start(now) - start(d)) / 86_400_000);
   if (days <= 0) return 'Today';
   if (days === 1) return 'Yesterday';
-  if (days < 7) return d.toLocaleDateString(undefined, { weekday: 'long' });
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  if (days < 7) return format(d, 'weekday');
+  return format(d, d.getFullYear() === now.getFullYear() ? 'short' : 'shortYear');
 }
 
 /** Items grouped under day labels, in the order they come. */

@@ -12,7 +12,10 @@ export default function TabsLayout() {
   const wide = width >= WIDE_SCREEN;
   return (
     <View style={{ flex: 1 }}>
+      {/* activityEnabled: a tab out of view keeps its state but stops drawing and running (React Activity),
+          so the other tabs and their long lists don't slow down the one in use */}
       <Tabs
+        activityEnabled
         tabBar={(props) => <AppNav {...props} wide={wide} />}
         screenOptions={{ headerShown: false, tabBarPosition: wide ? 'left' : 'bottom', sceneStyle: { backgroundColor: c.bg } }}>
         <Tabs.Screen name="index" options={{ title: 'Home' }} />

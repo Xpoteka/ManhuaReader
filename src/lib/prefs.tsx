@@ -77,6 +77,11 @@ type PrefsValue = {
 };
 
 const PrefsContext = createContext<PrefsValue | null>(null);
+/**
+ * The theme alone, in its own context: covers, progress bars and icons take their colours from it, and
+ * would otherwise all draw again on every change of a setting (each tap in the Library's Filter is one).
+ */
+const ThemeChoiceContext = createContext<ThemeChoice>(DEFAULT_PREFS.theme);
 
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
@@ -111,7 +116,16 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(() => ({ prefs, loaded, update, modeFor, setSeriesMode }), [prefs, loaded, update, modeFor, setSeriesMode]);
-  return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;
+  return (
+    <PrefsContext.Provider value={value}>
+      <ThemeChoiceContext.Provider value={prefs.theme}>{children}</ThemeChoiceContext.Provider>
+    </PrefsContext.Provider>
+  );
+}
+
+/** The theme chosen in Settings, without the rest of the settings (see ThemeChoiceContext). */
+export function useThemeChoice(): ThemeChoice {
+  return useContext(ThemeChoiceContext);
 }
 
 export function usePrefs(): PrefsValue {
