@@ -5,10 +5,10 @@
  */
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
+import { AppState, Linking, Platform, Pressable, View } from 'react-native';
 
 import { SettingRow, SettingsCard } from '@/components/SettingsCard';
-import { SheetFrame, useConfirm } from '@/components/Sheet';
+import { SheetFrame, SheetScroll, useConfirm } from '@/components/Sheet';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
@@ -348,7 +348,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
             <Loader />
           </View>
         ) : (
-          <ScrollView style={{ maxHeight: 380 }}>
+          <SheetScroll style={{ maxHeight: 380 }}>
             {(missing?.entries ?? []).map((e) => (
               <Pressable
                 key={e.remote_id}
@@ -368,7 +368,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                 <Icon name="external" size={16} className="text-muted-foreground" />
               </Pressable>
             ))}
-          </ScrollView>
+          </SheetScroll>
         )}
         <Text variant="caption" className="px-3 pt-2 text-muted-foreground">
           They come into your library by themselves once ManhuaScraper has them. An admin can add them there.

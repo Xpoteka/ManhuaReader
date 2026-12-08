@@ -523,7 +523,9 @@ test('Home: one Continue row, the last open first, then series and books two to 
   await expect(row.getByTestId(`continue-book-${epub.id}`)).toContainText('30% read');
   await expect(row.getByTestId(`continue-${paged.id}`)).toBeAttached();
   const columns = row.getByTestId('continue-column');
-  await expect(columns.first().locator('[data-testid^="continue-"][data-testid$="-read"], [data-testid^="continue-book-"][data-testid$="-open"]')).toHaveCount(2);
+  await expect(columns.first().locator('[data-testid^="continue-"][data-testid$="-read"], [data-testid^="continue-book-"][data-testid$="-open"]')).toHaveCount(
+    2,
+  );
   // Discover rows for books and audiobooks
   await expect(page.getByTestId('discover-books')).toBeVisible();
   await expect(page.getByTestId('discover-audiobooks')).toBeVisible();
@@ -595,6 +597,54 @@ test('calendar: one agenda, what arrived above Today and what is coming below it
   await settings(page, 'account');
   await page.getByTestId('sign-out').click();
   await expect(page.getByTestId('sign-in')).toBeVisible();
+});
+
+/** A finger moving from y0 to y1 at x, as real touch events (phone project only). */
+async function swipe(page: Page, x: number, y0: number, y1: number, steps = 12) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: y0 }] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y0 + ((y1 - y0) * i) / steps }] });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+test('sheets on a phone: the list scrolls inside, a short pull springs back, a swipe down closes', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'touch only');
+  await signIn(page);
+  await library(page, 'server');
+  await page.getByTestId('filters').click();
+  const sheet = page.getByTestId('filter-sheet');
+  await expect(sheet).toBeVisible();
+  await page.waitForTimeout(400); // slid up
+  const box = (await sheet.boundingBox())!;
+  const x = box.x + box.width / 2;
+  // a short pull on the title: the sheet goes back up and stays open
+  await swipe(page, x, box.y + 30, box.y + 80);
+  await page.waitForTimeout(500);
+  await expect(sheet).toBeVisible();
+  expect(Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(box.y));
+  // the list scrolls inside the sheet, the sheet stays where it is
+  await page.setViewportSize({ width: 412, height: 560 }); // short screen, so the filters overflow
+  await page.waitForTimeout(400);
+  const small = (await sheet.boundingBox())!;
+  const scrolled = () =>
+    page.evaluate(() => {
+      const s = document.querySelector('[data-testid=filter-sheet]')!;
+      return Math.max(0, ...[...s.querySelectorAll('div')].map((d) => d.scrollTop));
+    });
+  await swipe(page, x, small.y + small.height * 0.7, small.y + small.height * 0.3);
+  await expect.poll(scrolled).toBeGreaterThan(0);
+  expect(Math.round((await sheet.boundingBox())!.y)).toBe(Math.round(small.y));
+  // a swipe down from the handle closes it
+  await swipe(page, x, small.y + 8, small.y + 400);
+  await expect(sheet).toHaveCount(0);
+  // so does the backdrop
+  await page.getByTestId('sort').click();
+  await expect(page.getByTestId('sort-sheet')).toBeVisible();
+  await page.touchscreen.tap(200, 40);
+  await expect(page.getByTestId('sort-sheet')).toHaveCount(0);
 });
 
 test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {

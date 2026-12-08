@@ -2,70 +2,225 @@
  * A sheet of actions rising from the bottom of a phone, or a ruled menu on a wide screen, and the ruled
  * dialog that asks one question. Behind both the page is toned back: a scrim with screentone, no blur.
  */
-import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { Modal, Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { type LayoutChangeEvent, Modal, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, { Extrapolation, interpolate, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { lift, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
+import { SheetDrag, type SheetStyle } from './SheetDrag';
+import { CLOSE, closeDuration, OPEN } from './sheetMotion';
 import { Button } from './ui/button';
 import { Icon, type IconName } from './ui/icon';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
 
+export { SheetScroll } from './SheetDrag';
+
 export type SheetAction = { label: string; icon: IconName; onPress: () => void; destructive?: boolean; testID?: string };
 
-/** The page behind a sheet or a dialog: black at 45% with level 3 dots. */
-export function Scrim({ onPress, children, className }: { onPress: () => void; children: ReactNode; className?: string }) {
+/** The page behind a sheet or a dialog: black at 45% with level 3 dots. Lies behind the sheet, never around it. */
+export function Scrim({ onPress, style }: { onPress: () => void; style?: SheetStyle }) {
   return (
-    <Pressable className={cn('flex-1 bg-[hsl(var(--scrim)/0.45)]', className)} onPress={onPress} accessibilityLabel="Close">
-      <Tone level={3} color="rgba(0,0,0,0.35)" />
-      {children}
-    </Pressable>
+    <Animated.View style={[StyleSheet.absoluteFill, style]}>
+      <Pressable
+        className="flex-1 bg-[hsl(var(--scrim)/0.45)]"
+        onPress={onPress}
+        accessibilityLabel="Close"
+        // the page behind doesn't scroll from here (web)
+        style={Platform.OS === 'web' ? ({ touchAction: 'none' } as ViewStyle) : undefined}>
+        <Tone level={3} color="rgba(0,0,0,0.35)" />
+      </Pressable>
+    </Animated.View>
   );
 }
 
-/** The bottom sheet (phone) or ruled panel (wide) that holds any content. */
-export function SheetFrame({ visible, onClose, children, testID }: { visible: boolean; onClose: () => void; children: ReactNode; testID?: string }) {
-  const insets = useSafeAreaInsets();
-  const c = useColors();
+type FrameProps = {
+  visible: boolean;
+  /** Close: the scrim, the back button, a swipe down, Escape. Called once the sheet has gone down. */
+  onClose: () => void;
+  /** After the sheet has gone, whoever closed it: the moment to open another sheet or a dialog. */
+  onHidden?: () => void;
+  children: ReactNode;
+  testID?: string;
+};
+
+/**
+ * The bottom sheet (phone) or ruled panel (wide) that holds any content. On a phone it slides up over a
+ * fading scrim and follows the finger down: a swipe down closes it. Put a sheet's long list in a
+ * SheetScroll (not a ScrollView), so the list scrolls inside the sheet and swiping down works from it too.
+ */
+export function SheetFrame(props: FrameProps) {
   const { width } = useWindowDimensions();
-  const wide = width >= 700;
+  return width >= 700 ? <Panel {...props} wide={width > 900} /> : <BottomSheet {...props} />;
+}
+
+function Panel({ visible, onClose, onHidden, children, testID, wide }: FrameProps & { wide: boolean }) {
+  const c = useColors();
+  const { height } = useWindowDimensions();
+  const hidden = useRef(onHidden);
+  useEffect(() => {
+    hidden.current = onHidden;
+  }, [onHidden]);
+  // iOS says when the fade is over (onDismiss); elsewhere the panel is gone at once
+  useEffect(() => {
+    if (!visible && Platform.OS !== 'ios') hidden.current?.();
+  }, [visible]);
   return (
-    <Modal visible={visible} transparent animationType={wide ? 'fade' : 'slide'} onRequestClose={onClose}>
-      <Scrim onPress={onClose} className={wide ? 'items-center justify-center' : 'justify-end'}>
-        <Pressable
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={() => hidden.current?.()}>
+      <View className="flex-1 items-center justify-center p-6">
+        <Scrim onPress={onClose} />
+        <View
           testID={testID}
-          className={cn(
-            'bg-popover p-2',
-            wide ? 'w-[320px] rounded-[20px] border-rule border-foreground' : 'rounded-t-xl border-t-rule border-foreground pb-4',
-          )}
-          style={[wide ? lift(c) : { paddingBottom: 16 + insets.bottom }, wide && width > 900 ? { width: 380 } : null]}>
-          {!wide ? <View className="mb-2 mt-1 h-1 w-9 self-center rounded-full bg-foreground" /> : null}
+          className="w-[320px] rounded-[20px] border-rule border-foreground bg-popover p-2"
+          style={[lift(c), { maxHeight: height - 48 }, wide ? { width: 380 } : null]}>
           {children}
-        </Pressable>
-      </Scrim>
+        </View>
+      </View>
     </Modal>
   );
 }
 
-export function Sheet({ title, actions, onClose }: { title?: string; actions: SheetAction[] | null; onClose: () => void }) {
+function BottomSheet({ visible, onClose, onHidden, children, testID }: FrameProps) {
+  const insets = useSafeAreaInsets();
+  const { height: screen } = useWindowDimensions();
+  const still = useReducedMotion();
+  // mounted from opening until the sheet has gone down again (also after `visible` turned false)
+  const [present, setPresent] = useState(visible);
+  const [was, setWas] = useState(visible);
+  if (visible !== was) {
+    setWas(visible);
+    if (visible) setPresent(true);
+  }
+  const y = useSharedValue(OFF); // how far below its place the sheet is
+  const h = useSharedValue(0); // the sheet's height
+  const measured = useRef(false);
+  const leaving = useRef(false);
+  const want = useRef(visible);
+  const close = useRef(onClose);
+  const hidden = useRef(onHidden);
+  useEffect(() => {
+    close.current = onClose;
+    hidden.current = onHidden;
+  }, [onClose, onHidden]);
+
+  const gone = useCallback(() => {
+    measured.current = false;
+    y.set(OFF);
+    setPresent(false);
+    if (leaving.current) close.current();
+    leaving.current = false;
+    hidden.current?.();
+  }, [y]);
+  const slideAway = useCallback(
+    (velocity: number) => {
+      const left = Math.max(0, h.get() - y.get());
+      const timing = still ? { duration: 0 } : { ...CLOSE, duration: closeDuration(left, velocity) };
+      y.set(
+        withTiming(h.get(), timing, (done) => {
+          if (done) scheduleOnRN(gone);
+        }),
+      );
+    },
+    [gone, h, y, still],
+  );
+  /** Closed from inside (scrim, swipe, back): slide down first, then tell the owner. */
+  const dismiss = useCallback(
+    (velocity = 0) => {
+      if (leaving.current) return;
+      leaving.current = true;
+      slideAway(velocity);
+    },
+    [slideAway],
+  );
+
+  useEffect(() => {
+    want.current = visible;
+    if (visible) {
+      leaving.current = false;
+      // still on screen from a close a moment ago: come back up from there
+      if (measured.current) y.set(withTiming(0, still ? { duration: 0 } : OPEN));
+    } else if (measured.current && !leaving.current) {
+      slideAway(0); // closed by the owner (a choice in the sheet, Done)
+    }
+  }, [visible, slideAway, still, y]);
+
+  const onLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      h.set(e.nativeEvent.layout.height);
+      if (measured.current) return;
+      if (!want.current) return gone(); // closed again before it was ever shown
+      measured.current = true;
+      // the first time it is laid out: slide up from just below the screen's edge
+      y.set(h.get());
+      y.set(withTiming(0, still ? { duration: 0 } : OPEN));
+    },
+    [h, y, still, gone],
+  );
+
+  const sheetStyle = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }));
+  const scrimStyle = useAnimatedStyle(() => ({ opacity: h.get() ? interpolate(y.get(), [0, h.get()], [1, 0], Extrapolation.CLAMP) : 0 }));
+
   return (
-    <SheetFrame visible={!!actions} onClose={onClose}>
-      {title ? (
+    <Modal visible={visible || present} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => dismiss()}>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <View className="flex-1 justify-end">
+          <Scrim onPress={() => dismiss()} style={scrimStyle} />
+          <SheetDrag y={y} height={h} onDismiss={dismiss} onLayout={onLayout} testID={testID} style={[{ maxHeight: screen - insets.top - 24 }, sheetStyle]}>
+            <View className="shrink rounded-t-xl border-t-rule border-foreground bg-popover p-2" style={{ paddingBottom: 16 + insets.bottom }}>
+              <View className="mb-2 mt-1 h-1 w-9 self-center rounded-full bg-foreground" />
+              {children}
+            </View>
+          </SheetDrag>
+        </View>
+      </GestureHandlerRootView>
+    </Modal>
+  );
+}
+
+/** Off screen until the sheet knows its height. */
+const OFF = 10000;
+
+export function Sheet({ title, actions, onClose }: { title?: string; actions: SheetAction[] | null; onClose: () => void }) {
+  // the last menu stays in the sheet while it slides away
+  const [last, setLast] = useState<{ title?: string; actions: SheetAction[] } | null>(null);
+  if (actions && (actions !== last?.actions || title !== last.title)) setLast({ title, actions });
+  // on a phone or tablet a choice that opens a dialog or another sheet waits until this one has gone
+  // (iOS shows one modal at a time); the web runs it at once
+  const pending = useRef<(() => void) | null>(null);
+  const shown = actions ? { title, actions } : last;
+  return (
+    <SheetFrame
+      visible={!!actions}
+      onClose={onClose}
+      onHidden={() => {
+        const run = pending.current;
+        pending.current = null;
+        run?.();
+      }}>
+      {shown?.title ? (
         <Text variant="caption-strong" numberOfLines={1} className="px-3 py-2 text-muted-foreground">
-          {title}
+          {shown.title}
         </Text>
       ) : null}
-      {(actions ?? []).map((a) => (
+      {(shown?.actions ?? []).map((a) => (
         <Pressable
           key={a.label}
           testID={a.testID}
           role="button"
           onPress={() => {
-            onClose();
-            a.onPress();
+            if (!actions) return; // already on its way down
+            if (Platform.OS === 'web') {
+              onClose();
+              a.onPress();
+            } else {
+              pending.current = a.onPress;
+              onClose();
+            }
           }}
           className={cn('h-12 flex-row items-center gap-3 rounded-md px-3 active:bg-accent', Platform.select({ web: 'hover:bg-accent' }))}>
           <Icon name={a.icon} size={18} className={a.destructive ? 'text-destructive' : 'text-muted-foreground'} />
@@ -99,8 +254,9 @@ export function useConfirm(): [(q: Question) => Promise<boolean>, ReactNode] {
   };
   const dialog = (
     <Modal visible={!!q} transparent animationType="fade" onRequestClose={() => answer(false)}>
-      <Scrim onPress={() => answer(false)} className="items-center justify-center p-6">
-        <Pressable
+      <View className="flex-1 items-center justify-center p-6">
+        <Scrim onPress={() => answer(false)} />
+        <View
           testID="confirm-dialog"
           role="alertdialog"
           className="w-full max-w-[400px] gap-2 rounded-xl border-rule border-keyline bg-card p-5"
@@ -111,8 +267,8 @@ export function useConfirm(): [(q: Question) => Promise<boolean>, ReactNode] {
             <Button testID="confirm-cancel" variant="ghost" title="Cancel" onPress={() => answer(false)} />
             <Button testID="confirm-ok" variant={q?.destructive ? 'destructive' : 'default'} title={q?.ok ?? 'OK'} onPress={() => answer(true)} />
           </View>
-        </Pressable>
-      </Scrim>
+        </View>
+      </View>
     </Modal>
   );
   return [ask, dialog];

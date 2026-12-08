@@ -3,9 +3,9 @@
  * fixes which AniList or MangaUpdates entry its details come from, and whether it is 18+.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Platform, Pressable, ScrollView, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 
-import { SheetFrame } from '@/components/Sheet';
+import { SheetFrame, SheetScroll } from '@/components/Sheet';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -158,7 +158,7 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
           autoCorrect={false}
         />
       </View>
-      <ScrollView style={{ maxHeight: 320 }}>
+      <SheetScroll style={{ maxHeight: 320 }}>
         {busy === 'search' && !m ? (
           <View className="items-center py-6">
             <Loader />
@@ -193,7 +193,7 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
             {busy === `${c.site}-${c.id}` ? <Loader /> : picked(c) ? <Icon name="check" size={16} /> : null}
           </Pressable>
         ))}
-      </ScrollView>
+      </SheetScroll>
       <View className="gap-3 px-2 pt-2">
         <View className="flex-row flex-wrap items-center gap-2">
           <Button

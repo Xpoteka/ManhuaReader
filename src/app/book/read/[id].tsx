@@ -6,12 +6,12 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, ScrollView, View } from 'react-native';
+import { AppState, Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import EpubView, { type EpubPlace, type TocItem } from '@/components/books/EpubView';
 import PdfView, { type PdfPlace } from '@/components/books/PdfView';
-import { SheetFrame } from '@/components/Sheet';
+import { SheetFrame, SheetScroll } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
 import { Button, IconButton } from '@/components/ui/button';
 import { Progress } from '@/components/ui/misc';
@@ -192,7 +192,7 @@ export default function ReadBook() {
         <Text variant="subheading" className="px-5 pb-2 pt-4">
           Contents
         </Text>
-        <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ paddingBottom: 16 }}>
+        <SheetScroll style={{ maxHeight: 460 }} contentContainerStyle={{ paddingBottom: 16 }}>
           {toc.map((t, i) => (
             <Pressable
               key={`${t.href}-${i}`}
@@ -209,7 +209,7 @@ export default function ReadBook() {
               </Text>
             </Pressable>
           ))}
-        </ScrollView>
+        </SheetScroll>
       </SheetFrame>
       <SheetFrame visible={sheet === 'look'} onClose={() => setSheet(null)} testID="look-sheet">
         <View className="gap-5 p-5">

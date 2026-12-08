@@ -3,7 +3,7 @@
  * reader's own status (My library), reading state, when the newest chapter came, status, type, genres and tags (only the values the
  * library has, most common first). Filters of different kinds all have to match; within one kind, any value does.
  */
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useMemo, useState, useTransition } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
 import {
@@ -27,7 +27,7 @@ import {
 import type { ListStatus } from '@/lib/api';
 import { cn } from '@/lib/utils';
 
-import { SheetFrame } from './Sheet';
+import { SheetFrame, SheetScroll } from './Sheet';
 import { Button } from './ui/button';
 import { Icon, type IconName } from './ui/icon';
 import { FilterChip, Segmented } from './ui/segmented';
@@ -132,7 +132,7 @@ export function Group({ title, children }: { title: string; children: ReactNode 
 
 export function FilterSheet({
   visible,
-  filters,
+  filters: current,
   series,
   shown,
   onChange,
@@ -151,7 +151,19 @@ export function FilterSheet({
   onClose: () => void;
 }) {
   const { height } = useWindowDimensions();
-  const choices = filterChoices(series);
+  // a tap lights its chip at once; the Library behind catches up without holding the finger (a transition)
+  const [filters, setDraft] = useState(current);
+  const [seen, setSeen] = useState(current);
+  if (current !== seen) {
+    setSeen(current);
+    setDraft(current);
+  }
+  const [, later] = useTransition();
+  const change = (f: LibraryFilters) => {
+    setDraft(f);
+    later(() => onChange(f));
+  };
+  const choices = useMemo(() => filterChoices(series), [series]);
   const flip = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const mine: ListStatus[] = filters.mine ?? [];
   const media = filters.media ?? [];
@@ -165,9 +177,9 @@ export function FilterSheet({
     <SheetFrame visible={visible} onClose={onClose} testID="filter-sheet">
       <View className="flex-row items-center justify-between px-3 py-1">
         <Text variant="subheading">Filters</Text>
-        <Button testID="filters-clear" title="Clear all" variant="link" size="sm" disabled={!n} onPress={() => onChange(NO_FILTERS)} />
+        <Button testID="filters-clear" title="Clear all" variant="link" size="sm" disabled={!n} onPress={() => change(NO_FILTERS)} />
       </View>
-      <ScrollView style={{ maxHeight: Math.max(260, height * 0.62) }} contentContainerStyle={{ paddingBottom: 8 }}>
+      <SheetScroll style={{ maxHeight: Math.max(260, height * 0.62) }} contentContainerStyle={{ paddingBottom: 8 }}>
         {top}
         {choices.media.length > 1 || media.length ? (
           <Group title="Media">
@@ -178,7 +190,7 @@ export function FilterSheet({
                 icon={o.icon}
                 label={`${o.label} ${choices.media.find(([v]) => v === o.value)?.[1] ?? 0}`}
                 active={media.includes(o.value)}
-                onPress={() => onChange({ ...filters, media: flip(media, o.value) })}
+                onPress={() => change({ ...filters, media: flip(media, o.value) })}
               />
             ))}
           </Group>
@@ -191,7 +203,7 @@ export function FilterSheet({
                 testID={`filter-mine-${o.value}`}
                 label={`${o.label} ${choices.mine.find(([v]) => v === o.value)?.[1] ?? 0}`}
                 active={mine.includes(o.value)}
-                onPress={() => onChange({ ...filters, mine: flip(mine, o.value) })}
+                onPress={() => change({ ...filters, mine: flip(mine, o.value) })}
               />
             ))}
           </Group>
@@ -203,7 +215,7 @@ export function FilterSheet({
               testID={`filter-read-${o.value}`}
               label={o.label}
               active={filters.read === o.value}
-              onPress={() => onChange({ ...filters, read: o.value })}
+              onPress={() => change({ ...filters, read: o.value })}
             />
           ))}
         </Group>
@@ -214,7 +226,7 @@ export function FilterSheet({
               testID={`filter-released-${o.value}`}
               label={o.label}
               active={filters.released === o.value}
-              onPress={() => onChange({ ...filters, released: o.value })}
+              onPress={() => change({ ...filters, released: o.value })}
             />
           ))}
         </Group>
@@ -226,7 +238,7 @@ export function FilterSheet({
                 testID={`filter-status-${v}`}
                 label={`${labelOf(v)} ${count}`}
                 active={filters.status.includes(v)}
-                onPress={() => onChange({ ...filters, status: flip(filters.status, v) })}
+                onPress={() => change({ ...filters, status: flip(filters.status, v) })}
               />
             ))}
           </Group>
@@ -239,7 +251,7 @@ export function FilterSheet({
                 testID={`filter-type-${v}`}
                 label={`${labelOf(v)} ${count}`}
                 active={filters.types.includes(v)}
-                onPress={() => onChange({ ...filters, types: flip(filters.types, v) })}
+                onPress={() => change({ ...filters, types: flip(filters.types, v) })}
               />
             ))}
           </Group>
@@ -252,7 +264,7 @@ export function FilterSheet({
                 testID={`filter-genre-${v}`}
                 label={`${v} ${count}`}
                 active={filters.genres.includes(v)}
-                onPress={() => onChange({ ...filters, genres: flip(filters.genres, v) })}
+                onPress={() => change({ ...filters, genres: flip(filters.genres, v) })}
               />
             ))}
           </Group>
@@ -265,7 +277,7 @@ export function FilterSheet({
                 testID={`filter-tag-${v}`}
                 label={`${v} ${count}`}
                 active={tags.includes(v)}
-                onPress={() => onChange({ ...filters, tags: flip(tags, v) })}
+                onPress={() => change({ ...filters, tags: flip(tags, v) })}
               />
             ))}
             {choices.tags.length > 30 + tags.length ? (
@@ -279,7 +291,7 @@ export function FilterSheet({
             ) : null}
           </Group>
         ) : null}
-      </ScrollView>
+      </SheetScroll>
       <View className="px-3 pt-2">
         <Button testID="filters-done" title={shown === 1 ? 'Show 1' : `Show ${shown}`} onPress={onClose} />
       </View>

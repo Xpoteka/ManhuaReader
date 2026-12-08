@@ -9,7 +9,7 @@ import { type LayoutChangeEvent, Pressable, ScrollView, useWindowDimensions, Vie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookCover } from '@/components/books/BookTile';
-import { SheetFrame } from '@/components/Sheet';
+import { SheetFrame, SheetScroll } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
 import { Button, IconButton } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
@@ -211,7 +211,7 @@ export default function Listen() {
         <Text variant="subheading" className="px-5 pb-2 pt-4">
           Chapters
         </Text>
-        <ScrollView style={{ maxHeight: 480 }} contentContainerStyle={{ paddingBottom: 16 }}>
+        <SheetScroll style={{ maxHeight: 480 }} contentContainerStyle={{ paddingBottom: 16 }}>
           {b.chapters.map((c, i) => (
             <Pressable
               key={`${i}-${c.start}`}
@@ -230,7 +230,7 @@ export default function Listen() {
               </Text>
             </Pressable>
           ))}
-        </ScrollView>
+        </SheetScroll>
       </SheetFrame>
       <SheetFrame visible={sheet === 'speed'} onClose={() => setSheet(null)} testID="speed-sheet">
         <View className="gap-4 p-5">
