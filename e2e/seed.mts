@@ -51,8 +51,9 @@ async function main(root: string) {
         zip([...pages, { name: 'ComicInfo.xml', data: comicInfo({ series: s.title, number: n, age: s.adult ? 'Adults Only 18+' : undefined, writer: s.writer, penciller: s.penciller, genre: s.genre }) }]),
       );
       // "downloaded" one after the other, the last chapters most recently: 13 hours apart, so a series' last
-      // chapter is always today and the one two before it never is, whatever time the tests run
-      const at = new Date(now - (13 * (s.chapters - n) + k) * 3_600_000);
+      // chapter is always today and the one two before it never is, whatever time the tests run. Series are
+      // a minute apart (not an hour: in the first hours after midnight UTC that put the last chapters on yesterday)
+      const at = new Date(now - 13 * (s.chapters - n) * 3_600_000 - k * 60_000);
       utimesSync(join(folder, file), at, at);
       chapterId++;
       if (s.title === 'Paged Saga' && n === 1) pagedFirst = chapterId;

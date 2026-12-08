@@ -4,7 +4,7 @@
  */
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import { useDownloads } from '@/lib/downloads';
 import { formatBytes, groupBySeries } from '@/lib/offline-types';
@@ -12,7 +12,7 @@ import { usePrefs } from '@/lib/prefs';
 import { useColors } from '@/lib/theme';
 
 import { Cover } from './Cover';
-import { SheetFrame } from './Sheet';
+import { SheetFrame, SheetScroll } from './Sheet';
 import { Empty } from './states';
 import { Button, IconButton } from './ui/button';
 import { Icon } from './ui/icon';
@@ -89,7 +89,7 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
           />
         </Empty>
       ) : (
-        <ScrollView style={{ maxHeight: 320 }}>
+        <SheetScroll style={{ maxHeight: 320 }}>
           {groups.map((g) => (
             <Pressable
               key={g.seriesId}
@@ -120,7 +120,7 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
               </Pressable>
             </Pressable>
           ))}
-        </ScrollView>
+        </SheetScroll>
       )}
       <View className="flex-row items-center gap-4 pt-2">
         <View className="min-w-0 flex-1 gap-0.5">

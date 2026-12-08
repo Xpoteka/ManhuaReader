@@ -3,9 +3,9 @@
  * say about the series, with a way to pick the right entry when the match is wrong or missing.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, View } from 'react-native';
+import { Linking, Platform, Pressable, View } from 'react-native';
 
-import { SheetFrame } from '@/components/Sheet';
+import { SheetFrame, SheetScroll } from '@/components/Sheet';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
@@ -216,7 +216,7 @@ function PickSheet({
           autoCorrect={false}
         />
       </View>
-      <ScrollView style={{ maxHeight: 340 }}>
+      <SheetScroll style={{ maxHeight: 340 }}>
         {busy === 'search' && !results ? (
           <View className="items-center py-6">
             <Loader />
@@ -251,7 +251,7 @@ function PickSheet({
             {busy === m.remote_id ? <Loader /> : target.remote_id === m.remote_id ? <Icon name="check" size={16} /> : null}
           </Pressable>
         ))}
-      </ScrollView>
+      </SheetScroll>
       <View className="flex-row flex-wrap items-center gap-2 px-2 pt-2">
         <Button
           testID="pick-none"
