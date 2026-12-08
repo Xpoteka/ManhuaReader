@@ -224,7 +224,7 @@ Every component of the design system, and where it is in the app. The previews i
 | Separator | `Separator` in `ui/misc.tsx` | The hairline between rows. |
 | SeriesHeader | the header of `src/app/series/[id].tsx` | Banner fading into the page with `ToneFade`, the cover, the title. Back and the actions menu are in a top bar above the banner (1.1.0), not on it. |
 | SeriesTile | `SeriesTile` in `src/components/SeriesCard.tsx` | A cover on the shelf, with its Stamp or Seal. |
-| Sheet | `Sheet`, `useConfirm` in `src/components/Sheet.tsx` | Bottom sheets and the yes or no dialog, over the `scrim`. |
+| Sheet | `Sheet`, `SheetFrame`, `SheetScroll`, `useConfirm` in `src/components/Sheet.tsx` | Bottom sheets and the yes or no dialog, over the `scrim`. On phones a sheet slides up over a fading scrim and closes with a swipe down (1.11.0, `SheetDrag.tsx` with Gesture Handler and Reanimated, `SheetDrag.web.tsx` on touch events). A sheet's long list goes in `SheetScroll`, never a plain ScrollView, so it scrolls inside the sheet and swiping down works from it. |
 | Skeleton | `Skeleton` in `ui/misc.tsx` | Tone dots, never a shimmer. |
 | Stamp | `Stamp`, `UnreadDot` in `ui/stamp.tsx` | The tilted seal-red count of unread chapters. |
 | Switch | `ui/switch.tsx` | One switch for every platform. |
