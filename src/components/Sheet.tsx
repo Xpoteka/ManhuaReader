@@ -56,12 +56,12 @@ type FrameProps = {
  */
 export function SheetFrame(props: FrameProps) {
   const { width } = useWindowDimensions();
-  return width >= 700 ? <Panel {...props} wide={width > 900} /> : <BottomSheet {...props} />;
+  return width >= 700 ? <Panel {...props} /> : <BottomSheet {...props} />;
 }
 
-function Panel({ visible, onClose, onHidden, children, testID, wide }: FrameProps & { wide: boolean }) {
+function Panel({ visible, onClose, onHidden, children, testID }: FrameProps) {
   const c = useColors();
-  const { height } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const hidden = useRef(onHidden);
   useEffect(() => {
     hidden.current = onHidden;
@@ -76,8 +76,8 @@ function Panel({ visible, onClose, onHidden, children, testID, wide }: FrameProp
         <Scrim onPress={onClose} />
         <View
           testID={testID}
-          className="w-[320px] rounded-[20px] border-rule border-foreground bg-popover p-2"
-          style={[lift(c), { maxHeight: height - 48 }, wide ? { width: 380 } : null]}>
+          className="rounded-[20px] border-rule border-foreground bg-popover p-2"
+          style={[lift(c), { width: panelWidth(width), maxHeight: height - 48 }]}>
           {children}
         </View>
       </View>
@@ -180,6 +180,11 @@ function BottomSheet({ visible, onClose, onHidden, children, testID }: FrameProp
       </GestureHandlerRootView>
     </Modal>
   );
+}
+
+/** A panel takes the room there is (1.11.0): 360 on a small tablet, up to 640 on a big screen. */
+export function panelWidth(screen: number) {
+  return Math.min(640, Math.max(360, Math.round(screen * 0.45)));
 }
 
 /** Off screen until the sheet knows its height. */
