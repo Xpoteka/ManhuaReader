@@ -7,7 +7,7 @@ import { colorScheme as nwColorScheme } from 'nativewind';
 import { useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 
-import { usePrefs } from './prefs';
+import { useThemeChoice } from './prefs';
 
 export const palette = {
   dark: {
@@ -75,8 +75,8 @@ export function stockFor(key: string | number): Stock {
 
 export function useIsDark(): boolean {
   const system = useColorScheme();
-  const { prefs } = usePrefs();
-  return prefs.theme === 'system' ? system === 'dark' : prefs.theme === 'dark';
+  const theme = useThemeChoice();
+  return theme === 'system' ? system === 'dark' : theme === 'dark';
 }
 
 export function useColors(): Colors {

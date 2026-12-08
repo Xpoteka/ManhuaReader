@@ -10,8 +10,8 @@
  * everything with it), `q` (a search, as a chip), `focus` (opens the search).
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, type ListRenderItem, Platform, View } from 'react-native';
 
 import { AdultChip } from '@/components/AdultSwitch';
 import { host, useTabBarSpace } from '@/components/AppNav';
@@ -86,8 +86,11 @@ export default function Library() {
   const stamp = linkStamp(params);
   const [cleared, setCleared] = useState<string | undefined>(undefined);
   const query = params.q && cleared !== stamp ? params.q : '';
+  // (applied once: a tab out of view runs its effects again when it comes back, 1.11.0)
+  const applied = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!stamp) return;
+    if (!stamp || applied.current === stamp) return;
+    applied.current = stamp;
     if (params.focus) {
       router.push({ pathname: '/search', params: params.q ? { q: params.q } : {} });
       return;
@@ -150,7 +153,7 @@ export default function Library() {
   );
 
   const all = useMemo<LibraryCard[]>(() => (offline ? offlineCards : mixCards(data ?? [], books.data ?? [])), [offline, offlineCards, data, books.data]);
-  const shelfCount = all.filter((s) => s.in_library).length;
+  const shelfCount = useMemo(() => all.filter((s) => s.in_library).length, [all]);
   const scope: Scope = offline ? 'mine' : (view.scope ?? (shelfCount > 0 ? 'mine' : 'server'));
   const onDevice = !!view.filters.onDevice || offline;
   // what the filters choose from: this library, on this device when asked
@@ -162,8 +165,31 @@ export default function Library() {
   }, [all, scope, onDevice, offline, savedBySeries]);
   const shown = useMemo(() => applyView(pool, view, query), [pool, view, query]);
 
-  if (loading) return <Loading />;
-  if (error && !data && !offline) return <ErrorView message={error} onRetry={() => void series.reload()} />;
+  // The grid's tiles are drawn again only when their own card changes (1.11.0): the handlers they get stay
+  // the same objects, and what they do is looked up when pressed.
+  const act = useRef<{ series: (s: SeriesCard) => Promise<void>; book: (b: BookCard) => Promise<void> } | null>(null);
+  const onToggleSeries = useCallback((s: SeriesCard) => void act.current?.series(s), []);
+  const onToggleBook = useCallback((b: BookCard) => void act.current?.book(b), []);
+  const renderItem = useCallback<ListRenderItem<LibraryCard>>(
+    ({ item }) => {
+      if (item.book) {
+        return <BookTile b={item.book} width={grid.tile} even onToggleLibrary={onToggleBook} pending={pendingBook === item.id} />;
+      }
+      const saved = savedBySeries.get(item.id);
+      return (
+        <SeriesTile
+          s={item}
+          width={grid.tile}
+          saved={saved}
+          stamp={!offline}
+          subtitle={offline ? `${saved} ${saved === 1 ? 'chapter' : 'chapters'} saved` : undefined}
+          onToggleLibrary={offline ? undefined : onToggleSeries}
+          pending={shelf.pending === item.id}
+        />
+      );
+    },
+    [grid.tile, offline, onToggleBook, onToggleSeries, pendingBook, savedBySeries, shelf.pending],
+  );
 
   async function toggleSeries(s: SeriesCard) {
     const want = !s.in_library;
@@ -188,6 +214,13 @@ export default function Library() {
       setPendingBook(null);
     }
   }
+
+  useEffect(() => {
+    act.current = { series: toggleSeries, book: toggleBook };
+  });
+
+  if (loading) return <Loading />;
+  if (error && !data && !offline) return <ErrorView message={error} onRetry={() => void series.reload()} />;
 
   const where = grid.wide ? host(account?.server) || 'the server' : 'the server';
   const line = offline
@@ -295,6 +328,11 @@ export default function Library() {
         data={shown}
         numColumns={grid.cols}
         keyExtractor={cardKey}
+        // a few screens of covers at a time, not 21 (the default): a phone has hundreds of series to scroll past
+        initialNumToRender={4}
+        maxToRenderPerBatch={3}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
         contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: barSpace + 40 }}
         columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
         ListHeaderComponent={header}
@@ -326,23 +364,7 @@ export default function Library() {
             </Empty>
           )
         }
-        renderItem={({ item }) => {
-          if (item.book) {
-            return <BookTile b={item.book} width={grid.tile} even onToggleLibrary={(b) => void toggleBook(b)} pending={pendingBook === item.id} />;
-          }
-          const saved = savedBySeries.get(item.id);
-          return (
-            <SeriesTile
-              s={item}
-              width={grid.tile}
-              saved={saved}
-              stamp={!offline}
-              subtitle={offline ? `${saved} ${saved === 1 ? 'chapter' : 'chapters'} saved` : undefined}
-              onToggleLibrary={offline ? undefined : (s) => void toggleSeries(s)}
-              pending={shelf.pending === item.id}
-            />
-          );
-        }}
+        renderItem={renderItem}
         refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
       />
       <SortSheet visible={sheet === 'sort'} view={view} onChange={(sort, reverse) => setView({ sort, reverse })} onClose={() => setSheet(null)} />

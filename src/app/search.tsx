@@ -6,7 +6,7 @@
  * Nothing found: ask for it.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { memo, type ReactNode, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -25,7 +25,7 @@ import { WIDE_SCREEN } from '@/lib/layout';
 import { cardSubtitle, type LibraryCard, MEDIA, type MediaKind, mixCards } from '@/lib/library';
 import { libraryHref } from '@/lib/links';
 import { useMe } from '@/lib/me';
-import { type Found, searchCards, showAllHref } from '@/lib/search';
+import { type Found, searchCards, searchIndex, showAllHref } from '@/lib/search';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
@@ -46,7 +46,8 @@ export default function Search() {
   const series = useApi(`library-${adultKey}`, (c) => c.library('server'));
   const books = useApi(`books-${adultKey}-${hasBooks}`, (c) => (hasBooks ? c.books(undefined, 'server') : Promise.resolve([] as BookCard[])));
   const canAsk = !!me?.scraper || !!me?.chaptarr;
-  const query = q.trim();
+  // the field answers each key at once; the results follow when the phone has a moment (1.11.0)
+  const query = useDeferredValue(q.trim());
 
   // The server also finds series by other titles, people and tags: asked a moment after typing stops.
   useEffect(() => {
@@ -64,7 +65,7 @@ export default function Search() {
     };
   }, [client, query]);
 
-  const all = useMemo(() => mixCards(series.data ?? [], books.data ?? []), [series.data, books.data]);
+  const all = useMemo(() => searchIndex(mixCards(series.data ?? [], books.data ?? [])), [series.data, books.data]);
   const extra = server && server.q === query ? server.result : null;
   const groups = useMemo(() => searchCards(all, query, extra), [all, query, extra]);
   const total = groups.comics.length + groups.ebook.length + groups.audiobook.length;
@@ -208,7 +209,7 @@ export default function Search() {
 }
 
 /** One thing found: its cover, its title, and why it was found or what it is. */
-function ResultRow({ f }: { f: Found }) {
+const ResultRow = memo(function ResultRow({ f }: { f: Found }) {
   const s: LibraryCard = f.card;
   const b = s.book;
   const line = b ? [f.why ?? bookSubtitle(b), b.kind === 'audiobook' ? null : formatLabel(b)].filter(Boolean).join(', ') : (f.why ?? cardSubtitle(s));
@@ -232,4 +233,4 @@ function ResultRow({ f }: { f: Found }) {
       <Icon name="chevron" size={14} className="text-muted-foreground" />
     </Pressable>
   );
-}
+});

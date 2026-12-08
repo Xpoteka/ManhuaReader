@@ -6,18 +6,8 @@
  */
 import type { Href } from 'expo-router';
 import { Link } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import {
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-  Platform,
-  Pressable,
-  ScrollView,
-  type ScrollViewInstance,
-  useWindowDimensions,
-  View,
-} from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, useWindowDimensions, View } from 'react-native';
 
 import { useTabBarSpace } from '@/components/AppNav';
 import { BookCover } from '@/components/books/BookTile';
@@ -45,6 +35,47 @@ const DAY = 86_400_000;
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 /** Scrolled this close to the top, the days before load. */
 const NEAR_TOP = 400;
+
+/*
+ * The agenda is a list that only draws what is near the screen (1.11.0): a busy server gets hundreds of
+ * chapters a week, and drawing every row of two weeks at once took seconds on a phone and kept tens of
+ * thousands of elements alive behind the other tabs. Every part has a fixed height, so the list knows where
+ * each day is (Today, and the place to keep when earlier days arrive above) without drawing it.
+ */
+/** The top: "Earlier days", the loader, or "Nothing came in before this". */
+const TOP_H = 64;
+/** A day's heading (CaptionBox), with the space above it. */
+const HEAD_H = 44;
+/** A row: the 60 high cover, 8 above and below, the 1px rule under it. */
+const ROW_H = 77;
+/** "Nothing yet today." */
+const EMPTY_H = 44;
+/** The space under a day, and above Today. */
+const GAP = 8;
+/** Rows drawn together: a day of 300 chapters is 38 pieces, drawn as they come near. */
+const CHUNK = 8;
+
+type Item =
+  | { type: 'top'; key: string; height: number }
+  | { type: 'part'; key: string; height: number; s: AgendaSection; rows: Row[]; first: boolean; last: boolean };
+
+/** The sections cut into the list's pieces, each with its height. */
+function pieces(sections: AgendaSection[]): Item[] {
+  const out: Item[] = [{ type: 'top', key: 'top', height: TOP_H }];
+  for (const s of sections) {
+    const today = s.when === 'today';
+    const n = Math.max(1, Math.ceil(s.rows.length / CHUNK));
+    for (let i = 0; i < n; i++) {
+      const rows = s.rows.slice(i * CHUNK, (i + 1) * CHUNK);
+      const first = i === 0;
+      const last = i === n - 1;
+      const height =
+        (first ? HEAD_H + (today ? GAP : 0) : 0) + rows.length * ROW_H + (first && today && !s.rows.length ? EMPTY_H : 0) + (last ? GAP : 0);
+      out.push({ type: 'part', key: `${s.key}-${i}`, height, s, rows, first, last });
+    }
+  }
+  return out;
+}
 
 export default function Calendar() {
   const { width, height } = useWindowDimensions();
@@ -77,17 +108,40 @@ export default function Calendar() {
 
   // the days before the first page, loaded while scrolling up; they belong to `key`
   const [olderOf, setOlderOf] = useState<{ key: string; pages: ReleasePage[] }>({ key, pages: [] });
-  const older = olderOf.key === key ? olderOf.pages : [];
+  const older = useMemo(() => (olderOf.key === key ? olderOf.pages : []), [olderOf, key]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
   const lastPage = older.length ? older[older.length - 1] : data?.first;
   const cursor = lastPage?.more ? lastPage.before : null;
 
-  const scroller = useRef<ScrollViewInstance>(null);
+  const scroller = useRef<FlatList<Item>>(null);
   const at = useRef({ y: 0, height: 0, viewport: 0 });
   const keep = useRef<{ y: number; height: number } | null>(null); // where we were before older days were added above
-  const [todayY, setTodayY] = useState<number | null>(null);
   const placed = useRef<string | null>(null);
+
+  const days: ReleaseDay[] = useMemo(() => [...(data?.first.days ?? []), ...older.flatMap((p) => p.days)], [data, older]);
+  const sections = useMemo(() => {
+    // books that arrived before the oldest manhua day shown wait until those days load
+    const oldest = cursor && days.length ? days.map((d) => d.day).sort()[0] : null;
+    const books = data ? { ...data.books, arrived: oldest ? data.books.arrived.filter((d) => d.day >= oldest) : data.books.arrived } : undefined;
+    return timeline(days, data?.cal ?? null, new Date(), books);
+  }, [days, data, cursor]);
+  const items = useMemo(() => pieces(sections), [sections]);
+  const offsets = useMemo(() => {
+    const o: number[] = [];
+    let y = 0;
+    for (const it of items) {
+      o.push(y);
+      y += it.height;
+    }
+    return o;
+  }, [items]);
+  const todayIndex = items.findIndex((it) => it.type === 'part' && it.first && it.s.when === 'today');
+  const todayY = todayIndex >= 0 ? offsets[todayIndex] : null;
+  const getItemLayout = useCallback(
+    (_: ArrayLike<Item> | null | undefined, index: number) => ({ length: items[index]?.height ?? 0, offset: offsets[index] ?? 0, index }),
+    [items, offsets],
+  );
 
   const loadOlder = async () => {
     if (!client || !cursor || loadingOlder) return;
@@ -108,7 +162,7 @@ export default function Calendar() {
   useEffect(() => {
     if (todayY == null || !data || placed.current === key) return;
     placed.current = key;
-    scroller.current?.scrollTo({ y: Math.max(0, todayY - 8), animated: false });
+    scroller.current?.scrollToOffset({ offset: Math.max(0, todayY - 8), animated: false });
   }, [todayY, data, key]);
 
   // not enough days above Today to scroll up to: get more straight away
@@ -120,11 +174,6 @@ export default function Calendar() {
   if (loading && !data) return <Loading label="Opening the calendar" />;
   if (error && !data) return <ErrorView title="The calendar did not load" message={error} onRetry={() => reload()} />;
 
-  const days: ReleaseDay[] = [...(data?.first.days ?? []), ...older.flatMap((p) => p.days)];
-  // books that arrived before the oldest manhua day shown wait until those days load
-  const oldest = cursor && days.length ? days.map((d) => d.day).sort()[0] : null;
-  const books = data ? { ...data.books, arrived: oldest ? data.books.arrived.filter((d) => d.day >= oldest) : data.books.arrived } : undefined;
-  const sections = timeline(days, data?.cal ?? null, new Date(), books);
   const empty = !days.length && sections.length === 1 && !sections[0].rows.length;
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -137,10 +186,10 @@ export default function Calendar() {
     if (!was) return;
     keep.current = null;
     // keep what was on screen where it was: move down by what was added above
-    scroller.current?.scrollTo({ y: was.y + (h - was.height), animated: false });
+    scroller.current?.scrollToOffset({ offset: was.y + (h - was.height), animated: false });
   };
   const toToday = () => {
-    if (todayY != null) scroller.current?.scrollTo({ y: Math.max(0, todayY - 8), animated: true });
+    if (todayY != null) scroller.current?.scrollToOffset({ offset: Math.max(0, todayY - 8), animated: true });
     void reload();
   };
 
@@ -164,71 +213,85 @@ export default function Calendar() {
           right={<Button variant="outline" size="sm" title="Today" icon="calendar" testID="agenda-today" onPress={toToday} />}
         />
       </View>
-      <ScrollView
+      <FlatList
         ref={scroller}
         testID="calendar"
         className="flex-1"
+        data={items}
+        keyExtractor={(it) => it.key}
+        getItemLayout={getItemLayout}
+        initialScrollIndex={todayIndex > 0 ? todayIndex : undefined}
+        initialNumToRender={8}
+        maxToRenderPerBatch={4}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
         onScroll={onScroll}
         scrollEventThrottle={32}
         onLayout={(e) => (at.current.viewport = e.nativeEvent.layout.height)}
         onContentSizeChange={onContentSizeChange}
-        contentContainerStyle={[column, { paddingBottom: barSpace + Math.max(40, height * 0.5) }]}>
-        <View className="items-center py-4" testID="agenda-top">
-          {loadingOlder ? (
-            <Loader label="Loading earlier days" />
-          ) : olderError ? (
-            <Button variant="ghost" size="sm" title="Load earlier days" onPress={() => void loadOlder()} />
-          ) : cursor ? (
-            <Button variant="ghost" size="sm" title="Earlier days" onPress={() => void loadOlder()} testID="agenda-earlier" />
-          ) : days.length ? (
-            <Text variant="caption" className="text-muted-foreground" testID="agenda-start">
-              Nothing came in before this.
-            </Text>
-          ) : null}
-        </View>
-        {sections.map((s) => (
-          <View
-            key={s.key}
-            testID={`agenda-day-${s.key}`}
-            onLayout={s.when === 'today' ? (e: LayoutChangeEvent) => setTodayY(e.nativeEvent.layout.y) : undefined}>
-            <Section s={s} />
-          </View>
-        ))}
-        {empty ? (
-          <Empty
-            symbol="asleep"
-            title="Nothing here yet"
-            text={
-              connected
-                ? 'Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.'
-                : 'Chapters your server gets show up here day by day.'
-            }
-          />
-        ) : null}
-      </ScrollView>
+        contentContainerStyle={[column, { paddingBottom: barSpace + Math.max(40, height * 0.5) }]}
+        renderItem={({ item }) =>
+          item.type === 'top' ? (
+            <View className="items-center justify-center" style={{ height: TOP_H }} testID="agenda-top">
+              {loadingOlder ? (
+                <Loader label="Loading earlier days" />
+              ) : olderError ? (
+                <Button variant="ghost" size="sm" title="Load earlier days" onPress={() => void loadOlder()} />
+              ) : cursor ? (
+                <Button variant="ghost" size="sm" title="Earlier days" onPress={() => void loadOlder()} testID="agenda-earlier" />
+              ) : days.length ? (
+                <Text variant="caption" className="text-muted-foreground" testID="agenda-start">
+                  Nothing came in before this.
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <Part item={item} />
+          )
+        }
+        ListFooterComponent={
+          empty ? (
+            <Empty
+              symbol="asleep"
+              title="Nothing here yet"
+              text={
+                connected
+                  ? 'Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.'
+                  : 'Chapters your server gets show up here day by day.'
+              }
+            />
+          ) : undefined
+        }
+      />
     </View>
   );
 }
 
-function Section({ s }: { s: AgendaSection }) {
+/** A piece of a day: its heading when it is the first, then up to CHUNK rows, all of a fixed height. */
+const Part = memo(function Part({ item }: { item: Extract<Item, { type: 'part' }> }) {
+  const { s, rows, first, last } = item;
   const today = s.when === 'today';
   return (
-    <View className={cn('pb-2', today && 'pt-2')}>
-      <View className="mb-1 mt-4 flex-row items-center gap-2">
-        <CaptionBox className={s.when === 'past' ? 'bg-muted-foreground' : undefined}>{s.title}</CaptionBox>
-        {today ? <View className="h-px flex-1 bg-keyline" /> : null}
-      </View>
-      {s.rows.map((r) => (
+    <View testID={first ? `agenda-day-${s.key}` : undefined} style={{ height: item.height, paddingBottom: last ? GAP : 0 }}>
+      {first ? (
+        <View className="flex-row items-center gap-2 pb-1" style={{ height: HEAD_H + (today ? GAP : 0) }}>
+          <View className="flex-1 flex-row items-center gap-2 self-end">
+            <CaptionBox className={s.when === 'past' ? 'bg-muted-foreground' : undefined}>{s.title}</CaptionBox>
+            {today ? <View className="h-px flex-1 bg-keyline" /> : null}
+          </View>
+        </View>
+      ) : null}
+      {rows.map((r) => (
         <AgendaItem key={r.key} r={r} />
       ))}
-      {today && !s.rows.length ? (
-        <Text variant="muted" className="py-3 pl-2">
-          Nothing yet today.
-        </Text>
+      {first && today && !s.rows.length ? (
+        <View className="justify-center pl-2" style={{ height: EMPTY_H }}>
+          <Text variant="muted">Nothing yet today.</Text>
+        </View>
       ) : null}
     </View>
   );
-}
+});
 
 function AgendaItem({ r }: { r: Row }) {
   if (r.type === 'book') {
@@ -344,8 +407,9 @@ function AgendaRow({
       testID={testID}
       disabled={!href}
       accessibilityLabel={[title, line, label].filter(Boolean).join(', ')}
+      style={{ height: ROW_H }}
       className={cn(
-        'min-h-[52px] flex-row items-center gap-3 border-b-hairline border-border py-2 pl-2 pr-1',
+        'flex-row items-center gap-3 border-b-hairline border-border py-2 pl-2 pr-1',
         href ? Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }) : '',
       )}>
       {art ? (
@@ -358,10 +422,11 @@ function AgendaRow({
         <View className="rounded-sm bg-muted" style={{ width: 40, height: 60 }} />
       )}
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text numberOfLines={1} variant={dim ? 'ui' : 'ui-strong'} className={dim ? 'text-muted-foreground' : ''}>
+        {/* rows have a fixed height (the list places them without drawing them): large text grows only so far */}
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.5} variant={dim ? 'ui' : 'ui-strong'} className={dim ? 'text-muted-foreground' : ''}>
           {title}
         </Text>
-        <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.5} variant="caption" className="text-muted-foreground">
           {line}
         </Text>
       </View>

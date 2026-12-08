@@ -87,7 +87,19 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     setActive({ ...item, done: 0, total: 0 });
     (async () => {
       try {
-        await downloadChapter(client, item.chapterId, (done, total) => setActive({ ...item, done, total }), abort.signal);
+        // every screen that shows what is saved draws again on a change here: the bar moves at most 4 times a second (1.11.0)
+        let shown = 0;
+        await downloadChapter(
+          client,
+          item.chapterId,
+          (done, total) => {
+            const now = Date.now();
+            if (done < total && now - shown < 250) return;
+            shown = now;
+            setActive({ ...item, done, total });
+          },
+          abort.signal,
+        );
         setError(null);
       } catch (e) {
         if (!abort.signal.aborted) setError(`${item.seriesTitle} ${item.label}: ${(e as Error).message}`);

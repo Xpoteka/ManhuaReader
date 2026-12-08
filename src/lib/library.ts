@@ -168,11 +168,23 @@ export function filterChoices(all: LibraryCard[]): {
   };
 }
 
+/** A to Z, numbers in order ("Vol 2" before "Vol 10"); one collator, not a new one for each of thousands of comparisons. */
+let collator: Intl.Collator | null = null;
+export const compareTitles = (a: string, b: string) => (collator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })).compare(a, b);
+
+const asCards = new WeakMap<BookCard, LibraryCard>();
+/** bookAsCard, the same card each time for the same book (so the Library's tiles for it don't draw again). */
+const bookCard = (b: BookCard) => {
+  let c = asCards.get(b);
+  if (!c) asCards.set(b, (c = bookAsCard(b)));
+  return c;
+};
+
 /** Series and books in one list, A to Z (what applyView's sorts keep for ties). */
 export function mixCards(series: SeriesCard[], books: BookCard[]): LibraryCard[] {
   if (!books.length) return series;
-  const all: LibraryCard[] = [...series, ...books.map(bookAsCard)];
-  return all.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }));
+  const all: LibraryCard[] = [...series, ...books.map(bookCard)];
+  return all.sort((a, b) => compareTitles(a.title, b.title));
 }
 
 /** A to Z goes up; every other sort's own order is biggest or newest first. */

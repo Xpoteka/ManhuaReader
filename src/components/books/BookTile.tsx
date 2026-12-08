@@ -1,7 +1,7 @@
 /** A book on a shelf (1.6.0): its cover (square for audiobooks), how far the reader is, the Seal for My library. */
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import type { BookCard } from '@/lib/api';
@@ -9,6 +9,8 @@ import { bookSubtitle, formatLabel, names, seriesLine } from '@/lib/books';
 import { useSession } from '@/lib/session';
 import { stockFor, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+
+import { sameCoverProps } from '../Cover';
 
 import { Badge } from '../ui/badge';
 import { Icon } from '../ui/icon';
@@ -29,7 +31,7 @@ const HOVER_LIFT = Platform.select({
 export const coverRatio = (b: Pick<BookCard, 'kind'>, even?: boolean) => (b.kind === 'audiobook' && !even ? 1 : 2 / 3);
 
 /** A book's cover from the server; without one, a stock with the title and author in the display face. */
-export function BookCover({
+export const BookCover = memo(function BookCover({
   b,
   style,
   className,
@@ -52,7 +54,8 @@ export function BookCover({
       className={cn('overflow-hidden border-rule border-keyline bg-muted', small ? 'rounded-sm' : 'rounded-md', className)}
       style={[{ aspectRatio: coverRatio(b, even) }, style]}>
       <View className={cn('absolute inset-0 justify-between overflow-hidden p-2.5', STOCK_BG[stockFor(`book${b.id}`)])}>
-        <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
+        {/* the screentone only where it shows (1.11.0): not under a cover picture */}
+        {!uri || failed || (even && b.kind === 'audiobook') ? <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} /> : null}
         {!small ? (
           <>
             <Text
@@ -82,9 +85,9 @@ export function BookCover({
       ) : null}
     </View>
   );
-}
+}, sameCoverProps);
 
-export function BookTile({
+export const BookTile = memo(function BookTile({
   b,
   width,
   subtitle,
@@ -136,7 +139,7 @@ export function BookTile({
       ) : null}
     </View>
   );
-}
+});
 
 /** Where a book opens to go on: the reader or the player. */
 export const openHref = (b: Pick<BookCard, 'id' | 'kind'>) => (b.kind === 'audiobook' ? (`/book/listen/${b.id}` as const) : (`/book/read/${b.id}` as const));

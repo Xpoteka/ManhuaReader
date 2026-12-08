@@ -31,6 +31,7 @@ import { libraryHref, moreHref } from '@/lib/links';
 import { useMe } from '@/lib/me';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
+import { cached, load as loadOnce } from '@/lib/cache';
 import { cn } from '@/lib/utils';
 
 const isToday = (iso: string | null) => !!iso && dayLabel(iso) === 'Today';
@@ -125,12 +126,18 @@ export default function Home() {
   // The Bookmark shows the series' artwork: its banner when it has one.
   const first = derived?.open[0];
   const heroSeries = first?.kind === 'series' ? first.s.id : null;
+  const knownBanner = heroSeries !== null ? cached<string | null>(client, `banner-${heroSeries}`)?.data : undefined;
   useEffect(() => {
     if (!client || heroSeries === null) return;
+    // asked once per series: Home runs this again each time it comes back into view
+    const key = `banner-${heroSeries}`;
+    if (cached(client, key)) return;
     let live = true;
-    client
-      .series(heroSeries)
-      .then((d) => live && setBanner({ series: heroSeries, url: d.banner ? client.imageUrl(d.banner) : null }))
+    loadOnce(client, key, async () => {
+      const d = await client.series(heroSeries);
+      return d.banner ? client.imageUrl(d.banner) : null;
+    })
+      .then((url) => live && setBanner({ series: heroSeries, url }))
       .catch(() => {});
     return () => {
       live = false;
@@ -235,7 +242,7 @@ export default function Home() {
     top = (
       <ContinueRow
         items={derived.open}
-        art={heroSeries !== null && banner?.series === heroSeries ? banner.url : null}
+        art={heroSeries !== null && banner?.series === heroSeries ? banner.url : (knownBanner ?? null)}
         wide={wide}
         pad={pad}
         width={mainW || width}

@@ -1,11 +1,19 @@
 /** Screentone: the grey of Ink & Seal is dots, never a flat tint. */
 import { useId } from 'react';
-import { StyleSheet, View, type ViewStyle } from 'react-native';
+import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, Pattern, Rect } from 'react-native-svg';
 
 const RADIUS = { 1: 0.7, 2: 1.1, 3: 1.6 } as const;
 
 const safeId = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, '');
+
+/*
+ * On the web the dots are a CSS background (1.11.0), not an SVG drawing: the same screen of dots, but a page
+ * of covers, progress bars and chapter rows no longer builds hundreds of SVG patterns.
+ */
+const WEB = Platform.OS === 'web';
+const dot = (x: string, y: string, r: number, color: string) => `radial-gradient(circle at ${x} ${y}, ${color} ${Math.max(0, r - 0.35)}px, transparent ${r + 0.15}px)`;
+const webDots = (image: string, cell: number) => ({ backgroundImage: image, backgroundSize: `${cell}px ${cell}px` }) as unknown as ViewStyle;
 
 /** Two offset dots in a 6px cell make the 45 degree screen. Draws over whatever is beneath it inside a
  * `relative overflow-hidden` parent. `cell` 4 with `radius` 0.8 is the thin track of a Progress bar. */
@@ -24,6 +32,10 @@ export function Tone({
 }) {
   const id = `tone-${safeId(useId())}`;
   const r = radius ?? RADIUS[level];
+  if (WEB) {
+    const image = `${dot('25%', '25%', r, color)}, ${dot('75%', '75%', r, color)}`;
+    return <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip, webDots(image, cell), style]} />;
+  }
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip, style]}>
       <Svg width="100%" height="100%">
@@ -42,6 +54,7 @@ export function Tone({
 /** One row of dots across the middle: the dotted track of Progress and the leader of a chapter row. */
 export function DotRow({ color, cell = 6, radius = 1, style }: { color: string; cell?: number; radius?: number; style?: ViewStyle }) {
   const id = `dots-${safeId(useId())}`;
+  if (WEB) return <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip, webDots(dot('50%', '50%', radius, color), cell), style]} />;
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip, style]}>
       <Svg width="100%" height="100%">

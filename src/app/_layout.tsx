@@ -52,7 +52,10 @@ function Navigation() {
   return (
     <ThemeProvider value={theme}>
       <StatusBar style={dark ? 'light' : 'dark'} />
+      {/* a screen with two or more above it stops drawing and running until it is back on top (React Activity);
+          the readers and the player never do, so a book or chapter never loses its place */}
       <Stack
+        activityEnabled
         screenOptions={{
           headerStyle: { backgroundColor: c.bg },
           headerTintColor: c.text,
@@ -69,10 +72,10 @@ function Navigation() {
           <Stack.Screen name="requests" options={{ title: 'Ask for a series', headerShown: false }} />
           <Stack.Screen name="search" options={{ title: 'Search', headerShown: false, animation: 'fade' }} />
           <Stack.Screen name="updates" options={{ headerShown: false }} />
-          <Stack.Screen name="read/[id]" options={{ headerShown: false, animation: 'fade' }} />
+          <Stack.Screen name="read/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'fade' }} />
           <Stack.Screen name="book/[id]" options={{ title: '', headerShown: false }} />
-          <Stack.Screen name="book/read/[id]" options={{ headerShown: false, animation: 'fade' }} />
-          <Stack.Screen name="book/listen/[id]" options={{ headerShown: false, animation: 'slide_from_bottom' }} />
+          <Stack.Screen name="book/read/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'fade' }} />
+          <Stack.Screen name="book/listen/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
         </Stack.Protected>
         <Stack.Protected guard={status !== 'signedIn'}>
           <Stack.Screen name="login" options={{ headerShown: false, title: 'Sign in' }} />

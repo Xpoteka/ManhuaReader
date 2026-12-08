@@ -1,6 +1,6 @@
 /** A series cover from the server (or the offline copy). Without one, the blank cover: the title on a stock. */
 import { Image } from 'expo-image';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { StyleSheet, View, ViewStyle } from 'react-native';
 
 import { offlineCover } from '@/lib/offline';
@@ -26,10 +26,19 @@ const STOCK_BG: Record<Stock, string> = {
   sora: 'bg-stock-sora',
 };
 
-/** The blank cover: a stock in screentone with the title in the display face. Fills its parent. */
-export function BlankCover({ seriesId, title, small }: { seriesId: number; title?: string; small?: boolean }) {
-  const c = useColors();
+/**
+ * The blank cover: a stock in screentone with the title in the display face. Fills its parent. `plain`: the
+ * stock alone, under a picture that is loading (the screentone is a drawing of its own, and a list of covers
+ * drew hundreds of them that nobody saw; 1.11.0).
+ */
+export function BlankCover({ seriesId, title, small, plain }: { seriesId: number; title?: string; small?: boolean; plain?: boolean }) {
   const stock = stockFor(seriesId);
+  if (plain) return <View className={cn('absolute inset-0', STOCK_BG[stock])} />;
+  return <ToneCover stock={stock} title={title} small={small} />;
+}
+
+function ToneCover({ stock, title, small }: { stock: Stock; title?: string; small?: boolean }) {
+  const c = useColors();
   return (
     <View className={cn('absolute inset-0 justify-end overflow-hidden p-2.5', STOCK_BG[stock])}>
       <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
@@ -42,7 +51,21 @@ export function BlankCover({ seriesId, title, small }: { seriesId: number; title
   );
 }
 
-export function Cover({
+/** Props equal, a `style` given inline included (`{{ width: 40 }}` is a new object each time). */
+export function sameCoverProps<P extends { style?: ViewStyle }>(a: P, b: P): boolean {
+  const ka = Object.keys(a) as (keyof P)[];
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => (k === 'style' ? shallowSame(a.style, b.style) : Object.is(a[k], b[k])));
+}
+
+export function shallowSame(a: object | undefined, b: object | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a);
+  return ka.length === Object.keys(b).length && ka.every((k) => Object.is((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+export const Cover = memo(function Cover({
   seriesId,
   poster,
   title,
@@ -66,7 +89,7 @@ export function Cover({
     <View
       className={cn('aspect-[2/3] overflow-hidden border-rule border-keyline bg-muted', small ? 'rounded-sm' : 'rounded-md', className)}
       style={style}>
-      <BlankCover seriesId={seriesId} title={title} small={small} />
+      <BlankCover seriesId={seriesId} title={title} small={small} plain={!!uri && !failed} />
       {uri && !failed ? (
         <Image
           source={{ uri, cacheKey }}
@@ -79,4 +102,4 @@ export function Cover({
       ) : null}
     </View>
   );
-}
+}, sameCoverProps);

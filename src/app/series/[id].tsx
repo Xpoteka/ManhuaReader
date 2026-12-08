@@ -566,6 +566,10 @@ export default function SeriesScreen() {
         keyExtractor={(r) => r.key}
         ListHeaderComponent={header}
         stickyHeaderIndices={[1]}
+        // a long series has hundreds of chapters: draw a few screens of them at a time (1.11.0)
+        initialNumToRender={14}
+        maxToRenderPerBatch={10}
+        windowSize={7}
         onScroll={onScroll}
         scrollEventThrottle={32}
         contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}

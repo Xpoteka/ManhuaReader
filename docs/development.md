@@ -44,6 +44,7 @@ src/lib/
   home.ts                Home: greeting, Discover, new series and the other picks
   links.ts               links to Library, Updates and the more pages that say which scope and search to open
   useShelfGrid.ts        columns and cover width of a grid of covers
+  useApi.ts, cache.ts    loading a screen's data: shared by key between screens, an equal answer keeps the same objects
   theme.ts               colours as values, stocks, the one shadow
 public/                  web only: index.html template (tab icon, home screen icon, manifest, theme colour) and the icons it links
 server/                  the ManhuaReader server (see server.md): library, metadata, accounts, progress, the web app
@@ -63,6 +64,17 @@ Dockerfile               the server and the web app in one image
 ```
 
 The apps talk only to the ManhuaReader server ([server.md](server.md)). It reads the library folders itself; ManhuaScraper is optional (requests, what is still downloading, release dates) and only ever reached by the server.
+
+## Keeping it fast (1.12.0)
+
+Libraries run to thousands of series, and phones are slow. What made every tap stutter before 1.12.0, and the rules that keep it away:
+
+- **Tabs and covered screens rest** (`activityEnabled` on the tabs and the root Stack: React Activity). A tab out of view, or a screen with two above it, keeps its state but its effects stop, and they **run again when it comes back**: an effect that acts once (opens the search, scrolls, starts playing) must remember that it did (a ref). The readers and the player have `activityEnabled={false}`.
+- **Long lists are virtual** (`FlatList` with a small `windowSize`), never a `ScrollView` with a `.map()`: the Calendar did that and drew 30,000 elements. Where a list must know where things are without drawing them (the Calendar's Today, keeping the place when days load above), give its parts fixed heights and `getItemLayout`.
+- **Tiles and rows are `memo`** (SeriesTile, BookTile, Cover, UpdateRow, the Calendar's rows, search results) and get the same props each time: callbacks from `useCallback` (the Library looks the action up in a ref), cards that keep their identity. `useApi` gives that for free: an answer equal to the last keeps the old objects (`cache.ts`, `sameAs`).
+- **Contexts that change often stay small.** The theme has its own context (`useThemeChoice`), so a change of any other setting doesn't redraw every cover through `useColors()`. Download progress is throttled.
+- **No drawings that nobody sees**: the screentone under a cover only where it shows; on the web Tone and DotRow are CSS backgrounds.
+- To measure: seed a big library (a thousand series), build the web app, and record long tasks with Playwright on a phone viewport with `Emulation.setCPUThrottlingRate` 4, one tap at a time.
 
 ## Running
 
