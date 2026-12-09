@@ -706,6 +706,7 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
   await expect(page.getByTestId('filters-done')).toHaveText('Show 1');
   await page.getByTestId('filter-page-clear').click();
   await page.getByTestId('filter-staff-Artist B').click();
+  await expect(page.getByRole('dialog')).toBeVisible(); // a panel takes keys once it has faded in, a quarter of a second
   await page.keyboard.press('Escape'); // back to the first page, the sheet stays
   await expect(page.getByTestId('filter-row-staff')).toContainText('Artist B');
   await page.getByTestId('filters-done').click();
