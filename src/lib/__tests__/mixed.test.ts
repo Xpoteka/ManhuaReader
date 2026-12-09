@@ -1,5 +1,5 @@
 import type { BookCard, SeriesCard } from '../api';
-import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, mixCards, NO_FILTERS, reverseFor } from '../library';
+import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, mixCards, type MyState, NO_FILTERS, reverseFor } from '../library';
 import { searchCards } from '../search';
 
 const series = (id: number, title: string, over: Partial<SeriesCard> = {}): SeriesCard => ({
@@ -60,7 +60,12 @@ test('the media filter, and filters that only series have', () => {
   // a type is something only series have
   expect(applyView(all, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, types: ['manhwa'] } }).length).toBe(2);
   // unread: books not finished count
-  expect(applyView(all, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, read: 'unread' } }).map((c) => c.title)).toEqual(['Carl', 'Solo Leveling']);
+  expect(applyView(all, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, unread: true } }).map((c) => c.title)).toEqual(['Carl', 'Solo Leveling']);
+  // My status works for books too: a finished book is Completed, one not opened and not on the shelf is Not started
+  const mine = (m: MyState) => applyView(all, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, mine: [m] } }).map((c) => c.title);
+  expect(mine('completed')).toEqual(['Dungeon Anarchist']);
+  expect(mine('new')).toEqual(['Carl']);
+  expect(mine('reading')).toEqual(['Omniscient Reader', 'Solo Leveling']);
   const choices = filterChoices(all);
   expect(choices.media).toEqual([
     ['comics', 2],
@@ -72,8 +77,18 @@ test('the media filter, and filters that only series have', () => {
 });
 
 test('sorts work across media; ascending and descending', () => {
-  const released = applyView(all, { ...DEFAULT_VIEW, sort: 'released' }).map((c) => c.title);
-  expect(released.slice(0, 2)).toEqual(['Carl', 'Dungeon Anarchist']); // books came last
+  const arrived = applyView(all, { ...DEFAULT_VIEW, sort: 'added' }).map((c) => c.title);
+  expect(arrived.slice(0, 2)).toEqual(['Carl', 'Dungeon Anarchist']); // books came last
+  // Just released: a book goes by when it was published, its year when nothing more is known
+  const dated = mixCards(
+    [series(1, 'Solo Leveling', { released_at: '2026-12-04' })],
+    [
+      book(1, 'Carl', { released_at: '2020-09-18' }),
+      book(2, 'New Book', { released_at: '2026-12-06' }),
+      book(3, 'Old Book', { released_at: null, year: '1965' }),
+    ],
+  );
+  expect(applyView(dated, { ...DEFAULT_VIEW, sort: 'released' }).map((c) => c.title)).toEqual(['New Book', 'Solo Leveling', 'Carl', 'Old Book']);
   expect(isAscending({ sort: 'title', reverse: false })).toBe(true);
   expect(isAscending({ sort: 'released', reverse: false })).toBe(false);
   expect(reverseFor('title', false)).toBe(true);

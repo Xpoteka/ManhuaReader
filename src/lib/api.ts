@@ -95,7 +95,18 @@ export type SeriesCard = {
   my_status?: ListStatus | null;
   /** Tag names, for the Library's tag filter (1.8.0; missing on older servers and offline). */
   tags?: string[];
+  /**
+   * When its newest chapter came out, by the chapters' own dates: "2025-11-30" or a full time; null when no
+   * chapter says (1.14.0; missing on older servers and offline).
+   */
+  released_at?: string | null;
+  /** Ids of the people and companies credited on it, for the Staff and Studios filters (1.14.0). */
+  people?: number[];
 };
+
+/** One choice of the Library's Staff or Studios filter (1.14.0): a name, and the ids it stands for in `SeriesCard.people`. */
+export type FilterName = { name: string; ids: number[]; native?: string };
+export type FilterNames = { staff: FilterName[]; studios: FilterName[] };
 
 /** A person or a company behind series: author, artist, other staff, publisher (1.8.0). */
 export type PersonBrief = {
@@ -434,6 +445,8 @@ export type BookCard = {
   /** What the app opens: epub, pdf, audio; null: download only. */
   format: string | null;
   added_at: string;
+  /** When the book came out, as exactly as known: "2019-05-07", else its year (1.14.0; missing on older servers). */
+  released_at?: string | null;
   progress: BookProgress | null;
   in_library: boolean;
 };
@@ -1012,6 +1025,11 @@ export class Client {
   /** The server library (series with downloaded chapters), or with `scope: 'mine'` the user's own. */
   library(scope: Scope = 'server', all = false): Promise<SeriesCard[]> {
     return this.request(`/api/library?scope=${scope}${all ? '&all=true' : ''}`);
+  }
+
+  /** Everyone credited on a series the user may see, by name: the choices of the Library's Staff and Studios filters (1.14.0). */
+  libraryPeople(): Promise<FilterNames> {
+    return this.request('/api/library/people');
   }
 
   /** Adds a series to the user's own library, or takes it out. */

@@ -138,6 +138,8 @@ export function card(s: Series, progress: Map<number, Progress>, shelf: Set<numb
     latest_chapter: s.latest_chapter,
     added_at: s.added_at,
     updated_at: s.updated_at,
+    /** When its newest chapter came out (1.14.0); null: no chapter says. */
+    released_at: s.released_at,
     next: brief(nextUp(chapters, progress), progress),
     in_library: shelf.has(s.id),
     /** The reader's own status, in My library only (1.7.0). */

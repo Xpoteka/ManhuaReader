@@ -57,6 +57,8 @@ export function bookCard(b: Book, progress: Map<number, BookProgress>, shelf: Se
     pages: b.pages,
     format: b.format,
     added_at: b.added_at,
+    /** When the book came out, as exactly as known: "2019-05-07", else its year (1.14.0). */
+    released_at: b.published ?? b.year,
     progress: p ? { fraction: p.fraction, completed: p.completed, updated_at: p.updated_at } : null,
     in_library: shelf.has(b.id),
   };

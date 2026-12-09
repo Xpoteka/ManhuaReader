@@ -9,7 +9,7 @@ export type MoreKind = 'discover' | 'new-series' | 'short-reads' | 'read-again';
 
 /** `kind`: only that media (the Library mixes them since 1.10.0; left out, the media filter stays as it is). `tag` (1.8.0): only that tag, other filters off. */
 export function libraryHref(
-  opts: { scope?: LibraryScope; q?: string; focus?: boolean; sort?: 'released'; kind?: 'comics' | 'ebook' | 'audiobook'; tag?: string } = {},
+  opts: { scope?: LibraryScope; q?: string; focus?: boolean; sort?: 'released' | 'added'; kind?: 'comics' | 'ebook' | 'audiobook'; tag?: string } = {},
 ): Href {
   const params: Record<string, string> = { t: String(Date.now()) };
   if (opts.kind) params.kind = opts.kind;

@@ -144,6 +144,53 @@ describe('scanning', () => {
     assert.deepEqual([status.counts.series, status.counts.chapters, status.counts.with_sidecar], [3, 4, 1]);
   });
 
+  test('cards say when the newest chapter came out, by the chapters own dates (1.14.0)', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    // downloaded today, all of it years old; the dates as ManhuaScraper writes them (a day), not in order
+    mkdirSync(join(lib, 'Old Series'));
+    for (const n of [1, 2, 3]) writeFileSync(join(lib, 'Old Series', `Chapter ${n}.cbz`), cbz(`o${n}`, 1));
+    writeJson(
+      join(lib, 'Old Series', 'manhua.json'),
+      sidecar({
+        title: 'Old Series',
+        chapters: [
+          { file: 'Chapter 1.cbz', number: 1, published_at: '2018-03-04' },
+          { file: 'Chapter 2.cbz', number: 2, published_at: '2019-06-30' },
+          { file: 'Chapter 3.cbz', number: 3, published_at: '2019-06-02' },
+        ],
+      }),
+    );
+    // a full time, and a chapter whose date is no date
+    mkdirSync(join(lib, 'Running'));
+    for (const n of [1, 2]) writeFileSync(join(lib, 'Running', `Chapter ${n}.cbz`), cbz(`r${n}`, 1));
+    writeJson(
+      join(lib, 'Running', 'manhua.json'),
+      sidecar({
+        title: 'Running',
+        chapters: [
+          { file: 'Chapter 1.cbz', number: 1, published_at: '2026-12-07T09:30:00+00:00' },
+          { file: 'Chapter 2.cbz', number: 2, published_at: 'soon' },
+        ],
+      }),
+    );
+    // files without manhua.json or ComicInfo.xml say nothing
+    mkdirSync(join(lib, 'Bare'));
+    writeFileSync(join(lib, 'Bare', 'Ch 1.cbz'), cbz('b1', 1));
+    r = await readerServer({ lib, legacyIds: false });
+    const { admin } = await twoUsers(r);
+    const cards = (await r.call('GET', '/api/library', { token: admin })).body as { title: string; released_at: string | null; updated_at: string | null }[];
+    assert.deepEqual(
+      cards.map((c) => [c.title, c.released_at]),
+      [
+        ['Bare', null],
+        ['Old Series', '2019-06-30'],
+        ['Running', '2026-12-07T09:30:00+00:00'],
+      ],
+    );
+    // when they arrived is something else: all of them just now
+    assert.ok(cards.every((c) => c.updated_at && Date.now() - Date.parse(c.updated_at) < 60_000));
+  });
+
   test('gone, back again, renamed: the ids stay', async () => {
     r = await readerServer();
     const { admin, reader } = await twoUsers(r);

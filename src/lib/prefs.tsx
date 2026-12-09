@@ -1,7 +1,7 @@
 /** Reader settings, kept on this device. The reading mode can also be set per series. */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
-import { DEFAULT_VIEW, type LibraryView } from './library';
+import { DEFAULT_VIEW, type LibraryView, savedView } from './library';
 import { load, save } from './store';
 
 export type ReadingMode = 'vertical' | 'paged';
@@ -89,7 +89,7 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     load<Prefs>(KEY, DEFAULT_PREFS).then((p) => {
-      setPrefs({ ...DEFAULT_PREFS, ...p, libraryView: { ...DEFAULT_VIEW, ...p.libraryView, filters: { ...DEFAULT_VIEW.filters, ...p.libraryView?.filters } } });
+      setPrefs({ ...DEFAULT_PREFS, ...p, libraryView: savedView(p.libraryView) });
       setLoaded(true);
     });
   }, []);

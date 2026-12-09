@@ -6,7 +6,7 @@ Home opens where you left off, in one row that you swipe sideways. First comes a
 
 Below that come rows of covers, each with **See more**:
 
-- **Just released**: the newest chapter of each series on the server, mixed with the books and audiobooks that just arrived. Series in your library show their unread count. See more opens Library on Everything, newest first.
+- **Just released**: the newest chapter of each series on the server, mixed with the books and audiobooks that just arrived. Series in your library show their unread count. See more opens Library on Everything, sorted **New on the server**.
 - **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, close to what you read (for books also the same series and author). See more opens the whole list, where the Seal on each cover adds it to your library.
 - **Short reads** and **Read again**.
 
@@ -16,10 +16,14 @@ When you have read everything, Home says so; on your first day it welcomes you a
 
 Library holds both your shelf and everything on the server. **My library** / **Everything** switches between them.
 
-- **My library** is yours: the series you added. The red Stamp on a cover counts unread chapters. Each series there has your own status: **Plan to read** when you add it, **Reading** once you finish a chapter, **Completed** once you have read every chapter of a series that has ended (it never goes back by itself). Change it, or set **Paused** or **Dropped**, with the status button next to **In my library** on the series page. **Filters › My status** shows only the series with the statuses you pick.
+- **My library** is yours: the series you added. The red Stamp on a cover counts unread chapters. Each series there has your own status: **Plan to read** when you add it, **Reading** once you finish a chapter, **Completed** once you have read every chapter of a series that has ended (it never goes back by itself). Change it, or set **Paused** or **Dropped**, with the status button next to **In my library** on the series page. **Filter › My status** shows only what has the statuses you pick; for what is not in My library it goes by what you have read (**Reading**, **Completed**, or **Not started**).
 - **Everything** is all that is in the server's library folders. The Seal in the corner of a cover is stamped when the series is on your shelf and dashed when it isn't (on a computer it shows when you point at the cover). Tap it to add the series or take it out.
 
-Search by title; sort by **A–Z**, **Recent** (last read) or **Most unread**; **Unread only** hides series you've finished, and **On this device** (apps) shows only what is saved. A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf keeps its chapters on the server and your reading progress.
+**Sort** has five orders, each ascending or descending: **A to Z**; **Just released**, by the day the newest chapter came out (what has no date comes last); **New on the server**, by when the newest chapter arrived on your server, whenever it came out; **Last read**, which lists only what you have read; **Most chapters**.
+
+**Filter** opens on a short page: **My library** or **Everything**, **Unread** (only what has chapters waiting), **On this device** (apps) and **18+ series**. Below are rows that each open their own page: **My status**, **Media**, **Released**, **Series status**, **Type**, **Genres**, **Tags**, **Staff** (authors, artists and everyone else credited) and **Studios and publishers**. Long pages have a search field. A row shows what is picked on its page; the arrow at the top goes back, **Clear** empties that page. Different kinds all have to match; within one kind any value does.
+
+A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf keeps its chapters on the server and your reading progress.
 
 On a computer or a tablet held sideways, Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone or a tablet held upright they are in the bar floating at the bottom. Pull down (apps) to refresh.
 

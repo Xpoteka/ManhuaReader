@@ -448,8 +448,14 @@ test('my status: set on the series page, and the Library filters by it', async (
 
   await page.goBack();
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
+  // My status has its own page in the Filter sheet (1.14.0)
   await page.getByTestId('filters').click();
+  await expect(page.getByTestId('filter-mine-dropped')).toHaveCount(0);
+  await page.getByTestId('filter-row-mine').click();
+  await expect(page.getByTestId('filter-page-title')).toHaveText('My status');
   await page.getByTestId('filter-mine-dropped').click();
+  await page.getByTestId('filter-back').click();
+  await expect(page.getByTestId('filter-row-mine')).toContainText('Dropped');
   await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
   await expect(page.getByTestId('library').locator('[data-testid^="series-"]')).toHaveCount(1);
@@ -474,10 +480,10 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await expect(page.getByTestId('just-released')).toContainText('Paged Saga');
   await expect(page.getByTestId('just-released')).toContainText('Audiobook, today');
   await expect(page.getByTestId('new-on-shelf')).toHaveCount(0);
-  // See more on "Just released" opens Library on Everything, newest chapter first
+  // See more on "Just released" opens Library on Everything, what arrived last first (the row's own order)
   await page.getByTestId('just-released-more').click();
   await expect(libraryLine(page)).toContainText('Everything');
-  await expect(page.getByTestId('sort')).toContainText('Just released');
+  await expect(page.getByTestId('sort')).toContainText('New on the server');
   await tab(page, 'index').click();
 
   // Home's search looks through everything, even after Library was left on My library
@@ -675,27 +681,52 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
   await page.getByTestId('adult-chip').click();
   await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Night Garden')).toBeVisible();
-  // filters: only what is all read, only manhua
+  // filters (1.14.0): a short first page, and a row for each kind of filter that opens its own page.
+  // Only what has chapters waiting, only manhua
   await page.getByTestId('filters').click();
-  await page.getByTestId('filter-read-finished').click();
+  await expect(page.getByTestId('filter-read-finished')).toHaveCount(0); // "Reading" is no filter of its own any more
+  await expect(page.getByTestId('filter-media-comics')).toHaveCount(0); // on its page
+  await page.getByTestId('filter-unread').click();
+  await page.getByTestId('filter-row-media').click();
+  await expect(page.getByTestId('filter-page-title')).toHaveText('Media');
+  await expect(page.getByTestId('filter-unread')).toHaveCount(0);
   await page.getByTestId('filter-media-comics').click();
+  await page.getByTestId('filter-back').click();
+  await expect(page.getByTestId('filter-row-media')).toContainText('Manhua');
   await page.getByTestId('filters-done').click();
-  await expect(tile(page, 'Tower of Tests')).toBeVisible();
-  await expect(tile(page, 'Paged Saga')).toHaveCount(0);
+  await expect(tile(page, 'Paged Saga')).toBeVisible();
+  await expect(tile(page, 'Tower of Tests')).toHaveCount(0); // all read
   await expect(page.getByTestId('filters')).toContainText('Filter, 2');
   await page.getByTestId('active-media-comics').click();
   // the chip beside the toolbar turns it off again
-  await page.getByTestId('active-read').click();
-  await expect(tile(page, 'Paged Saga')).toBeVisible();
-  // sort: most chapters first, then the other way round
-  await page.getByTestId('sort').click();
-  await page.getByTestId('sort-chapters').click();
-  await expect(page.getByTestId('sort')).toContainText('Most chapters');
+  await page.getByTestId('active-unread').click();
+  await expect(tile(page, 'Tower of Tests')).toBeVisible();
   const titles = () =>
     page
       .getByTestId('library')
       .locator('[data-testid^="series-"]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  // staff: who is credited (here from ComicInfo.xml), with how many series; a page of the sheet clears on its own
+  await page.getByTestId('filters').click();
+  await page.getByTestId('filter-row-staff').click();
+  await expect(page.getByTestId('filter-staff-Writer A')).toContainText('Writer A 3');
+  await expect(page.getByTestId('filter-page-clear')).toBeDisabled();
+  await page.getByTestId('filter-staff-Artist B').click();
+  await expect(page.getByTestId('filters-done')).toHaveText('Show 1');
+  await page.getByTestId('filter-page-clear').click();
+  await page.getByTestId('filter-staff-Artist B').click();
+  await expect(page.getByRole('dialog')).toBeVisible(); // a panel takes keys once it has faded in, a quarter of a second
+  await page.keyboard.press('Escape'); // back to the first page, the sheet stays
+  await expect(page.getByTestId('filter-row-staff')).toContainText('Artist B');
+  await page.getByTestId('filters-done').click();
+  await expect.poll(titles).toEqual(['Tower of Tests']);
+  await page.getByTestId('active-staff-Artist B').click();
+  await expect(tile(page, 'Paged Saga')).toBeVisible();
+  // sort: most chapters first, then the other way round
+  await page.getByTestId('sort').click();
+  await expect(page.getByTestId('sort-unread')).toHaveCount(0); // "Most unread" is gone
+  await page.getByTestId('sort-chapters').click();
+  await expect(page.getByTestId('sort')).toContainText('Most chapters');
   await expect.poll(async () => (await titles())[0]).toBe('Tower of Tests');
   // ascending and descending are in Sort too
   await page.getByTestId('sort').click();
@@ -705,6 +736,25 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
   await page.reload();
   await expect(libraryLine(page)).toContainText('Everything');
   await expect(page.getByTestId('sort')).toContainText('Most chapters');
+  // Just released goes by the day the newest chapter came out: Tower of Tests is years old, though it arrived last
+  const series = ['Long Strip', 'Night Garden', 'Paged Saga', 'Tower of Tests'];
+  await page.getByTestId('sort').click();
+  await page.getByTestId('sort-released').click();
+  await expect.poll(titles).toEqual(series);
+  // New on the server goes by when the newest chapter arrived
+  await page.getByTestId('sort').click();
+  await page.getByTestId('sort-added').click();
+  await expect.poll(titles).toEqual([...series].reverse());
+  // Last read lists only what was read, the last read first
+  const read = (await api('/api/library'))
+    .filter((x: { last_read_at: string | null }) => x.last_read_at)
+    .sort((a: { last_read_at: string }, b: { last_read_at: string }) => b.last_read_at.localeCompare(a.last_read_at))
+    .map((x: { title: string }) => x.title);
+  expect(read[0]).toBe('Tower of Tests');
+  expect(read.length).toBeLessThan(series.length);
+  await page.getByTestId('sort').click();
+  await page.getByTestId('sort-recent').click();
+  await expect.poll(titles).toEqual(read);
   await page.getByTestId('sort').click();
   await page.getByTestId('sort-title').click();
 });
@@ -896,6 +946,7 @@ test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
   await expect(page.getByTestId('library').getByTestId(`book-${epub.id}`)).toBeVisible();
   await page.getByTestId('filters').click();
+  await page.getByTestId('filter-row-media').click();
   await page.getByTestId('filter-media-ebook').click();
   await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Tower of Tests')).toHaveCount(0);

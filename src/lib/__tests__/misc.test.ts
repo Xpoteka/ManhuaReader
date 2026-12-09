@@ -7,11 +7,14 @@ import {
   cardSubtitle,
   DEFAULT_VIEW,
   filterChoices,
+  creditChoices,
   hasOwnLibrary,
   matches,
+  type MyState,
   NO_FILTERS,
+  myStateOf,
   readFraction,
-  sortSeries,
+  savedView,
   withInLibrary,
 } from '../library';
 import { formatBytes, groupBySeries, pool } from '../offline-types';
@@ -36,11 +39,62 @@ const card = (id: number, title: string, unread: number, last: string | null): S
 
 test('library search, unread filter and sorting', () => {
   const list = [card(1, 'Alpha', 0, '2026-01-02'), card(2, 'Beta', 3, null), card(3, 'Gamma', 1, '2026-02-01')];
-  expect(sortSeries(list, 'title', '', false).map((s) => s.id)).toEqual([1, 2, 3]);
-  expect(sortSeries(list, 'recent', '', false).map((s) => s.id)).toEqual([3, 1, 2]);
-  expect(sortSeries(list, 'unread', '', false).map((s) => s.id)).toEqual([2, 3, 1]);
-  expect(sortSeries(list, 'title', 'GAM', false).map((s) => s.id)).toEqual([3]);
-  expect(sortSeries(list, 'title', '', true).map((s) => s.id)).toEqual([2, 3]);
+  const ids = (v: Partial<typeof DEFAULT_VIEW>, q = '') => applyView(list, { ...DEFAULT_VIEW, ...v }, q).map((s) => s.id);
+  expect(ids({})).toEqual([1, 2, 3]);
+  expect(ids({}, 'GAM')).toEqual([3]);
+  expect(ids({ filters: { ...NO_FILTERS, unread: true } })).toEqual([2, 3]);
+  // Last read lists only what was read (1.14.0): Beta was never opened, either way round
+  expect(ids({ sort: 'recent' })).toEqual([3, 1]);
+  expect(ids({ sort: 'recent', reverse: true })).toEqual([1, 3]);
+});
+
+test('Just released goes by the date the newest chapter came out, New on the server by when it arrived (1.14.0)', () => {
+  const now = Date.parse('2026-12-08T12:00:00Z');
+  const list: SeriesCard[] = [
+    // an old series, downloaded in bulk today: new on the server, released years ago
+    { ...card(1, 'Alpha', 5, null), released_at: '2019-03-04', updated_at: '2026-12-08T10:00:00Z', added_at: '2026-12-08T09:00:00Z' },
+    // a chapter out today, arrived an hour ago
+    { ...card(2, 'Beta', 1, null), released_at: '2026-12-08', updated_at: '2026-12-08T11:00:00Z', added_at: '2026-01-01T00:00:00Z' },
+    // out yesterday
+    { ...card(3, 'Gamma', 1, null), released_at: '2026-12-07', updated_at: '2026-12-07T06:00:00Z', added_at: '2026-01-01T00:00:00Z' },
+    // also out today, arrived before Beta's
+    { ...card(4, 'Delta', 1, null), released_at: '2026-12-08T03:00:00.000Z', updated_at: '2026-12-08T04:00:00Z', added_at: '2026-01-01T00:00:00Z' },
+    // no chapter says when it came out: last, whichever way round
+    { ...card(5, 'Epsilon', 1, null), released_at: null, updated_at: '2026-12-08T11:30:00Z', added_at: '2026-12-08T11:30:00Z' },
+  ];
+  const ids = (v: Partial<typeof DEFAULT_VIEW>) => applyView(list, { ...DEFAULT_VIEW, ...v }, '', now).map((s) => s.id);
+  expect(ids({ sort: 'released' })).toEqual([4, 2, 3, 1, 5]);
+  expect(ids({ sort: 'released', reverse: true })).toEqual([1, 3, 2, 4, 5]);
+  expect(ids({ sort: 'added' })).toEqual([5, 2, 1, 4, 3]);
+  // the Released filter goes by the same date; a day without a time counts until it is over
+  expect(ids({ filters: { ...NO_FILTERS, released: 'day' } })).toEqual([2, 3, 4]);
+  expect(ids({ filters: { ...NO_FILTERS, released: 'week' } })).toEqual([2, 3, 4]);
+  // a server before 1.14.0 doesn't say when chapters came out: as before, by when they arrived
+  const old = list.map(({ released_at: _r, ...s }) => s);
+  expect(applyView(old, { ...DEFAULT_VIEW, sort: 'released' }, '', now).map((s) => s.id)).toEqual([5, 2, 1, 4, 3]);
+});
+
+test('same day in Just released: what arrived last comes first', () => {
+  const list: SeriesCard[] = [
+    { ...card(1, 'Alpha', 1, null), released_at: '2026-12-08', updated_at: '2026-12-08T04:00:00Z' },
+    { ...card(2, 'Beta', 1, null), released_at: '2026-12-08', updated_at: '2026-12-08T11:00:00Z' },
+  ];
+  expect(applyView(list, { ...DEFAULT_VIEW, sort: 'released' }).map((s) => s.id)).toEqual([2, 1]);
+});
+
+test('a view saved before 1.14.0: Reading and My status become one, Most unread is gone', () => {
+  const old = (read: string, mine: string[] = [], sort = 'title') =>
+    savedView({ sort, reverse: true, scope: 'mine', filters: { read, mine, released: 'week', status: ['ongoing'] } } as never);
+  expect(old('unread').filters).toMatchObject({ unread: true, mine: [], released: 'week', status: ['ongoing'], staff: [], studios: [] });
+  expect(old('new').filters.mine).toEqual(['new', 'planning']);
+  expect(old('reading', ['paused', 'reading']).filters.mine).toEqual(['paused', 'reading']);
+  expect(old('finished').filters.mine).toEqual(['completed']);
+  expect(old('any', ['dropped']).filters).toMatchObject({ unread: false, mine: ['dropped'] });
+  expect('read' in old('unread').filters).toBe(false);
+  expect(old('any').scope).toBe('mine');
+  expect([old('any', [], 'unread').sort, old('any', [], 'unread').reverse]).toEqual(['title', false]);
+  expect([old('any', [], 'chapters').sort, old('any', [], 'chapters').reverse]).toEqual(['chapters', true]);
+  expect(savedView(undefined)).toEqual(DEFAULT_VIEW);
 });
 
 test('library filters and sorts', () => {
@@ -67,18 +121,19 @@ test('library filters and sorts', () => {
   const ids = (v: Partial<typeof DEFAULT_VIEW>, q = '') => applyView(list, { ...DEFAULT_VIEW, ...v }, q, now).map((s) => s.id);
   expect(ids({ sort: 'released' })).toEqual([1, 3, 2]);
   expect(ids({ sort: 'released', reverse: true })).toEqual([2, 3, 1]);
-  expect(ids({ sort: 'added' })).toEqual([2, 3, 1]);
+  expect(ids({ sort: 'added' })).toEqual([1, 3, 2]);
   expect(ids({ sort: 'chapters' })).toEqual([3, 1, 2]);
-  expect(ids({ filters: { ...NO_FILTERS, read: 'finished' } })).toEqual([1]);
-  expect(ids({ filters: { ...NO_FILTERS, read: 'new' } })).toEqual([2]);
-  expect(ids({ filters: { ...NO_FILTERS, read: 'reading' } })).toEqual([3]);
+  // not in My library: what was read says where the reader stands
+  expect(ids({ filters: { ...NO_FILTERS, mine: ['new'] } })).toEqual([2]);
+  expect(ids({ filters: { ...NO_FILTERS, mine: ['reading'] } })).toEqual([1, 3]); // all of Alpha is read, but it is still coming out
+  expect(ids({ filters: { ...NO_FILTERS, mine: ['reading'], unread: true } })).toEqual([3]);
   expect(ids({ filters: { ...NO_FILTERS, released: 'day' } })).toEqual([1]);
   expect(ids({ filters: { ...NO_FILTERS, released: 'week' } })).toEqual([1, 3]);
   expect(ids({ filters: { ...NO_FILTERS, genres: ['Drama', 'Action'] } })).toEqual([1, 2, 3]);
   expect(ids({ filters: { ...NO_FILTERS, genres: ['Drama'], status: ['ongoing'] } })).toEqual([3]);
   expect(ids({ filters: { ...NO_FILTERS, types: ['manhwa'] } })).toEqual([1]);
   expect(matches({ ...list[0], updated_at: null }, { ...NO_FILTERS, released: 'month' }, now)).toBe(false);
-  expect(activeFilters({ ...NO_FILTERS, genres: ['a', 'b'], read: 'new' })).toBe(2);
+  expect(activeFilters({ ...NO_FILTERS, genres: ['a', 'b'], mine: ['new', 'reading'], unread: true })).toBe(3);
   const choices = filterChoices(list);
   expect(choices.genres[0]).toEqual(['Drama', 2]);
   expect(choices.types.map((t) => t[0])).toEqual(['manhua', 'manhwa', 'unknown']);
@@ -94,21 +149,59 @@ test('the My status filter', () => {
     { ...card(2, 'Beta', 5, null), my_status: 'planning' },
     { ...card(3, 'Gamma', 2, null), my_status: 'reading' },
     { ...card(4, 'Delta', 2, null), my_status: 'reading' },
-    card(5, 'Epsilon', 1, null), // not in My library
+    card(5, 'Epsilon', 1, null), // not in My library, four of five read
+    card(6, 'Zeta', 5, null), // not in My library, never opened
+    { ...card(7, 'Eta', 0, null), status: 'Completed' }, // not in My library, a finished series read to its end
   ];
-  const ids = (mine: SeriesCard['my_status'][]) =>
-    applyView(list, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, mine: mine as NonNullable<SeriesCard['my_status']>[] } }).map((s) => s.id);
-  expect(ids(['reading'])).toEqual([3, 4]);
-  expect(ids(['planning', 'completed'])).toEqual([1, 2]);
-  expect(ids([])).toEqual([1, 2, 3, 4, 5]);
+  const ids = (mine: MyState[]) => applyView(list, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, mine } }).map((s) => s.id);
+  // one filter for where the reader stands (1.14.0): their status in My library, else what they read
+  expect(ids(['reading'])).toEqual([3, 4, 5]);
+  expect(ids(['planning', 'completed'])).toEqual([1, 2, 7]);
+  expect(ids(['new'])).toEqual([6]);
+  expect(ids([])).toEqual([1, 2, 3, 4, 5, 6, 7]);
   expect(activeFilters({ ...NO_FILTERS, mine: ['dropped'] })).toBe(1);
   // views saved before 1.7.0 have no `mine`
   const { mine: _, ...old } = NO_FILTERS;
-  expect(applyView(list, { ...DEFAULT_VIEW, filters: old }).length).toBe(5);
+  expect(applyView(list, { ...DEFAULT_VIEW, filters: old }).length).toBe(7);
+  // every card counts once
   expect(filterChoices(list).mine).toEqual([
-    ['reading', 2],
+    ['reading', 3],
     ['planning', 1],
-    ['completed', 1],
+    ['completed', 2],
+    ['new', 1],
+  ]);
+  // on the shelf with nothing read and no status from the server (an older one): Plan to read
+  expect(myStateOf({ ...card(8, 'Theta', 5, null), in_library: true })).toBe('planning');
+  // the reader's own status wins over what they read
+  expect(myStateOf({ ...card(9, 'Iota', 0, null), status: 'Completed', my_status: 'dropped' })).toBe('dropped');
+});
+
+test('the Staff and the Studios filters', () => {
+  const list: SeriesCard[] = [
+    { ...card(1, 'Alpha', 0, null), people: [10, 20, 30] },
+    { ...card(2, 'Beta', 5, null), people: [10, 21] },
+    { ...card(3, 'Gamma', 2, null), people: [11] },
+    card(4, 'Delta', 2, null), // nobody credited
+  ];
+  const writer = { name: 'Writer A', ids: [10] };
+  const other = { name: 'Other', ids: [11] };
+  const studio = { name: 'Studio X', ids: [20, 21] }; // two artists of one studio
+  const publisher = { name: 'Big Webtoon', ids: [30] };
+  const ids = (f: Partial<typeof NO_FILTERS>) => applyView(list, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, ...f } }).map((s) => s.id);
+  expect(ids({ staff: [writer] })).toEqual([1, 2]);
+  expect(ids({ staff: [writer, other] })).toEqual([1, 2, 3]); // any of them
+  expect(ids({ studios: [publisher] })).toEqual([1]);
+  expect(ids({ studios: [studio] })).toEqual([1, 2]);
+  expect(ids({ staff: [other], studios: [studio] })).toEqual([]); // both kinds have to match
+  expect(activeFilters({ ...NO_FILTERS, staff: [writer, other], studios: [studio] })).toBe(2);
+  // the choices: who is credited on these cards, the most credited first, a studio's series counted once
+  expect(creditChoices([other, writer, { name: 'Elsewhere', ids: [99] }], list).map((c) => [c.who.name, c.count])).toEqual([
+    ['Writer A', 2],
+    ['Other', 1],
+  ]);
+  expect(creditChoices([publisher, studio], [...list, { ...card(5, 'Epsilon', 1, null), people: [20, 21] }]).map((c) => [c.who.name, c.count])).toEqual([
+    ['Studio X', 3],
+    ['Big Webtoon', 1],
   ]);
 });
 

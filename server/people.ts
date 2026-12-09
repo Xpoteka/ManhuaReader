@@ -139,6 +139,17 @@ export function keysOf(...names: (string | null | undefined)[]): string[] {
   return [...out];
 }
 
+/** "Jang Sung-rak (REDICE Studio)" -> "REDICE Studio": the studio or team in brackets behind a name, or null. */
+export function studioIn(name: string): string | null {
+  const m = /[(（[]\s*([^)）\]]+?)\s*[)）\]]\s*$/.exec(name);
+  return m && name.slice(0, m.index).trim() && nameKey(m[1]) ? m[1] : null;
+}
+
+/** A credit that is a studio or a company by its name alone: "REDICE Studio", "Studio Khit", "Kakao Entertainment". */
+export function isStudioName(name: string): boolean {
+  return /\b(studios?|productions?|entertainment|animation|company|inc|corp|ltd|llc)\b|스튜디오|工作室|スタジオ/i.test(name);
+}
+
 /** "Art (chs 1-179)" -> "Art". */
 export function cleanRole(role: string): string {
   return role.replace(/\s*\((?:chs?\.?|chapters?|eps?\.?|vols?\.?|volumes?|seasons?|s\d)[^)]*\)/gi, '').trim() || role;
@@ -238,6 +249,9 @@ export type PersonBrief = {
 };
 
 export type SeriesCredit = PersonBrief & { credited: string[] };
+
+/** One choice of the Library's Staff or Studios filter: a name, and the people rows it stands for (1.14.0). */
+export type FilterName = { name: string; ids: number[]; native?: string };
 
 /**
  * The warm-up looks up one person at a time, and starts the next no sooner than two of AniList's gaps
@@ -502,6 +516,43 @@ export class People {
       for (const c of this.byPerson.get(r.id) ?? []) if (!out.has(c.series_id)) out.set(c.series_id, r.name);
     }
     return out;
+  }
+
+  /** The ids of everyone credited on a series: what the Library's Staff and Studios filters match (1.14.0). */
+  idsForSeries(seriesId: number): number[] {
+    this.load();
+    return [...new Set((this.bySeries.get(seriesId) ?? []).map((c) => c.person_id))];
+  }
+
+  /**
+   * Who the Library can filter by (1.14.0), on the series this user may see, A to Z. Staff: the people.
+   * Studios: the companies (publishers), credits that are a studio by name ("REDICE Studio"), and the studio
+   * in brackets behind a person ("Jang Sung-rak (REDICE Studio)"), who then counts for that studio too.
+   * Each entry has the ids of the people rows it stands for; a series matches when it credits one of them.
+   */
+  filterNames(visible: (id: number) => boolean): { staff: FilterName[]; studios: FilterName[] } {
+    const rows = this.load();
+    const staff: FilterName[] = [];
+    const studios = new Map<string, FilterName>();
+    const studio = (name: string, id: number) => {
+      const key = nameKey(name);
+      const e = studios.get(key);
+      if (e) e.ids.push(id);
+      else studios.set(key, { name, ids: [id] });
+    };
+    const seen: PersonRow[] = [];
+    for (const r of rows.values()) if ((this.byPerson.get(r.id) ?? []).some((c) => visible(c.series_id))) seen.push(r);
+    // companies first, so a studio also named in brackets keeps the company's spelling
+    for (const r of seen) if (r.kind === 'company') studio(r.name, r.id);
+    for (const r of seen) {
+      if (r.kind === 'company') continue;
+      const inBrackets = studioIn(r.name);
+      if (inBrackets) studio(inBrackets, r.id);
+      if (!inBrackets && isStudioName(r.name)) studio(r.name, r.id);
+      else staff.push({ name: r.name, ids: [r.id], ...(r.native ? { native: r.native } : {}) });
+    }
+    const byName = (a: FilterName, b: FilterName) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    return { staff: staff.sort(byName), studios: [...studios.values()].sort(byName) };
   }
 
   row(id: number): PersonRow | null {

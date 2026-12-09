@@ -21,11 +21,23 @@ export const USER = 'reader';
 export const PASSWORD = 'reader-pass';
 
 // writer, penciller and genre go into ComicInfo.xml: credits and tags without any metadata site (1.8.0)
-const SERIES: { title: string; size: [number, number]; chapters: number; pages: number; adult: boolean; writer?: string; penciller?: string; genre?: string }[] = [
-  { title: 'Tower of Tests', size: [720, 1800], chapters: 3, pages: 4, adult: false, writer: 'Writer A', penciller: 'Artist B', genre: 'Action, Fantasy' },
-  { title: 'Paged Saga', size: [800, 1200], chapters: 2, pages: 5, adult: false, writer: 'Writer A', genre: 'Action' },
-  { title: 'Night Garden', size: [720, 1600], chapters: 1, pages: 2, adult: true, writer: 'Writer A' },
-  { title: 'Long Strip', size: [600, 3000], chapters: 2, pages: 3, adult: false }, // pages much longer than a screen
+// `out`: days since its newest chapter came out (1.14.0). Tower of Tests is the old series downloaded last:
+// first in "New on the server", last in "Just released".
+const SERIES: {
+  title: string;
+  size: [number, number];
+  chapters: number;
+  pages: number;
+  adult: boolean;
+  out: number;
+  writer?: string;
+  penciller?: string;
+  genre?: string;
+}[] = [
+  { title: 'Tower of Tests', size: [720, 1800], chapters: 3, pages: 4, adult: false, out: 400, writer: 'Writer A', penciller: 'Artist B', genre: 'Action, Fantasy' },
+  { title: 'Paged Saga', size: [800, 1200], chapters: 2, pages: 5, adult: false, out: 2, writer: 'Writer A', genre: 'Action' },
+  { title: 'Night Garden', size: [720, 1600], chapters: 1, pages: 2, adult: true, out: 1, writer: 'Writer A' },
+  { title: 'Long Strip', size: [600, 3000], chapters: 2, pages: 3, adult: false, out: 0 }, // pages much longer than a screen
 ];
 
 async function main(root: string) {
@@ -57,7 +69,9 @@ async function main(root: string) {
       utimesSync(join(folder, file), at, at);
       chapterId++;
       if (s.title === 'Paged Saga' && n === 1) pagedFirst = chapterId;
-      chapters.push({ file, number: n, scraper_chapter_id: chapterId, published_at: new Date(now - (s.chapters - n) * 86_400_000).toISOString() });
+      // the day it came out, as ManhuaScraper writes it: a week between chapters
+      const published = new Date(now - (s.out + (s.chapters - n) * 7) * 86_400_000).toISOString().slice(0, 10);
+      chapters.push({ file, number: n, scraper_chapter_id: chapterId, published_at: published });
     }
     writeJson(join(folder, 'manhua.json'), sidecar({ title: s.title, scraperId: k + 1, adult: s.adult, latest: s.chapters, chapters }));
   }

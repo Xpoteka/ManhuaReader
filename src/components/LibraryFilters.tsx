@@ -1,54 +1,53 @@
 /**
- * The Library's sort and filter sheets. Sort: one of six orders, and which way round. Filters: the
- * reader's own status (My library), reading state, when the newest chapter came, status, type, genres and tags (only the values the
- * library has, most common first). Filters of different kinds all have to match; within one kind, any value does.
+ * The Library's sort and filter sheets. Sort: one of five orders, and which way round. Filter (1.14.0): a
+ * short first page (which library, Unread, this device, 18+) and one row for each kind of filter, which opens
+ * its own page in the same sheet: My status, media, when the newest chapter came out, series status, type,
+ * genres, tags, staff, studios and publishers. Only the values the library has, most common first. Filters
+ * of different kinds all have to match; within one kind, any value does.
  */
-import { type ReactNode, useMemo, useState, useTransition } from 'react';
+import { type ReactNode, useEffect, useMemo, useState, useTransition } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
+import type { FilterNames } from '@/lib/api';
+import { cached, load } from '@/lib/cache';
 import {
   activeFilters,
+  creditChoices,
+  type Credited,
   filterChoices,
   isAscending,
-  type LibraryCard,
   labelOf,
-  MEDIA,
+  type LibraryCard,
   type LibraryFilters,
   type LibrarySort,
   type LibraryView,
-  MY_STATUSES,
-  myStatusLabel,
+  MEDIA,
+  MY_STATES,
+  myStateLabel,
   NO_FILTERS,
-  type ReadState,
   type ReleasedWithin,
   reverseFor,
+  sameCredit,
   SORTS,
 } from '@/lib/library';
-import type { ListStatus } from '@/lib/api';
+import { useMe } from '@/lib/me';
+import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
 import { SheetFrame, SheetScroll } from './Sheet';
-import { Button } from './ui/button';
+import { Button, IconButton } from './ui/button';
 import { Icon, type IconName } from './ui/icon';
+import { Input } from './ui/input';
 import { FilterChip, Segmented } from './ui/segmented';
 import { Text } from './ui/text';
 
 const SORT_ICONS: Record<LibrarySort, IconName> = {
   title: 'sort-az',
-  released: 'updates',
+  released: 'calendar',
+  added: 'server',
   recent: 'clock',
-  unread: 'eye',
   chapters: 'pages',
-  added: 'plus',
 };
-
-export const READ_STATES: { value: ReadState; label: string }[] = [
-  { value: 'any', label: 'Any' },
-  { value: 'unread', label: 'Unread' },
-  { value: 'new', label: 'Not started' },
-  { value: 'reading', label: 'Reading' },
-  { value: 'finished', label: 'All read' },
-];
 
 export const RELEASED: { value: ReleasedWithin; label: string }[] = [
   { value: 'any', label: 'Any time' },
@@ -130,6 +129,82 @@ export function Group({ title, children }: { title: string; children: ReactNode 
   );
 }
 
+/** The pages of the Filter sheet, in the order of their rows. */
+type Page = 'mine' | 'media' | 'released' | 'status' | 'types' | 'genres' | 'tags' | 'staff' | 'studios';
+const PAGES: { page: Page; title: string; hint?: string }[] = [
+  { page: 'mine', title: 'My status', hint: 'Your status in My library. For the rest: what you have read of it so far.' },
+  { page: 'media', title: 'Media' },
+  { page: 'released', title: 'Released', hint: 'When the newest chapter came out.' },
+  { page: 'status', title: 'Series status' },
+  { page: 'types', title: 'Type' },
+  { page: 'genres', title: 'Genres' },
+  { page: 'tags', title: 'Tags' },
+  { page: 'staff', title: 'Staff', hint: 'Authors, artists and everyone else credited.' },
+  { page: 'studios', title: 'Studios and publishers' },
+];
+
+/** Every card has exactly one of these, so a single value is no choice (My status too, but that row is always there: readers look for it). */
+const ONE_EACH: Page[] = ['media', 'status', 'types'];
+
+/** One value of a page: a chip. */
+type Choice = { key: string; label: string; count?: number; icon?: IconName; active: boolean; press: () => void; search?: string };
+
+/** How many chips a long page shows before "Show more". */
+const FIRST = 40;
+/** A page with more choices than this gets a search field. */
+const SEARCH_FROM = 16;
+
+/**
+ * Who the Staff and Studios filters can offer: loaded when the sheet opens (not with the Library, it is only
+ * needed here), shared for the session and asked again when it is a few minutes old.
+ */
+function useFilterNames(wanted: boolean): FilterNames | null {
+  const { client } = useSession();
+  const { adultKey } = useMe();
+  const key = `library-people-${adultKey}`;
+  const [held, setHeld] = useState<{ key: string; names: FilterNames } | null>(null);
+  useEffect(() => {
+    if (!wanted || !client) return;
+    const have = cached<FilterNames>(client, key);
+    if (have && Date.now() - have.at < 5 * 60_000) return;
+    let gone = false;
+    load(client, key, () => client.libraryPeople())
+      .then((names) => {
+        if (!gone) setHeld({ key, names });
+      })
+      .catch(() => {}); // offline, or a server before 1.14.0: no such filters
+    return () => {
+      gone = true;
+    };
+  }, [wanted, client, key]);
+  return (held?.key === key ? held.names : null) ?? cached<FilterNames>(client, key)?.data ?? null;
+}
+
+/** "Action, Fantasy +2": what is picked on a page, for its row. */
+function summary(labels: string[]): string | null {
+  if (!labels.length) return null;
+  return labels.length > 2 ? `${labels.slice(0, 2).join(', ')} +${labels.length - 2}` : labels.join(', ');
+}
+
+function Row({ title, value, onPress, testID }: { title: string; value: string | null; onPress: () => void; testID: string }) {
+  return (
+    <Pressable
+      testID={testID}
+      role="button"
+      accessibilityLabel={`${title}: ${value ?? 'any'}`}
+      onPress={onPress}
+      className={cn('min-h-11 flex-row items-center gap-3 rounded-md px-3 active:bg-accent', Platform.select({ web: 'hover:bg-accent' }))}>
+      <Text variant="ui" className="shrink-0">
+        {title}
+      </Text>
+      <Text variant={value ? 'ui-strong' : 'ui'} numberOfLines={1} className={cn('min-w-0 flex-1 text-right', !value && 'text-muted-foreground')}>
+        {value ?? 'Any'}
+      </Text>
+      <Icon name="chevron" size={16} className="text-muted-foreground" />
+    </Pressable>
+  );
+}
+
 export function FilterSheet({
   visible,
   filters: current,
@@ -138,13 +213,16 @@ export function FilterSheet({
   onChange,
   onClose,
   top,
+  show,
 }: {
   visible: boolean;
   filters: LibraryFilters;
   /** The series and books the filters choose from (this scope), to offer only values that are there. */
   series: LibraryCard[];
-  /** Groups above the filters: which library, this device, 18+ (from the Library screen). */
+  /** A group above the filters: which library (from the Library screen). */
   top?: ReactNode;
+  /** More chips for the Show group, after Unread: this device, 18+ (from the Library screen). */
+  show?: ReactNode;
   /** How many series show with these filters. */
   shown: number;
   onChange: (f: LibraryFilters) => void;
@@ -163,135 +241,263 @@ export function FilterSheet({
     setDraft(f);
     later(() => onChange(f));
   };
+  // which page is open (null: the first one); the sheet always opens on its first page
+  const [page, setPage] = useState<Page | null>(null);
+  const [was, setWas] = useState(visible);
+  const [query, setQuery] = useState('');
+  const [limit, setLimit] = useState(FIRST);
+  // the first page's height: a page with little on it is as tall, so the sheet doesn't jump down and up
+  const [firstHeight, setFirstHeight] = useState(0);
+  const open = (p: Page | null) => {
+    setPage(p);
+    setQuery('');
+    setLimit(FIRST);
+  };
+  if (visible !== was) {
+    setWas(visible);
+    if (visible) open(null);
+  }
+
+  const names = useFilterNames(visible);
   const choices = useMemo(() => filterChoices(series), [series]);
+  const staffChoices = useMemo(() => (names ? creditChoices(names.staff, series) : []), [names, series]);
+  const studioChoices = useMemo(() => (names ? creditChoices(names.studios, series) : []), [names, series]);
+
   const flip = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
-  const mine: ListStatus[] = filters.mine ?? [];
+  const flipCredit = (list: Credited[], who: Credited) =>
+    list.some((c) => sameCredit(c, who)) ? list.filter((c) => !sameCredit(c, who)) : [...list, { name: who.name, ids: who.ids }];
+  const mine = filters.mine ?? [];
   const media = filters.media ?? [];
   const tags = filters.tags ?? [];
-  const [allTags, setAllTags] = useState(false);
-  // the picked tags first, then the most common ones; all of them on request
-  const tagChoices = [...choices.tags.filter(([v]) => tags.includes(v)), ...choices.tags.filter(([v]) => !tags.includes(v)).slice(0, allTags ? undefined : 30)];
-  for (const t of tags) if (!tagChoices.some(([v]) => v === t)) tagChoices.unshift([t, 0]);
+  const staff = filters.staff ?? [];
+  const studios = filters.studios ?? [];
+
+  /** What a list offers: its values with their counts, and what is picked though nothing here has it (count 0). */
+  const listed = (values: [string, number][], picked: string[], set: (next: string[]) => LibraryFilters, id: string, label = (v: string) => v): Choice[] =>
+    [...picked.filter((v) => !values.some(([x]) => x === v)).map((v): [string, number] => [v, 0]), ...values].map(([v, count]) => ({
+      key: `filter-${id}-${v}`,
+      label: label(v),
+      count,
+      active: picked.includes(v),
+      press: () => change(set(flip(picked, v))),
+    }));
+  const credited = (values: { who: Credited; count: number }[], picked: Credited[], set: (next: Credited[]) => LibraryFilters, id: string): Choice[] =>
+    [...picked.filter((c) => !values.some((x) => sameCredit(x.who, c))).map((who) => ({ who, count: 0 })), ...values].map(({ who, count }) => ({
+      key: `filter-${id}-${who.name}`,
+      label: who.name,
+      count,
+      active: picked.some((c) => sameCredit(c, who)),
+      press: () => change(set(flipCredit(picked, who))),
+      search: `${who.name} ${who.native ?? ''}`.toLowerCase(),
+    }));
+
+  // Each page: what is picked on it (for its row), how many values the library has for it, the page without
+  // its picks, and its chips, made only for the page that is open (staff and tags run to thousands).
+  const pages: Record<Page, { picked: string[]; values: number; clear: LibraryFilters; choices: () => Choice[] }> = {
+    mine: {
+      picked: MY_STATES.filter((o) => mine.includes(o.value)).map((o) => o.label),
+      values: choices.mine.length,
+      clear: { ...filters, mine: [] },
+      choices: () =>
+        MY_STATES.filter((o) => mine.includes(o.value) || choices.mine.some(([v]) => v === o.value)).map((o) => ({
+          key: `filter-mine-${o.value}`,
+          label: o.label,
+          count: choices.mine.find(([v]) => v === o.value)?.[1] ?? 0,
+          active: mine.includes(o.value),
+          press: () => change({ ...filters, mine: flip(mine, o.value) }),
+        })),
+    },
+    media: {
+      picked: MEDIA.filter((o) => media.includes(o.value)).map((o) => o.label),
+      values: choices.media.length,
+      clear: { ...filters, media: [] },
+      choices: () =>
+        MEDIA.filter((o) => media.includes(o.value) || choices.media.some(([v]) => v === o.value)).map((o) => ({
+          key: `filter-media-${o.value}`,
+          label: o.label,
+          icon: o.icon,
+          count: choices.media.find(([v]) => v === o.value)?.[1] ?? 0,
+          active: media.includes(o.value),
+          press: () => change({ ...filters, media: flip(media, o.value) }),
+        })),
+    },
+    released: {
+      picked: filters.released === 'any' ? [] : [RELEASED.find((o) => o.value === filters.released)!.label],
+      values: RELEASED.length,
+      clear: { ...filters, released: 'any' },
+      choices: () =>
+        RELEASED.map((o) => ({
+          key: `filter-released-${o.value}`,
+          label: o.label,
+          active: filters.released === o.value,
+          press: () => change({ ...filters, released: o.value }),
+        })),
+    },
+    status: {
+      picked: filters.status.map(labelOf),
+      values: choices.status.length,
+      clear: { ...filters, status: [] },
+      choices: () => listed(choices.status, filters.status, (status) => ({ ...filters, status }), 'status', labelOf),
+    },
+    types: {
+      picked: filters.types.map(labelOf),
+      values: choices.types.length,
+      clear: { ...filters, types: [] },
+      choices: () => listed(choices.types, filters.types, (types) => ({ ...filters, types }), 'type', labelOf),
+    },
+    genres: {
+      picked: filters.genres,
+      values: choices.genres.length,
+      clear: { ...filters, genres: [] },
+      choices: () => listed(choices.genres, filters.genres, (genres) => ({ ...filters, genres }), 'genre'),
+    },
+    tags: {
+      picked: tags,
+      values: choices.tags.length,
+      clear: { ...filters, tags: [] },
+      choices: () => listed(choices.tags, tags, (next) => ({ ...filters, tags: next }), 'tag'),
+    },
+    staff: {
+      picked: staff.map((c) => c.name),
+      values: staffChoices.length,
+      clear: { ...filters, staff: [] },
+      choices: () => credited(staffChoices, staff, (next) => ({ ...filters, staff: next }), 'staff'),
+    },
+    studios: {
+      picked: studios.map((c) => c.name),
+      values: studioChoices.length,
+      clear: { ...filters, studios: [] },
+      choices: () => credited(studioChoices, studios, (next) => ({ ...filters, studios: next }), 'studio'),
+    },
+  };
+  // a row only where there is a choice to make: something picked, or values to pick from (for what every
+  // card has one of, as media, status and type, more than one value)
+  const worth = (p: Page) => pages[p].picked.length > 0 || pages[p].values > (ONE_EACH.includes(p) ? 1 : 0);
   const n = activeFilters(filters);
-  return (
-    <SheetFrame visible={visible} onClose={onClose} testID="filter-sheet">
-      <View className="flex-row items-center justify-between px-3 py-1">
-        <Text variant="subheading">Filters</Text>
-        <Button testID="filters-clear" title="Clear all" variant="link" size="sm" disabled={!n} onPress={() => change(NO_FILTERS)} />
-      </View>
-      <SheetScroll style={{ maxHeight: Math.max(260, height * 0.62) }} contentContainerStyle={{ paddingBottom: 8 }}>
-        {top}
-        {choices.media.length > 1 || media.length ? (
-          <Group title="Media">
-            {MEDIA.filter((o) => media.includes(o.value) || choices.media.some(([v]) => v === o.value)).map((o) => (
+  const unreadCount = useMemo(() => series.filter((s) => s.unread > 0).length, [series]);
+  // the first page is a short list of rows: let it show all of them where the screen has the room
+  const cap = Math.max(260, height * 0.7);
+
+  let body: ReactNode;
+  if (!page) {
+    body = (
+      <>
+        <View className="h-11 flex-row items-center justify-between px-3">
+          <Text variant="subheading">Filters</Text>
+          <Button testID="filters-clear" title="Clear all" variant="link" size="sm" disabled={!n} onPress={() => change(NO_FILTERS)} />
+        </View>
+        <SheetScroll style={{ maxHeight: cap }} contentContainerStyle={{ paddingBottom: 8 }}>
+          <View onLayout={(e) => setFirstHeight(Math.min(cap, e.nativeEvent.layout.height + 8))}>
+            {top}
+            <Group title="Show">
               <FilterChip
-                key={o.value}
-                testID={`filter-media-${o.value}`}
-                icon={o.icon}
-                label={`${o.label} ${choices.media.find(([v]) => v === o.value)?.[1] ?? 0}`}
-                active={media.includes(o.value)}
-                onPress={() => change({ ...filters, media: flip(media, o.value) })}
+                testID="filter-unread"
+                icon="eye"
+                label={`Unread ${unreadCount}`}
+                active={!!filters.unread}
+                onPress={() => change({ ...filters, unread: !filters.unread })}
               />
+              {show}
+            </Group>
+            <View className="mx-3 my-1 border-b-hairline border-border" />
+            {PAGES.filter((p) => worth(p.page)).map((p) => (
+              <Row key={p.page} testID={`filter-row-${p.page}`} title={p.title} value={summary(pages[p.page].picked)} onPress={() => open(p.page)} />
             ))}
-          </Group>
-        ) : null}
-        {choices.mine.length || mine.length ? (
-          <Group title="My status">
-            {MY_STATUSES.filter((o) => mine.includes(o.value) || choices.mine.some(([v]) => v === o.value)).map((o) => (
-              <FilterChip
-                key={o.value}
-                testID={`filter-mine-${o.value}`}
-                label={`${o.label} ${choices.mine.find(([v]) => v === o.value)?.[1] ?? 0}`}
-                active={mine.includes(o.value)}
-                onPress={() => change({ ...filters, mine: flip(mine, o.value) })}
+          </View>
+        </SheetScroll>
+      </>
+    );
+  } else {
+    const info = PAGES.find((p) => p.page === page)!;
+    const all = pages[page].choices();
+    const q = query.trim().toLowerCase();
+    // the picked ones first, then the most common; a search looks through all of them
+    const found = q ? all.filter((c) => (c.search ?? c.label.toLowerCase()).includes(q)) : [...all.filter((c) => c.active), ...all.filter((c) => !c.active)];
+    const list = found.slice(0, limit);
+    body = (
+      <>
+        <View className="h-11 flex-row items-center gap-1 pr-3">
+          <IconButton testID="filter-back" icon="back" label="Back to all filters" size="sm" className="w-10" onPress={() => open(null)} />
+          <Text variant="subheading" testID="filter-page-title" numberOfLines={1} className="min-w-0 flex-1">
+            {info.title}
+          </Text>
+          <Button
+            testID="filter-page-clear"
+            title="Clear"
+            variant="link"
+            size="sm"
+            disabled={!pages[page].picked.length}
+            onPress={() => change(pages[page].clear)}
+          />
+        </View>
+        <View style={{ minHeight: Math.max(0, firstHeight), maxHeight: cap }}>
+          {info.hint ? (
+            <Text variant="caption" className="px-3 pb-1 text-muted-foreground">
+              {info.hint}
+            </Text>
+          ) : null}
+          {all.length > SEARCH_FROM ? (
+            <View className="px-3 pb-2 pt-1">
+              <Input
+                testID="filter-search"
+                icon="search"
+                placeholder={`Search ${all.length} ${info.title.toLowerCase()}`}
+                accessibilityLabel={`Search ${info.title.toLowerCase()}`}
+                value={query}
+                onChangeText={(t) => {
+                  setQuery(t);
+                  setLimit(FIRST);
+                }}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
               />
-            ))}
-          </Group>
-        ) : null}
-        <Group title="Reading">
-          {READ_STATES.map((o) => (
-            <FilterChip
-              key={o.value}
-              testID={`filter-read-${o.value}`}
-              label={o.label}
-              active={filters.read === o.value}
-              onPress={() => change({ ...filters, read: o.value })}
-            />
-          ))}
-        </Group>
-        <Group title="Newest chapter">
-          {RELEASED.map((o) => (
-            <FilterChip
-              key={o.value}
-              testID={`filter-released-${o.value}`}
-              label={o.label}
-              active={filters.released === o.value}
-              onPress={() => change({ ...filters, released: o.value })}
-            />
-          ))}
-        </Group>
-        {choices.status.length > 1 || filters.status.length ? (
-          <Group title="Status">
-            {choices.status.map(([v, count]) => (
-              <FilterChip
-                key={v}
-                testID={`filter-status-${v}`}
-                label={`${labelOf(v)} ${count}`}
-                active={filters.status.includes(v)}
-                onPress={() => change({ ...filters, status: flip(filters.status, v) })}
-              />
-            ))}
-          </Group>
-        ) : null}
-        {choices.types.length > 1 || filters.types.length ? (
-          <Group title="Type">
-            {choices.types.map(([v, count]) => (
-              <FilterChip
-                key={v}
-                testID={`filter-type-${v}`}
-                label={`${labelOf(v)} ${count}`}
-                active={filters.types.includes(v)}
-                onPress={() => change({ ...filters, types: flip(filters.types, v) })}
-              />
-            ))}
-          </Group>
-        ) : null}
-        {choices.genres.length ? (
-          <Group title="Genres, any of">
-            {choices.genres.map(([v, count]) => (
-              <FilterChip
-                key={v}
-                testID={`filter-genre-${v}`}
-                label={`${v} ${count}`}
-                active={filters.genres.includes(v)}
-                onPress={() => change({ ...filters, genres: flip(filters.genres, v) })}
-              />
-            ))}
-          </Group>
-        ) : null}
-        {tagChoices.length ? (
-          <Group title="Tags, any of">
-            {tagChoices.map(([v, count]) => (
-              <FilterChip
-                key={v}
-                testID={`filter-tag-${v}`}
-                label={`${v} ${count}`}
-                active={tags.includes(v)}
-                onPress={() => change({ ...filters, tags: flip(tags, v) })}
-              />
-            ))}
-            {choices.tags.length > 30 + tags.length ? (
-              <Button
-                testID="filter-tags-more"
-                variant="link"
-                size="sm"
-                title={allTags ? 'Fewer tags' : `All ${choices.tags.length} tags`}
-                onPress={() => setAllTags(!allTags)}
-              />
+            </View>
+          ) : null}
+          <SheetScroll keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: 8 }}>
+            <View className="flex-row flex-wrap gap-2 px-3 py-1.5">
+              {list.map((c) => (
+                <FilterChip
+                  key={c.key}
+                  testID={c.key}
+                  icon={c.icon}
+                  label={c.count === undefined ? c.label : `${c.label} ${c.count}`}
+                  active={c.active}
+                  onPress={c.press}
+                />
+              ))}
+              {found.length > list.length ? (
+                <Button
+                  testID="filter-more"
+                  variant="link"
+                  size="sm"
+                  title={`Show more, ${found.length - list.length} left`}
+                  onPress={() => setLimit(limit + 100)}
+                />
+              ) : null}
+            </View>
+            {!found.length ? (
+              <Text variant="muted" testID="filter-none" className="px-3 py-2">
+                {q ? `Nothing here matches “${query.trim()}”.` : 'Nothing to choose from here.'}
+              </Text>
             ) : null}
-          </Group>
-        ) : null}
-      </SheetScroll>
+          </SheetScroll>
+        </View>
+      </>
+    );
+  }
+
+  return (
+    <SheetFrame
+      visible={visible}
+      onClose={onClose}
+      testID="filter-sheet"
+      onBack={() => {
+        if (!page) return false;
+        open(null);
+        return true;
+      }}>
+      {body}
       <View className="px-3 pt-2">
         <Button testID="filters-done" title={shown === 1 ? 'Show 1' : `Show ${shown}`} onPress={onClose} />
       </View>
@@ -312,20 +518,24 @@ export function ActiveFilters({ filters, onChange, before }: { filters: LibraryF
       off: { ...filters, media: (filters.media ?? []).filter((x) => x !== v) },
     });
   if (filters.onDevice) chips.push({ key: 'device', label: 'On this device', off: { ...filters, onDevice: false } });
-  if (filters.read !== 'any') chips.push({ key: 'read', label: READ_STATES.find((r) => r.value === filters.read)!.label, off: { ...filters, read: 'any' } });
+  if (filters.unread) chips.push({ key: 'unread', label: 'Unread', off: { ...filters, unread: false } });
   if (filters.released !== 'any')
     chips.push({
       key: 'released',
-      label: { day: 'New today', week: 'New this week', month: 'New this month' }[filters.released],
+      label: { day: 'Released today', week: 'Released this week', month: 'Released this month' }[filters.released],
       off: { ...filters, released: 'any' },
     });
   for (const v of filters.mine ?? [])
-    chips.push({ key: `m-${v}`, label: myStatusLabel(v) ?? v, off: { ...filters, mine: (filters.mine ?? []).filter((x) => x !== v) } });
+    chips.push({ key: `m-${v}`, label: myStateLabel(v), off: { ...filters, mine: (filters.mine ?? []).filter((x) => x !== v) } });
   for (const v of filters.status) chips.push({ key: `s-${v}`, label: labelOf(v), off: { ...filters, status: filters.status.filter((x) => x !== v) } });
   for (const v of filters.types) chips.push({ key: `t-${v}`, label: labelOf(v), off: { ...filters, types: filters.types.filter((x) => x !== v) } });
   for (const v of filters.genres) chips.push({ key: `g-${v}`, label: v, off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });
   for (const v of filters.tags ?? [])
     chips.push({ key: `tag-${v}`, label: `Tag: ${v}`, off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
+  for (const c of filters.staff ?? [])
+    chips.push({ key: `staff-${c.name}`, label: c.name, off: { ...filters, staff: (filters.staff ?? []).filter((x) => !sameCredit(x, c)) } });
+  for (const c of filters.studios ?? [])
+    chips.push({ key: `studio-${c.name}`, label: c.name, off: { ...filters, studios: (filters.studios ?? []).filter((x) => !sameCredit(x, c)) } });
   if (!chips.length && !before) return null;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="active-filters" contentContainerClassName="items-center gap-2">

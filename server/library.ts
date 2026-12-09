@@ -52,6 +52,11 @@ export type Series = {
   added_at: string;
   /** When its newest chapter arrived (null without chapters). */
   updated_at: string | null;
+  /**
+   * When its newest chapter came out: the latest `published_at` of its chapters (manhua.json, ComicInfo.xml),
+   * "2025-11-30" or a full time. Null when no chapter says (1.14.0).
+   */
+  released_at: string | null;
   chapter_list: Chapter[];
 };
 
@@ -165,6 +170,13 @@ export function adultAge(age: string | undefined): boolean {
 }
 
 /** Natural order: "2.jpg" before "10.jpg". */
+/** Is the date `a` after `b`? Dates as the files give them: "2018", "2018-03-04" or a full time; one that is no date never is. */
+export function laterDate(a: string, b: string | undefined): boolean {
+  const x = Date.parse(a);
+  if (Number.isNaN(x)) return false;
+  return !b || x > Date.parse(b);
+}
+
 export function naturalCompare(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
@@ -832,6 +844,7 @@ export class Library {
       .all() as Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count' | 'added_at'>[];
     const bySeries = new Map<number, Chapter[]>();
     const newest = new Map<number, string>();
+    const released = new Map<number, string>();
     const chapterSeries = new Map<number, number>();
     const files = new Map<number, string>();
     for (const c of chapters) {
@@ -848,6 +861,7 @@ export class Library {
       files.set(c.id, c.file);
       bySeries.set(c.series_id, list);
       if (c.added_at > (newest.get(c.series_id) ?? '')) newest.set(c.series_id, c.added_at);
+      if (c.published_at && laterDate(c.published_at, released.get(c.series_id))) released.set(c.series_id, c.published_at);
       chapterSeries.set(c.id, c.series_id);
     }
     const series: Series[] = rows.map((r) => {
@@ -874,6 +888,7 @@ export class Library {
         latest_chapter: facts?.latest_chapter ?? (typeof side?.latest_chapter === 'number' ? side.latest_chapter : null),
         added_at: r.added_at,
         updated_at: newest.get(r.id) ?? null,
+        released_at: released.get(r.id) ?? null,
         chapter_list: list,
       };
     });

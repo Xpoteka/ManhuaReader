@@ -932,8 +932,12 @@ export function createApp(opts: AppOptions) {
     const pick = scope === 'mine' ? series.filter((s) => shelf.has(s.id)) : series.filter((s) => all || s.chapter_list.length);
     const statuses = shelfStatuses(db, ctx.user.id);
     const hide = hides(ctx.user);
-    return pick.map((s) => ({ ...card(s, progress, shelf, statuses), tags: tagNames(s.id, hide) }));
+    // `people`: who is credited (ids), for the Staff and Studios filters; their names come from /api/library/people (1.14.0)
+    return pick.map((s) => ({ ...card(s, progress, shelf, statuses), tags: tagNames(s.id, hide), people: people.idsForSeries(s.id) }));
   });
+
+  /** The names the Library's Staff and Studios filters offer (1.14.0): everyone credited on a series this user may see. */
+  router.get('/api/library/people', 'user', (ctx) => people.filterNames(seesSeries(ctx.user)));
 
   /** A series' tag names (1.8.0, for the Library's tag filter); 18+ tags not for those who hide 18+. */
   function tagNames(seriesId: number, hide: boolean): string[] {
