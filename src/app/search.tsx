@@ -11,6 +11,7 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, useWindowDimensi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookCover } from '@/components/books/BookTile';
+import { MiniPlayerCard } from '@/components/books/MiniPlayer';
 import { Cover } from '@/components/Cover';
 import { SectionTitle } from '@/components/PageHeader';
 import { PeopleStrip } from '@/components/People';
@@ -199,8 +200,10 @@ export default function Search() {
       </ScrollView>
       {!wide ? (
         <View
-          className="border-t-hairline border-border bg-background px-3 pt-2.5"
+          className="gap-2.5 border-t-hairline border-border bg-background px-3 pt-2.5"
           style={{ paddingBottom: Math.max(insets.bottom, 12), paddingLeft: insets.left + 12, paddingRight: insets.right + 12 }}>
+          {/* the audiobook that is playing stays at hand here too: above the field, so the keyboard lifts both */}
+          <MiniPlayerCard testID="mini-player-search" />
           {field}
         </View>
       ) : null}

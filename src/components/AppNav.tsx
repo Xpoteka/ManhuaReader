@@ -15,6 +15,7 @@ import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { WIDE_SCREEN } from '@/lib/layout';
+import { useMiniPlayerSpace } from '@/lib/playing';
 import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
@@ -39,12 +40,20 @@ const SETTINGS: Item = { name: 'settings', label: 'Settings', icon: 'settings' }
 const BAR_HEIGHT = 56;
 const BAR_INSET = 12;
 
-/** Room to leave at the bottom of a tab's page so its end can scroll out from under the floating tab bar. */
-export function useTabBarSpace(): number {
+/** The floating tab bar's own height from the bottom edge (nothing on wide screens, where it is a sidebar). */
+export function useTabBarHeight(): number {
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   if (width >= WIDE_SCREEN) return 0;
   return BAR_HEIGHT + Math.max(insets.bottom, BAR_INSET) + 12;
+}
+
+/**
+ * Room to leave at the bottom of a tab's page so its end can scroll out from under the floating tab bar,
+ * and from under the mini player above it while an audiobook is loaded (1.16.0).
+ */
+export function useTabBarSpace(): number {
+  return useTabBarHeight() + useMiniPlayerSpace();
 }
 
 export function host(server: string | undefined): string {

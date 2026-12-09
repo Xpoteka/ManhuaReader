@@ -10,6 +10,7 @@ import { Platform } from 'react-native';
 
 import type { BookDetail } from './api';
 import { chapterAt, fileStarts, locate } from './books';
+import { PlayingBookContext } from './playing';
 import { usePrefs } from './prefs';
 import { useSession } from './session';
 
@@ -309,7 +310,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>;
+  return (
+    <PlayingBookContext.Provider value={book}>
+      <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>
+    </PlayingBookContext.Provider>
+  );
 }
 
 export function usePlayer(): PlayerValue {

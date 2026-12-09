@@ -1,5 +1,5 @@
-import type { BookCard, UpcomingBook } from '../api';
-import { bookSubtitle, chapterAt, clock, fileStarts, formatLabel, locate, names, searchBooks, seriesLine, sortBooks } from '../books';
+import type { BookCard, TextSection, UpcomingBook } from '../api';
+import { bookSubtitle, chapterAt, clock, fileStarts, formatLabel, lineAt, locate, names, searchBooks, sectionAt, seriesLine, sortBooks } from '../books';
 import { timeline } from '../calendar';
 
 const book = (id: number, over: Partial<BookCard> = {}): BookCard => ({
@@ -88,4 +88,30 @@ test('the audiobook clock', () => {
   expect(clock(3723)).toBe('1:02:03');
   expect(clock(123)).toBe('2:03');
   expect(clock(null)).toBe('--:--');
+});
+
+test("an audiobook's text: the chapter and the line being read (1.16.0)", () => {
+  const lines = (from: number) => [0, 10, 25, 40].map((t, i) => ({ start: from + t, text: `Line ${i}` }));
+  // opening credits until 30 s, two chapters, end credits from 150 s
+  const sections: TextSection[] = [
+    { title: 'Chapter 1', start: 30, end: 90, lines: lines(30) },
+    { title: 'Chapter 2', start: 90, end: 150, lines: lines(90) },
+  ];
+  expect(sectionAt(sections, 0)).toBe(-1);
+  expect(sectionAt(sections, 29)).toBe(-1);
+  expect(sectionAt(sections, 30)).toBe(0);
+  expect(sectionAt(sections, 89.9)).toBe(0);
+  expect(sectionAt(sections, 90)).toBe(1);
+  // the last chapter goes on to the end: the player's clock can run past what the server knew
+  expect(sectionAt(sections, 400)).toBe(1);
+  expect(sectionAt([], 10)).toBe(-1);
+  // a gap in the middle (a part the ebook lacks) has no text either
+  expect(sectionAt([sections[0], { ...sections[1], start: 120 }], 100)).toBe(-1);
+
+  expect(lineAt(sections[0].lines, 30)).toBe(0);
+  expect(lineAt(sections[0].lines, 39.9)).toBe(0);
+  expect(lineAt(sections[0].lines, 40)).toBe(1);
+  expect(lineAt(sections[0].lines, 69)).toBe(2);
+  expect(lineAt(sections[0].lines, 89)).toBe(3);
+  expect(lineAt(sections[0].lines, 5)).toBe(0);
 });

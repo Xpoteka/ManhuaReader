@@ -18,6 +18,7 @@ import type { ChapterDetail, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
 import { endOf, itemOf, Place, startPlace, StripItem, stripItems } from '@/lib/layout';
 import { offlineChapter } from '@/lib/offline';
+import { useReportReaderBars } from '@/lib/playing';
 import { usePrefs } from '@/lib/prefs';
 import { ProgressSaver } from '@/lib/progress';
 import { useSession } from '@/lib/session';
@@ -123,7 +124,12 @@ function EndCard({
       <View className="w-full max-w-[420px] gap-3">
         {caughtUp ? (
           <>
-            <Button testID="find-new" size="lg" variant="outline" className="border-reader-foreground bg-transparent" onPress={() => router.navigate('/library')}>
+            <Button
+              testID="find-new"
+              size="lg"
+              variant="outline"
+              className="border-reader-foreground bg-transparent"
+              onPress={() => router.navigate('/library')}>
               <Text className="text-reader-foreground">Find something new</Text>
             </Button>
             <Button variant="link" className="self-start" onPress={onClose} testID="back-to-series">
@@ -175,6 +181,9 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   /** The chapter and page being read, for the header and the page number. */
   const [cur, setCur] = useState({ seg: 0, page: 0 });
   const [chrome, setChrome] = useState(true);
+  // an audiobook playing meanwhile: its mini player shows with the bars, above the bottom one
+  const [barHeight, setBarHeight] = useState(0);
+  useReportReaderBars(chrome, barHeight);
   const [series, setSeries] = useState<SeriesDetail | null>(null);
   const [finished, setFinished] = useState<ReadonlySet<number>>(new Set());
   const [nextState, setNextState] = useState<'idle' | 'loading' | 'failed'>('idle');
@@ -208,7 +217,11 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         // fresher neighbours from the server when it is reachable
         client
           ?.chapter(chapterId)
-          .then((remote) => setSegs((s) => s.map((x, i) => (i === 0 ? { ...x, chapter: { ...x.chapter, progress: remote.progress, prev: remote.prev, next: remote.next } } : x))))
+          .then((remote) =>
+            setSegs((s) =>
+              s.map((x, i) => (i === 0 ? { ...x, chapter: { ...x.chapter, progress: remote.progress, prev: remote.prev, next: remote.next } } : x)),
+            ),
+          )
           .catch(() => {});
       }
     } catch (e) {
@@ -254,7 +267,11 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       saver?.record(ch.id, Math.max(0, ch.pages.length - 1), ch.pages.length, true, 1);
       markFinished(ch.id);
       if (!client) return;
-      if (!series) client.series(ch.series_id).then(setSeries).catch(() => {});
+      if (!series)
+        client
+          .series(ch.series_id)
+          .then(setSeries)
+          .catch(() => {});
     },
     [client, saver, series, markFinished],
   );
@@ -416,10 +433,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     },
     [segs, series, finished, mode, insets.bottom, goNext, close, nextState],
   );
-  const endHeight = useCallback(
-    (it: StripItem & { kind: 'end' }) => END_HEIGHT + (segs[it.seg]?.chapter.next ? 0 : insets.bottom),
-    [segs, insets.bottom],
-  );
+  const endHeight = useCallback((it: StripItem & { kind: 'end' }) => END_HEIGHT + (segs[it.seg]?.chapter.next ? 0 : insets.bottom), [segs, insets.bottom]);
 
   // ---------------------------------------------------------------- render
 
@@ -512,6 +526,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             </Pressable>
           </View>
           <View
+            onLayout={(e) => setBarHeight(Math.round(e.nativeEvent.layout.height))}
             className="absolute bottom-0 left-0 right-0 flex-row items-center gap-1 border-t-hairline border-white/10 bg-reader-chrome px-2 pt-2"
             style={{ paddingBottom: insets.bottom + 8 }}>
             <ChromeButton

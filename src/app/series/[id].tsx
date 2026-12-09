@@ -33,6 +33,7 @@ import type { ChapterItem, ListStatus, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
 import { MY_STATUSES, myStatusLabel } from '@/lib/library';
 import { publishedRange, scoreLabel, volumeLabel } from '@/lib/metadata';
+import { useMiniPlayerSpace } from '@/lib/playing';
 import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
@@ -71,6 +72,7 @@ type Tab = 'chapters' | 'about';
 export default function SeriesScreen() {
   const c = useColors();
   const insets = useSafeAreaInsets();
+  const miniSpace = useMiniPlayerSpace();
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const seriesId = Number(id);
@@ -572,7 +574,7 @@ export default function SeriesScreen() {
         windowSize={7}
         onScroll={onScroll}
         scrollEventThrottle={32}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 96 + miniSpace }}
         refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
         renderItem={({ item }) => {
           const inner = { paddingHorizontal: pad } as const;

@@ -5,9 +5,11 @@ import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { MiniPlayer } from '@/components/books/MiniPlayer';
 import { DeviceSheetProvider } from '@/components/DeviceSheet';
 import { ToastProvider } from '@/components/Toast';
 import { DownloadsProvider } from '@/lib/downloads';
@@ -52,35 +54,39 @@ function Navigation() {
   return (
     <ThemeProvider value={theme}>
       <StatusBar style={dark ? 'light' : 'dark'} />
-      {/* a screen with two or more above it stops drawing and running until it is back on top (React Activity);
+      <View style={{ flex: 1 }}>
+        {/* a screen with two or more above it stops drawing and running until it is back on top (React Activity);
           the readers and the player never do, so a book or chapter never loses its place */}
-      <Stack
-        activityEnabled
-        screenOptions={{
-          headerStyle: { backgroundColor: c.bg },
-          headerTintColor: c.text,
-          headerShadowVisible: false,
-          headerTitleStyle: { fontFamily: 'RoundedMplus1c-Bold' },
-          contentStyle: { backgroundColor: c.bg },
-        }}>
-        <Stack.Protected guard={status === 'signedIn'}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Library' }} />
-          <Stack.Screen name="series/[id]" options={{ title: '', headerShown: false }} />
-          <Stack.Screen name="more/[kind]" options={{ title: '', headerShown: false }} />
-          <Stack.Screen name="people/index" options={{ title: 'People', headerShown: false }} />
-          <Stack.Screen name="people/[id]" options={{ title: '', headerShown: false }} />
-          <Stack.Screen name="requests" options={{ title: 'Ask for a series', headerShown: false }} />
-          <Stack.Screen name="search" options={{ title: 'Search', headerShown: false, animation: 'fade' }} />
-          <Stack.Screen name="updates" options={{ headerShown: false }} />
-          <Stack.Screen name="read/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'fade' }} />
-          <Stack.Screen name="book/[id]" options={{ title: '', headerShown: false }} />
-          <Stack.Screen name="book/read/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'fade' }} />
-          <Stack.Screen name="book/listen/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
-        </Stack.Protected>
-        <Stack.Protected guard={status !== 'signedIn'}>
-          <Stack.Screen name="login" options={{ headerShown: false, title: 'Sign in' }} />
-        </Stack.Protected>
-      </Stack>
+        <Stack
+          activityEnabled
+          screenOptions={{
+            headerStyle: { backgroundColor: c.bg },
+            headerTintColor: c.text,
+            headerShadowVisible: false,
+            headerTitleStyle: { fontFamily: 'RoundedMplus1c-Bold' },
+            contentStyle: { backgroundColor: c.bg },
+          }}>
+          <Stack.Protected guard={status === 'signedIn'}>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Library' }} />
+            <Stack.Screen name="series/[id]" options={{ title: '', headerShown: false }} />
+            <Stack.Screen name="more/[kind]" options={{ title: '', headerShown: false }} />
+            <Stack.Screen name="people/index" options={{ title: 'People', headerShown: false }} />
+            <Stack.Screen name="people/[id]" options={{ title: '', headerShown: false }} />
+            <Stack.Screen name="requests" options={{ title: 'Ask for a series', headerShown: false }} />
+            <Stack.Screen name="search" options={{ title: 'Search', headerShown: false, animation: 'fade' }} />
+            <Stack.Screen name="updates" options={{ headerShown: false }} />
+            <Stack.Screen name="read/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'fade' }} />
+            <Stack.Screen name="book/[id]" options={{ title: '', headerShown: false }} />
+            <Stack.Screen name="book/read/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'fade' }} />
+            <Stack.Screen name="book/listen/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
+          </Stack.Protected>
+          <Stack.Protected guard={status !== 'signedIn'}>
+            <Stack.Screen name="login" options={{ headerShown: false, title: 'Sign in' }} />
+          </Stack.Protected>
+        </Stack>
+        {/* the audiobook that is playing, over every screen (1.16.0; it used to be on the tabs only) */}
+        {status === 'signedIn' ? <MiniPlayer /> : null}
+      </View>
     </ThemeProvider>
   );
 }

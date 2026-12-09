@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
 import type { BookKind, Discovered, DiscoveredBook, RequestStatus, SeriesRequest } from '@/lib/api';
+import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 
@@ -52,6 +53,7 @@ const STATUS: Record<RequestStatus, { label: string; variant: 'outline' | 'succe
 
 export default function Requests() {
   const insets = useSafeAreaInsets();
+  const miniSpace = useMiniPlayerSpace();
   const { client, account, handleError } = useSession();
   const admin = account?.role === 'admin';
   const { data, error, loading, refreshing, reload } = useApi('requests', (cl) => cl.requests());
@@ -161,7 +163,7 @@ export default function Requests() {
 
   return (
     <ScrollView
-      contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
+      contentContainerStyle={{ paddingBottom: insets.bottom + 32 + miniSpace }}
       className="flex-1 bg-background"
       refreshControl={<Refresh refreshing={refreshing} onRefresh={() => void reload(true)} />}>
       <View className="mx-auto w-full max-w-[760px] gap-5 px-4">

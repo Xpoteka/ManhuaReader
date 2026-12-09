@@ -18,6 +18,7 @@ import { Progress } from '@/components/ui/misc';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
 import type { BookPosition } from '@/lib/api';
+import { useReportReaderBars } from '@/lib/playing';
 import { type BookTheme, usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
@@ -37,6 +38,9 @@ export default function ReadBook() {
   const { prefs, update } = usePrefs();
   const { data, error, loading } = useApi(`book-${bookId}`, (cl) => cl.book(bookId));
   const [chrome, setChrome] = useState(true);
+  // an audiobook playing meanwhile: its mini player shows with the bars, above the bottom one
+  const [barHeight, setBarHeight] = useState(0);
+  useReportReaderBars(chrome, barHeight);
   const [sheet, setSheet] = useState<'toc' | 'look' | null>(null);
   const [toc, setToc] = useState<TocItem[]>([]);
   const [goto, setGoto] = useState<{ to: string; n: number } | null>(null);
@@ -173,6 +177,7 @@ export default function ReadBook() {
             </View>
           </View>
           <View
+            onLayout={(e) => setBarHeight(Math.round(e.nativeEvent.layout.height))}
             className="absolute inset-x-0 bottom-0 gap-2 border-t-hairline border-border bg-background px-5 pt-3"
             style={{ paddingBottom: insets.bottom + 12 }}>
             <View className="flex-row items-center gap-3">

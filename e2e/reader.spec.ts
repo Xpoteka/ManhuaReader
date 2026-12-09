@@ -1044,6 +1044,109 @@ test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps
   await expect(page.getByTestId('mini-player')).toHaveCount(0);
 });
 
+test('audiobooks: the text to read along, and the mini player on every screen while a book plays', async ({ page }, info) => {
+  const books: { id: number; kind: string; title: string }[] = await api('/api/books');
+  for (const b of books) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
+  // this audiobook is in the library as an ebook too (e2e/seed.mts); Two Discs is not
+  const audio = books.find((b) => b.kind === 'audiobook' && b.title === "Carl's Doomsday Scenario")!;
+  const discs = books.find((b) => b.kind === 'audiobook' && b.title === 'Two Discs')!;
+  const text = await api(`/api/books/${audio.id}/text`);
+  expect(text.ebook.title).toBe("Carl's Doomsday Scenario");
+  expect(text.sections.map((s: { title: string }) => s.title)).toEqual(['Chapter 1', 'Chapter 2', 'Chapter 3']);
+  const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
+  const [ch1] = (await api(`/api/series/${tower.id}`)).chapter_list.map((c: { id: number }) => c.id);
+
+  await signIn(page);
+  await library(page, 'server');
+  await page.getByTestId('library').getByTestId(`book-${audio.id}`).click();
+  await page.getByTestId('book-open').click();
+  await expect(page.getByTestId('player-chapter')).toBeVisible();
+  await expect(page.getByTestId('mini-player')).toHaveCount(0); // the player itself needs none
+
+  // Text: the chapter being read, the line it has reached marked, moving on while it plays
+  await expect(page.getByTestId('player-text-panel')).toHaveCount(0);
+  await page.getByTestId('player-text').click();
+  await expect(page.getByTestId('text-note')).toContainText('estimate');
+  await expect(page.getByTestId('text-scroll')).toContainText('Paragraph 1 of chapter');
+  await expect(page.getByTestId('player-title')).toHaveText("Carl's Doomsday Scenario");
+  const marked = page.getByTestId('text-scroll').locator('[aria-current="true"]');
+  const line = async () =>
+    Number(
+      (
+        (await marked
+          .first()
+          .getAttribute('data-testid', { timeout: 2000 })
+          .catch(() => null)) ?? 'text-line--1'
+      ).replace('text-line-', ''),
+    );
+  await expect.poll(line, { timeout: 15_000 }).toBeGreaterThan(2);
+  await page.getByTestId('player-toggle').click(); // pause, so the place holds still
+  await expect(page.getByTestId('player-toggle')).toHaveAccessibleName('Play');
+  // a tap on a line goes there
+  await page.getByTestId('text-line-20').scrollIntoViewIfNeeded();
+  await page.getByTestId('text-line-20').click();
+  await expect.poll(line).toBeGreaterThanOrEqual(19);
+  expect(await line()).toBeLessThanOrEqual(21);
+  // scrolling by hand stops the following; the button takes it up again
+  await expect(page.getByTestId('text-follow')).toHaveCount(0);
+  await page.getByTestId('text-scroll').hover();
+  await page.mouse.wheel(0, -200);
+  await expect(page.getByTestId('text-follow')).toBeVisible();
+  await page.getByTestId('text-follow').click();
+  await expect(page.getByTestId('text-follow')).toHaveCount(0);
+  await expect(marked.first()).toBeInViewport();
+  // on a phone the text takes the cover's place; on a wide screen it stands beside the player
+  const panel = (await page.getByTestId('player-text-panel').boundingBox())!;
+  const view = page.viewportSize()!;
+  if (info.project.name === 'desktop') expect(panel.x).toBeGreaterThan(view.width * 0.4);
+  else expect(panel.width).toBe(view.width);
+
+  // the mini player: on the book's page, in the Library, on a series page, in the search, in a reader with its bars
+  await page.getByTestId('player-back').click();
+  await expect(page.getByTestId('book-title')).toBeVisible();
+  await expect(page.getByTestId('mini-player')).toBeVisible();
+  await page.getByTestId('book-back').click();
+  await expect(page.getByTestId('mini-player')).toBeVisible();
+  await tile(page, 'Tower of Tests').click();
+  await expect(page.getByTestId('series-title')).toHaveText('Tower of Tests');
+  await expect(page.getByTestId('mini-player')).toBeVisible();
+  await page.getByTestId(`chapter-${ch1}`).click();
+  await expect(page.getByTestId('vertical-reader')).toBeVisible();
+  await expect(page.getByTestId('page-indicator')).toBeVisible();
+  await expect(page.getByTestId('mini-player')).toBeVisible();
+  // above the reader's bottom bar, never on it
+  const bar = (await page.getByTestId('page-indicator').boundingBox())!;
+  const mini = (await page.getByTestId('mini-player').boundingBox())!;
+  expect(mini.y + mini.height).toBeLessThanOrEqual(bar.y);
+  const box = (await page.getByTestId('vertical-reader').boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2); // the bars go, and the mini player with them
+  await expect(page.getByTestId('page-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('mini-player')).toHaveCount(0);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.getByTestId('mini-player')).toBeVisible();
+  await page.getByTestId('reader-close').click();
+  await page.getByTestId('series-back').click();
+  await page.getByTestId('nav-search').click();
+  await expect(page.getByTestId('app-search')).toBeVisible();
+  // a phone's search draws it above its field (the keyboard lifts both); a wide screen keeps the card in the corner
+  await expect(page.getByTestId(info.project.name === 'desktop' ? 'mini-player' : 'mini-player-search')).toBeVisible();
+  await expect(page.getByTestId(info.project.name === 'desktop' ? 'mini-player-search' : 'mini-player')).toHaveCount(0);
+  await page.getByTestId('search-close').click();
+
+  // back in the player from the mini player: the text is still on; an audiobook without its ebook says what is missing
+  await page.getByTestId('mini-player').click();
+  await expect(page.getByTestId('text-scroll')).toBeVisible();
+  await page.getByTestId('player-back').click();
+  await page.getByTestId('mini-close').click();
+  await expect(page.getByTestId('mini-player')).toHaveCount(0);
+  await page.getByTestId('library').getByTestId(`book-${discs.id}`).click();
+  await page.getByTestId('book-open').click();
+  await expect(page.getByTestId('text-none')).toContainText('No text for this audiobook yet');
+  await page.getByTestId('player-text').click();
+  await expect(page.getByTestId('text-none')).toHaveCount(0);
+  await expect(page.getByTestId('player-title')).toHaveText('Two Discs');
+});
+
 test('books: an admin sees book folders and the optional Chaptarr page', async ({ page }) => {
   await signIn(page);
   await settings(page, 'admin', 'library');

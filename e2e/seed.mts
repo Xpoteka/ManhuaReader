@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 
 import { hashPassword } from '../server/auth.ts';
 import { openDb } from '../server/db.ts';
-import { makeBookLibrary } from '../server/test/bookfixtures.ts';
+import { epub, makeBookLibrary } from '../server/test/bookfixtures.ts';
 import { comicInfo, png, sidecar, writeJson, zip } from '../server/test/fixtures.ts';
 
 export const USER = 'reader';
@@ -34,7 +34,17 @@ const SERIES: {
   penciller?: string;
   genre?: string;
 }[] = [
-  { title: 'Tower of Tests', size: [720, 1800], chapters: 3, pages: 4, adult: false, out: 400, writer: 'Writer A', penciller: 'Artist B', genre: 'Action, Fantasy' },
+  {
+    title: 'Tower of Tests',
+    size: [720, 1800],
+    chapters: 3,
+    pages: 4,
+    adult: false,
+    out: 400,
+    writer: 'Writer A',
+    penciller: 'Artist B',
+    genre: 'Action, Fantasy',
+  },
   { title: 'Paged Saga', size: [800, 1200], chapters: 2, pages: 5, adult: false, out: 2, writer: 'Writer A', genre: 'Action' },
   { title: 'Night Garden', size: [720, 1600], chapters: 1, pages: 2, adult: true, out: 1, writer: 'Writer A' },
   { title: 'Long Strip', size: [600, 3000], chapters: 2, pages: 3, adult: false, out: 0 }, // pages much longer than a screen
@@ -60,7 +70,20 @@ async function main(root: string) {
       }));
       writeFileSync(
         join(folder, file),
-        zip([...pages, { name: 'ComicInfo.xml', data: comicInfo({ series: s.title, number: n, age: s.adult ? 'Adults Only 18+' : undefined, writer: s.writer, penciller: s.penciller, genre: s.genre }) }]),
+        zip([
+          ...pages,
+          {
+            name: 'ComicInfo.xml',
+            data: comicInfo({
+              series: s.title,
+              number: n,
+              age: s.adult ? 'Adults Only 18+' : undefined,
+              writer: s.writer,
+              penciller: s.penciller,
+              genre: s.genre,
+            }),
+          },
+        ]),
       );
       // "downloaded" one after the other, the last chapters most recently: 13 hours apart, so a series' last
       // chapter is always today and the one two before it never is, whatever time the tests run. Series are
@@ -77,6 +100,10 @@ async function main(root: string) {
   }
   // books and audiobooks (1.6.0), laid out the way Chaptarr does it
   makeBookLibrary(join(root, 'books'));
+  // an audiobook there that is also here as an ebook: its text to read along while listening (1.16.0)
+  const ebook = join(root, 'books', 'Matt Dinniman', "Carl's Doomsday Scenario");
+  mkdirSync(ebook, { recursive: true });
+  writeFileSync(join(ebook, 'carls-doomsday-scenario.epub'), epub({ title: "Carl's Doomsday Scenario", author: 'Matt Dinniman', chapters: 3 }));
   // ManhuaReader 0.9: its database before 1.0.0
   const db = openDb(join(root, 'reader', 'reader.db'), 5);
   db.prepare("INSERT INTO users (id, username, password_hash, role, allow_adult, created_at) VALUES (1, ?, ?, 'admin', 1, '2026-12-01T00:00:00Z')").run(

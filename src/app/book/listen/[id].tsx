@@ -2,12 +2,16 @@
  * The audiobook player (1.6.0): the cover, the chapter playing, a seek bar over the whole book (or the
  * chapter), play and pause, skip back and forward, previous and next chapter, speed, the sleep timer and
  * the chapter list. Playing goes on when the page closes: the MiniPlayer keeps it at hand.
+ *
+ * Text (1.16.0) shows the book's text to read along (BookText): on a phone it takes the cover's place,
+ * with the book in one line above it and the controls below; on a wide screen it stands beside the player.
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { type LayoutChangeEvent, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BookText } from '@/components/books/BookText';
 import { BookCover } from '@/components/books/BookTile';
 import { SheetFrame, SheetScroll } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
@@ -15,6 +19,7 @@ import { Button, IconButton } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { names } from '@/lib/books';
+import { WIDE_SCREEN } from '@/lib/layout';
 import { clock, usePlayer } from '@/lib/player';
 import { usePrefs } from '@/lib/prefs';
 import { useApi } from '@/lib/useApi';
@@ -108,6 +113,121 @@ export default function Listen() {
       : 'Sleep';
   const skip = prefs.skipSeconds || 30;
 
+  const text = prefs.playerText;
+  const wide = width >= WIDE_SCREEN;
+  const seekTo = (time: number) => (here ? player.seek(time) : player.play(b, time));
+  const byline = [names(b.authors), b.narrators.length ? `read by ${names(b.narrators)}` : null].filter(Boolean).join(', ');
+
+  const controls = (
+    <>
+      <View className="w-full max-w-[560px] gap-1">
+        <SeekBar testID="player-seek" value={Math.max(0, Math.min(1, barValue))} onSeek={(f) => player.seek(barFrom + f * (barTo - barFrom))} />
+        <View className="flex-row justify-between">
+          <Text variant="caption" className="tabular-nums text-muted-foreground" testID="player-time">
+            {clock(pos - barFrom)}
+          </Text>
+          <Pressable onPress={() => setMode(mode === 'chapter' ? 'book' : 'chapter')} testID="player-mode" disabled={!chapter}>
+            <Text variant="caption" className="text-muted-foreground">
+              {useChapter ? 'This chapter' : 'Whole book'}
+            </Text>
+          </Pressable>
+          <Text variant="caption" className="tabular-nums text-muted-foreground" testID="player-left">
+            -{clock(Math.max(0, barTo - pos))}
+          </Text>
+        </View>
+      </View>
+      <View className="flex-row items-center gap-4">
+        <IconButton
+          icon="skip-back"
+          label="Previous chapter"
+          testID="player-prev"
+          disabled={ch <= 0 && pos - chStart < 3}
+          onPress={() => player.seek(pos - chStart > 3 || ch <= 0 ? chStart : b.chapters[ch - 1].start)}
+        />
+        <Pressable
+          onPress={() => player.skip(-skip)}
+          testID="player-back30"
+          accessibilityLabel={`Back ${skip} seconds`}
+          className="h-12 w-12 items-center justify-center rounded-full active:bg-accent">
+          <Text variant="ui-strong">-{skip}</Text>
+        </Pressable>
+        <Pressable
+          testID="player-toggle"
+          onPress={() => (here ? player.toggle() : player.play(b))}
+          accessibilityLabel={here && player.playing ? 'Pause' : 'Play'}
+          className="h-[72px] w-[72px] items-center justify-center rounded-full bg-seal active:opacity-85">
+          <Icon name={here && player.playing ? 'pause' : 'play'} size={32} className="text-seal-foreground" />
+        </Pressable>
+        <Pressable
+          onPress={() => player.skip(skip)}
+          testID="player-fwd30"
+          accessibilityLabel={`Forward ${skip} seconds`}
+          className="h-12 w-12 items-center justify-center rounded-full active:bg-accent">
+          <Text variant="ui-strong">+{skip}</Text>
+        </Pressable>
+        <IconButton
+          icon="skip-forward"
+          label="Next chapter"
+          testID="player-next"
+          disabled={ch < 0 || ch >= b.chapters.length - 1}
+          onPress={() => player.seek(b.chapters[ch + 1].start)}
+        />
+      </View>
+      <View className="flex-row flex-wrap justify-center gap-3">
+        <Button variant="outline" size="sm" testID="player-speed" onPress={() => setSheet('speed')}>
+          <Icon name="clock" size={16} />
+          <Text>{`${player.rate}×`}</Text>
+        </Button>
+        <Button
+          variant={player.sleep.until || player.sleep.chapterEnd ? 'default' : 'outline'}
+          size="sm"
+          testID="player-sleep"
+          onPress={() => setSheet('sleep')}>
+          <Icon name="moon" size={16} className={player.sleep.until || player.sleep.chapterEnd ? 'text-primary-foreground' : undefined} />
+          <Text>{sleepText}</Text>
+        </Button>
+        <Button
+          variant={text ? 'default' : 'outline'}
+          size="sm"
+          testID="player-text"
+          aria-pressed={text}
+          accessibilityLabel={text ? 'Hide the text' : 'Show the text'}
+          onPress={() => update({ playerText: !text })}>
+          <Icon name="text" size={16} className={text ? 'text-primary-foreground' : undefined} />
+          <Text>Text</Text>
+        </Button>
+      </View>
+      {player.error && here ? (
+        <Text variant="ui" className="text-destructive">
+          {player.error}
+        </Text>
+      ) : null}
+    </>
+  );
+
+  /** The player as it always was: the cover, the book, the chapter, the controls. */
+  const full = (
+    <ScrollView className="flex-1" contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 24, paddingBottom: insets.bottom + 24, gap: 20 }}>
+      <BookCover b={b} style={{ width: text && wide ? Math.min(coverW, width / 2 - 96) : coverW }} />
+      <View className="w-full max-w-[560px] items-center gap-1">
+        <Text variant="heading" className="text-center" numberOfLines={2} testID="player-title">
+          {b.title}
+        </Text>
+        <Text variant="muted" className="text-center" numberOfLines={1}>
+          {byline}
+        </Text>
+        {chapter ? (
+          <Text variant="ui-strong" className="mt-1 text-center text-seal" numberOfLines={1} testID="player-chapter">
+            {chapter.title}
+          </Text>
+        ) : null}
+      </View>
+      {controls}
+    </ScrollView>
+  );
+
+  const panel = <BookText book={b} position={pos} onSeek={seekTo} />;
+
   return (
     <View className="flex-1 bg-background" testID="player">
       <View style={{ paddingTop: insets.top }}>
@@ -119,94 +239,38 @@ export default function Listen() {
           ) : null}
         </View>
       </View>
-      <ScrollView contentContainerStyle={{ alignItems: 'center', paddingHorizontal: 24, paddingBottom: insets.bottom + 24, gap: 20 }}>
-        <BookCover b={b} style={{ width: coverW }} />
-        <View className="w-full max-w-[560px] items-center gap-1">
-          <Text variant="heading" className="text-center" numberOfLines={2} testID="player-title">
-            {b.title}
-          </Text>
-          <Text variant="muted" className="text-center" numberOfLines={1}>
-            {[names(b.authors), b.narrators.length ? `read by ${names(b.narrators)}` : null].filter(Boolean).join(', ')}
-          </Text>
-          {chapter ? (
-            <Text variant="ui-strong" className="mt-1 text-center text-seal" numberOfLines={1} testID="player-chapter">
-              {chapter.title}
-            </Text>
-          ) : null}
-        </View>
-        <View className="w-full max-w-[560px] gap-1">
-          <SeekBar testID="player-seek" value={Math.max(0, Math.min(1, barValue))} onSeek={(f) => player.seek(barFrom + f * (barTo - barFrom))} />
-          <View className="flex-row justify-between">
-            <Text variant="caption" className="tabular-nums text-muted-foreground" testID="player-time">
-              {clock(pos - barFrom)}
-            </Text>
-            <Pressable onPress={() => setMode(mode === 'chapter' ? 'book' : 'chapter')} testID="player-mode" disabled={!chapter}>
-              <Text variant="caption" className="text-muted-foreground">
-                {useChapter ? 'This chapter' : 'Whole book'}
-              </Text>
-            </Pressable>
-            <Text variant="caption" className="tabular-nums text-muted-foreground" testID="player-left">
-              -{clock(Math.max(0, barTo - pos))}
-            </Text>
+      {!text ? (
+        full
+      ) : wide ? (
+        <View className="flex-1 flex-row">
+          {full}
+          <View className="flex-1 pr-6" style={{ paddingBottom: insets.bottom + 24 }}>
+            <View className="mx-auto w-full max-w-[640px] flex-1 overflow-hidden rounded-xl border-rule border-keyline bg-card" testID="player-text-panel">
+              {panel}
+            </View>
           </View>
         </View>
-        <View className="flex-row items-center gap-4">
-          <IconButton
-            icon="skip-back"
-            label="Previous chapter"
-            testID="player-prev"
-            disabled={ch <= 0 && pos - chStart < 3}
-            onPress={() => player.seek(pos - chStart > 3 || ch <= 0 ? chStart : b.chapters[ch - 1].start)}
-          />
-          <Pressable
-            onPress={() => player.skip(-skip)}
-            testID="player-back30"
-            accessibilityLabel={`Back ${skip} seconds`}
-            className="h-12 w-12 items-center justify-center rounded-full active:bg-accent">
-            <Text variant="ui-strong">-{skip}</Text>
-          </Pressable>
-          <Pressable
-            testID="player-toggle"
-            onPress={() => (here ? player.toggle() : player.play(b))}
-            accessibilityLabel={here && player.playing ? 'Pause' : 'Play'}
-            className="h-[72px] w-[72px] items-center justify-center rounded-full bg-seal active:opacity-85">
-            <Icon name={here && player.playing ? 'pause' : 'play'} size={32} className="text-seal-foreground" />
-          </Pressable>
-          <Pressable
-            onPress={() => player.skip(skip)}
-            testID="player-fwd30"
-            accessibilityLabel={`Forward ${skip} seconds`}
-            className="h-12 w-12 items-center justify-center rounded-full active:bg-accent">
-            <Text variant="ui-strong">+{skip}</Text>
-          </Pressable>
-          <IconButton
-            icon="skip-forward"
-            label="Next chapter"
-            testID="player-next"
-            disabled={ch < 0 || ch >= b.chapters.length - 1}
-            onPress={() => player.seek(b.chapters[ch + 1].start)}
-          />
-        </View>
-        <View className="flex-row flex-wrap justify-center gap-3">
-          <Button variant="outline" size="sm" testID="player-speed" onPress={() => setSheet('speed')}>
-            <Icon name="clock" size={16} />
-            <Text>{`${player.rate}×`}</Text>
-          </Button>
-          <Button
-            variant={player.sleep.until || player.sleep.chapterEnd ? 'default' : 'outline'}
-            size="sm"
-            testID="player-sleep"
-            onPress={() => setSheet('sleep')}>
-            <Icon name="moon" size={16} className={player.sleep.until || player.sleep.chapterEnd ? 'text-primary-foreground' : undefined} />
-            <Text>{sleepText}</Text>
-          </Button>
-        </View>
-        {player.error && here ? (
-          <Text variant="ui" className="text-destructive">
-            {player.error}
-          </Text>
-        ) : null}
-      </ScrollView>
+      ) : (
+        <>
+          <View className="flex-row items-center gap-3 px-4 pb-2">
+            <BookCover b={b} small style={{ width: 44 }} />
+            <View className="min-w-0 flex-1">
+              <Text variant="ui-strong" numberOfLines={1} testID="player-title">
+                {b.title}
+              </Text>
+              <Text variant="caption" numberOfLines={1} className={chapter ? 'font-strong text-seal' : 'text-muted-foreground'} testID="player-chapter">
+                {chapter ? chapter.title : byline}
+              </Text>
+            </View>
+          </View>
+          <View className="flex-1 border-y-hairline border-border" testID="player-text-panel">
+            {panel}
+          </View>
+          <View className="items-center gap-3 px-6 pt-2" style={{ paddingBottom: insets.bottom + 16 }}>
+            {controls}
+          </View>
+        </>
+      )}
       <SheetFrame visible={sheet === 'chapters'} onClose={() => setSheet(null)} testID="chapters-sheet">
         <Text variant="subheading" className="px-5 pb-2 pt-4">
           Chapters

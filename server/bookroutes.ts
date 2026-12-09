@@ -7,6 +7,7 @@ import type { ServerResponse } from 'node:http';
 
 import type { User } from './auth.ts';
 import { type Book, type BookKind, Books } from './books.ts';
+import { alignText, readEpubText, type TextSection } from './booktext.ts';
 import type { Chaptarr } from './chaptarr.ts';
 import { type Db, nowIso } from './db.ts';
 import { ebookType } from './ebook.ts';
@@ -70,6 +71,32 @@ const norm = (s: string) =>
     .normalize('NFKD')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+
+/** The ways a book's title is written: as it is, without "(Unabridged)" and the like, and with its subtitle. */
+function titleForms(b: Book): Set<string> {
+  const out = new Set([norm(b.title), norm(b.title.replace(/\s*[([][^)\]]*[)\]]\s*/g, ' '))]);
+  if (b.subtitle) out.add(norm(`${b.title} ${b.subtitle}`));
+  // "A Parade of Horribles: Dungeon Crawler Carl, Book 8" is "A Parade of Horribles" when what follows only places it
+  const m = /^(.+?)\s*(?::|\s[-–—]\s)\s*(.+)$/.exec(b.title);
+  if (m && (/\b(book|volume|vol|part|band|buch)\s*\d+\b|\ba novel\b|\bunabridged\b/i.test(m[2]) || (b.series && norm(m[2]).includes(norm(b.series)))))
+    out.add(norm(m[1]));
+  out.delete('');
+  return out;
+}
+
+/** The same book in two forms (an ebook and its audiobook): a title in common, and an author when both name one. */
+export function sameBook(a: Book, b: Book): boolean {
+  const forms = titleForms(a);
+  if (![...titleForms(b)].some((t) => forms.has(t))) return false;
+  const authors = new Set(a.authors.map(norm));
+  return !authors.size || !b.authors.length || b.authors.some((x) => authors.has(norm(x)));
+}
+
+export type BookText = {
+  /** The ebook the text is from (null: the library has none of this audiobook). */
+  ebook: { id: number; title: string } | null;
+  sections: TextSection[];
+};
 
 /** Sends a file with Range support (audio and big ebooks), or the whole of it. */
 export function sendFile(ctx: Ctx, path: string, size: number, type: string, opts: { download?: string; cache?: string } = {}): typeof HANDLED {
@@ -206,11 +233,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const shelf = bookShelf(db, ctx.user.id);
     const p = progress.get(b.id);
     // the same book in the other form (an ebook's audiobook): same title and an author in common
-    const title = norm(b.title);
-    const authors = new Set(b.authors.map(norm));
-    const others = visible(ctx.user).filter(
-      (o) => o.id !== b.id && o.kind !== b.kind && norm(o.title) === title && (!authors.size || o.authors.some((a) => authors.has(norm(a)))),
-    );
+    const others = visible(ctx.user).filter((o) => o.id !== b.id && o.kind !== b.kind && sameBook(b, o));
     const seriesBooks = b.series
       ? visible(ctx.user)
           .filter((o) => o.id !== b.id && o.kind === b.kind && o.series && norm(o.series) === norm(b.series!))
@@ -259,6 +282,37 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const cached = chaptarr.cachedCover(id);
     if (cached) return send(cached, 'image/jpeg');
     throw new HttpError(404, 'No cover');
+  });
+
+  /**
+   * An audiobook's text to read along (1.16.0): the same book's EPUB from the library, each line with the
+   * time it is read at (an estimate, see booktext.ts). No such ebook: `ebook` is null and there are no sections.
+   */
+  const texts = new Map<string, TextSection[]>();
+  router.get('/api/books/:id/text', 'user', (ctx): BookText => {
+    const b = bookOr404(ctx.user, int(ctx.params.id, 'id'));
+    if (b.kind !== 'audiobook') throw new HttpError(400, 'Only an audiobook has a text to read along');
+    for (const e of visible(ctx.user)) {
+      if (e.kind !== 'ebook' || !sameBook(b, e)) continue;
+      const w = books.where(e.id);
+      const index = w?.files.findIndex((f) => f.format === 'epub') ?? -1;
+      const file = index >= 0 ? books.filePath(e.id, index) : null;
+      if (!w || !file) continue;
+      // kept while both books' files stay the same; the last few books only
+      const key = JSON.stringify([b.id, b.duration, b.chapters, e.id, w.files[index].size, w.files[index].mtime]);
+      let sections = texts.get(key);
+      if (!sections) {
+        try {
+          sections = alignText(b.chapters, b.duration ?? 0, readEpubText(file.path));
+        } catch {
+          sections = []; // a damaged EPUB: no text
+        }
+        if (texts.size >= 4) texts.delete(texts.keys().next().value!);
+        texts.set(key, sections);
+      }
+      if (sections.length) return { ebook: { id: e.id, title: e.title }, sections };
+    }
+    return { ebook: null, sections: [] };
   });
 
   /** A file of the book: streamed with Range for players; ?download=1 to save it. */
