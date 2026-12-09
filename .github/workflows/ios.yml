@@ -12,11 +12,12 @@ on:
     types: [published]
   workflow_dispatch:
   pull_request:
-    paths: ["app.json", "package.json", "package-lock.json", ".github/workflows/ios.yml", ".github/scripts/asc-signing.mjs"]
+    paths: ["app.json", "package.json", "package-lock.json", ".github/workflows/ios.yml", ".github/scripts/asc-signing.mjs", ".github/scripts/asc-api.mjs"]
 
 jobs:
   ios:
-    runs-on: macos-26
+    # Xcode 27 and the iOS 27 SDK, which Apple asks of every upload from April 2027 (ITMS-90725).
+    runs-on: xcode-27
     timeout-minutes: 60
     env:
       HAS_SECRETS: ${{ secrets.ASC_KEY_P8_BASE64 != '' && secrets.APPLE_TEAM_ID != '' }}
@@ -29,6 +30,7 @@ jobs:
       - run: npm ci
       - name: Build number from the run number
         run: node -e "const f='app.json',j=require('./'+f);j.expo.ios.buildNumber=String(process.env.GITHUB_RUN_NUMBER);require('fs').writeFileSync(f,JSON.stringify(j,null,2))"
+      - run: xcodebuild -version && xcodebuild -showsdks | grep -i ios
       - run: npx expo prebuild -p ios
       - name: Compile check (no signing)
         if: env.HAS_SECRETS != 'true'
