@@ -1,8 +1,8 @@
 /** ManhuaScraper, optional (1.0.0): the connection, requests for new series, what is still downloading, the release calendar. */
 import assert from 'node:assert/strict';
-import { after, before, beforeEach, describe, test } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 
-import { fakeMeta, type FakeMeta, fakeScraper, type FakeScraper, SCRAPER_KEY } from './fakemeta.ts';
+import { DEX_COVER, DOT_PNG, fakeMeta, type FakeMeta, fakeScraper, type FakeScraper, SCRAPER_KEY } from './fakemeta.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
 
 let meta: FakeMeta;
@@ -161,5 +161,155 @@ describe('requests', () => {
     const made = await r.call('POST', '/api/requests', { token: reader, body: { indexer_id: '50003', title: 'Tower of Tests' } });
     assert.deepEqual([made.body.status, made.body.series_id], ['available', 3]);
     assert.equal((await r.call('GET', '/api/discover?q=tower', { token: reader })).body[0].series_id, 3);
+  });
+});
+
+describe('asking across the sites ManhuaScraper uses (1.18.0)', () => {
+  const DEX_1 = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const DEX_2 = 'aaaaaaaa-0000-4000-8000-000000000002';
+  type Row = { indexer: string; indexer_id: string; title: string; source: string; also: string[]; [k: string]: any };
+  const find = async (q: string, token: string) => await r.call('GET', `/api/discover?q=${encodeURIComponent(q)}&sources=all`, { token });
+
+  afterEach(() => {
+    scraper.down.clear();
+  });
+
+  test('one list from every site: the same series once, a novel apart, 18+ only for those who see it', async () => {
+    const found = await find('lone', reader);
+    assert.equal(found.status, 200);
+    assert.deepEqual(
+      (found.body.results as Row[]).map((x) => [x.indexer, x.indexer_id, x.title, x.source, x.also]),
+      [
+        ['mangaupdates', '60001', 'Lone Folder', 'MangaUpdates', ['MangaDex']],
+        ['mangaupdates', '60002', 'Lone Folder', 'MangaUpdates', []],
+        ['mangadex', DEX_2, 'Lone Wolf, Only on Dex', 'MangaDex', []],
+      ],
+    );
+    assert.deepEqual(found.body.sources, [
+      { key: 'mangaupdates', name: 'MangaUpdates', ok: true, found: 2 },
+      { key: 'mangadex', name: 'MangaDex', ok: true, found: 2 },
+      { key: 'pornhwadb', name: 'PornhwaDB', ok: true, found: 0 },
+    ]);
+    assert.equal(found.body.own, false);
+    // what the first site doesn't say, the second fills in
+    const first = found.body.results[0];
+    assert.deepEqual([first.cover, first.latest_chapter, first.description], ['https://cdn.mangaupdates.com/image/i60001.jpg', 88, 'A folder, alone.']);
+    await r.call('PUT', '/api/me', { token: admin, body: { show_adult: true } });
+    const all = (await find('lone', admin)).body;
+    assert.deepEqual(
+      (all.results as Row[]).filter((x) => x.adult).map((x) => [x.indexer, x.indexer_id, x.source]),
+      [['pornhwadb', 'lone-night', 'PornhwaDB']],
+    );
+    assert.equal(all.sources[2].found, 1);
+    // the page learns where it looks before a search
+    assert.deepEqual(
+      (await r.call('GET', '/api/requests', { token: reader })).body.sources.map((x: { name: string }) => x.name),
+      ['MangaUpdates', 'MangaDex', 'PornhwaDB'],
+    );
+  });
+
+  test('a series of another site is asked for on that site, and its picture comes through this server', async () => {
+    const hit = ((await find('wolf', reader)).body.results as Row[])[0];
+    assert.equal(hit.cover, `/api/discover/cover?indexer=mangadex&url=${encodeURIComponent(DEX_COVER)}`);
+    const pic = await fetch(`${r.url}${hit.cover}&token=${reader}`);
+    assert.deepEqual([pic.status, pic.headers.get('content-type')], [200, 'image/png']);
+    assert.equal((await pic.arrayBuffer()).byteLength, DOT_PNG.length);
+    assert.equal((await fetch(`${r.url}${hit.cover}`)).status, 401);
+    assert.equal(
+      (await fetch(`${r.url}/api/discover/cover?indexer=mangadex&url=${encodeURIComponent('https://elsewhere.test/x.jpg')}&token=${reader}`)).status,
+      404,
+    );
+    assert.equal((await fetch(`${r.url}/api/discover/cover?indexer=mangadex&url=${encodeURIComponent('http://127.0.0.1/x.jpg')}&token=${reader}`)).status, 404);
+
+    const made = await r.call('POST', '/api/requests', {
+      token: reader,
+      body: { indexer: hit.indexer, indexer_id: hit.indexer_id, title: hit.title, cover: hit.cover, year: hit.year, type: hit.type },
+    });
+    assert.deepEqual([made.status, made.body.status, made.body.indexer], [201, 'pending', 'mangadex']);
+    assert.equal(((await find('wolf', admin)).body.results as Row[])[0].request.status, 'pending');
+    await r.call('PUT', `/api/requests/${made.body.id}`, { token: admin, body: { status: 'approved' } });
+    assert.deepEqual(scraper.added, [{ indexer: 'mangadex', indexer_id: DEX_2, monitor: 'all' }]);
+    // 18+ sites too, for an account that may; names that are no site's are refused
+    const spicy = await r.call('POST', '/api/requests', {
+      token: admin,
+      body: { indexer: 'pornhwadb', indexer_id: 'lone-night', title: 'Lone Night', adult: true },
+    });
+    assert.equal(spicy.body.status, 'approved');
+    assert.deepEqual(scraper.added[1], { indexer: 'pornhwadb', indexer_id: 'lone-night', monitor: 'all' });
+    for (const indexer of ['Manga Dex', 'chaptarr-video', '../x', ''])
+      assert.equal((await r.call('POST', '/api/requests', { token: reader, body: { indexer, indexer_id: '1', title: 'Bad' } })).status, 400, indexer);
+  });
+
+  test('an ask under one site shows on the row of the other; what ManhuaScraper has is not asked for twice', async () => {
+    // asked under its MangaDex id (an older search, or the other site was away): the merged row knows
+    await r.call('POST', '/api/requests', { token: reader, body: { indexer: 'mangadex', indexer_id: DEX_1, title: 'Solitary Directory' } });
+    const first = ((await find('lone', reader)).body.results as Row[])[0];
+    assert.deepEqual([first.indexer, first.request?.status, first.request?.mine], ['mangaupdates', 'pending', true]);
+    // Tower of Tests is ManhuaScraper's series 3 and here; Queued Tower is only in ManhuaScraper so far
+    const towers = (await find('tower', reader)).body.results as Row[];
+    assert.deepEqual(towers.map((x) => [x.title, x.series_id, x.in_scraper]).sort(), [
+      ['Queued Tower', null, true],
+      ['Tower of Tests', 3, true],
+    ]);
+  });
+
+  test('a pasted link is answered once, by its own site', async () => {
+    scraper.catalogue.mangadex.push({ indexer_id: 'link-1', title: 'https://mangadex.org/title/link-1', alt_titles: [], year: null, type: null });
+    const found = (await find('https://mangadex.org/title/link-1', reader)).body;
+    scraper.catalogue.mangadex.pop();
+    assert.deepEqual(
+      (found.results as Row[]).map((x) => [x.indexer, x.indexer_id, x.source]),
+      [['mangadex', 'link-1', 'MangaDex']],
+    );
+  });
+
+  test('a site that is away is left out and named; ManhuaScraper away: MangaUpdates on our own', async () => {
+    scraper.down.add('mangadex');
+    const part = (await find('lone', reader)).body;
+    assert.deepEqual(
+      (part.results as Row[]).map((x) => x.indexer_id),
+      ['60001', '60002'],
+    );
+    assert.deepEqual(part.results[0].also, []);
+    assert.deepEqual(
+      part.sources.map((x: { name: string; ok: boolean }) => [x.name, x.ok]),
+      [
+        ['MangaUpdates', true],
+        ['MangaDex', false],
+        ['PornhwaDB', true],
+      ],
+    );
+    scraper.down.add('mangaupdates').add('pornhwadb');
+    const none = await find('lone', reader);
+    assert.equal(none.status, 502);
+    assert.match(none.body.detail, /did not answer/);
+    scraper.down.clear();
+
+    await r.call('PUT', '/api/settings', { token: admin, body: { scraper_url: 'http://127.0.0.1:1', scraper_api_key: SCRAPER_KEY } });
+    const own = (await find('lone', reader)).body;
+    assert.equal(own.own, true);
+    assert.deepEqual(
+      (own.results as Row[]).map((x) => [x.indexer, x.indexer_id, x.source]),
+      [['mangaupdates', '60001', 'MangaUpdates']],
+    );
+    assert.deepEqual((await r.call('GET', '/api/requests', { token: reader })).body.sources, []);
+    // a reader can still ask; the yes waits for ManhuaScraper
+    assert.equal(
+      (await r.call('POST', '/api/requests', { token: reader, body: { indexer: 'mangaupdates', indexer_id: '60001', title: 'Lone Folder' } })).status,
+      201,
+    );
+  });
+
+  test('apps before 1.18.0 still get MangaUpdates alone, as a list', async () => {
+    const old = await r.call('GET', '/api/discover?q=lone', { token: reader });
+    assert.ok(Array.isArray(old.body));
+    assert.deepEqual(
+      old.body.map((x: Row) => [x.indexer, x.indexer_id]),
+      [['mangaupdates', '60001']],
+    );
+    const bare = await readerServer({});
+    const t = (await twoUsers(bare)).reader;
+    assert.equal((await bare.call('GET', '/api/discover?q=lone&sources=all', { token: t })).status, 503);
+    await bare.close();
   });
 });

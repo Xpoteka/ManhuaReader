@@ -146,7 +146,7 @@ The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then
 - **Lists**: the reader's AniList and MyAnimeList (or a line saying an admin sets them up first).
 - **On this device** (apps): saved chapters with **Manage**, and **Tidy up after reading**.
 - **About**: the ManhuaReader server and its version, clearing the image cache (apps), the app's version.
-- **Admin**, a menu of its own: **Library folders** (add, remove, read now, counts, details look-ups, the 18+ default, the webhook for ManhuaScraper, series that need a match), **ManhuaScraper** (optional connection), **List sites**, **Users**, and **Requests** when ManhuaScraper is connected. Each opens its own page with Back to Admin.
+- **Admin**, a menu of its own: **Library folders** (add, remove, read now, counts, details look-ups, the 18+ default, the webhook for ManhuaScraper, series that need a match), **ManhuaScraper** (optional connection), **List sites**, **Users**, and **Requests** when ManhuaScraper or Chaptarr is connected. The Chaptarr and ManhuaScraper rows say whether they are connected. Each opens its own page with Back to Admin.
 
 ## Saved on this device (apps)
 
