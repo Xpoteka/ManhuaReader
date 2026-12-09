@@ -1,6 +1,10 @@
 name: iOS build to TestFlight
 
 # Builds the iOS app on a GitHub macOS runner and uploads it to TestFlight.
+# Only a release (ci.yml starts this for each new version) or a run started by hand
+# uploads. A pull request only checks that the app compiles: its build would carry a
+# version that main does not have yet, and TestFlight would offer that unmerged work
+# as the newest update, ahead of the releases.
 # Needs these repository secrets (see docs/ios-testflight.md):
 #   APPLE_TEAM_ID        10-character Team ID (developer.apple.com > Membership)
 #   ASC_KEY_ID           App Store Connect API key ID (Admin access: only Admin keys may
@@ -20,7 +24,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      HAS_SECRETS: ${{ secrets.ASC_KEY_P8_BASE64 != '' && secrets.APPLE_TEAM_ID != '' }}
+      UPLOAD: ${{ github.event_name != 'pull_request' && secrets.ASC_KEY_P8_BASE64 != '' && secrets.APPLE_TEAM_ID != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v7
@@ -32,15 +36,15 @@ jobs:
         run: node -e "const f='app.json',j=require('./'+f);j.expo.ios.buildNumber=String(process.env.GITHUB_RUN_NUMBER);require('fs').writeFileSync(f,JSON.stringify(j,null,2))"
       - run: xcodebuild -version && xcodebuild -showsdks | grep -i ios
       - run: npx expo prebuild -p ios
-      - name: Compile check (no signing)
-        if: env.HAS_SECRETS != 'true'
+      - name: Compile check (no signing, no upload)
+        if: env.UPLOAD != 'true'
         shell: bash  # bash -eo pipefail: a failing xcodebuild fails the step despite `| tail`
         run: |
-          echo "::notice::No App Store Connect secrets: only checking that the app compiles."
+          echo "::notice::Only checking that the app compiles: a pull request (or a repository without the App Store Connect secrets) uploads nothing to TestFlight."
           xcodebuild -workspace ios/ManhuaReader.xcworkspace -scheme ManhuaReader -configuration Release \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -20
       - name: Archive
-        if: env.HAS_SECRETS == 'true'
+        if: env.UPLOAD == 'true'
         shell: bash  # bash -eo pipefail: a failing xcodebuild fails the step despite `| tail`
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -57,7 +61,7 @@ jobs:
             -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             archive | tail -30
       - name: Distribution certificate and profile for this run
-        if: env.HAS_SECRETS == 'true'
+        if: env.UPLOAD == 'true'
         shell: bash
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -90,7 +94,7 @@ jobs:
           done
           rm -f "$d/key.pem" "$d/cert.p12"
       - name: Export and upload to TestFlight
-        if: env.HAS_SECRETS == 'true'
+        if: env.UPLOAD == 'true'
         shell: bash
         env:
           TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -119,7 +123,7 @@ jobs:
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" | tail -30
           echo "::notice::Uploaded build $GITHUB_RUN_NUMBER to App Store Connect. It shows in TestFlight after Apple's processing (about 10 to 30 minutes)."
       - name: Revoke this run's certificates and profile
-        if: always() && env.HAS_SECRETS == 'true'
+        if: always() && env.UPLOAD == 'true'
         shell: bash
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
