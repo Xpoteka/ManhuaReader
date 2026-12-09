@@ -276,7 +276,7 @@ const MIGRATIONS: string[] = [
    CREATE INDEX people_names_person ON people_names(person_id);`,
   // 11: 1.10.0. Asks for books and audiobooks (sent to Chaptarr): the author and their id at the source.
   `ALTER TABLE requests ADD COLUMN extra TEXT;`,
-  // 12: 1.18.0. Several accounts of one list site per reader: a link has its own id, and its entries hang
+  // 12: 1.19.0. Several accounts of one list site per reader: a link has its own id, and its entries hang
   // off that id instead of (reader, site). A link can also be for 18+ series only (only_adult).
   `ALTER TABLE trackers RENAME TO trackers_old;
    ALTER TABLE tracker_entries RENAME TO tracker_entries_old;

@@ -8,7 +8,7 @@
  *   wins. Chapters read elsewhere are marked read here (only those in the library).
  * - **Ratings**: 1 to 100 here; the side that changed since the last sync wins.
  *
- * A reader can link several accounts of the same site (1.18.0): each link is its own list, with its own
+ * A reader can link several accounts of the same site (1.19.0): each link is its own list, with its own
  * choices, and they all sync with the one library here. A link can leave 18+ series out, or be for 18+
  * series only (say, a second account kept for those).
  *
@@ -41,7 +41,7 @@ export type Content = 'all' | 'safe' | 'adult';
 export const CONTENTS: Content[] = ['all', 'safe', 'adult'];
 
 export type TrackerRow = {
-  /** The link's own id: a reader can have several accounts of one site (1.18.0). */
+  /** The link's own id: a reader can have several accounts of one site (1.19.0). */
   id: number;
   user_id: number;
   service: ServiceKey;
@@ -237,7 +237,7 @@ export class ListSync {
     return !!reg && !reg.endsWith(`/api/lists/${key}/callback`);
   }
 
-  /** The reader's first account on a site: what apps from before 1.18.0 mean by "the AniList link". */
+  /** The reader's first account on a site: what apps from before 1.19.0 mean by "the AniList link". */
   first(userId: number, key: ServiceKey): TrackerRow | null {
     return (this.db.prepare('SELECT * FROM trackers WHERE user_id = ? AND service = ? ORDER BY id LIMIT 1').get(userId, key) as TrackerRow | undefined) ?? null;
   }
@@ -253,7 +253,7 @@ export class ListSync {
 
   /**
    * The link a request means: its id ("7"), or a site's name ("anilist": the reader's first account there,
-   * as before 1.18.0). `link` is null when the site isn't linked.
+   * as before 1.19.0). `link` is null when the site isn't linked.
    */
   resolve(userId: number, ref: string): { key: ServiceKey; link: TrackerRow | null } {
     if (/^\d+$/.test(ref)) {
@@ -487,7 +487,7 @@ export class ListSync {
     for (const k of ['sync_progress', 'sync_ratings', 'add_to_list'] as const) {
       if (o[k] !== undefined) this.db.prepare(`UPDATE trackers SET ${k} = ? WHERE id = ?`).run(o[k] ? 1 : 0, linkId);
     }
-    // `sync_adult` is the switch of apps from before 1.18.0: on or off, never "18+ only".
+    // `sync_adult` is the switch of apps from before 1.19.0: on or off, never "18+ only".
     let content = o.content;
     if (content === undefined && o.sync_adult !== undefined && o.sync_adult !== !!row.sync_adult) content = o.sync_adult ? 'all' : 'safe';
     if (content !== undefined) {
@@ -991,7 +991,7 @@ export class ListSync {
 
   /**
    * What each linked list says about a series. `all`: one row per linked account (a site that isn't
-   * linked still gets its one row); otherwise one row per site, its first account, as before 1.18.0.
+   * linked still gets its one row); otherwise one row per site, its first account, as before 1.19.0.
    */
   async tracking(userId: number, seriesId: number, all = false) {
     const ids = this.library.seriesIds().find((s) => s.id === seriesId);
@@ -1033,7 +1033,7 @@ export class ListSync {
         content: row ? contentOf(row) : null,
         /** Nothing syncs for this series with this account: it is 18+ and those are left out ("adult"), or it isn't and the account is for 18+ only ("other"). */
         left_out: out ? (adult ? 'adult' : 'other') : null,
-        /** The same as `left_out`, as apps from before 1.18.0 read it. */
+        /** The same as `left_out`, as apps from before 1.19.0 read it. */
         adult_off: out,
       };
     });

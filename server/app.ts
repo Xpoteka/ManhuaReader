@@ -1639,7 +1639,7 @@ export function createApp(opts: AppOptions) {
   // ------------------------------------------------------------------ the reader's own lists (AniList, MyAnimeList) and ratings
 
   // `:service` in these addresses is a site ("anilist", "mal": the reader's first account there, which is all
-  // apps from before 1.18.0 know) or the id of one linked account ("7"), now that a site can be linked more than once.
+  // apps from before 1.19.0 know) or the id of one linked account ("7"), now that a site can be linked more than once.
   const serviceOf = (ctx: Ctx): ServiceKey => lists.service(ctx.params.service).key;
   /** The linked account an address means; 404 when the site isn't linked. */
   const linkOf = (ctx: Ctx): TrackerRow => {
@@ -1647,7 +1647,7 @@ export function createApp(opts: AppOptions) {
     if (!link) throw new HttpError(404, `${lists.services[key].name} isn't linked`);
     return link;
   };
-  /** `?accounts=1`: every linked account (1.18.0 apps); without it, one row per site as before. */
+  /** `?accounts=1`: every linked account (1.19.0 apps); without it, one row per site as before. */
   const everyAccount = (ctx: Ctx) => ['1', 'true'].includes(ctx.url.searchParams.get('accounts') ?? '');
   const contentIn = (v: unknown): Content | undefined => {
     if (v === undefined || v === null) return undefined;
@@ -1668,7 +1668,7 @@ export function createApp(opts: AppOptions) {
           .get(row.id, content, content) as { entries: number; matched: number | null })
       : null;
     return {
-      /** The linked account's id, for the addresses below (null: not linked) (1.18.0). */
+      /** The linked account's id, for the addresses below (null: not linked) (1.19.0). */
       id: row?.id ?? null,
       service: k,
       name: svc.name,
@@ -1677,7 +1677,7 @@ export function createApp(opts: AppOptions) {
       paste: lists.pasteMode(k),
       linked: !!row,
       account: row?.remote_name ?? null,
-      /** How many accounts of this site the reader linked (1.18.0). */
+      /** How many accounts of this site the reader linked (1.19.0). */
       accounts,
       linked_at: row?.linked_at ?? null,
       last_sync_at: row?.last_sync_at ?? null,
@@ -1689,7 +1689,7 @@ export function createApp(opts: AppOptions) {
       sync_progress: row ? !!row.sync_progress : true,
       sync_ratings: row ? !!row.sync_ratings : true,
       add_to_list: row ? !!row.add_to_list : true,
-      /** What syncs with this account: "all", "safe" (18+ series left out) or "adult" (18+ series only) (1.18.0). */
+      /** What syncs with this account: "all", "safe" (18+ series left out) or "adult" (18+ series only) (1.19.0). */
       content,
       sync_adult: row ? !!row.sync_adult : true,
     };

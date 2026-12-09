@@ -649,11 +649,11 @@ export type ReleaseCalendar = {
 /** The list sites a reader can link (ManhuaReader 0.9.0 and later). */
 export type ListService = 'anilist' | 'mal';
 export type ListStatus = 'reading' | 'planning' | 'completed' | 'paused' | 'dropped';
-/** What syncs with one linked account: everything, everything but 18+ series, or 18+ series only (1.18.0). */
+/** What syncs with one linked account: everything, everything but 18+ series, or 18+ series only (1.19.0). */
 export type ListContent = 'all' | 'safe' | 'adult';
 /**
- * Which linked account a call is about: its id (1.18.0, several accounts of one site), or the site, which
- * means the reader's first account there (and is all a server before 1.18.0 understands).
+ * Which linked account a call is about: its id (1.19.0, several accounts of one site), or the site, which
+ * means the reader's first account there (and is all a server before 1.19.0 understands).
  */
 export type ListRef = ListService | number;
 
@@ -731,13 +731,13 @@ export type ListSyncSummary = {
   rated_there: number;
   /** 18+ entries left alone (18+ switched off for this list). */
   skipped_adult?: number;
-  /** Entries that aren't 18+, left alone because this account is for 18+ only (1.18.0). */
+  /** Entries that aren't 18+, left alone because this account is for 18+ only (1.19.0). */
   skipped_other?: number;
 };
 
 /** One linked account (or a site not linked yet) for the signed-in reader: how it syncs. */
 export type ListLink = {
-  /** The account's id (null: the site isn't linked; missing: a server before 1.18.0). */
+  /** The account's id (null: the site isn't linked; missing: a server before 1.19.0). */
   id?: number | null;
   service: ListService;
   name: string;
@@ -748,7 +748,7 @@ export type ListLink = {
   linked: boolean;
   /** The reader's name on the site. */
   account: string | null;
-  /** How many accounts of this site the reader linked (1.18.0). */
+  /** How many accounts of this site the reader linked (1.19.0). */
   accounts?: number;
   linked_at: string | null;
   last_sync_at: string | null;
@@ -763,7 +763,7 @@ export type ListLink = {
   add_to_list: boolean;
   /** Off: 18+ series are left out of this list's sync, both ways. */
   sync_adult?: boolean;
-  /** What syncs with this account (1.18.0); older servers only have `sync_adult`. */
+  /** What syncs with this account (1.19.0); older servers only have `sync_adult`. */
   content?: ListContent;
 };
 
@@ -797,9 +797,9 @@ export type ListMedia = {
 
 /** What one list says about a series. */
 export type SeriesListInfo = {
-  /** The linked account's id (1.18.0; null when the site isn't linked). */
+  /** The linked account's id (1.19.0; null when the site isn't linked). */
   id?: number | null;
-  /** The reader's name on the site (1.18.0). */
+  /** The reader's name on the site (1.19.0). */
   account?: string | null;
   service: ListService;
   name: string;
@@ -817,7 +817,7 @@ export type SeriesListInfo = {
   total_chapters: number | null;
   /** An 18+ series and the reader left 18+ out of this list: nothing syncs for it. */
   adult_off?: boolean;
-  /** Why nothing syncs for it with this account: it is 18+ and those are left out, or it isn't and the account is for 18+ only (1.18.0). */
+  /** Why nothing syncs for it with this account: it is 18+ and those are left out, or it isn't and the account is for 18+ only (1.19.0). */
   left_out?: 'adult' | 'other' | null;
 };
 
@@ -1270,7 +1270,7 @@ export class Client {
 
   // ---------------------------------------------------------------- the reader's own lists (0.9.0)
 
-  /** Every linked account, and a row for each site not linked yet (a server before 1.18.0: one row per site). */
+  /** Every linked account, and a row for each site not linked yet (a server before 1.19.0: one row per site). */
   lists(): Promise<ListLink[]> {
     return this.request('/api/lists?accounts=1');
   }

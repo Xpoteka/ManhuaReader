@@ -60,7 +60,7 @@ async function link(service: 'anilist' | 'mal', token = alice, web = false) {
 }
 
 const lists = async (token = alice) => (await r.call('GET', '/api/lists', { token })).body as any[];
-/** As 1.18.0 apps ask: every linked account, not one row per site. */
+/** As 1.19.0 apps ask: every linked account, not one row per site. */
 const accounts = async (token = alice) => (await r.call('GET', '/api/lists?accounts=1', { token })).body as any[];
 
 /** Another AniList account of the same reader: its own sign-in code, token and list. */
@@ -751,7 +751,7 @@ describe('several accounts of one site', () => {
     await link('anilist');
     const second = await linkAs('anilist', alt.code);
     assert.match(second.text, /Signed in as alice_alt/);
-    // Apps from before 1.18.0 keep seeing one row per site: the first account
+    // Apps from before 1.19.0 keep seeing one row per site: the first account
     const old = await lists();
     assert.deepEqual(
       old.map((x) => [x.service, x.account, x.accounts]),
@@ -967,7 +967,7 @@ describe('an account for 18+ series only', () => {
   });
 });
 
-describe('upgrading from before 1.18.0', () => {
+describe('upgrading from before 1.19.0', () => {
   test('links and what their lists held are kept, each under its own id', async () => {
     const path = join(mkdtempSync(join(tmpdir(), 'mr-lists-')), 'reader.db');
     const old = openDb(path, 11);

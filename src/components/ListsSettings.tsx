@@ -1,5 +1,5 @@
 /**
- * Settings, Lists: the reader's own AniList and MyAnimeList accounts, as many of each as they like (1.18.0),
+ * Settings, Lists: the reader's own AniList and MyAnimeList accounts, as many of each as they like (1.19.0),
  * each with its own choices: say one account for everything but 18+, another for 18+ only. Linking goes
  * through the site's own sign-in page (ManhuaReader never sees that password); after that the server syncs
  * every 15 minutes, and right away after reading, rating or adding to the library.
@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils';
 type Note = { text: string; error: boolean } | null;
 
 const siteName = (s: string) => (s === 'mal' ? 'MyAnimeList' : 'AniList');
-/** The same account, whether the server knows ids (1.18.0) or not. */
+/** The same account, whether the server knows ids (1.19.0) or not. */
 const same = (a: ListLink, b: ListLink) => (a.id != null && b.id != null ? a.id === b.id : a.service === b.service);
 
 /** `always`: on its own page, say so when there is nothing to link, instead of showing nothing. */
@@ -174,7 +174,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
 
   function setContent(l: ListLink, c: ListContent) {
     replace({ ...l, content: l.content ? c : undefined, sync_adult: c !== 'safe' });
-    // A server before 1.18.0 only has the 18+ switch.
+    // A server before 1.19.0 only has the 18+ switch.
     void change(l, l.content ? { content: c } : { sync_adult: c !== 'safe' });
   }
 
@@ -332,7 +332,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                 </View>
               );
             })}
-            {/* Another account of this site (servers from 1.18.0 on: they give each account an id). */}
+            {/* Another account of this site (servers from 1.19.0 on: they give each account an id). */}
             {linked.length && linked[0].id != null && site.available && !addingHere && !pasteHere ? (
               <View className="flex-row pt-1">
                 <Button

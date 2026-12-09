@@ -24,12 +24,12 @@ export const LIST_CONTENTS: { value: ListContent; label: string; text: string }[
   },
 ];
 
-/** What a linked account syncs; a server before 1.18.0 only says whether 18+ is in. */
+/** What a linked account syncs; a server before 1.19.0 only says whether 18+ is in. */
 export function contentOf(l: Pick<ListLink, 'content' | 'sync_adult'>): ListContent {
   return l.content ?? (l.sync_adult === false ? 'safe' : 'all');
 }
 
-/** The id to call a linked account by: its own (1.18.0), or its site's (older servers have one account per site). */
+/** The id to call a linked account by: its own (1.19.0), or its site's (older servers have one account per site). */
 export function listRef(l: { id?: number | null; service: ListLink['service'] }): ListRef {
   return l.id ?? l.service;
 }

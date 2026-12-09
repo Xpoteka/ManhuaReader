@@ -45,7 +45,7 @@ test('several accounts of one site', () => {
   expect(accountName({ name: 'AniList', account: 'alice' }, true)).toBe('AniList (alice)');
   expect(listRef({ id: 7, service: 'anilist' })).toBe(7);
   expect(listRef({ id: null, service: 'mal' })).toBe('mal');
-  expect(listRef({ service: 'mal' })).toBe('mal'); // a server before 1.18.0
+  expect(listRef({ service: 'mal' })).toBe('mal'); // a server before 1.19.0
   expect(contentOf({ content: 'adult', sync_adult: true })).toBe('adult');
   expect(contentOf({ sync_adult: false })).toBe('safe');
   expect(contentOf({})).toBe('all');
