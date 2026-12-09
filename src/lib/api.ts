@@ -576,20 +576,35 @@ export type SeriesRequest = {
   book_id?: number | null;
 };
 
-/** A MangaUpdates search result to ask for. */
+/** A series found on one of ManhuaScraper's metadata sites, to ask for. */
 export type Discovered = {
+  /** The site it is asked for on (mangaupdates, mangadex, pornhwadb …) and its id there. */
   indexer: string;
   indexer_id: string;
   title: string;
   alt_titles: string[];
   year: string | null;
   type: string | null;
+  /** A picture on the web, or a path on this server (a site that only shows its pictures on its own pages). */
   cover: string | null;
   adult: boolean;
   url: string;
   series_id: number | null;
   request: { id: number; status: RequestStatus; mine: boolean } | null;
+  /** 1.18.0: the site's name, and the other sites that have the same series. */
+  source?: string;
+  also?: string[];
+  description?: string | null;
+  latest_chapter?: number | null;
+  /** ManhuaScraper has it already, but it is not readable here yet. */
+  in_scraper?: boolean;
 };
+
+/** A metadata site that was searched: `ok` false when it did not answer. */
+export type DiscoverSource = { key: string; name: string; ok: boolean; found: number };
+
+/** A search for a series to ask for (1.18.0). `own`: ManhuaScraper did not answer, the server searched MangaUpdates itself. */
+export type DiscoverAnswer = { results: Discovered[]; sources: DiscoverSource[]; own: boolean };
 
 /** A book or audiobook Chaptarr's lookup found, to ask for (1.10.0). */
 export type DiscoveredBook = {
@@ -1204,12 +1219,17 @@ export class Client {
     return this.request(`/api/series/${seriesId}/scraper`);
   }
 
-  discover(q: string): Promise<Discovered[]> {
-    return this.request(`/api/discover?q=${encodeURIComponent(q)}`);
+  /** Searches every metadata site ManhuaScraper uses (1.18.0); a server before that answers with MangaUpdates alone. */
+  async discover(q: string): Promise<DiscoverAnswer> {
+    const found = await this.request<DiscoverAnswer | Discovered[]>(`/api/discover?q=${encodeURIComponent(q)}&sources=all`);
+    return Array.isArray(found) ? { results: found, sources: [], own: false } : found;
   }
 
-  /** `connected`: ManhuaScraper is there (series); `books`: Chaptarr is (1.10.0). */
-  requests(): Promise<{ connected: boolean; books?: boolean; requests: SeriesRequest[] }> {
+  /**
+   * `connected`: ManhuaScraper is there (series); `books`: Chaptarr is (1.10.0); `sources`: the metadata
+   * sites a series search looks on (1.18.0; empty while ManhuaScraper doesn't say).
+   */
+  requests(): Promise<{ connected: boolean; books?: boolean; sources?: { key: string; name: string }[]; requests: SeriesRequest[] }> {
     return this.request('/api/requests');
   }
 
@@ -1218,7 +1238,7 @@ export class Client {
   }
 
   requestSeries(body: {
-    /** mangaupdates (the default), or chaptarr-ebook / chaptarr-audiobook for books (1.10.0). */
+    /** The site a series was found on (mangaupdates when left out), or chaptarr-ebook / chaptarr-audiobook for books (1.10.0). */
     indexer?: string;
     author?: string | null;
     foreign_author_id?: string | null;
