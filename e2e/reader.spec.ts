@@ -769,7 +769,7 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await expect(field).toBeFocused();
   await expect(page).toHaveURL(/\/library/);
   await expect(libraryLine(page)).toContainText('My library');
-  // phones: the field is a capsule grown over the tab bar's place, the tab bar faded away under it (1.18.0);
+  // phones: the field is a capsule grown over the tab bar's place, the tab bar faded away under it (1.21.0);
   // wide screens: in the header, the sidebar stays
   await expect(page.getByTestId('search-bar')).toHaveCount(phone ? 1 : 0);
   await expect(page.getByTestId('tab-bar-away')).toHaveCount(phone ? 1 : 0);
@@ -1169,9 +1169,65 @@ test('with ManhuaScraper connected: what is still coming on a series page, and t
   await expect(page.getByTestId('series-scraper')).toContainText('Next: chapter 4');
   await page.getByTestId('series-back').click();
   await page.getByTestId('ask-for-series').click();
-  await expect(page.getByTestId('requests-title')).toHaveText('Ask for a series'); // no Chaptarr here: series only
-  await expect(page.getByTestId('ask-kind-ebook')).toHaveCount(0);
+  await expect(page.getByTestId('requests-title')).toBeVisible();
   await expect(page.getByTestId('discover-search')).toBeVisible();
+});
+
+test('asking: a series from every site ManhuaScraper uses, a book from Chaptarr once it is connected', async ({ page }) => {
+  const DEX_ONLY = 'aaaaaaaa-0000-4000-8000-000000000002';
+  const clear = async () => {
+    await api('/api/settings', { method: 'PUT', body: { chaptarr_url: '' } });
+    for (const r of (await api('/api/requests')).requests) await api(`/api/requests/${r.id}`, { method: 'DELETE' });
+  };
+  await clear();
+  try {
+    await signIn(page);
+    await library(page, 'server');
+    await page.getByTestId('ask-for-series').click();
+    // an admin sees every kind, also the one that is not connected yet
+    await expect(page.getByTestId('requests-title')).toHaveText('Ask for something');
+    await expect(page.getByTestId('discover-sources')).toHaveText('Looks on MangaUpdates, MangaDex and PornhwaDB.');
+    await page.getByTestId('discover-search').fill('harbor');
+    await page.getByTestId('discover-go').click();
+    // the same series on two sites is one row; the novel stays apart; one only MangaDex has
+    await expect(page.getByTestId('found-81001')).toContainText('Manhua, 2022, 142 chapters');
+    await expect(page.getByTestId('from-81001')).toHaveText('On MangaUpdates and MangaDex');
+    await expect(page.getByTestId('from-81002')).toHaveText('On MangaUpdates');
+    await expect(page.getByTestId(`from-${DEX_ONLY}`)).toHaveText('On MangaDex');
+    await expect(page.getByTestId('found-aaaaaaaa-0000-4000-8000-000000000001')).toHaveCount(0);
+    await page.getByTestId(`ask-${DEX_ONLY}`).click();
+    await expect(page.getByTestId('request-toast')).toContainText('Harbor Cats is added');
+    await expect(page.getByTestId(`asked-${DEX_ONLY}`)).toHaveText('Downloading');
+    expect((await api('/api/requests')).requests.map((r: { indexer: string; title: string }) => [r.indexer, r.title])).toEqual([['mangadex', 'Harbor Cats']]);
+
+    // books: Chaptarr is not connected, and the page says where to connect it
+    await page.getByTestId('ask-kind-audiobook').click();
+    await expect(page.getByTestId('ask-connect')).toContainText('Chaptarr is not connected');
+    await expect(page.getByTestId('discover-search')).toHaveCount(0);
+    await page.getByTestId('ask-connect-go').click();
+    await expect(page.getByTestId('chaptarr-settings')).toBeVisible();
+    await page.getByTestId('chaptarr-url').fill('http://127.0.0.1:8789');
+    await page.getByTestId('chaptarr-key').fill('e2e-chaptarr-key');
+    await page.getByTestId('chaptarr-save').click();
+    await expect(page.getByTestId('chaptarr-message')).toContainText('Connected to Chaptarr');
+    await page.goBack();
+    await expect(page.getByTestId('requests-title')).toBeVisible();
+    await page.getByTestId('ask-kind-audiobook').click();
+    await expect(page.getByTestId('discover-sources')).toHaveText('Looks in Chaptarr.');
+    await page.getByTestId('discover-search').fill('orchard');
+    await page.getByTestId('discover-go').click();
+    await expect(page.getByTestId('found-hc:501')).toContainText('Mira Vale, 2024');
+    await expect(page.getByTestId('found-hc:503')).toBeVisible();
+    await expect(page.getByTestId('found-hc:502')).toHaveCount(0); // a study guide
+    await page.getByTestId('ask-hc:501').click();
+    await expect(page.getByTestId('request-toast').last()).toContainText('The Glass Orchard by Mira Vale is sent to Chaptarr');
+    expect((await api('/api/requests')).requests.map((r: { indexer: string; status: string }) => [r.indexer, r.status])).toContainEqual([
+      'chaptarr-audiobook',
+      'approved',
+    ]);
+  } finally {
+    await clear();
+  }
 });
 
 test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps playing in the mini player', async ({ page }, info) => {

@@ -12,7 +12,7 @@ const GAPS = { default: 'gap-[3px]', md: 'gap-1', lg: 'gap-1.5' } as const;
  * back over a second, 150ms apart). It takes the colour given by a `bg-*` class (the text colour around it).
  *
  * Every Loader reads the same clock, the second that is running, so all of them on a screen beat together.
- * One that comes up in the middle of a second starts in the middle of the beat, at once (1.18.0; before, it
+ * One that comes up in the middle of a second starts in the middle of the beat, at once (1.21.0; before, it
  * stood still until the next whole second).
  */
 export function Loader({ size = 'default', className, label = 'Loading' }: { size?: keyof typeof SIZES; className?: string; label?: string }) {

@@ -1,7 +1,7 @@
 /**
  * Pull down from the top of a list to load it again. It wraps the list (a ScrollView or a FlatList).
  *
- * iPhone and iPad (1.18.0): the app draws its own sign, RefreshMark, the same as in the browser
+ * iPhone and iPad (1.21.0): the app draws its own sign, RefreshMark, the same as in the browser
  * (PullToRefresh.web.tsx). The list bounces past its top by itself; how far past it is says how far the pull
  * is, and letting go far enough loads again. Before, this was the system's spinner, which sits at the very
  * top of the list: on Home, Library and the other main pages that is behind the status bar and the camera,

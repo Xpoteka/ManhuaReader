@@ -1,4 +1,4 @@
-/** Pull to refresh: how far a pull has to go (1.18.0). PullToRefresh listens to the finger, RefreshMark draws it. */
+/** Pull to refresh: how far a pull has to go (1.21.0). PullToRefresh listens to the finger, RefreshMark draws it. */
 
 /** The browser: the finger's way down counts half (the pull feels heavier than the page), up to this much. */
 const WEB_DAMPING = 0.5;

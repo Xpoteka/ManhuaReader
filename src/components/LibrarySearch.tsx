@@ -2,7 +2,7 @@
  * The Library's search field (1.15.0; before, the search was a page of its own). On phones it is a bar at
  * the bottom of the Library, where the tab bar is (the tab bar fades away while it is out, see
  * lib/searchBar.ts), above the keyboard, with the mini player above the field while an audiobook is loaded
- * (1.16.0). Since 1.18.0 it is the tab bar's own see-through capsule, grown out of the round search button
+ * (1.16.0). Since 1.21.0 it is the tab bar's own see-through capsule, grown out of the round search button
  * over the place of the tab bar, with the cross that ends the search inside it. On wide screens it is
  * a field in the Library's header that is always there. Either way the Library's own list is the result,
  * with its filters and its sort.
@@ -65,7 +65,7 @@ export function SearchBar({
       <View className="w-full max-w-[520px]">
         <MiniPlayerCard testID="mini-player-search" />
       </View>
-      {/* the capsule grows out of the round search button, from the right, over the place of the tab bar (1.18.0) */}
+      {/* the capsule grows out of the round search button, from the right, over the place of the tab bar (1.21.0) */}
       <View className="w-full max-w-[520px] flex-row justify-end" onLayout={(e) => setFull(Math.round(e.nativeEvent.layout.width))}>
         <Animated.View style={[{ height: BAR_HEIGHT }, capsule]}>
           <View

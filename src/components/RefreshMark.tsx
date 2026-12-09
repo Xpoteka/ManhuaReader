@@ -1,5 +1,5 @@
 /**
- * The sign of pull to refresh (1.18.0), the same in the browser and in the iPhone and iPad app: a small
+ * The sign of pull to refresh (1.21.0), the same in the browser and in the iPhone and iPad app: a small
  * capsule of the tab bar's translucent paper that comes down from the top edge with the finger. The logo's
  * three dots grow in it one by one as the pull gets longer; when all three are there and turn dark, letting
  * go loads again. While it loads the dots beat (the Loader, on its one clock), then the capsule shrinks away.

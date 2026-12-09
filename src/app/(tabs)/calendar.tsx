@@ -214,7 +214,7 @@ export default function Calendar() {
           right={<Button variant="outline" size="sm" title="Today" icon="calendar" testID="agenda-today" onPress={toToday} />}
         />
       </View>
-      {/* pulled down at the top of what is loaded: the days again, and what is due (1.18.0) */}
+      {/* pulled down at the top of what is loaded: the days again, and what is due (1.21.0) */}
       <PullToRefresh refreshing={refreshing} onRefresh={() => void reload(true)}>
         <FlatList
           ref={scroller}

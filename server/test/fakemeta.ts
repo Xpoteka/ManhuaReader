@@ -148,7 +148,10 @@ export async function fakeMeta(): Promise<FakeMeta> {
     characters: { edges: [{ role: 'MAIN', node: { name: { full: 'Jin' }, image: { large: img('jin.png') } } }] },
     staff: {
       edges: [
-        { role: 'Story', node: { id: 501, name: { full: 'Writer A', native: '작가' }, image: { large: img('writer.png') }, siteUrl: 'https://anilist.co/staff/501' } },
+        {
+          role: 'Story',
+          node: { id: 501, name: { full: 'Writer A', native: '작가' }, image: { large: img('writer.png') }, siteUrl: 'https://anilist.co/staff/501' },
+        },
         { role: 'Translator (English)', node: { id: 502, name: { full: 'Trans Lator' }, image: { large: null } } },
         { role: 'Story (chs 93-201)', node: { id: 504, name: { full: 'Hyeon-Gun', alternative: ['h-goon'] } } },
       ],
@@ -257,7 +260,14 @@ export async function fakeMeta(): Promise<FakeMeta> {
         { staffRole: 'Story', node: { id: 1003, title: { english: 'Tower of Tests' }, format: 'MANGA', startDate: { year: 2024, month: 1 } } },
         {
           staffRole: 'Story',
-          node: { id: 1500, title: { romaji: 'First Steps' }, format: 'MANGA', countryOfOrigin: 'KR', startDate: { year: 2012, month: 7 }, coverImage: { large: img('first.png') } },
+          node: {
+            id: 1500,
+            title: { romaji: 'First Steps' },
+            format: 'MANGA',
+            countryOfOrigin: 'KR',
+            startDate: { year: 2012, month: 7 },
+            coverImage: { large: img('first.png') },
+          },
         },
         { staffRole: 'Story', node: { id: 1501, title: { english: 'Naughty' }, format: 'MANGA', isAdult: true, startDate: { year: 2015 } } },
       ],
@@ -275,7 +285,14 @@ export async function fakeMeta(): Promise<FakeMeta> {
       { series_id: 80001, title: 'Old Sketches', year: 2010, genres: ['Drama'] },
     ],
   });
-  publishers.set(9001, { publisher_id: 9001, name: 'Big Webtoon', type: 'Korean', info: 'A *big* one', url: 'https://www.mangaupdates.com/publisher/big', stats: { total_series: 3196 } });
+  publishers.set(9001, {
+    publisher_id: 9001,
+    name: 'Big Webtoon',
+    type: 'Korean',
+    info: 'A *big* one',
+    url: 'https://www.mangaupdates.com/publisher/big',
+    stats: { total_series: 3196 },
+  });
   return {
     url: s.url,
     urls: { anilist: `${s.url}/anilist`, mangaupdates: `${s.url}/mu`, mangadex: `${s.url}/md` },
@@ -294,14 +311,70 @@ export type FakeScraper = {
   /** ManhuaScraper's series by id (what GET /api/series/{id} answers). */
   series: Map<number, AniMedia>;
   added: { indexer: string; indexer_id: string; monitor: string }[];
+  /** The metadata sites it uses, the main one first (GET /api/indexer). */
+  indexers: { key: string; name: string }[];
+  /** What each site's search knows (GET /api/indexer/search answers the ones whose titles hold the words). */
+  catalogue: Record<string, AniMedia[]>;
+  /** Sites whose search fails. */
+  down: Set<string>;
   close: () => Promise<void>;
 };
 
-/** The few ManhuaScraper endpoints ManhuaReader may use: status, add a series, a series, the calendar. */
+/** A tiny PNG, for pictures a fake sends. */
+export const DOT_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+/** A MangaDex cover, which ManhuaScraper hands out as a path of its own (the site blocks other pages). */
+export const DEX_COVER = 'https://uploads.mangadex.org/covers/aaaa/lone.jpg';
+
+/**
+ * The few ManhuaScraper endpoints ManhuaReader may use: status, its metadata sites and their search, add a
+ * series, a series, the calendar.
+ */
 export async function fakeScraper(): Promise<FakeScraper> {
   const calls: string[] = [];
   const series = new Map<number, AniMedia>();
   const added: FakeScraper['added'] = [];
+  const indexers = [
+    { key: 'mangaupdates', name: 'MangaUpdates' },
+    { key: 'mangadex', name: 'MangaDex' },
+    { key: 'pornhwadb', name: 'PornhwaDB' },
+  ];
+  const down = new Set<string>();
+  const catalogue: FakeScraper['catalogue'] = {
+    mangaupdates: [
+      {
+        indexer_id: '60001',
+        title: 'Lone Folder',
+        alt_titles: ['Solitary Directory'],
+        year: '2020',
+        type: 'Manhwa',
+        cover_url: 'https://cdn.mangaupdates.com/image/i60001.jpg',
+      },
+      { indexer_id: '60002', title: 'Lone Folder', alt_titles: [], year: '2020', type: 'Novel' },
+      { indexer_id: '50003', title: 'Tower of Tests', alt_titles: [], year: '2024', type: 'Manhua', library_id: 3 },
+      { indexer_id: '70001', title: 'Queued Tower', alt_titles: [], year: '2025', type: 'Manhua', library_id: 500 },
+    ],
+    mangadex: [
+      {
+        indexer_id: 'aaaaaaaa-0000-4000-8000-000000000001',
+        title: 'Solitary Directory',
+        alt_titles: ['Lone Folder'],
+        year: '2021',
+        type: null,
+        latest_chapter: 88,
+        description: 'A folder, alone.',
+        cover_url: `/api/indexer/image?indexer=mangadex&url=${encodeURIComponent(DEX_COVER)}`,
+      },
+      {
+        indexer_id: 'aaaaaaaa-0000-4000-8000-000000000002',
+        title: 'Lone Wolf, Only on Dex',
+        alt_titles: [],
+        year: '2019',
+        type: 'Manga',
+        cover_url: `/api/indexer/image?indexer=mangadex&url=${encodeURIComponent(DEX_COVER)}`,
+      },
+    ],
+    pornhwadb: [{ indexer_id: 'lone-night', title: 'Lone Night', alt_titles: [], year: '2024', type: 'Manhwa', adult: true }],
+  };
   series.set(3, {
     id: 3,
     title: 'Tower of Tests',
@@ -329,6 +402,34 @@ export async function fakeScraper(): Promise<FakeScraper> {
     const p = url.pathname;
     let m: RegExpExecArray | null;
     if (p === '/api/status') return json(res, 200, { version: '4.0.0' });
+    if (p === '/api/indexer') return json(res, 200, { ...indexers[0], url: 'https://example.test', all: indexers, optional: [] });
+    if (p === '/api/indexer/search') {
+      const key = url.searchParams.get('indexer') ?? indexers[0].key;
+      const q = (url.searchParams.get('q') ?? '').toLowerCase();
+      if (!catalogue[key]) return json(res, 400, { detail: `Unknown indexer: ${key}` });
+      if (down.has(key)) return json(res, 502, { detail: `${key} did not answer` });
+      const hits = catalogue[key].filter((x) => [x.title, ...(x.alt_titles ?? [])].some((t: string) => t.toLowerCase().includes(q)));
+      return json(
+        res,
+        200,
+        hits.map((x) => ({
+          indexer: key,
+          url: `https://example.test/${key}/${x.indexer_id}`,
+          cover_url: null,
+          description: null,
+          latest_chapter: null,
+          adult: false,
+          library_id: null,
+          ...x,
+        })),
+      );
+    }
+    if (p === '/api/indexer/image') {
+      if (url.searchParams.get('indexer') !== 'mangadex' || url.searchParams.get('url') !== DEX_COVER)
+        return json(res, 400, { detail: 'Not an image host of this indexer' });
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      return res.end(DOT_PNG);
+    }
     if (p === '/api/calendar') {
       const e = (series_id: number, title: string) => ({
         series_id,
@@ -363,5 +464,5 @@ export async function fakeScraper(): Promise<FakeScraper> {
     }
     json(res, 404, { detail: 'Not Found' });
   });
-  return { url: s.url, calls, series, added, close: s.close };
+  return { url: s.url, calls, series, added, indexers, catalogue, down, close: s.close };
 }

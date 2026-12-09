@@ -101,7 +101,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
   const current = state.routes[state.index]?.name;
   const fresh = useNewCount(current);
   const searching = useSearchBarOpen();
-  // Phones (1.18.0): the search button's capsule grows out over the tab bar (LibrarySearch.tsx) while the
+  // Phones (1.21.0): the search button's capsule grows out over the tab bar (LibrarySearch.tsx) while the
   // tab bar fades away under it. `opening` is the place that was lit when the search button was pressed: it
   // stays lit until the capsule is there, so the Library's place doesn't flash on the way.
   const hidden = searching && current === 'library';
