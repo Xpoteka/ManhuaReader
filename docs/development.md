@@ -22,7 +22,7 @@ src/app/                 screens (file-based routes)
   _layout.tsx            providers, sign-in guard
   login.tsx
   (tabs)/                Home (index), Library (my shelf and everything), Updates, Settings
-  more/[kind].tsx        a Home row in full (Discover, New on your server, Short reads, Read again)
+  more/[kind].tsx        a Home row in full, behind its "See more" (every row since 1.17.0; series, books or both)
   requests.tsx           ask for a series (when ManhuaScraper is connected)
   series/[id].tsx
   read/[id].tsx          the reader
@@ -42,7 +42,7 @@ src/lib/
   prefs.tsx              reader settings
   shelf.ts, library.ts   My library: add and remove series, sorting and filters
   metadata.ts            rich metadata helpers (tags, cast, volumes)
-  home.ts                Home: greeting, Discover, new series and the other picks
+  home.ts                Home: greeting, Just released, New on the server, Discover and the other picks; a row in full for its page
   links.ts               links to Library, Updates and the more pages that say which scope and search to open
   search.ts, searchBar.ts  the Library's search: which cards hold the words; whether its bar is out on a phone (the tab bar steps aside)
   useShelfGrid.ts        columns and cover width of a grid of covers

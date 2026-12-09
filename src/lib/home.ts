@@ -1,5 +1,9 @@
 /** Home's line and its rows of picks. Pure functions, unit tested. */
-import type { BookCard, BookKind, SeriesCard, Update } from './api';
+import type { BookCard, BookKind, SeriesCard } from './api';
+import { formatLabel } from './books';
+import { dayLabel, monthLabel } from './dates';
+import { applyView, arrivedOf, cardOfBook, mixCards, NO_FILTERS, releasedOf, type LibraryCard } from './library';
+import type { MoreKind } from './links';
 
 export function greeting(now = new Date()): string {
   const h = now.getHours();
@@ -49,26 +53,6 @@ export function homeLine(newToday: number, waiting: number): string {
   return parts.join(', ');
 }
 
-/** One update per series, newest first: the newest chapter of each. */
-export function seriesOf(ups: Update[]): Update[] {
-  const seen = new Set<number>();
-  return ups.filter((u) => (seen.has(u.series_id) ? false : (seen.add(u.series_id), true)));
-}
-
-/**
- * New on your server: series not on the shelf, in the order their newest chapter arrived; series with
- * chapters but no recent download follow, A to Z.
- */
-export function newSeriesOf(all: SeriesCard[], updates: Update[], limit = 20): SeriesCard[] {
-  const byId = new Map(all.map((s) => [s.id, s]));
-  const recent = seriesOf(updates)
-    .map((u) => byId.get(u.series_id))
-    .filter((s): s is SeriesCard => !!s && !s.in_library);
-  const seen = new Set(recent.map((s) => s.id));
-  const rest = all.filter((s) => !s.in_library && s.chapters > 0 && !seen.has(s.id));
-  return [...recent, ...rest].slice(0, limit);
-}
-
 // ---------------------------------------------------------------- 1.8.0: one Continue row, mixed rows
 
 /** Something open: a series being read or a book in progress, with when it was last touched. */
@@ -94,37 +78,97 @@ export function pairs<T>(list: T[]): T[][] {
   return out;
 }
 
-/** Something new: a chapter (the newest of its series) or a book that arrived. */
-export type NewItem = { kind: 'chapter'; u: Update; at: string } | { kind: 'book'; b: BookCard; at: string };
+// ---------------------------------------------------------------- 1.17.0: Just released, New on the server
+
+const hasDate = (v: string | null) => !!v && !Number.isNaN(Date.parse(v));
+/** Something to show for it: a book, or a series with chapters. */
+const hasContent = (c: LibraryCard) => !!c.book || c.chapters > 0;
 
 /**
- * Just released: the newest chapter of each series and the books that arrived, newer days first. Within a day
- * they are mixed, two chapters to a book, so a day when many books arrived at once doesn't push the chapters
- * out (and the other way round).
+ * Just released: series and books by the day their newest chapter (a book: the book) came out, the latest
+ * first, exactly the Library's "Just released" order. What has no date is left out.
  */
-export function releasedMix(updates: Update[], books: BookCard[], limit = 40): NewItem[] {
-  const days = new Map<string, { chapters: NewItem[]; books: NewItem[] }>();
-  const day = (at: string) => {
+export function justReleased<T extends LibraryCard>(cards: T[], limit = 40): T[] {
+  const dated = cards.filter((c) => hasContent(c) && hasDate(releasedOf(c)));
+  return applyView(dated, { sort: 'released', reverse: false, filters: NO_FILTERS }).slice(0, limit);
+}
+
+/**
+ * New on the server: series by when their newest chapter arrived and books by when they arrived. Newer days
+ * first; within a day the latest first, two series to a book, so a pile of books imported at once doesn't
+ * hide the chapters (and a few books still show among many chapters).
+ */
+export function newOnServer<T extends LibraryCard>(cards: T[], limit = 40): T[] {
+  const days = new Map<string, { series: { c: T; at: string }[]; books: { c: T; at: string }[] }>();
+  for (const c of cards) {
+    const at = hasContent(c) ? arrivedOf(c) : null;
+    if (!at) continue;
     const k = at.slice(0, 10);
-    if (!days.has(k)) days.set(k, { chapters: [], books: [] });
-    return days.get(k)!;
-  };
-  for (const u of seriesOf(updates)) day(u.downloaded_at ?? '').chapters.push({ kind: 'chapter', u, at: u.downloaded_at ?? '' });
-  for (const b of books) day(b.added_at).books.push({ kind: 'book', b, at: b.added_at });
-  const newest = (a: NewItem, b: NewItem) => b.at.localeCompare(a.at);
-  const out: NewItem[] = [];
+    const d = days.get(k) ?? days.set(k, { series: [], books: [] }).get(k)!;
+    (c.book ? d.books : d.series).push({ c, at });
+  }
+  const newest = (a: { at: string }, b: { at: string }) => b.at.localeCompare(a.at);
+  const out: T[] = [];
   for (const k of [...days.keys()].sort().reverse()) {
     const d = days.get(k)!;
-    const c = d.chapters.sort(newest);
+    const s = d.series.sort(newest);
     const bk = d.books.sort(newest);
     let i = 0;
     let j = 0;
-    while (i < c.length || j < bk.length) {
-      for (let n = 0; n < 2 && i < c.length; n++) out.push(c[i++]);
-      if (j < bk.length) out.push(bk[j++]);
+    while (i < s.length || j < bk.length) {
+      for (let n = 0; n < 2 && i < s.length; n++) out.push(s[i++].c);
+      if (j < bk.length) out.push(bk[j++].c);
     }
   }
   return out.slice(0, limit);
+}
+
+/**
+ * A date for the second line under a cover, kept short: "today", "yesterday", "Monday", "3 Dec", in another
+ * year "Nov 2025"; a year alone stays a year. A day without a time ("2025-11-30") is that day wherever the
+ * reader is.
+ */
+export function whenLine(v: string | null, now = new Date()): string {
+  if (!v) return '';
+  if (/^\d{4}$/.test(v)) return v;
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T00:00:00` : v;
+  const d = new Date(iso);
+  if (d.getFullYear() !== now.getFullYear() && now.getTime() - d.getTime() > 7 * 86_400_000) return monthLabel(d);
+  const day = dayLabel(iso, now);
+  return day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day;
+}
+
+const line = (what: string | null | undefined, when: string) => [what, when].filter(Boolean).join(', ');
+/** Under a cover in Just released: "Chapter 12, today", "Audiobook, 2019". */
+export const releasedLine = (c: LibraryCard, now = new Date()) => line(c.book ? formatLabel(c.book) : c.released_chapter, whenLine(releasedOf(c), now));
+/** Under a cover in New on the server: "Chapter 12, yesterday", "EPUB, today". */
+export const arrivedLine = (c: LibraryCard, now = new Date()) => line(c.book ? formatLabel(c.book) : c.arrived_chapter, whenLine(arrivedOf(c), now));
+
+/** How long a row's own page ("See more") gets. */
+const WHOLE = 1000;
+
+/** A Home row in full, for its own page: the same picks in the same order as the row, only more of them. */
+export function moreList(kind: MoreKind, series: SeriesCard[], books: BookCard[]): LibraryCard[] {
+  const shelf = series.filter((s) => s.in_library);
+  switch (kind) {
+    case 'just-released':
+      return justReleased(mixCards(series, books), WHOLE);
+    case 'new-on-server':
+      return newOnServer(mixCards(series, books), WHOLE);
+    case 'discover':
+      return discover(series, shelf, WHOLE);
+    case 'discover-books':
+      return discoverBooks(books, 'ebook', WHOLE).map(cardOfBook);
+    case 'discover-audiobooks':
+      return discoverBooks(books, 'audiobook', WHOLE).map(cardOfBook);
+    case 'short-reads':
+      return shortReads(
+        series.filter((s) => !s.in_library),
+        WHOLE,
+      );
+    case 'read-again':
+      return readAgain(shelf, WHOLE);
+  }
 }
 
 /**

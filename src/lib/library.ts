@@ -255,7 +255,7 @@ export const compareTitles = (a: string, b: string) => (collator ??= new Intl.Co
 
 const asCards = new WeakMap<BookCard, LibraryCard>();
 /** bookAsCard, the same card each time for the same book (so the Library's tiles for it don't draw again). */
-const bookCard = (b: BookCard) => {
+export const cardOfBook = (b: BookCard): LibraryCard => {
   let c = asCards.get(b);
   if (!c) asCards.set(b, (c = bookAsCard(b)));
   return c;
@@ -264,7 +264,7 @@ const bookCard = (b: BookCard) => {
 /** Series and books in one list, A to Z (what applyView's sorts keep for ties). */
 export function mixCards(series: SeriesCard[], books: BookCard[]): LibraryCard[] {
   if (!books.length) return series;
-  const all: LibraryCard[] = [...series, ...books.map(bookCard)];
+  const all: LibraryCard[] = [...series, ...books.map(cardOfBook)];
   return all.sort((a, b) => compareTitles(a.title, b.title));
 }
 

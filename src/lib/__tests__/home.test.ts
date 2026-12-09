@@ -1,6 +1,22 @@
-import type { BookCard, SeriesCard, Update } from '../api';
+import type { BookCard, SeriesCard } from '../api';
 import { chaptersToTidy, TIDY_AFTER_MS } from '../downloads';
-import { continueItems, discover, discoverBooks, greeting, homeLine, newSeriesOf, pairs, readAgain, releasedMix, seriesOf, shortReads } from '../home';
+import {
+  arrivedLine,
+  continueItems,
+  discover,
+  discoverBooks,
+  greeting,
+  homeLine,
+  justReleased,
+  moreList,
+  newOnServer,
+  pairs,
+  readAgain,
+  releasedLine,
+  shortReads,
+  whenLine,
+} from '../home';
+import { cardKey, mixCards } from '../library';
 
 const card = (id: number, over: Partial<SeriesCard> = {}): SeriesCard => ({
   id,
@@ -61,29 +77,6 @@ describe('home picks', () => {
   });
 });
 
-describe('rows of new chapters', () => {
-  const up = (id: number, seriesId: number): Update => ({
-    id,
-    number: id,
-    title: null,
-    label: `Chapter ${id}`,
-    progress: null,
-    series_id: seriesId,
-    series_title: `S${seriesId}`,
-    cover: '',
-    downloaded_at: '2026-12-06T08:00:00Z',
-  });
-
-  test('one per series, the newest first', () => {
-    expect(seriesOf([up(9, 1), up(8, 2), up(7, 1)]).map((u) => u.id)).toEqual([9, 8]);
-  });
-
-  test('new on your server: newest arrivals first, then the rest, never the shelf', () => {
-    const all = [card(1), card(2, { in_library: true }), card(3), card(4, { chapters: 0 })];
-    expect(newSeriesOf(all, [up(5, 3), up(6, 2)]).map((s) => s.id)).toEqual([3, 1]);
-  });
-});
-
 const book = (id: number, over: Partial<BookCard> = {}): BookCard => ({
   id,
   kind: 'ebook',
@@ -122,24 +115,98 @@ describe('home rows (1.8.0)', () => {
     expect(pairs([])).toEqual([]);
   });
 
-  test('just released: newer days first, and within a day two chapters to a book', () => {
-    const u = (id: number, series_id: number, when: string) => ({ id, series_id, downloaded_at: when }) as Update;
-    const ups = [
-      u(1, 5, '2026-12-07T09:00:00Z'),
-      u(2, 5, '2026-12-07T08:00:00Z'), // the same series: only its newest counts
-      u(3, 6, '2026-12-07T07:00:00Z'),
-      u(4, 7, '2026-12-07T06:00:00Z'),
-      u(9, 8, '2026-12-05T09:00:00Z'),
+  test('just released goes by the day it came out, not by when it arrived; what has no date is left out', () => {
+    const series = [
+      // an old series downloaded just now: first to arrive, last to have come out
+      card(1, { title: 'Alpha', released_at: '2019-03-04', updated_at: '2026-12-08T10:00:00Z' }),
+      card(2, { title: 'Beta', released_at: '2026-12-08', updated_at: '2026-12-08T09:00:00Z' }),
+      card(3, { title: 'Gamma', released_at: null, updated_at: '2026-12-08T11:00:00Z' }),
+      card(4, { title: 'Delta', released_at: '2026-12-08', updated_at: '2026-12-08T09:30:00Z' }), // the same day: what arrived last first
+      card(5, { title: 'Empty', released_at: '2026-12-09', chapters: 0 }),
     ];
     const books = [
-      book(10, { added_at: '2026-12-07T10:00:00Z' }),
-      book(11, { added_at: '2026-12-07T10:00:00Z' }),
-      book(12, { added_at: '2026-12-07T10:00:00Z' }),
+      book(10, { released_at: '2026-12-07', added_at: '2026-12-01T00:00:00Z' }),
+      book(11, { released_at: null, year: '2020' }),
+      book(12, { released_at: null }),
+    ];
+    const ids = justReleased(mixCards(series, books)).map(cardKey);
+    expect(ids).toEqual(['s4', 's2', 'b10', 'b11', 's1']);
+    expect(justReleased(mixCards(series, books), 2)).toHaveLength(2);
+    // a server from before 1.14.0 has no release dates: there it is when the newest chapter arrived
+    const old = series.map(({ released_at: _r, ...s }) => s);
+    expect(justReleased(old).map(cardKey)).toEqual(['s3', 's1', 's4', 's2']);
+  });
+
+  test('new on the server: newer days first, and within a day two series to a book', () => {
+    const series = [
+      card(5, { updated_at: '2026-12-07T09:00:00Z' }),
+      card(6, { updated_at: '2026-12-07T07:00:00Z' }),
+      card(7, { updated_at: '2026-12-07T06:00:00Z' }),
+      card(8, { updated_at: '2026-12-05T09:00:00Z' }),
+      card(9, { chapters: 0, updated_at: null, added_at: '2026-12-07T12:00:00Z' }), // found, nothing downloaded yet
+    ];
+    const books = [
+      book(10, { title: 'B', added_at: '2026-12-07T10:00:00Z' }),
+      book(11, { title: 'C', added_at: '2026-12-07T10:00:00Z' }),
+      book(12, { title: 'D', added_at: '2026-12-07T10:00:00Z' }),
       book(13, { kind: 'audiobook', added_at: '2026-12-06T00:00:00Z' }),
     ];
-    const ids = (list: ReturnType<typeof releasedMix>) => list.map((x) => (x.kind === 'chapter' ? `c${x.u.id}` : `b${x.b.id}`));
-    expect(ids(releasedMix(ups, books))).toEqual(['c1', 'c3', 'b10', 'c4', 'b11', 'b12', 'b13', 'c9']);
-    expect(releasedMix(ups, books, 2)).toHaveLength(2);
+    const cards = mixCards(series, books);
+    expect(newOnServer(cards).map(cardKey)).toEqual(['s5', 's6', 'b10', 's7', 'b11', 'b12', 'b13', 's8']);
+    expect(newOnServer(cards, 2)).toHaveLength(2);
+  });
+
+  test('the line under a cover says which chapter and when', () => {
+    const now = new Date(2026, 11, 9, 15);
+    expect(whenLine('2026-12-09', now)).toBe('today');
+    // a day without a time is that day in any time zone (not the evening before, west of Greenwich)
+    expect(whenLine('2026-12-08', now)).toBe('yesterday');
+    expect(whenLine(new Date(2026, 11, 9, 1).toISOString(), now)).toBe('today');
+    expect(whenLine('2026-12-05', now)).toBe('Saturday');
+    expect(whenLine('2025-11-04', now)).toBe('Nov 2025');
+    expect(whenLine('2019', now)).toBe('2019');
+    expect(whenLine(null, now)).toBe('');
+    const s = card(1, {
+      released_at: '2026-12-08',
+      released_chapter: 'Chapter 12',
+      updated_at: new Date(2026, 11, 9, 9).toISOString(),
+      arrived_chapter: 'Chapter 14',
+    });
+    expect(releasedLine(s, now)).toBe('Chapter 12, yesterday');
+    expect(arrivedLine(s, now)).toBe('Chapter 14, today');
+    // an older server doesn't say which chapter
+    expect(releasedLine(card(2, { released_at: '2026-12-08' }), now)).toBe('yesterday');
+    const [b] = mixCards([], [book(3, { kind: 'audiobook', released_at: null, year: '2019', added_at: new Date(2026, 11, 8, 9).toISOString() })]);
+    expect(releasedLine(b, now)).toBe('Audiobook, 2019');
+    expect(arrivedLine(b, now)).toBe('Audiobook, yesterday');
+  });
+
+  test("see more: each row in full, in the row's own order", () => {
+    const series = [
+      card(1, {
+        in_library: true,
+        genres: ['Action'],
+        released_at: '2026-12-01',
+        updated_at: '2026-12-08T10:00:00Z',
+        unread: 0,
+        last_read_at: '2026-12-02T00:00:00Z',
+      }),
+      card(2, { genres: ['Action'], released_at: '2026-12-08', updated_at: '2026-12-02T10:00:00Z', chapters: 3 }),
+      card(3, { genres: ['Romance'], released_at: '2026-12-05', updated_at: '2026-12-05T10:00:00Z' }),
+    ];
+    const books = [
+      book(10, { released_at: '2026-12-06', added_at: '2026-12-01T00:00:00Z' }),
+      book(11, { kind: 'audiobook', released_at: '2020-01-01', added_at: '2026-12-09T00:00:00Z' }),
+      book(12, { in_library: true, released_at: null }),
+    ];
+    const ids = (kind: Parameters<typeof moreList>[0]) => moreList(kind, series, books).map(cardKey);
+    expect(ids('just-released')).toEqual(['s2', 'b10', 's3', 's1', 'b11']);
+    expect(ids('new-on-server')).toEqual(['b11', 's1', 's3', 's2', 'b10', 'b12']);
+    expect(ids('discover')).toEqual(['s2', 's3']);
+    expect(ids('discover-books')).toEqual(['b10']);
+    expect(ids('discover-audiobooks')).toEqual(['b11']);
+    expect(ids('short-reads')).toEqual(['s2']);
+    expect(ids('read-again')).toEqual(['s1']);
   });
 
   test('discover books: one kind, not kept or started, same series then author then genres', () => {

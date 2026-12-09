@@ -6,6 +6,7 @@ const FORMATS = {
   weekday: [undefined, { weekday: 'long' }],
   short: [undefined, { day: 'numeric', month: 'short' }],
   shortYear: [undefined, { day: 'numeric', month: 'short', year: 'numeric' }],
+  monthYear: [undefined, { month: 'short', year: 'numeric' }],
 } as const satisfies Record<string, [string | undefined, Intl.DateTimeFormatOptions]>;
 const formats = new Map<keyof typeof FORMATS, Intl.DateTimeFormat>();
 function format(d: Date, kind: keyof typeof FORMATS): string {
@@ -39,6 +40,9 @@ export function dayLabel(iso: string | null, now = new Date()): string {
   if (days < 7) return format(d, 'weekday');
   return format(d, d.getFullYear() === now.getFullYear() ? 'short' : 'shortYear');
 }
+
+/** A month of another year, short enough for the line under a cover: "Nov 2025". */
+export const monthLabel = (d: Date): string => format(d, 'monthYear');
 
 /** Items grouped under day labels, in the order they come. */
 export function groupByDay<T>(items: T[], when: (t: T) => string | null, now = new Date()): { title: string; data: T[] }[] {

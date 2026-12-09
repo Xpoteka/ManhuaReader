@@ -1,8 +1,10 @@
 /**
  * Home (1.8.0): the greeting, then one row to go on with: the Bookmark for what was open last and the other
- * series and books in progress two to a column beside it. Below, Just released (chapters, ebooks and
- * audiobooks mixed), Discover for manhua, books and audiobooks, then Short reads and Read again. Each row has
- * "See more". Three moods: reading, all read, and the first day with nothing on the shelf yet.
+ * series and books in progress two to a column beside it. Below, Just released (series, ebooks and audiobooks
+ * mixed, by the day they came out), New on the server (the same mix, by when it arrived), Discover for manhua,
+ * books and audiobooks, then Short reads and Read again. Each row has "See more", which opens the row in full
+ * on a page of its own (1.17.0; some opened the Library before). Three moods: reading, all read, and the
+ * first day with nothing on the shelf yet.
  */
 import { router } from 'expo-router';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -22,11 +24,23 @@ import { Loader } from '@/components/ui/loader';
 import { Skeleton } from '@/components/ui/misc';
 import { Text } from '@/components/ui/text';
 import type { BookCard, SeriesCard } from '@/lib/api';
-import { formatLabel } from '@/lib/books';
 import { dayLabel } from '@/lib/dates';
 import { useDownloads } from '@/lib/downloads';
-import { continueItems, discover, discoverBooks, greeting, homeLine, newSeriesOf, readAgain, releasedMix, shortReads, type NewItem } from '@/lib/home';
+import {
+  arrivedLine,
+  continueItems,
+  discover,
+  discoverBooks,
+  greeting,
+  homeLine,
+  justReleased,
+  newOnServer,
+  readAgain,
+  releasedLine,
+  shortReads,
+} from '@/lib/home';
 import { WIDE_SCREEN } from '@/lib/layout';
+import { cardKey, mixCards, type LibraryCard } from '@/lib/library';
 import { libraryHref, moreHref } from '@/lib/links';
 import { useMe } from '@/lib/me';
 import { useSession } from '@/lib/session';
@@ -83,34 +97,30 @@ export default function Home() {
   const { me, adultKey } = useMe();
   const hasBooks = !!(me?.books && me.books.ebooks + me.books.audiobooks > 0);
   const { data, error, loading, refreshing, reload } = useApi(`home-${adultKey}-${hasBooks}`, async (api) => {
-    // Just released takes the newest chapter of each series, so one big download doesn't fill it by itself
+    // Just released and New on the server are worked out from the library's cards (1.17.0): one cover for a
+    // series, so one big download doesn't fill a row by itself
     const none: BookCard[] = [];
-    const [all, cont, mine, server, bookCont, bookNew, books] = await Promise.all([
+    const [all, cont, mine, bookCont, books] = await Promise.all([
       api.library('server'),
       api.continueReading(12),
       api.updates(40, 'mine'),
-      api.updates(40, 'server', true),
       // books (1.6.0) never stop Home from opening
       hasBooks ? api.continueBooks(undefined, 20).catch(() => none) : none,
-      hasBooks ? api.recentBooks(undefined, 20).catch(() => none) : none,
       hasBooks ? api.books(undefined, 'server').catch(() => none) : none,
     ]);
-    return { all, cont, mine, server, bookCont, bookNew, books };
+    return { all, cont, mine, bookCont, books };
   });
 
   const derived = useMemo(() => {
     if (!data) return null;
     const shelf = data.all.filter((s) => s.in_library);
-    const byId = new Map(data.all.map((s) => [s.id, s]));
     const open = continueItems(data.cont, data.bookCont);
+    const cards = mixCards(data.all, data.books);
     return {
       shelf,
-      byId,
       open,
-      released: releasedMix(
-        data.server.filter((u) => byId.has(u.series_id)),
-        data.bookNew,
-      ),
+      released: justReleased(cards),
+      arrived: newOnServer(cards),
       waiting: shelf.reduce((n, s) => n + s.unread, 0),
       newToday: data.mine.filter((u) => isToday(u.downloaded_at)).length,
       discover: discover(data.all, shelf),
@@ -118,7 +128,6 @@ export default function Home() {
       audiobooks: discoverBooks(data.books, 'audiobook'),
       short: shortReads(data.all.filter((s) => !s.in_library)),
       again: readAgain(shelf),
-      newSeries: newSeriesOf(data.all, data.server),
       booksKept: data.books.some((b) => b.in_library),
     };
   }, [data]);
@@ -210,16 +219,15 @@ export default function Home() {
     const w = b.kind === 'audiobook' ? Math.round(tileW * 1.25) : tileW;
     return { key: `b${b.id}`, width: w, node: <BookTile b={b} width={w} subtitle={subtitle} /> };
   };
-  const newTile = (x: NewItem): Tile =>
-    x.kind === 'chapter'
-      ? seriesTile(derived.byId.get(x.u.series_id)!, `${x.u.label}, ${dayLabel(x.u.downloaded_at).toLowerCase()}`, `c${x.u.id}`)
-      : bookTile(x.b, `${formatLabel(x.b)}, ${dayLabel(x.b.added_at).toLowerCase()}`);
+  // (a series or a book, with what is new about it under the cover)
+  const cardTile = (c: LibraryCard, line: string): Tile => (c.book ? bookTile(c.book, line) : seriesTile(c, line, cardKey(c)));
   const row = { wide, pad };
 
   // Reading: one row with the Bookmark and everything else open
   let top: ReactNode = null;
   if (firstDay) {
-    const start = derived.newSeries[0] ?? data.all[0];
+    // the series that arrived last
+    const start = derived.arrived.find((c) => !c.book) ?? data.all[0];
     top = start ? (
       <View className="gap-2">
         <SectionTitle title="Start here" />
@@ -250,14 +258,24 @@ export default function Home() {
     );
   }
 
-  const justReleased = (
+  const releasedRow = (
     <CoverRow
       {...row}
       title="Just released"
-      note={hasBooks ? 'New chapters, books and audiobooks' : 'New chapters on your server'}
-      tiles={derived.released.map(newTile)}
-      onMore={() => router.navigate(libraryHref({ scope: 'server', sort: 'added' }))}
+      note={hasBooks ? 'Chapters, books and audiobooks that came out last' : 'The chapters that came out last'}
+      tiles={derived.released.map((c) => cardTile(c, releasedLine(c)))}
+      onMore={() => router.navigate(moreHref('just-released'))}
       testID="just-released"
+    />
+  );
+  const arrivedRow = (
+    <CoverRow
+      {...row}
+      title="New on the server"
+      note="What arrived on your server last"
+      tiles={derived.arrived.map((c) => cardTile(c, arrivedLine(c)))}
+      onMore={() => router.navigate(moreHref('new-on-server'))}
+      testID="new-on-server"
     />
   );
   const discoverManhua = (
@@ -276,7 +294,7 @@ export default function Home() {
       title="Discover books"
       note="Close to what you read"
       tiles={derived.ebooks.map((b) => bookTile(b))}
-      onMore={() => router.navigate(libraryHref({ kind: 'ebook', scope: 'server' }))}
+      onMore={() => router.navigate(moreHref('discover-books'))}
       testID="discover-books"
     />
   );
@@ -286,7 +304,7 @@ export default function Home() {
       title="Discover audiobooks"
       note="Close to what you read and hear"
       tiles={derived.audiobooks.map((b) => bookTile(b))}
-      onMore={() => router.navigate(libraryHref({ kind: 'audiobook', scope: 'server' }))}
+      onMore={() => router.navigate(moreHref('discover-audiobooks'))}
       testID="discover-audiobooks"
     />
   );
@@ -310,17 +328,6 @@ export default function Home() {
       testID="read-again"
     />
   );
-  const newOnServer = (
-    <CoverRow
-      {...row}
-      title="New on your server"
-      note="Series that arrived lately"
-      tiles={derived.newSeries.map((s) => seriesTile(s, chaptersLine(s)))}
-      onMore={() => router.navigate(moreHref('new-series'))}
-      testID="new-on-server"
-    />
-  );
-
   return (
     <ScrollView
       testID="home"
@@ -330,8 +337,9 @@ export default function Home() {
       refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}>
       {header}
       {top}
-      {justReleased}
-      {firstDay ? newOnServer : discoverManhua}
+      {releasedRow}
+      {arrivedRow}
+      {discoverManhua}
       {discoverEbooks}
       {discoverAudio}
       {allRead ? null : short}
