@@ -151,6 +151,10 @@ jobs:
     needs: [docker, android]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      actions: write   # start the iOS build of the new release
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v4
@@ -184,3 +188,6 @@ jobs:
             if [ -f "docs/releases/$v.md" ]; then cat "docs/releases/$v.md"; echo; fi
           } > notes.md
           gh release create "v$v" out/*.apk --target "$GITHUB_SHA" --title "ManhuaReader $v" --notes-file notes.md --generate-notes
+          # The iOS build of exactly this release, for TestFlight. A release published with
+          # GITHUB_TOKEN does not start ios.yml through its `release` trigger, so start it here.
+          gh workflow run ios.yml --ref "v$v"

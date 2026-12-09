@@ -1,0 +1,37 @@
+name: TestFlight status
+
+# Shows what TestFlight has: the newest builds, the state of each (Apple's processing,
+# export compliance, expired) and which tester groups are offered them. Read-only.
+# Run it by hand from Actions > TestFlight status > Run workflow when a build was
+# uploaded but does not show up on the phone. Needs the secrets of ios.yml.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/testflight-status.yml", ".github/scripts/asc-status.mjs", ".github/scripts/asc-api.mjs"]
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HAS_SECRETS: ${{ secrets.ASC_KEY_P8_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Builds and tester groups
+        if: env.HAS_SECRETS == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+          BUNDLE_ID: com.xpoteka.manhuareader
+        run: |
+          export ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+          echo "$ASC_KEY_P8_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+          node .github/scripts/asc-status.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          rm -f "$ASC_KEY_PATH"
