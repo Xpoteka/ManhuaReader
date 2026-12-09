@@ -12,3 +12,12 @@ export function closeDuration(left: number, velocity: number) {
   if (velocity <= 0.2) return 200;
   return Math.max(90, Math.min(220, left / velocity));
 }
+
+/**
+ * Let go after a swipe right on a page of a sheet (1.19.0): back to the first page when the page went a third
+ * of the way across, or the finger was flicked right. Less springs the page back into place.
+ */
+export function shouldGoBack(x: number, velocity: number, width: number) {
+  'worklet';
+  return x > width / 3 || (velocity > 0.4 && x > 16);
+}

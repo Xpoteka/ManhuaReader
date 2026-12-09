@@ -3,10 +3,13 @@
  * short first page (which library, Unread, this device, 18+) and one row for each kind of filter, which opens
  * its own page in the same sheet: My status, media, when the newest chapter came out, series status, type,
  * genres, tags, staff, studios and publishers. Only the values the library has, most common first. Filters
- * of different kinds all have to match; within one kind, any value does.
+ * of different kinds all have to match; within one kind, any value does. A page slides in from the right and
+ * goes back with the arrow, Escape, Android's back button or a swipe right that follows the finger (1.19.0).
  */
 import { type ReactNode, useEffect, useMemo, useState, useTransition } from 'react';
-import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, ScrollView, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import type { FilterNames } from '@/lib/api';
 import { cached, load } from '@/lib/cache';
@@ -32,9 +35,12 @@ import {
 } from '@/lib/library';
 import { useMe } from '@/lib/me';
 import { useSession } from '@/lib/session';
+import { useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
 import { SheetFrame, SheetScroll } from './Sheet';
+import { OPEN } from './sheetMotion';
+import { SwipeBack } from './SwipeBack';
 import { Button, IconButton } from './ui/button';
 import { Icon, type IconName } from './ui/icon';
 import { Input } from './ui/input';
@@ -128,6 +134,11 @@ export function Group({ title, children }: { title: string; children: ReactNode 
     </View>
   );
 }
+
+/** Where the open page sits while the first page shows: far off to the right. */
+const AWAY = 10000;
+/** The first page while a page lies over it: in the same place, never pressed. */
+const UNDER = { position: 'absolute', top: 0, left: 0, right: 0, pointerEvents: 'none' } as ViewStyle;
 
 /** The pages of the Filter sheet, in the order of their rows. */
 type Page = 'mine' | 'media' | 'released' | 'status' | 'types' | 'genres' | 'tags' | 'staff' | 'studios';
@@ -229,6 +240,7 @@ export function FilterSheet({
   onClose: () => void;
 }) {
   const { height } = useWindowDimensions();
+  const c = useColors();
   // a tap lights its chip at once; the Library behind catches up without holding the finger (a transition)
   const [filters, setDraft] = useState(current);
   const [seen, setSeen] = useState(current);
@@ -248,15 +260,51 @@ export function FilterSheet({
   const [limit, setLimit] = useState(FIRST);
   // the first page's height: a page with little on it is as tall, so the sheet doesn't jump down and up
   const [firstHeight, setFirstHeight] = useState(0);
-  const open = (p: Page | null) => {
+  // A page lies over the first page and slides (1.19.0): x is how far right of its place it is (0: open,
+  // the width: gone, AWAY while the first page shows). `under`: the first page shows beneath it, while a
+  // page slides in, goes back or follows a finger.
+  const still = useReducedMotion();
+  const x = useSharedValue(AWAY);
+  const width = useSharedValue(0);
+  const [under, setUnder] = useState(false);
+  const goTo = (p: Page | null) => {
     setPage(p);
     setQuery('');
     setLimit(FIRST);
   };
+  /** Gone back: the first page alone again. */
+  const landed = () => {
+    goTo(null);
+    setUnder(false);
+    x.set(AWAY);
+  };
+  const open = (p: Page) => {
+    goTo(p);
+    setUnder(true);
+    x.set(width.get());
+    x.set(withTiming(0, still ? { duration: 0 } : OPEN, (done) => (done ? scheduleOnRN(setUnder, false) : undefined)));
+  };
+  /** The arrow, Escape, Android's back button: the page slides away to the right. */
+  const back = () => {
+    setUnder(true);
+    x.set(withTiming(width.get(), still ? { duration: 0 } : OPEN, (done) => (done ? scheduleOnRN(landed) : undefined)));
+  };
   if (visible !== was) {
     setWas(visible);
-    if (visible) open(null);
+    if (visible) {
+      goTo(null);
+      setUnder(false);
+      x.set(AWAY);
+    }
   }
+  const firstStyle = useAnimatedStyle(() => {
+    // under a page it lies a little to the left and faded, and comes in with the page going away
+    const w = width.get();
+    const across = w ? Math.min(1, Math.max(0, x.get() / w)) : 1;
+    return { opacity: 0.4 + 0.6 * across, transform: [{ translateX: -(1 - across) * w * 0.3 }] };
+  });
+  const pageStyle = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
+  const edgeStyle = useAnimatedStyle(() => ({ opacity: x.get() > 0.5 ? 1 : 0 }));
 
   const names = useFilterNames(visible);
   const choices = useMemo(() => filterChoices(series), [series]);
@@ -378,9 +426,10 @@ export function FilterSheet({
   // the first page is a short list of rows: let it show all of them where the screen has the room
   const cap = Math.max(260, height * 0.7);
 
-  let body: ReactNode;
-  if (!page) {
-    body = (
+  let first: ReactNode = null;
+  let body: ReactNode = null;
+  if (!page || under) {
+    first = (
       <>
         <View className="h-11 flex-row items-center justify-between px-3">
           <Text variant="subheading">Filters</Text>
@@ -407,7 +456,8 @@ export function FilterSheet({
         </SheetScroll>
       </>
     );
-  } else {
+  }
+  if (page) {
     const info = PAGES.find((p) => p.page === page)!;
     const all = pages[page].choices();
     const q = query.trim().toLowerCase();
@@ -417,7 +467,7 @@ export function FilterSheet({
     body = (
       <>
         <View className="h-11 flex-row items-center gap-1 pr-3">
-          <IconButton testID="filter-back" icon="back" label="Back to all filters" size="sm" className="w-10" onPress={() => open(null)} />
+          <IconButton testID="filter-back" icon="back" label="Back to all filters" size="sm" className="w-10" onPress={back} />
           <Text variant="subheading" testID="filter-page-title" numberOfLines={1} className="min-w-0 flex-1">
             {info.title}
           </Text>
@@ -494,10 +544,22 @@ export function FilterSheet({
       testID="filter-sheet"
       onBack={() => {
         if (!page) return false;
-        open(null);
+        back();
         return true;
       }}>
-      {body}
+      <View style={{ overflow: 'hidden' }} onLayout={(e) => width.set(e.nativeEvent.layout.width)}>
+        {first ? (
+          <Animated.View key="first" aria-hidden={!!page} style={[page ? UNDER : null, firstStyle]}>
+            {first}
+          </Animated.View>
+        ) : null}
+        {page ? (
+          <SwipeBack key="page" x={x} width={width} onPeek={setUnder} onBack={landed} style={pageStyle} testID="filter-page">
+            <View className="bg-popover">{body}</View>
+            <Animated.View style={[{ position: 'absolute', left: -1, top: 0, bottom: 0, width: 1, backgroundColor: c.border }, edgeStyle]} />
+          </SwipeBack>
+        ) : null}
+      </View>
       <View className="px-3 pt-2">
         <Button testID="filters-done" title={shown === 1 ? 'Show 1' : `Show ${shown}`} onPress={onClose} />
       </View>
