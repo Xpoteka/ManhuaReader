@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 
-import { expect, Page, test } from '@playwright/test';
+import { expect, Page, test, TestInfo } from '@playwright/test';
 
 /** ManhuaReader's own server, which also serves the web app. */
 const API = 'http://localhost:8788';
@@ -49,6 +49,21 @@ async function settings(page: Page, key: string, adminPage?: string) {
 async function pickScope(page: Page, scope: 'mine' | 'server') {
   await page.getByTestId('filters').click();
   await page.getByTestId(`scope-${scope}`).click();
+  await page.getByTestId('filters-done').click();
+}
+/**
+ * Turns the filters off again. Wide screens show each filter that is on as a chip beside the toolbar: `chip`
+ * turns its own off. Phones show no chips (1.15.0, no room): there the Filter button counts what is on, the
+ * sheet says which (`row`: a filter's row on the sheet's first page and what it shows), and Clear all turns
+ * all of them off.
+ */
+async function filterOff(page: Page, info: TestInfo, chip: string, row?: { page: string; value: string }) {
+  if (info.project.name === 'desktop') return page.getByTestId(`active-${chip}`).click();
+  await expect(page.getByTestId('active-filters')).toHaveCount(0);
+  await expect(page.getByTestId('filters')).toContainText(/Filter, \d/);
+  await page.getByTestId('filters').click();
+  if (row) await expect(page.getByTestId(`filter-row-${row.page}`)).toContainText(row.value);
+  await page.getByTestId('filters-clear').click();
   await page.getByTestId('filters-done').click();
 }
 /** Library, showing my shelf ("mine") or everything on the server ("server"). */
@@ -177,7 +192,7 @@ test('a series page: the bar stays off the banner, chapters first, the rest unde
   await expect(page.getByTestId(`chapter-${first}`)).toBeVisible();
 });
 
-test('About: details on every screen, tags open the Library, people have pages with their works', async ({ page }) => {
+test('About: details on every screen, tags open the Library, people have pages with their works', async ({ page }, info) => {
   await signIn(page);
   const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
   const writer = (await api(`/api/series/${tower.id}`)).credits.find((c: { name: string }) => c.name === 'Writer A');
@@ -192,11 +207,11 @@ test('About: details on every screen, tags open the Library, people have pages w
   expect((await name.boundingBox())!.height).toBeGreaterThan(10);
   // a tag (a genre here) opens everything with it
   await page.getByTestId('tag-Action').click();
-  await expect(page.getByTestId('active-tag-Action')).toBeVisible();
+  await expect(page.getByTestId('filters')).toContainText('Filter, 1');
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
   await expect(tile(page, 'Paged Saga')).toBeVisible();
   await expect(tile(page, 'Long Strip')).toHaveCount(0);
-  await page.getByTestId('active-tag-Action').click(); // off again
+  await filterOff(page, info, 'tag-Action', { page: 'tags', value: 'Action' }); // off again
   await expect(tile(page, 'Long Strip')).toBeVisible();
   // the writer's page: their works on this server, oldest first, each opening its series
   await page.goto(`/series/${tower.id}`);
@@ -434,7 +449,7 @@ test('my library and the server library are separate; series can be added and re
   await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).not.toContain(paged.id);
 });
 
-test('my status: set on the series page, and the Library filters by it', async ({ page }) => {
+test('my status: set on the series page, and the Library filters by it', async ({ page }, info) => {
   const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
   await api(`/api/shelf/${tower.id}`, { method: 'PUT' });
   await signIn(page);
@@ -459,8 +474,9 @@ test('my status: set on the series page, and the Library filters by it', async (
   await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
   await expect(page.getByTestId('library').locator('[data-testid^="series-"]')).toHaveCount(1);
-  await page.getByTestId('active-m-dropped').click();
+  await filterOff(page, info, 'm-dropped', { page: 'mine', value: 'Dropped' });
   await expect(page.getByTestId('active-filters')).toHaveCount(0);
+  await expect(page.getByTestId('filters')).toHaveText('Filter');
   await api(`/api/shelf/${tower.id}/status`, { method: 'PUT', body: { status: 'reading' } });
 });
 
@@ -496,18 +512,23 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
       await expect(page.getByTestId('home-search')).toHaveValue('Paged', { timeout: 500 });
     }).toPass();
     await page.getByTestId('home-search').press('Enter');
-    // the search shows as a chip in the Library, on everything
-    await expect(page.getByTestId('active-search')).toContainText('Paged');
+    // the words are in the Library's own search field (1.15.0), on everything
+    await expect(page.getByTestId('library-search')).toHaveValue('Paged');
     await expect(tile(page, 'Paged Saga')).toBeVisible();
     await expect(tile(page, 'Tower of Tests')).toHaveCount(0);
     await expect(libraryLine(page)).toContainText('Everything');
-    await page.getByTestId('active-search').click(); // off again
+    await page.getByTestId('search-clear').click(); // off again
     await expect(tile(page, 'Tower of Tests')).toBeVisible();
   } else {
-    // the search icon opens the app's search, ready to type
+    // the search icon opens the Library on everything, its search field out and ready to type in
     await page.getByTestId('home-search').click();
-    await expect(page.getByTestId('app-search')).toBeFocused();
-    await page.getByTestId('search-close').click();
+    await expect(page.getByTestId('library-search')).toBeFocused();
+    await expect(libraryLine(page)).toContainText('Everything');
+    await page.getByTestId('library-search').fill('Paged');
+    await expect(tile(page, 'Paged Saga')).toBeVisible();
+    await expect(tile(page, 'Tower of Tests')).toHaveCount(0);
+    await page.getByTestId('search-close').click(); // the search ends, the tab bar is back
+    await expect(tile(page, 'Tower of Tests')).toBeVisible();
   }
 
   // the Bookmark's artwork opens the series with all its chapters, the Obi the page itself
@@ -625,6 +646,116 @@ async function swipe(page: Page, x: number, y0: number, y1: number, steps = 12) 
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
+test('search: the navigation opens it in the Library, where it works with the filters and the sort', async ({ page }, info) => {
+  const phone = info.project.name === 'phone';
+  const all = await api('/api/library');
+  const tower = all.find((x: { title: string }) => x.title === 'Tower of Tests');
+  const paged = all.find((x: { title: string }) => x.title === 'Paged Saga');
+  await api('/api/progress', { method: 'POST', body: { series_id: tower.id } }); // all read
+  await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
+  await signIn(page);
+  await library(page, 'mine');
+  await tab(page, 'index').click();
+  const titles = () =>
+    page
+      .getByTestId('library')
+      .locator('[data-testid^="series-"]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+
+  // from any main screen: no page of its own, the Library as it was left, with its search field ready
+  await page.getByTestId('nav-search').click();
+  const field = page.getByTestId('library-search');
+  await expect(field).toBeFocused();
+  await expect(page).toHaveURL(/\/library/);
+  await expect(libraryLine(page)).toContainText('My library');
+  // phones: the field is a bar in the tab bar's place; wide screens: in the header, the sidebar stays
+  await expect(page.getByTestId('search-bar')).toHaveCount(phone ? 1 : 0);
+  await expect(tab(page, 'library')).toHaveCount(phone ? 0 : 1);
+
+  // every word of it, in any order, and the line under the title says where it looked
+  await field.fill('tests tower');
+  await expect.poll(titles).toEqual(['Tower of Tests']);
+  await expect(libraryLine(page)).toHaveText('“tests tower” in My library, 1 found');
+
+  // it searches the library that shows; what the rest of the server has is one press away
+  await field.fill('paged');
+  await expect(page.getByTestId('no-match')).toContainText('The rest of the server has 1');
+  await page.getByTestId('search-everything').click();
+  await expect.poll(titles).toEqual(['Paged Saga']);
+  await expect(libraryLine(page)).toContainText('Everything');
+
+  // people too (the server looks them up): Writer A wrote three, and is one press from their own page
+  await field.fill('writer');
+  await expect.poll(titles).toEqual(['Night Garden', 'Paged Saga', 'Tower of Tests']);
+  await expect(page.getByTestId('search-people')).toContainText('Writer A');
+  // ... together with the filters: Tower of Tests is all read
+  await page.getByTestId('filters').click();
+  await page.getByTestId('filter-unread').click();
+  await expect(page.getByTestId('filters-done')).toHaveText('Show 2');
+  await page.getByTestId('filters-done').click();
+  await expect.poll(titles).toEqual(['Night Garden', 'Paged Saga']);
+  await expect(field).toHaveValue('writer');
+  // ... and in the order of the sort
+  await page.getByTestId('sort').click();
+  await page.getByTestId('sort-chapters').click();
+  await expect.poll(titles).toEqual(['Paged Saga', 'Night Garden']);
+
+  // a series opens from the results, and the search is still there on the way back
+  await tile(page, 'Paged Saga').click();
+  await expect(page.getByTestId('series-title')).toHaveText('Paged Saga');
+  await page.goBack();
+  await expect(field).toHaveValue('writer');
+  await expect.poll(titles).toEqual(['Paged Saga', 'Night Garden']);
+
+  // the search ends: the filter and the sort stay, and on phones the tab bar is back
+  await page.getByTestId(phone ? 'search-close' : 'search-clear').click();
+  await expect.poll(titles).toEqual(['Long Strip', 'Paged Saga', 'Night Garden']);
+  await expect(page.getByTestId('search-bar')).toHaveCount(0);
+  await expect(tab(page, 'library')).toBeVisible();
+  await expect(page.getByTestId('filters')).toContainText('Filter, 1');
+  if (!phone) await expect(page.getByTestId('active-unread')).toBeVisible();
+  else await expect(page.getByTestId('active-filters')).toHaveCount(0); // phones: no chips on the screen
+  await filterOff(page, info, 'unread');
+  await page.getByTestId('sort').click();
+  await page.getByTestId('sort-title').click();
+
+  // an old link to the search page lands in the Library, with its words
+  await page.goto('/search?q=strip');
+  await expect(page.getByTestId('library-search')).toHaveValue('strip');
+  await expect.poll(titles).toEqual(['Long Strip']);
+});
+
+test('Sort and Filter: a drawer wherever the tab bar shows, a panel only beside the sidebar', async ({ page }, info) => {
+  await signIn(page);
+  await library(page, 'server');
+  // a phone held sideways, a small tablet, a narrow window: still the tab bar, so still a drawer (1.15.0; a panel before)
+  if (info.project.name === 'phone') await page.setViewportSize({ width: 800, height: 700 });
+  const size = page.viewportSize()!;
+  for (const [button, sheet] of [
+    ['sort', 'sort-sheet'],
+    ['filters', 'filter-sheet'],
+  ]) {
+    await page.getByTestId(button).click();
+    await expect(page.getByTestId(sheet)).toBeVisible();
+    await page.waitForTimeout(500); // slid up, or faded in
+    const box = (await page.getByTestId(sheet).boundingBox())!;
+    if (info.project.name === 'phone') {
+      // from edge to edge, standing on the bottom of the screen
+      expect(Math.round(box.width)).toBe(size.width);
+      expect(Math.round(box.y + box.height)).toBe(size.height);
+    } else {
+      // the panel floats in the middle, as before
+      expect(box.width).toBeLessThan(size.width * 0.6);
+      expect(box.y + box.height).toBeLessThan(size.height - 20);
+      expect(box.x).toBeGreaterThan(100);
+    }
+    if (sheet === 'sort-sheet')
+      await page.mouse.click(size.width / 2, 12); // the page behind closes it
+    else await page.getByTestId('filters-done').click();
+    await expect(page.getByTestId(sheet)).toHaveCount(0);
+  }
+});
+
 test('sheets on a phone: the list scrolls inside, a short pull springs back, a swipe down closes', async ({ page }, info) => {
   test.skip(info.project.name !== 'phone', 'touch only');
   await signIn(page);
@@ -662,7 +793,7 @@ test('sheets on a phone: the list scrolls inside, a short pull springs back, a s
   await expect(page.getByTestId('sort-sheet')).toHaveCount(0);
 });
 
-test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
+test('Library: sort, filters and the quick 18+ switch', async ({ page }, info) => {
   const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
   await api('/api/progress', { method: 'POST', body: { series_id: tower.id } }); // all read
   await signIn(page);
@@ -697,9 +828,14 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
   await expect(tile(page, 'Paged Saga')).toBeVisible();
   await expect(tile(page, 'Tower of Tests')).toHaveCount(0); // all read
   await expect(page.getByTestId('filters')).toContainText('Filter, 2');
-  await page.getByTestId('active-media-comics').click();
-  // the chip beside the toolbar turns it off again
-  await page.getByTestId('active-unread').click();
+  if (info.project.name === 'desktop') {
+    // wide screens: each filter that is on is a chip beside the toolbar, which turns it off again
+    await page.getByTestId('active-media-comics').click();
+    await page.getByTestId('active-unread').click();
+  } else {
+    // phones have no room for chips (1.15.0): the Filter sheet says what is on, and clears it
+    await filterOff(page, info, '', { page: 'media', value: 'Manhua' });
+  }
   await expect(tile(page, 'Tower of Tests')).toBeVisible();
   const titles = () =>
     page
@@ -720,7 +856,7 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page }) => {
   await expect(page.getByTestId('filter-row-staff')).toContainText('Artist B');
   await page.getByTestId('filters-done').click();
   await expect.poll(titles).toEqual(['Tower of Tests']);
-  await page.getByTestId('active-staff-Artist B').click();
+  await filterOff(page, info, 'staff-Artist B', { page: 'staff', value: 'Artist B' });
   await expect(tile(page, 'Paged Saga')).toBeVisible();
   // sort: most chapters first, then the other way round
   await page.getByTestId('sort').click();
@@ -934,7 +1070,7 @@ test('with ManhuaScraper connected: what is still coming on a series page, and t
   await expect(page.getByTestId('discover-search')).toBeVisible();
 });
 
-test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps playing in the mini player', async ({ page }) => {
+test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps playing in the mini player', async ({ page }, info) => {
   const books: { id: number; kind: string; title: string }[] = await api('/api/books');
   for (const b of books) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
   const epub = books.find((b) => b.kind === 'ebook' && b.title === 'A Parade of Horribles')!;
@@ -951,7 +1087,7 @@ test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps
   await page.getByTestId('filters-done').click();
   await expect(tile(page, 'Tower of Tests')).toHaveCount(0);
   await expect(page.getByTestId('library').getByTestId(`book-${audio.id}`)).toHaveCount(0);
-  await page.getByTestId('active-media-ebook').click();
+  await filterOff(page, info, 'media-ebook', { page: 'media', value: 'Books' });
   await page.getByTestId('library').getByTestId(`book-${epub.id}`).click();
   await expect(page.getByTestId('book-title')).toHaveText('A Parade of Horribles');
   await expect(page.getByTestId('book-open')).toContainText('Start reading');
@@ -1028,17 +1164,21 @@ test('books: mixed into the Library, an EPUB keeps its place, an audiobook keeps
 
   // an audiobook: plays, and keeps playing in the mini player
   await page.getByTestId('book-back').click();
-  // found with the app's search, by its author
+  // found with the search, by its author: the Library's own list, narrowed (1.15.0)
+  const carl = books.find((b) => b.kind === 'audiobook' && b.title === "Carl's Doomsday Scenario")!;
   await page.getByTestId('nav-search').click();
-  await page.getByTestId('app-search').fill('dinniman');
-  await expect(page.getByTestId('search-audiobook')).toContainText("Carl's Doomsday Scenario");
-  await page.getByTestId('search-audiobook').getByLabel("Carl's Doomsday Scenario", { exact: true }).click();
+  await page.getByTestId('library-search').fill('dinniman');
+  await expect(tile(page, 'Tower of Tests')).toHaveCount(0);
+  await expect(page.getByTestId('library').getByTestId(`book-${epub.id}`)).toBeVisible();
+  await page.getByTestId('library').getByTestId(`book-${carl.id}`).click();
   await page.getByTestId('book-open').click();
   await expect(page.getByTestId('player-chapter')).toBeVisible();
   await expect(page.getByTestId('player-time')).not.toHaveText('0:00', { timeout: 15_000 });
   await page.getByTestId('player-back').click();
-  await page.getByTestId('book-back').click(); // back to the search
-  await page.getByTestId('search-close').click();
+  await page.getByTestId('book-back').click(); // back to the Library, the search as it was
+  await expect(page.getByTestId('library-search')).toHaveValue('dinniman');
+  await page.getByTestId(info.project.name === 'phone' ? 'search-close' : 'search-clear').click();
+  await expect(tile(page, 'Tower of Tests')).toBeVisible();
   await expect(page.getByTestId('mini-player')).toBeVisible();
   await page.getByTestId('mini-close').click();
   await expect(page.getByTestId('mini-player')).toHaveCount(0);
@@ -1127,11 +1267,11 @@ test('audiobooks: the text to read along, and the mini player on every screen wh
   await page.getByTestId('reader-close').click();
   await page.getByTestId('series-back').click();
   await page.getByTestId('nav-search').click();
-  await expect(page.getByTestId('app-search')).toBeVisible();
-  // a phone's search draws it above its field (the keyboard lifts both); a wide screen keeps the card in the corner
+  await expect(page.getByTestId('library-search')).toBeFocused();
+  // a phone's search bar carries it above its field (the keyboard lifts both); a wide screen keeps the card in the corner
   await expect(page.getByTestId(info.project.name === 'desktop' ? 'mini-player' : 'mini-player-search')).toBeVisible();
   await expect(page.getByTestId(info.project.name === 'desktop' ? 'mini-player-search' : 'mini-player')).toHaveCount(0);
-  await page.getByTestId('search-close').click();
+  if (info.project.name === 'phone') await page.getByTestId('search-close').click();
 
   // back in the player from the mini player: the text is still on; an audiobook without its ebook says what is missing
   await page.getByTestId('mini-player').click();

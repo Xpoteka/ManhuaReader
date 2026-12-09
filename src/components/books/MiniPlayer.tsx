@@ -6,7 +6,7 @@
  * MiniPlayer floats over the whole app (the root layout draws it once): above the tab bar on the tabs, at
  * the bottom edge on the other screens, above a reader's bottom bar while its bars show, and a card in the
  * bottom right corner on wide screens. Where it goes is decided in lib/playing.ts (miniPlayerPlace).
- * MiniPlayerCard is the card alone, for a screen that places it itself (the phone's search).
+ * MiniPlayerCard is the card alone, for a screen that places it itself (the Library's search bar on a phone).
  */
 import { router, useSegments } from 'expo-router';
 import { Pressable, useWindowDimensions, View } from 'react-native';
@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WIDE_SCREEN } from '@/lib/layout';
 import { usePlayer } from '@/lib/player';
 import { MINI_PLAYER_HEIGHT, miniPlayerPlace, usePlayingBook, useReaderBars } from '@/lib/playing';
+import { useSearchBarOpen } from '@/lib/searchBar';
 import { lift, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
@@ -71,9 +72,10 @@ export function MiniPlayer() {
   const insets = useSafeAreaInsets();
   const tabBarSpace = useTabBarHeight();
   const bars = useReaderBars();
+  const searching = useSearchBarOpen();
   if (!book) return null;
   const wide = width >= WIDE_SCREEN;
-  const place = miniPlayerPlace({ segments, wide, tabBarSpace, insetBottom: insets.bottom, bars });
+  const place = miniPlayerPlace({ segments, wide, tabBarSpace, insetBottom: insets.bottom, bars, searching });
   if (!place.shown) return null;
   return (
     <View

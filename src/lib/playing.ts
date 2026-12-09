@@ -72,16 +72,26 @@ export type MiniPlace = { shown: false } | { shown: true; bottom: number };
 /**
  * Where the mini player sits on the screen that is open (`segments` are the route's, from expo-router).
  * It is there on every screen while a book is loaded, except where it would repeat or cover what the
- * screen is for: the player itself, the sign-in page, a reader with its bars away, and the phone's search
- * (which draws it in line above its field, so the keyboard moves both).
+ * screen is for: the player itself, the sign-in page, a reader with its bars away, and a phone's Library
+ * while its search bar is out (`searching`: the bar draws it in line above its field, so the keyboard
+ * moves both).
  */
-export function miniPlayerPlace(o: { segments: readonly string[]; wide: boolean; tabBarSpace: number; insetBottom: number; bars: ReaderBars }): MiniPlace {
+export function miniPlayerPlace(o: {
+  segments: readonly string[];
+  wide: boolean;
+  tabBarSpace: number;
+  insetBottom: number;
+  bars: ReaderBars;
+  searching?: boolean;
+}): MiniPlace {
   const [first, second] = o.segments;
   const floor = o.wide ? CORNER : Math.max(o.insetBottom, 12) + 4;
   if (first === 'login') return { shown: false };
   if (first === 'book' && second === 'listen') return { shown: false };
-  if (first === 'search') return o.wide ? { shown: true, bottom: floor } : { shown: false };
   if (first === 'read' || (first === 'book' && second === 'read')) return o.bars.shown ? { shown: true, bottom: o.bars.bottom + 8 } : { shown: false };
-  if (first === '(tabs)') return { shown: true, bottom: o.wide ? CORNER : o.tabBarSpace + 4 };
+  if (first === '(tabs)') {
+    if (o.wide) return { shown: true, bottom: CORNER };
+    return o.searching ? { shown: false } : { shown: true, bottom: o.tabBarSpace + 4 };
+  }
   return { shown: true, bottom: floor };
 }

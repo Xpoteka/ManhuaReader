@@ -3,23 +3,28 @@
  * shelf ("My library") or everything on the server. Seals mark what is on the shelf. Only two controls:
  * Sort (five orders, ascending or descending) and Filter (which library, Unread, this device, 18+, and a
  * page each for My status, media, released, series status, type, genres, tags, staff and studios; 1.14.0),
- * all kept on this device. The search is the app's own
- * (search.tsx, from the navigation); a search a link brings shows as a chip. Offline, it shows what is saved
- * on this device.
+ * all kept on this device. Offline, it shows what is saved on this device.
  *
- * Links (linkStamp): `scope`, `sort` (Home's "See more"), `kind` (a media), `media` (the search's "Show all"), `tag` (a tag on a series page:
- * everything with it), `q` (a search, as a chip), `focus` (opens the search).
+ * The app's search is here too (1.15.0; before, a page of its own): it narrows this list, together with the
+ * filters and in the order of the sort. On phones the field comes out at the bottom, in the tab bar's place,
+ * when the navigation's search is pressed; on wide screens it is in the header. On phones the filters that
+ * are on no longer show as chips on the screen (no room): the Filter button counts them, the sheet says which.
+ *
+ * Links (linkStamp): `scope`, `sort` (Home's "See more"), `kind` (a media), `tag` (a tag on a series page:
+ * everything with it), `q` (a search), `focus` (the search field, ready to type in).
  */
-import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, type ListRenderItem, Platform, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, FlatList, KeyboardAvoidingView, type ListRenderItem, Platform, useWindowDimensions, View } from 'react-native';
 
 import { AdultChip } from '@/components/AdultSwitch';
 import { host, useTabBarSpace } from '@/components/AppNav';
 import { BookTile } from '@/components/books/BookTile';
 import { useDeviceSheet } from '@/components/DeviceSheet';
 import { ActiveFilters, FilterSheet, Group, SortSheet } from '@/components/LibraryFilters';
+import { SearchBar, SearchField, type SearchInput } from '@/components/LibrarySearch';
 import { PageHeader } from '@/components/PageHeader';
+import { PeopleStrip } from '@/components/People';
 import { Refresh } from '@/components/Refresh';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
@@ -28,7 +33,7 @@ import { Button } from '@/components/ui/button';
 import { SealMark } from '@/components/ui/seal';
 import { FilterChip } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
-import type { BookCard, SeriesCard } from '@/lib/api';
+import type { BookCard, SearchResult, SeriesCard } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
 import {
   activeFilters,
@@ -48,6 +53,7 @@ import { linkStamp } from '@/lib/links';
 import { useMe } from '@/lib/me';
 import { groupBySeries } from '@/lib/offline-types';
 import { usePrefs } from '@/lib/prefs';
+import { setSearchBarOpen } from '@/lib/searchBar';
 import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
 import { useApi } from '@/lib/useApi';
@@ -68,13 +74,13 @@ export default function Library() {
   const downloads = useDownloads();
   const device = useDeviceSheet();
   const grid = useShelfGrid();
+  const { width: screen } = useWindowDimensions();
   const params = useLocalSearchParams<{
     q?: string;
     scope?: Scope;
     focus?: string;
     sort?: LibrarySort;
     kind?: MediaKind;
-    media?: MediaKind;
     tag?: string;
     t?: string;
   }>();
@@ -82,23 +88,33 @@ export default function Library() {
   const barSpace = useTabBarSpace();
   const [pendingBook, setPendingBook] = useState<number | null>(null);
 
+  // The search (1.15.0): what the field holds. The list follows when the phone has a moment (`query`), so
+  // the field answers each key at once. `searchOut`: on phones the field is out, in the tab bar's place.
+  const [text, setText] = useState('');
+  const [searchOut, setSearchOut] = useState(false);
+  const query = useDeferredValue(text.trim());
+  const field = useRef<SearchInput>(null);
+
   // A link says what to show; Library stays open as a tab, so each link carries a fresh stamp `t` and is
-  // applied once. A search it brings is kept with its stamp, so the next link replaces it.
+  // applied once. Its search takes the place of the one that was there; the navigation's search (`focus`
+  // alone) keeps the field as it is.
   const stamp = linkStamp(params);
-  const [cleared, setCleared] = useState<string | undefined>(undefined);
-  const query = params.q && cleared !== stamp ? params.q : '';
+  const [linked, setLinked] = useState<string | undefined>(undefined);
+  if (stamp !== linked) {
+    setLinked(stamp);
+    if (stamp) {
+      const next = params.focus && params.q === undefined ? text : (params.q ?? '');
+      setText(next);
+      setSearchOut(!!params.focus || !!next.trim());
+    }
+  }
   // (applied once: a tab out of view runs its effects again when it comes back, 1.11.0)
   const applied = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!stamp || applied.current === stamp) return;
     applied.current = stamp;
-    if (params.focus) {
-      router.push({ pathname: '/search', params: params.q ? { q: params.q } : {} });
-      return;
-    }
     const patch: Partial<typeof view> = {};
     const kind = params.kind && KINDS.includes(params.kind) ? params.kind : null;
-    const media = params.media && KINDS.includes(params.media) ? params.media : null;
     if (params.scope === 'mine' || params.scope === 'server') patch.scope = params.scope;
     if (params.sort && SORTS.some((o) => o.value === params.sort)) {
       // "See more" on Home's rows: newest first, nothing filtered away
@@ -106,9 +122,6 @@ export default function Library() {
     } else if (params.tag) {
       // a tag on a series page: everything with that tag, nothing else filtered (the sort stays)
       Object.assign(patch, { scope: 'server', filters: { ...NO_FILTERS, tags: [params.tag], media: kind ? [kind] : [] } });
-    } else if (media) {
-      // "Show all" in the search: that media, the search as a chip, nothing else filtered
-      patch.filters = { ...NO_FILTERS, media: [media] };
     } else if (kind && !params.q) {
       patch.filters = { ...view.filters, media: [kind] };
     }
@@ -116,6 +129,25 @@ export default function Library() {
     // only when a link asks: `view` changes as the reader works with the Library
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stamp]);
+
+  // The server also finds series by other titles, people and tags: asked a moment after typing stops.
+  const [server, setServer] = useState<{ q: string; result: SearchResult } | null>(null);
+  useEffect(() => {
+    if (!client || query.length < 2) return;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => {
+      client
+        .search(query, ctl.signal)
+        .then((result) => setServer({ q: query, result }))
+        .catch(() => {}); // offline, or an older server without a search: titles still work
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      ctl.abort();
+    };
+  }, [client, query]);
+  const extra = server && server.q === query ? server.result : null;
+  const found = useMemo(() => (extra ? new Set(extra.series.map((s) => s.id)) : undefined), [extra]);
 
   const hasBooks = !!(me?.books?.ebooks || me?.books?.audiobooks);
   const series = useApi(`library-${adultKey}`, (c) => c.library('server'));
@@ -165,7 +197,64 @@ export default function Library() {
     return list;
   }, [all, scope, onDevice, offline, savedBySeries]);
   // offline the cards have no dates and no reading state to sort by: A to Z
-  const shown = useMemo(() => applyView(pool, offline ? { ...view, sort: 'title', reverse: false } : view, query), [pool, view, query, offline]);
+  const shownView = useMemo(() => (offline ? { ...view, sort: 'title' as const, reverse: false } : view), [view, offline]);
+  // the search, the filters and the sort, all three at once
+  const shown = useMemo(() => applyView(pool, shownView, query, undefined, found), [pool, shownView, query, found]);
+  // a search in My library: how many more the same search and filters find in the rest of the server
+  const outside = useMemo(() => {
+    if (!query || scope !== 'mine' || offline) return 0;
+    const rest = all.filter((s) => !s.in_library && (!onDevice || (!s.book && savedBySeries.has(s.id))));
+    return applyView(rest, shownView, query, undefined, found).length;
+  }, [all, scope, offline, onDevice, savedBySeries, shownView, query, found]);
+
+  // Phones: the search field is a bar in the tab bar's place, out while there is a search (or one is asked
+  // for); the tab bar steps aside (AppNav). Wide screens have the field in the header.
+  const searchBar = !grid.wide && (searchOut || !!text);
+  // (only while the list is up: the loading and "no answer" screens have no bar, and must keep the tab bar)
+  const barUp = searchBar && !loading && !(error && !data && !offline);
+  useLayoutEffect(() => {
+    setSearchBarOpen(barUp);
+    return () => setSearchBarOpen(false);
+  }, [barUp]);
+  const closeSearch = useCallback(() => {
+    field.current?.blur();
+    setText('');
+    setSearchOut(false);
+  }, []);
+  const dropKeyboard = useCallback(() => field.current?.blur(), []);
+  // Leaving the Library with the field out but nothing in it ends the search, so the tab bar is there on the way back
+  const typed = useRef(text);
+  useEffect(() => {
+    typed.current = text;
+  }, [text]);
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        if (!typed.current.trim()) setSearchOut(false);
+      },
+      [],
+    ),
+  );
+  // Android's back button closes the search first
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android' || !barUp) return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        closeSearch();
+        return true;
+      });
+      return () => sub.remove();
+    }, [barUp, closeSearch]),
+  );
+  // A link that asks for the field (the navigation's search, Home's): put the cursor in it, once it is drawn
+  // (the Library may still be loading). Once per link: a tab out of view runs its effects again.
+  const focused = useRef<string | undefined>(undefined);
+  const ready = !series.loading;
+  useEffect(() => {
+    if (!stamp || !params.focus || focused.current === stamp || !field.current) return;
+    focused.current = stamp;
+    field.current.focus();
+  }, [stamp, params.focus, ready, searchBar]);
 
   // The grid's tiles are drawn again only when their own card changes (1.11.0): the handlers they get stay
   // the same objects, and what they do is looked up when pressed.
@@ -227,9 +316,11 @@ export default function Library() {
   const where = grid.wide ? host(account?.server) || 'the server' : 'the server';
   const line = offline
     ? `Offline, ${savedBySeries.size} series on this device`
-    : scope === 'mine'
-      ? `My library, ${shelfCount} of ${all.length} on ${where}`
-      : `Everything on ${where}, ${all.length}`;
+    : query
+      ? `“${query}” in ${scope === 'mine' ? 'My library' : `Everything on ${where}`}, ${shown.length} found`
+      : scope === 'mine'
+        ? `My library, ${shelfCount} of ${all.length} on ${where}`
+        : `Everything on ${where}, ${all.length}`;
   const sortNow = SORTS.find((o) => o.value === view.sort) ?? SORTS[0];
   const filterCount = activeFilters(view.filters);
   const askFor = (q: string) => router.push({ pathname: '/requests', params: q ? { q } : {} });
@@ -260,7 +351,9 @@ export default function Library() {
     </>
   );
 
-  const searchChip = query ? <FilterChip testID="active-search" icon="search" label={`“${query}”`} active onPress={() => setCleared(stamp)} /> : null;
+  // the header's right side on wide screens: the search field, and Ask with its words where there is room
+  const roomy = screen >= 1100;
+  const people = extra?.people ?? [];
 
   const header = (
     <View className="gap-3 pb-4">
@@ -270,20 +363,26 @@ export default function Library() {
         description={line}
         className="pb-0"
         right={
-          canAsk ? (
-            <Button
-              testID="ask-for-series"
-              title={grid.wide ? 'Ask for something' : 'Ask'}
-              icon="plus"
-              variant="outline"
-              size="sm"
-              accessibilityLabel="Ask for a series or a book"
-              onPress={() => askFor(query)}
-            />
+          grid.wide || canAsk ? (
+            <>
+              {grid.wide ? <SearchField ref={field} value={text} onChangeText={setText} width={roomy ? 300 : 220} /> : null}
+              {canAsk ? (
+                <Button
+                  testID="ask-for-series"
+                  title={grid.wide && roomy ? 'Ask for something' : 'Ask'}
+                  icon="plus"
+                  variant="outline"
+                  size={grid.wide ? 'default' : 'sm'}
+                  accessibilityLabel="Ask for a series or a book"
+                  onPress={() => askFor(query)}
+                />
+              ) : null}
+            </>
           ) : null
         }
       />
-      {/* the only two controls; the filters that are on sit between them, one line that scrolls sideways */}
+      {/* the only two controls. Wide screens: the filters that are on sit between them, one line that scrolls
+          sideways. Phones have no room for that (1.15.0): the Filter button counts them, its sheet says which. */}
       <View className="flex-row items-center gap-2">
         <Button
           variant="outline"
@@ -294,9 +393,7 @@ export default function Library() {
           onPress={() => setSheet('sort')}
           accessibilityLabel={`Sort: ${sortNow.label}, ${isAscending(view) ? 'ascending' : 'descending'}`}
         />
-        <View className="min-w-0 flex-1">
-          <ActiveFilters filters={view.filters} onChange={setFilters} before={searchChip} />
-        </View>
+        <View className="min-w-0 flex-1">{grid.wide ? <ActiveFilters filters={view.filters} onChange={setFilters} /> : null}</View>
         <Button
           testID="filters"
           variant={filterCount ? 'default' : 'outline'}
@@ -306,6 +403,17 @@ export default function Library() {
           onPress={() => setSheet('filters')}
         />
       </View>
+      {outside > 0 && shown.length > 0 ? (
+        <Button
+          testID="search-everything"
+          variant="link"
+          size="sm"
+          className="self-start"
+          title={`${outside} more outside My library`}
+          onPress={() => setView({ scope: 'server' })}
+        />
+      ) : null}
+      {query && people.length ? <PeopleStrip people={people} total={extra?.people_total ?? people.length} query={query} /> : null}
       {shelf.error ? (
         <Text className="text-destructive" variant="ui">
           {shelf.error}
@@ -316,60 +424,101 @@ export default function Library() {
 
   const nothingOnShelf = scope === 'mine' && shelfCount === 0 && !offline;
   const noun = hasBooks ? 'series or books' : 'series';
+  // what the list leaves free at its end: the floating tab bar, or nothing while the search bar is there
+  const under = searchBar ? 0 : barSpace;
   return (
-    <View className="flex-1 bg-background">
-      <FlatList
-        key={grid.cols}
-        testID="library"
-        className="flex-1"
-        onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
-        data={shown}
-        numColumns={grid.cols}
-        keyExtractor={cardKey}
-        // a few screens of covers at a time, not 21 (the default): a phone has hundreds of series to scroll past
-        initialNumToRender={4}
-        maxToRenderPerBatch={3}
-        windowSize={7}
-        removeClippedSubviews={Platform.OS === 'android'}
-        contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: barSpace + 40 }}
-        columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          nothingOnShelf ? (
-            <Empty
-              testID="library-empty"
-              title="Nothing on your shelf yet"
-              text={`Add ${noun} from everything on your server. Your shelf keeps them apart from the rest.`}>
-              <Button testID="empty-browse" title="Show everything" onPress={() => setView({ scope: 'server' })} />
-            </Empty>
-          ) : all.length === 0 ? (
-            <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
-          ) : view.sort === 'recent' && !query.trim() && !pool.some((s) => s.last_read_at) ? (
-            // Last read lists only what was read (1.14.0)
-            <Empty testID="nothing-read" title="Nothing read yet" text="Last read lists only what you have opened. Another order shows everything.">
-              <Button testID="nothing-read-sort" title="Sort A to Z" onPress={() => setView({ sort: 'title', reverse: false })} />
-            </Empty>
-          ) : (
-            <Empty
-              testID="no-match"
-              symbol="sweat"
-              stock="tamago"
-              title={`No ${noun} match`}
-              text={canAsk && query.trim() ? 'Try another search, turn off a filter, or ask for it.' : 'Try another search, or turn off a filter.'}>
-              <View className="flex-row flex-wrap justify-center gap-2">
-                {activeFilters(view.filters) ? (
-                  <Button testID="no-match-clear" variant="outline" title="Clear filters" onPress={() => setFilters(NO_FILTERS)} />
-                ) : null}
-                {canAsk && query.trim() ? (
-                  <Button testID="no-match-ask" icon="plus" title={`Ask for ${query.trim()}`} onPress={() => askFor(query.trim())} />
-                ) : null}
-              </View>
-            </Empty>
-          )
-        }
-        renderItem={renderItem}
-        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
-      />
+    <KeyboardAvoidingView className="flex-1 bg-background" behavior={Platform.OS === 'web' ? undefined : 'padding'} enabled={searchBar}>
+      <View className="flex-1">
+        <FlatList
+          key={grid.cols}
+          testID="library"
+          className="flex-1"
+          onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
+          data={shown}
+          numColumns={grid.cols}
+          keyExtractor={cardKey}
+          // a few screens of covers at a time, not 21 (the default): a phone has hundreds of series to scroll past
+          initialNumToRender={4}
+          maxToRenderPerBatch={3}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
+          keyboardShouldPersistTaps="handled"
+          // In a browser "on-drag" means any scroll at all, also the one the list makes by itself when the search
+          // bar comes out near its end, which took the cursor straight out of the field: there, a finger moving does it.
+          keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+          onTouchMove={Platform.OS === 'web' ? dropKeyboard : undefined}
+          contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: under + 40 }}
+          columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
+          ListHeaderComponent={header}
+          ListEmptyComponent={
+            nothingOnShelf ? (
+              <Empty
+                testID="library-empty"
+                title="Nothing on your shelf yet"
+                text={`Add ${noun} from everything on your server. Your shelf keeps them apart from the rest.`}>
+                <Button testID="empty-browse" title="Show everything" onPress={() => setView({ scope: 'server' })} />
+              </Empty>
+            ) : all.length === 0 ? (
+              <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
+            ) : view.sort === 'recent' && !query.trim() && !pool.some((s) => s.last_read_at) ? (
+              // Last read lists only what was read (1.14.0)
+              <Empty testID="nothing-read" title="Nothing read yet" text="Last read lists only what you have opened. Another order shows everything.">
+                <Button testID="nothing-read-sort" title="Sort A to Z" onPress={() => setView({ sort: 'title', reverse: false })} />
+              </Empty>
+            ) : (
+              <Empty
+                testID="no-match"
+                symbol="sweat"
+                stock="tamago"
+                title={`No ${noun} match`}
+                text={
+                  outside > 0
+                    ? `Nothing in My library. The rest of the server has ${outside}.`
+                    : canAsk && query.trim()
+                      ? 'Try another search, turn off a filter, or ask for it.'
+                      : 'Try another search, or turn off a filter.'
+                }>
+                <View className="flex-row flex-wrap justify-center gap-2">
+                  {outside > 0 ? (
+                    <Button testID="search-everything" icon="server" title={`Show ${outside} from everything`} onPress={() => setView({ scope: 'server' })} />
+                  ) : null}
+                  {activeFilters(view.filters) ? (
+                    <Button testID="no-match-clear" variant="outline" title="Clear filters" onPress={() => setFilters(NO_FILTERS)} />
+                  ) : null}
+                  {canAsk && query.trim() ? (
+                    <Button testID="no-match-ask" icon="plus" title={`Ask for ${query.trim()}`} onPress={() => askFor(query.trim())} />
+                  ) : null}
+                </View>
+              </Empty>
+            )
+          }
+          renderItem={renderItem}
+          refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
+        />
+        {toast && !offline ? (
+          <View className="absolute left-4 right-4 items-start" style={{ bottom: under + 16 }} pointerEvents="none">
+            <Balloon toast tail="none" lead={<SealMark size={24} flat />} testID="library-toast">
+              {toast}
+            </Balloon>
+          </View>
+        ) : null}
+        {offline ? (
+          <View className="absolute left-4 right-4 items-start" style={{ bottom: under + 16 }} pointerEvents="none">
+            <Balloon toast symbol="asleep" testID="offline-balloon">
+              You are offline. Showing what is on this device.
+            </Balloon>
+          </View>
+        ) : null}
+      </View>
+      {searchBar ? (
+        <SearchBar
+          ref={field}
+          value={text}
+          onChangeText={setText}
+          onClose={closeSearch}
+          placeholder={hasBooks ? 'Search titles, authors, people' : 'Search titles, people, tags'}
+        />
+      ) : null}
       <SortSheet visible={sheet === 'sort'} view={view} onChange={(sort, reverse) => setView({ sort, reverse })} onClose={() => setSheet(null)} />
       <FilterSheet
         visible={sheet === 'filters'}
@@ -381,20 +530,6 @@ export default function Library() {
         top={filterTop}
         show={filterShow}
       />
-      {toast && !offline ? (
-        <View className="absolute left-4 right-4 items-start" style={{ bottom: barSpace + 16 }} pointerEvents="none">
-          <Balloon toast tail="none" lead={<SealMark size={24} flat />} testID="library-toast">
-            {toast}
-          </Balloon>
-        </View>
-      ) : null}
-      {offline ? (
-        <View className="absolute left-4 right-4 items-start" style={{ bottom: barSpace + 16 }} pointerEvents="none">
-          <Balloon toast symbol="asleep" testID="offline-balloon">
-            You are offline. Showing what is on this device.
-          </Balloon>
-        </View>
-      ) : null}
-    </View>
+    </KeyboardAvoidingView>
   );
 }

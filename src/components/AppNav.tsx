@@ -6,7 +6,8 @@
  * with a hairline edge, so the page runs on underneath it. Screens leave room for it with useTabBarSpace().
  *
  * Search (1.8.0) is there on every main screen: a round button beside the capsule on phones, a field-like
- * row at the top of the sidebar. It opens search.tsx, which takes the tab bar's place while searching.
+ * row at the top of the sidebar. It opens the Library with its search field ready (1.15.0; before, a page of
+ * its own): on phones that field takes the tab bar's place, so the tab bar steps aside while it is out.
  */
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
@@ -16,7 +17,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { WIDE_SCREEN } from '@/lib/layout';
 import { useMiniPlayerSpace } from '@/lib/playing';
+import { libraryHref } from '@/lib/links';
 import { usePrefs } from '@/lib/prefs';
+import { useSearchBarOpen } from '@/lib/searchBar';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -96,6 +99,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
   const { prefs, update } = usePrefs();
   const current = state.routes[state.index]?.name;
   const fresh = useNewCount(current);
+  const searching = useSearchBarOpen();
 
   // each press plays the icon's little move (NavIcon)
   const [played, setPlayed] = useState<Record<string, number>>({});
@@ -103,7 +107,8 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
     setPlayed((p) => ({ ...p, [name]: (p[name] ?? 0) + 1 }));
     go(name);
   };
-  const openSearch = () => router.push('/search');
+  // the Library as it stands (its filters and sort), with the search field ready to type in
+  const openSearch = () => router.navigate(libraryHref({ focus: true }));
   const go = (name: string) => {
     const route = state.routes.find((r) => r.name === name);
     if (!route) return;
@@ -216,6 +221,9 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
       </View>
     );
   }
+
+  // the Library's search field is in the tab bar's place
+  if (searching && current === 'library') return null;
 
   return (
     <View
