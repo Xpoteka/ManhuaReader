@@ -27,7 +27,7 @@ src/app/                 screens (file-based routes)
   series/[id].tsx
   read/[id].tsx          the reader
 src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows), Picture (a picture from the server: the copy that fits, a second try),
-                         Sheet (menus, confirm; SheetDrag: swipe down to close), DeviceSheet (saved chapters), SeriesAdmin (Fix match, ManhuaScraper line),
+                         Sheet (menus, confirm; SheetDrag: swipe down to close; SwipeBack: swipe right to go back a page), DeviceSheet (saved chapters), SeriesAdmin (Fix match, ManhuaScraper line),
                          LibraryFilters (the Library's Sort and Filter sheets), LibrarySearch (its search field: a bar on phones, in the header on wide screens),
                          AdminSettings (Library, ManhuaScraper, list sites, users), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
 src/components/ui/       primitives of the design system: Text, Icon, Button, Badge, Input, Segmented, Switch, Card,

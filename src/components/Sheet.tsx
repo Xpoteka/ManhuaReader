@@ -82,15 +82,18 @@ function Panel({ visible, onClose, onHidden, onBack, children, testID }: FramePr
   }, [visible]);
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={() => (onBack?.() ? undefined : onClose())} onDismiss={() => hidden.current?.()}>
-      <View className="flex-1 items-center justify-center p-6">
-        <Scrim onPress={onClose} />
-        <View
-          testID={testID}
-          className="rounded-[20px] border-rule border-foreground bg-popover p-2"
-          style={[lift(c), { width: panelWidth(width), maxHeight: height - 48 }]}>
-          {children}
+      {/* a page's swipe back (SwipeBack) works in a panel too: an iPad, Android in a big window */}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <View className="flex-1 items-center justify-center p-6">
+          <Scrim onPress={onClose} />
+          <View
+            testID={testID}
+            className="rounded-[20px] border-rule border-foreground bg-popover p-2"
+            style={[lift(c), { width: panelWidth(width), maxHeight: height - 48 }]}>
+            {children}
+          </View>
         </View>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }

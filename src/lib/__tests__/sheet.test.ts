@@ -1,4 +1,4 @@
-import { closeDuration, shouldDismiss } from '@/lib/sheet';
+import { closeDuration, shouldDismiss, shouldGoBack } from '@/lib/sheet';
 
 describe('swipe down on a sheet (1.11.0)', () => {
   test('a third of the way down closes, less springs back', () => {
@@ -17,5 +17,18 @@ describe('swipe down on a sheet (1.11.0)', () => {
     expect(closeDuration(300, 2)).toBe(150);
     expect(closeDuration(10, 3)).toBe(90);
     expect(closeDuration(900, 1)).toBe(220);
+  });
+});
+
+describe('swipe right to go back a page in a sheet (1.20.0)', () => {
+  test('a third of the way across goes back, less springs back', () => {
+    expect(shouldGoBack(100, 0, 390)).toBe(false);
+    expect(shouldGoBack(140, 0, 390)).toBe(true);
+  });
+  test('a flick goes back from a short way, a tremble or a flick left does not', () => {
+    expect(shouldGoBack(40, 0.8, 390)).toBe(true);
+    expect(shouldGoBack(10, 2, 390)).toBe(false);
+    expect(shouldGoBack(40, 0.2, 390)).toBe(false);
+    expect(shouldGoBack(40, -1, 390)).toBe(false);
   });
 });
