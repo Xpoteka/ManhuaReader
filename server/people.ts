@@ -7,16 +7,25 @@
  * name written another way ("Chu-Gong", "Chugong", "DUBU (Redice Studio)") is the same person; an id
  * on AniList or MangaUpdates wins over the name.
  *
- * A person's own page fetches their details once (picture, about, every work they are credited on, from
- * AniList and MangaUpdates) and keeps them for a month. Pictures are kept in <data>/artwork/people.
+ * A person's page shows their details (picture, about, every work they are credited on, from AniList and
+ * MangaUpdates), kept for a month. Since 1.13.0 the page never waits for those sites:
+ *
+ * - Details are fetched ahead of time: for everyone, in the background, writers, artists and publishers
+ *   first (the warm-up); for the people of a series as soon as somebody opens it; and at once, ahead of
+ *   everything else, for a page somebody opened (pace.ts: "idle", "soon", "now").
+ * - One request to AniList brings a person's facts and up to a hundred works (it took up to four, two
+ *   seconds apart), and AniList and MangaUpdates are asked at the same time.
+ * - Details that are a month old are shown as they are and fetched again behind the page.
+ * - Pictures (theirs, and the covers of their works) are fetched with the details and kept in
+ *   <data>/artwork/people, in two sizes where the site has a smaller one.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { type ArtStore, artVersion, type Kept, type PictureSize, sizedUrl, sizesHint } from './artwork.ts';
 import { type Db, nowIso, tx } from './db.ts';
-import { HttpError } from './http.ts';
 import type { Library } from './library.ts';
-import { artVersion, cleanText, type MetaData, type Metadata } from './metadata.ts';
+import { cleanText, type MetaData, type Metadata } from './metadata.ts';
+import { moreUrgent, type Ticket, type Urgency } from './pace.ts';
 
 export type PersonKind = 'person' | 'company';
 /** The filters of the people list: story, art, everyone else, publishers. */
@@ -40,6 +49,7 @@ type Credit = {
   image: string | null;
 };
 
+/** A person as kept in memory: everything but their details, which are read when their page is (`details()`). */
 type PersonRow = {
   id: number;
   kind: PersonKind;
@@ -50,10 +60,13 @@ type PersonRow = {
   anilist_id: number | null;
   mangaupdates_id: number | null;
   image_url: string | null;
-  details: string | null;
   fetched_at: string | null;
   error: string | null;
 };
+const ROW = 'id, kind, name, native, key, sorted_key, anilist_id, mangaupdates_id, image_url, fetched_at, error';
+const P_ROW = ROW.split(', ')
+  .map((c) => `p.${c}`)
+  .join(', ');
 
 type CreditRow = { series_id: number; person_id: number; role: string; position: number };
 
@@ -226,26 +239,50 @@ export type PersonBrief = {
 
 export type SeriesCredit = PersonBrief & { credited: string[] };
 
+/** How many people the warm-up looks up at a time (the sites' pace is kept by pace.ts, whatever this is). */
+const WARM_AT_ONCE = 3;
+/** The warm-up looks again this often for details that got old. */
+const WARM_EVERY_MS = 6 * 3_600_000;
+/** Details kept parsed in memory: the pages somebody looked at lately. */
+const PARSED_MAX = 400;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.());
+const pause = () => new Promise<void>((r) => setImmediate(r));
+
 export class People {
   db: Db;
   library: Library;
   meta: Metadata;
-  artDir: string;
+  art: ArtStore;
+  /**
+   * Fetch ahead of time (1.13.0): the warm-up, the people of a series somebody opened, pictures with the
+   * details. On with the background queue; off in tests that count requests.
+   */
+  ahead: boolean;
   private rows: Map<number, PersonRow> | null = null;
   /** Every key each person is found by (people_names). */
   private names = new Map<number, string[]>();
   private bySeries = new Map<number, CreditRow[]>();
   private byPerson = new Map<number, CreditRow[]>();
-  private fetching = new Map<number, Promise<void>>();
+  /** Details read lately, parsed. */
+  private parsed = new Map<number, PersonDetails | null>();
+  /** Look-ups on their way, and how urgent each is. */
+  private jobs = new Map<number, { done: Promise<void>; ticket: Ticket }>();
   /** Series looked at by backfill() since the start. */
   private tried = new Set<number>();
+  private warming: Promise<void> | null = null;
+  private warmTimer: ReturnType<typeof setTimeout> | null = null;
+  private picturesChecked = false;
+  private stopped = false;
 
-  constructor(opts: { db: Db; library: Library; meta: Metadata; dataDir: string }) {
+  constructor(opts: { db: Db; library: Library; meta: Metadata; dataDir: string; background?: boolean }) {
     this.db = opts.db;
     this.library = opts.library;
     this.meta = opts.meta;
-    this.artDir = join(opts.dataDir, 'artwork', 'people');
+    this.art = opts.meta.art;
+    this.ahead = !!opts.background;
     opts.meta.onStored = (id) => this.index([id]);
+    this.scheduleWarm(20_000);
   }
 
   /**
@@ -272,7 +309,9 @@ export class People {
 
   private load(): Map<number, PersonRow> {
     if (this.rows) return this.rows;
-    this.rows = new Map((this.db.prepare('SELECT * FROM people').all() as PersonRow[]).map((r) => [r.id, r]));
+    // without their details: those are read when a page is (a server with thousands of people would hold
+    // tens of megabytes of them here, and read them all again after every change)
+    this.rows = new Map((this.db.prepare(`SELECT ${ROW} FROM people`).all() as PersonRow[]).map((r) => [r.id, r]));
     this.bySeries.clear();
     this.byPerson.clear();
     this.names.clear();
@@ -293,8 +332,8 @@ export class People {
   private personFor(c: Credit): number {
     const one = (sql: string, ...args: (string | number)[]) => this.db.prepare(sql).get(...args) as PersonRow | undefined;
     let row: PersonRow | undefined;
-    if (c.anilist_id) row = one('SELECT * FROM people WHERE anilist_id = ?', c.anilist_id);
-    if (!row && c.mangaupdates_id) row = one('SELECT * FROM people WHERE kind = ? AND mangaupdates_id = ?', c.kind, c.mangaupdates_id);
+    if (c.anilist_id) row = one(`SELECT ${ROW} FROM people WHERE anilist_id = ?`, c.anilist_id);
+    if (!row && c.mangaupdates_id) row = one(`SELECT ${ROW} FROM people WHERE kind = ? AND mangaupdates_id = ?`, c.kind, c.mangaupdates_id);
     const key = nameKey(c.name);
     const sorted = sortedNameKey(c.name);
     const keys = keysOf(c.name, c.native, ...(c.alt ?? []));
@@ -304,7 +343,7 @@ export class People {
         !(c.anilist_id && r.anilist_id && r.anilist_id !== c.anilist_id) && !(c.mangaupdates_id && r.mangaupdates_id && r.mangaupdates_id !== c.mangaupdates_id);
       const named = this.db
         .prepare(
-          `SELECT DISTINCT p.* FROM people_names n JOIN people p ON p.id = n.person_id WHERE p.kind = ? AND n.key IN (${keys.map(() => '?').join(', ')}) ORDER BY p.id`,
+          `SELECT DISTINCT ${P_ROW} FROM people_names n JOIN people p ON p.id = n.person_id WHERE p.kind = ? AND n.key IN (${keys.map(() => '?').join(', ')}) ORDER BY p.id`,
         )
         .all(c.kind, ...keys) as PersonRow[];
       row = named.find(fits);
@@ -350,12 +389,14 @@ export class People {
       }
     });
     this.invalidate();
+    // people new to the server get their details before anybody asks
+    this.scheduleWarm(15_000);
   }
 
   // ------------------------------------------------------------------ reading
 
   pictureOf(r: PersonRow): string | null {
-    return r.image_url ? `/api/people/${r.id}/picture?v=${artVersion(r.image_url)}` : null;
+    return r.image_url ? `/api/people/${r.id}/picture?v=${artVersion(r.image_url)}${sizesHint(r.image_url)}` : null;
   }
 
   private brief(r: PersonRow, credits: CreditRow[]): PersonBrief {
@@ -373,6 +414,14 @@ export class People {
       works: new Set(credits.map((c) => c.series_id)).size,
       image: this.pictureOf(r),
     };
+  }
+
+  /** One person as a list shows them, counting the series this user may see; null when they see none. */
+  briefOf(id: number, visible: (id: number) => boolean): PersonBrief | null {
+    const r = this.load().get(id);
+    if (!r) return null;
+    const credits = (this.byPerson.get(id) ?? []).filter((c) => visible(c.series_id));
+    return credits.length ? this.brief(r, credits) : null;
   }
 
   /** The people of a series, merged (one entry per person, with every role), in the order credited. */
@@ -458,12 +507,28 @@ export class People {
     return this.byPerson.get(id) ?? [];
   }
 
+  /** What was fetched about them, read from the database when their page is (and kept parsed for a while). */
   details(r: PersonRow): PersonDetails | null {
-    try {
-      return r.details ? (JSON.parse(r.details) as PersonDetails) : null;
-    } catch {
-      return null;
+    if (this.parsed.has(r.id)) {
+      const d = this.parsed.get(r.id) ?? null;
+      this.remember(r.id, d); // the newest at the end
+      return d;
     }
+    const raw = (this.db.prepare('SELECT details FROM people WHERE id = ?').get(r.id) as { details: string | null } | undefined)?.details;
+    let d: PersonDetails | null = null;
+    try {
+      d = raw ? (JSON.parse(raw) as PersonDetails) : null;
+    } catch {
+      d = null;
+    }
+    this.remember(r.id, d);
+    return d;
+  }
+
+  private remember(id: number, d: PersonDetails | null): void {
+    this.parsed.delete(id);
+    this.parsed.set(id, d);
+    while (this.parsed.size > PARSED_MAX) this.parsed.delete(this.parsed.keys().next().value!);
   }
 
   /** The keys a search looks at: every name they go by. */
@@ -477,31 +542,141 @@ export class People {
     return r.fetched_at ? 'ready' : 'pending';
   }
 
-  /** Fetches a person's details when they are missing or old; waits at most `waitMs` for them. */
-  async ensure(id: number, waitMs: number): Promise<void> {
-    const r = this.row(id);
-    if (!r || !this.meta.enabled()) return;
-    const age = r.fetched_at ? Date.now() - Date.parse(r.fetched_at) : Infinity;
-    const due = r.error ? RETRY_HOURS * 3_600_000 : DETAILS_DAYS * 86_400_000;
-    if (age < due) return;
-    let job = this.fetching.get(id);
-    if (!job) {
-      job = this.fetch(id)
-        .catch((e) => console.error(`Details of person ${id}:`, e))
-        .finally(() => this.fetching.delete(id));
-      this.fetching.set(id, job);
+  /** Wrote or drew something here (or is a company): MangaUpdates knows those, and they are warmed first. */
+  private main(r: PersonRow): boolean {
+    return r.kind === 'company' || (this.byPerson.get(r.id) ?? []).some((c) => isAuthorRole(c.role) || isArtistRole(c.role));
+  }
+
+  // ------------------------------------------------------------------ when details are fetched
+
+  /** Never fetched, a month old, or failed twelve hours ago. */
+  private due(r: PersonRow, now = Date.now()): boolean {
+    if (!r.fetched_at) return true;
+    return now - Date.parse(r.fetched_at) >= (r.error ? RETRY_HOURS * 3_600_000 : DETAILS_DAYS * 86_400_000);
+  }
+
+  /** Looks a person up, once at a time; a look-up already on its way becomes as urgent as this one. */
+  private start(id: number, urgency: Urgency): Promise<void> {
+    const had = this.jobs.get(id);
+    if (had) {
+      if (moreUrgent(urgency, had.ticket.urgency)) {
+        had.ticket.urgency = urgency;
+        this.meta.nudge();
+      }
+      return had.done;
     }
-    if (waitMs > 0) await Promise.race([job, new Promise((r) => setTimeout(r, waitMs).unref?.())]);
+    const ticket: Ticket = { urgency };
+    const done = this.fetch(id, ticket)
+      .catch((e) => console.error(`Details of person ${id}:`, e))
+      .finally(() => this.jobs.delete(id));
+    this.jobs.set(id, { done, ticket });
+    return done;
+  }
+
+  /**
+   * Fetches a person's details when they are missing or old. Waits at most `waitMs` for the first ones;
+   * details fetched before are shown as they are while they are fetched again behind the page.
+   */
+  async ensure(id: number, waitMs: number, urgency: Urgency = 'now'): Promise<void> {
+    const r = this.row(id);
+    if (!r || !this.meta.enabled() || !this.due(r)) return;
+    const job = this.start(id, urgency);
+    if (waitMs > 0 && !r.fetched_at) await Promise.race([job, sleep(waitMs)]);
+  }
+
+  /**
+   * Somebody opened this series: the details and pictures of its people are fetched now, ahead of the
+   * warm-up, the names in Details first (who wrote it, who drew it, who publishes it). By the time the
+   * reader taps a name, the page is there.
+   */
+  prefetch(seriesId: number): void {
+    if (!this.ahead || !this.meta.enabled()) return;
+    const rows = this.load();
+    const order = [...(this.bySeries.get(seriesId) ?? [])].sort((a, b) => {
+      const ra = rows.get(a.person_id);
+      const rb = rows.get(b.person_id);
+      const main = (r: PersonRow | undefined, c: CreditRow) => (r?.kind === 'company' || isAuthorRole(c.role) || isArtistRole(c.role) ? 0 : 1);
+      return main(ra, a) - main(rb, b) || a.position - b.position;
+    });
+    const seen = new Set<number>();
+    for (const c of order) {
+      const r = rows.get(c.person_id);
+      if (!r || seen.has(r.id)) continue;
+      seen.add(r.id);
+      if (this.due(r)) void this.start(r.id, 'soon');
+      else if (r.image_url) this.keepPicture(r.image_url);
+    }
+  }
+
+  /** People whose details are due, in the order the warm-up takes them: never fetched before old, writers, artists and publishers before the rest, those with the most series first. */
+  backlog(): number[] {
+    const rows = this.load();
+    const now = Date.now();
+    const out: { id: number; rank: number; works: number }[] = [];
+    for (const r of rows.values()) {
+      if (!this.due(r, now)) continue;
+      const credits = this.byPerson.get(r.id) ?? [];
+      if (!credits.length) continue; // credited on nothing any more
+      out.push({ id: r.id, rank: (r.fetched_at ? 2 : 0) + (this.main(r) ? 0 : 1), works: new Set(credits.map((c) => c.series_id)).size });
+    }
+    return out.sort((a, b) => a.rank - b.rank || b.works - a.works || a.id - b.id).map((x) => x.id);
+  }
+
+  scheduleWarm(ms: number): void {
+    if (!this.ahead || this.stopped) return;
+    if (this.warmTimer) clearTimeout(this.warmTimer);
+    this.warmTimer = setTimeout(() => void this.warm(), ms);
+    this.warmTimer.unref?.();
+  }
+
+  /**
+   * The warm-up: fetches the details and pictures of everyone ahead of time, in the background and at the
+   * sites' steady pace, so a page is ready before anybody opens it. On a big library the first pass takes
+   * a few hours; what somebody opens meanwhile goes first. Then it looks again every few hours for
+   * details that got old.
+   */
+  warm(): Promise<void> {
+    if (this.warming) return this.warming;
+    this.warming = (async () => {
+      try {
+        const line = this.backlog();
+        const total = line.length;
+        const before = this.art.warmed;
+        const worker = async () => {
+          for (;;) {
+            if (this.stopped || !this.meta.enabled()) return;
+            const id = line.shift();
+            if (id === undefined) return;
+            const r = this.row(id);
+            if (r && this.due(r)) await this.start(id, 'idle');
+          }
+        };
+        await Promise.all(Array.from({ length: WARM_AT_ONCE }, worker));
+        if (!this.stopped && this.meta.enabled()) await this.checkPictures();
+        if (total || this.art.warmed > before) console.log(`People: details of ${total} looked up ahead of time, ${this.art.warmed - before} pictures kept`);
+      } catch (e) {
+        console.error('People warm-up:', e);
+      } finally {
+        this.warming = null;
+        this.scheduleWarm(WARM_EVERY_MS);
+      }
+    })();
+    return this.warming;
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.warmTimer) clearTimeout(this.warmTimer);
   }
 
   // ------------------------------------------------------------------ fetching
 
-  private async anilistStaff(r: PersonRow, errors: string[]): Promise<{ id: number; staff: Record<string, any>; works: OnlineWork[] } | null> {
+  private async anilistStaff(r: PersonRow, errors: string[], ticket: Ticket): Promise<{ id: number; staff: Record<string, any>; works: OnlineWork[] } | null> {
     try {
       let id = r.anilist_id;
       if (!id) {
         // only a name that is exactly theirs: a picture of somebody else is worse than none
-        const found = await this.meta.anilist(STAFF_SEARCH, { q: r.name });
+        const found = await this.meta.anilist(STAFF_SEARCH, { q: r.name }, ticket);
         const want = [r.key, r.sorted_key];
         const hit = ((found?.Page?.staff ?? []) as Record<string, any>[]).find((s) =>
           [s.name?.full, s.name?.native, ...(s.name?.alternative ?? [])].some(
@@ -511,14 +686,13 @@ export class People {
         if (!hit) return null;
         id = hit.id as number;
       }
+      // one request: their facts and four pages of works (a hundred), each page under its own name
+      const data = await this.meta.anilist(STAFF_QUERY, { id }, ticket);
+      const staff = (data?.p1 ?? null) as Record<string, any> | null;
+      if (!staff) return null;
       const works = new Map<number, OnlineWork>();
-      let staff: Record<string, any> | null = null;
-      for (let page = 1; page <= 4; page++) {
-        const data = await this.meta.anilist(STAFF_QUERY, { id, page });
-        const s = data?.Staff;
-        if (!s) break;
-        staff ??= s;
-        for (const e of s.staffMedia?.edges ?? []) {
+      for (let page = 1; page <= STAFF_PAGES; page++) {
+        for (const e of data?.[`p${page}`]?.staffMedia?.edges ?? []) {
           const n = e?.node;
           if (!n?.id) continue;
           const role = e.staffRole ? cleanRole(String(e.staffRole)) : null;
@@ -541,22 +715,26 @@ export class People {
             adult: !!n.isAdult,
           });
         }
-        if (!s.staffMedia?.pageInfo?.hasNextPage) break;
       }
-      return staff ? { id, staff, works: [...works.values()] } : null;
+      return { id, staff, works: [...works.values()] };
     } catch (e) {
       errors.push((e as Error).message);
       return null;
     }
   }
 
-  private async muSearch(kind: PersonKind, r: PersonRow, errors: string[]): Promise<{ id: number; total: number | null } | null> {
+  private async muSearch(kind: PersonKind, r: PersonRow, errors: string[], ticket: Ticket): Promise<{ id: number; total: number | null } | null> {
     try {
-      const body = await this.meta.call('mangaupdates', kind === 'person' ? '/authors/search' : '/publishers/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ search: r.name, perpage: 10 }),
-      });
+      const body = await this.meta.call(
+        'mangaupdates',
+        kind === 'person' ? '/authors/search' : '/publishers/search',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ search: r.name, perpage: 10 }),
+        },
+        ticket,
+      );
       for (const hit of body?.results ?? []) {
         const rec = hit.record ?? {};
         const names = [rec.name, hit.hit_name].filter((n): n is string => typeof n === 'string');
@@ -570,7 +748,32 @@ export class People {
     return null;
   }
 
-  private async fetch(id: number): Promise<void> {
+  /** A person on MangaUpdates: who they are and what they made, asked for at the same time. */
+  private async muAuthor(r: PersonRow, errors: string[], ticket: Ticket): Promise<{ id: number; author: Record<string, any> | null; series: Record<string, any>[] } | null> {
+    const id = r.mangaupdates_id ?? (await this.muSearch('person', r, errors, ticket))?.id ?? null;
+    if (!id) return null;
+    try {
+      const [author, list] = await Promise.all([
+        this.meta.call('mangaupdates', `/authors/${id}`, {}, ticket),
+        this.meta.call(
+          'mangaupdates',
+          `/authors/${id}/series`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ orderby: 'year' }),
+          },
+          ticket,
+        ),
+      ]);
+      return { id, author, series: (list?.series_list ?? []) as Record<string, any>[] };
+    } catch (e) {
+      errors.push((e as Error).message);
+      return { id, author: null, series: [] };
+    }
+  }
+
+  private async fetch(id: number, ticket: Ticket): Promise<void> {
     const r = this.row(id);
     if (!r) return;
     const errors: string[] = [];
@@ -591,7 +794,10 @@ export class People {
     let muId = r.mangaupdates_id;
     let image: string | null = null;
     if (r.kind === 'person') {
-      const al = await this.anilistStaff(r, errors);
+      // MangaUpdates lists who writes and draws: a translator or an editor AniList knows is not looked for there
+      const askMu = !!r.mangaupdates_id || !r.anilist_id || this.main(r);
+      // both sites at the same time
+      const [al, mu] = await Promise.all([this.anilistStaff(r, errors, ticket), askMu ? this.muAuthor(r, errors, ticket) : null]);
       if (al) {
         anilistId = al.id;
         const s = al.staff;
@@ -607,64 +813,55 @@ export class People {
         d.links.push({ site: 'AniList', url: s.siteUrl ?? `https://anilist.co/staff/${al.id}` });
         d.works.push(...al.works);
       }
-      if (!muId) muId = (await this.muSearch('person', r, errors))?.id ?? null;
-      if (muId) {
-        try {
-          const a = await this.meta.call('mangaupdates', `/authors/${muId}`);
-          if (a) {
-            image ??= picture(a.image?.url?.original);
-            d.alt_names.push(...(a.associated ?? []).map((x: { name?: string }) => x.name).filter(Boolean));
-            if (a.actualname && !d.alt_names.includes(a.actualname)) d.alt_names.push(a.actualname);
-            d.description ??= cleanText(a.comments);
-            d.born ??= dateOf(a.birthday);
-            d.hometown ??= a.birthplace || null;
-            if (a.url) d.links.push({ site: 'MangaUpdates', url: a.url });
-            const site = a.social?.officialsite;
-            if (typeof site === 'string' && /^https?:\/\//.test(site)) d.links.push({ site: 'Website', url: site });
+      if (mu) {
+        muId = mu.id;
+        const a = mu.author;
+        if (a) {
+          image ??= picture(a.image?.url?.original);
+          d.alt_names.push(...(a.associated ?? []).map((x: { name?: string }) => x.name).filter(Boolean));
+          if (a.actualname && !d.alt_names.includes(a.actualname)) d.alt_names.push(a.actualname);
+          d.description ??= cleanText(a.comments);
+          d.born ??= dateOf(a.birthday);
+          d.hometown ??= a.birthplace || null;
+          if (a.url) d.links.push({ site: 'MangaUpdates', url: a.url });
+          const site = a.social?.officialsite;
+          if (typeof site === 'string' && /^https?:\/\//.test(site)) d.links.push({ site: 'Website', url: site });
+        }
+        const seen = new Set(d.works.map((w) => nameKey(w.title)));
+        for (const w of mu.series) {
+          if (!w.series_id || !w.title) continue;
+          const title = cleanText(w.title) ?? String(w.title);
+          if (seen.has(nameKey(title))) {
+            const same = d.works.find((x) => nameKey(x.title) === nameKey(title));
+            if (same) same.mangaupdates_id ??= Number(w.series_id);
+            continue;
           }
-          const list = await this.meta.call('mangaupdates', `/authors/${muId}/series`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ orderby: 'year' }),
+          seen.add(nameKey(title));
+          d.works.push({
+            anilist_id: null,
+            mangaupdates_id: Number(w.series_id),
+            title,
+            date: w.year ? String(w.year) : null,
+            roles: [],
+            format: /\(novel\)$/i.test(title) ? 'Novel' : null,
+            country: null,
+            status: null,
+            image: null,
+            url: w.url ?? null,
+            adult: (w.genres ?? []).some((g: string) => ADULT_GENRES.has(String(g).toLowerCase())),
           });
-          const seen = new Set(d.works.map((w) => nameKey(w.title)));
-          for (const w of list?.series_list ?? []) {
-            if (!w.series_id || !w.title) continue;
-            const title = cleanText(w.title) ?? String(w.title);
-            if (seen.has(nameKey(title))) {
-              const same = d.works.find((x) => nameKey(x.title) === nameKey(title));
-              if (same) same.mangaupdates_id ??= Number(w.series_id);
-              continue;
-            }
-            seen.add(nameKey(title));
-            d.works.push({
-              anilist_id: null,
-              mangaupdates_id: Number(w.series_id),
-              title,
-              date: w.year ? String(w.year) : null,
-              roles: [],
-              format: /\(novel\)$/i.test(title) ? 'Novel' : null,
-              country: null,
-              status: null,
-              image: null,
-              url: w.url ?? null,
-              adult: (w.genres ?? []).some((g: string) => ADULT_GENRES.has(String(g).toLowerCase())),
-            });
-          }
-        } catch (e) {
-          errors.push((e as Error).message);
         }
       }
     } else {
       let total: number | null = null;
       if (!muId) {
-        const hit = await this.muSearch('company', r, errors);
+        const hit = await this.muSearch('company', r, errors, ticket);
         muId = hit?.id ?? null;
         total = hit?.total ?? null;
       }
       if (muId) {
         try {
-          const p = await this.meta.call('mangaupdates', `/publishers/${muId}`);
+          const p = await this.meta.call('mangaupdates', `/publishers/${muId}`, {}, ticket);
           if (p) {
             d.alt_names.push(...(p.associated ?? []).map((x: { name?: string }) => x.name).filter(Boolean));
             d.description = cleanText(p.info);
@@ -681,8 +878,9 @@ export class People {
       d.works_total = total;
     }
     d.alt_names = [...new Set(d.alt_names)].filter((n) => n !== r.name);
+    const newKeys = keysOf(...d.alt_names);
     const addNames = this.db.prepare('INSERT OR IGNORE INTO people_names (key, person_id) VALUES (?, ?)');
-    for (const k of keysOf(...d.alt_names)) addNames.run(k, id);
+    for (const k of newKeys) addNames.run(k, id);
     const failed = errors.length > 0 && !d.links.length;
     const old = this.details(r);
     const keep = failed && old ? old : d;
@@ -698,13 +896,63 @@ export class People {
            details = ?, fetched_at = ?, error = ? WHERE id = ?`,
       )
       .run(free('anilist_id', anilistId), free('mangaupdates_id', muId), image, JSON.stringify(keep), nowIso(), errors.join('; ').slice(0, 1000) || null, id);
-    this.invalidate();
+    // only this person changed: their row is read again, nobody else's
+    const now = this.db.prepare(`SELECT ${ROW} FROM people WHERE id = ?`).get(id) as PersonRow | undefined;
+    if (this.rows && now) {
+      this.rows.set(id, now);
+      const names = this.names.get(id) ?? this.names.set(id, []).get(id)!;
+      for (const k of newKeys) if (!names.includes(k)) names.push(k);
+    }
+    this.remember(id, keep);
+    // their pictures now, so their page never waits for another site: their own always; the covers of
+    // their works for a page somebody is on their way to, and for those who write and draw
+    if (this.ahead && now) this.keepPictures(now, keep, ticket.urgency !== 'idle' || this.main(now));
   }
 
   // ------------------------------------------------------------------ pictures
 
-  /** A picture of a person ('picture') or of one of their works online ('work-N'), kept in <data>/artwork/people. */
-  async image(id: number, name: string): Promise<{ data: Buffer; type: string } | null> {
+  /**
+   * Where a picture is kept: by its address, not by person (two people on one series share its cover),
+   * 256 folders of each kind however many people there are.
+   */
+  private place(name: string, url: string): { folder: string; name: string } {
+    const face = name === 'picture';
+    return { folder: join('people', face ? 'faces' : 'works', artVersion(url).slice(0, 2)), name: face ? 'p' : 'w' };
+  }
+
+  /** Keeps a picture and the small copy the site has of it. */
+  private keepPicture(url: string, name = 'picture'): void {
+    for (const u of [sizedUrl(url, 's'), url]) {
+      if (!u) continue;
+      const at = this.place(name, u);
+      void this.art.warm(at.folder, at.name, u);
+    }
+  }
+
+  private keepPictures(r: PersonRow, d: PersonDetails | null, works: boolean): void {
+    if (r.image_url) this.keepPicture(r.image_url);
+    if (works) for (const w of d?.works ?? []) if (w.image) this.keepPicture(w.image, 'work');
+  }
+
+  /** Once after each start: the pictures of people whose details were fetched before pictures were kept ahead (an upgrade), or lost. */
+  private async checkPictures(): Promise<void> {
+    if (this.picturesChecked) return;
+    this.picturesChecked = true;
+    for (const r of [...this.load().values()]) {
+      if (this.stopped) return;
+      if (!r.fetched_at) continue;
+      const main = this.main(r);
+      if (!r.image_url && !main) continue;
+      this.keepPictures(r, main ? this.details(r) : null, main);
+      await pause();
+    }
+  }
+
+  /**
+   * A picture of a person ('picture') or of one of their works online ('work-N'), kept in <data>/artwork/people;
+   * `size`: the smaller copy the site has, when it has one.
+   */
+  async image(id: number, name: string, size: PictureSize | null = null): Promise<Kept | null> {
     const r = this.row(id);
     if (!r) return null;
     let url: string | null = null;
@@ -714,25 +962,17 @@ export class People {
       if (m) url = this.details(r)?.works[Number(m[1])]?.image ?? null;
     }
     if (!url) return null;
-    const dir = join(this.artDir, String(id));
-    const stem = `${name}-${artVersion(url)}`;
-    if (existsSync(dir)) {
-      const hit = readdirSync(dir).find((f) => f.startsWith(`${stem}.`));
-      if (hit) return { data: readFileSync(join(dir, hit)), type: typeOf(hit) };
+    const small = size ? sizedUrl(url, size) : null;
+    if (small) {
+      const at = this.place(name, small);
+      try {
+        return await this.art.get(at.folder, at.name, small);
+      } catch {
+        // the site has no smaller copy of this one after all: the picture itself
+      }
     }
-    let res: Response;
-    try {
-      res = await fetch(url, { headers: { Accept: 'image/avif,image/webp,image/*,*/*;q=0.8', 'User-Agent': 'ManhuaReader' }, signal: AbortSignal.timeout(30_000) });
-    } catch {
-      throw new HttpError(502, "Can't fetch that picture right now");
-    }
-    if (!res.ok) throw new HttpError(res.status === 404 ? 404 : 502, 'The picture is not available');
-    const type = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0];
-    const ext = ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' } as Record<string, string>)[type] ?? 'jpg';
-    const data = Buffer.from(await res.arrayBuffer());
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${stem}.${ext}`), data);
-    return { data, type: typeOf(`x.${ext}`) };
+    const at = this.place(name, url);
+    return this.art.get(at.folder, at.name, url);
   }
 }
 
@@ -740,16 +980,14 @@ function formatLabel(f: string): string {
   return ({ MANGA: 'Manga', NOVEL: 'Novel', ONE_SHOT: 'One shot' } as Record<string, string>)[f] ?? f.charAt(0) + f.slice(1).toLowerCase().replace(/_/g, ' ');
 }
 
-function typeOf(file: string): string {
-  const ext = file.split('.').pop()?.toLowerCase();
-  return ({ png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' } as Record<string, string>)[ext ?? ''] ?? 'image/jpeg';
-}
-
 const STAFF_SEARCH = `query ($q: String) { Page(perPage: 8) { staff(search: $q) { id name { full native alternative } } } }`;
-const STAFF_QUERY = `query ($id: Int, $page: Int) { Staff(id: $id) {
-  id siteUrl name { full native alternative } image { large } description(asHtml: false)
-  primaryOccupations dateOfBirth { year month day } dateOfDeath { year month day } yearsActive homeTown
-  staffMedia(type: MANGA, sort: START_DATE, page: $page, perPage: 50) {
-    pageInfo { hasNextPage }
+/** AniList gives 25 works a page: four pages in one request, each `Staff` under its own name (p1 with their facts). */
+const STAFF_PAGES = 4;
+const STAFF_FACTS = `id siteUrl name { full native alternative } image { large } description(asHtml: false)
+  primaryOccupations dateOfBirth { year month day } dateOfDeath { year month day } yearsActive homeTown`;
+const staffWorks = (page: number) => `staffMedia(type: MANGA, sort: START_DATE, page: ${page}, perPage: 25) {
     edges { staffRole node { id title { english romaji } format countryOfOrigin status startDate { year month day } coverImage { large } isAdult siteUrl } }
-  } } }`;
+  }`;
+const STAFF_QUERY = `query ($id: Int) {
+  ${Array.from({ length: STAFF_PAGES }, (_x, i) => `p${i + 1}: Staff(id: $id) { ${i === 0 ? STAFF_FACTS : 'id'} ${staffWorks(i + 1)} }`).join('\n  ')}
+}`;

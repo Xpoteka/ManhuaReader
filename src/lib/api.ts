@@ -7,6 +7,7 @@
  * `?token=` instead (1.5.0: signed, read-only, two days), because `<img>` tags (web) cannot send
  * headers; servers before 1.5.0 take the sign-in token there.
  */
+import { type PictureSize, sizedPath } from './pictures';
 
 export type Progress = {
   page: number;
@@ -870,6 +871,15 @@ export class Client {
     return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
   }
 
+  /**
+   * A picture as expo-image takes it: its URL (with the picture token) and the key it is kept under on the
+   * device, which stays the same when the token changes. `size`: a smaller copy (pictures.ts, 1.13.0).
+   */
+  picture(path: string, size: PictureSize | null = null): { uri: string; cacheKey: string } {
+    const sized = sizedPath(path, size);
+    return { uri: this.imageUrl(sized), cacheKey: this.url(sized) };
+  }
+
   headers(json = false): Record<string, string> {
     const h: Record<string, string> = { Accept: 'application/json' };
     if (json) h['Content-Type'] = 'application/json';
@@ -1050,8 +1060,14 @@ export class Client {
     return this.request(`/api/people?${p.toString()}`);
   }
 
-  person(id: number): Promise<PersonPage> {
-    return this.request(`/api/people/${id}`);
+  /**
+   * A person's page. Their details (about, picture, works elsewhere) are looked up by the server ahead of
+   * time; when they are not there yet the page says "pending". `wait` (seconds): 0 answers at once with
+   * what there is, more holds the answer until the details arrive (1.13.0 servers; older ones wait a few
+   * seconds whatever is asked).
+   */
+  person(id: number, wait = 0): Promise<PersonPage> {
+    return this.request(`/api/people/${id}?wait=${wait}`);
   }
 
   chapter(id: number): Promise<ChapterDetail> {

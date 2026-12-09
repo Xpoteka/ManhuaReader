@@ -1,13 +1,13 @@
 /** A series cover from the server (or the offline copy). Without one, the blank cover: the title on a stock. */
-import { Image } from 'expo-image';
 import { memo, useState } from 'react';
-import { StyleSheet, View, ViewStyle } from 'react-native';
+import { View, ViewStyle } from 'react-native';
 
 import { offlineCover } from '@/lib/offline';
 import { useSession } from '@/lib/session';
 import { stockFor, useColors, type Stock } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
+import { Picture } from './Picture';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
 
@@ -72,6 +72,7 @@ export const Cover = memo(function Cover({
   style,
   className,
   small,
+  width,
 }: {
   seriesId: number;
   /** A sharper poster from the API, used when there is one. */
@@ -82,24 +83,25 @@ export const Cover = memo(function Cover({
   className?: string;
   /** Under 60px wide: smaller corners and no title on the blank cover. */
   small?: boolean;
+  /**
+   * How wide the cover is shown, in points, when `style` doesn't say: a row loads the small copy of the
+   * poster the server keeps, not the poster (1.13.0, Picture.tsx). Without either: the poster itself.
+   */
+  width?: number;
 }) {
-  const [failed, setFailed] = useState(false);
-  const { uri, cacheKey } = useCoverUri(seriesId, poster);
+  const { client } = useSession();
+  const local = offlineCover(seriesId);
+  const path = poster || `/api/series/${seriesId}/cover`;
+  // the picture that could not be loaded: another one (a poster found later) gets its own try
+  const [gone, setGone] = useState<string | null>(null);
+  const shown = (!!local || !!client) && gone !== path;
+  const shownWidth = width ?? (typeof style?.width === 'number' ? style.width : undefined);
   return (
     <View
       className={cn('aspect-[2/3] overflow-hidden border-rule border-keyline bg-muted', small ? 'rounded-sm' : 'rounded-md', className)}
       style={style}>
-      <BlankCover seriesId={seriesId} title={title} small={small} plain={!!uri && !failed} />
-      {uri && !failed ? (
-        <Image
-          source={{ uri, cacheKey }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={150}
-          onError={() => setFailed(true)}
-          accessibilityIgnoresInvertColors
-        />
-      ) : null}
+      <BlankCover seriesId={seriesId} title={title} small={small} plain={shown} />
+      {shown ? <Picture path={path} local={local} width={shownWidth} onGone={() => setGone(path)} /> : null}
     </View>
   );
 }, sameCoverProps);
