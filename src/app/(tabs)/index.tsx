@@ -256,7 +256,7 @@ export default function Home() {
       title="Just released"
       note={hasBooks ? 'New chapters, books and audiobooks' : 'New chapters on your server'}
       tiles={derived.released.map(newTile)}
-      onMore={() => router.navigate(libraryHref({ scope: 'server', sort: 'released' }))}
+      onMore={() => router.navigate(libraryHref({ scope: 'server', sort: 'added' }))}
       testID="just-released"
     />
   );

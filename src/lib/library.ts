@@ -1,29 +1,42 @@
 import type { BookCard, ListStatus, SeriesCard } from './api';
 import type { IconName } from '@/components/ui/icon';
 
-/** How the Library is sorted. Each has its natural order; `reverse` flips it. */
-export type LibrarySort = 'title' | 'released' | 'recent' | 'unread' | 'chapters' | 'added';
-/** Reading state: anything, with unread chapters, not started, started and not finished, all read. */
-export type ReadState = 'any' | 'unread' | 'new' | 'reading' | 'finished';
-/** When the newest chapter arrived. */
+/**
+ * How the Library is sorted (1.14.0). Each has its natural order; `reverse` flips it.
+ * `released`: by the day the newest chapter came out. `added`: by when the newest chapter arrived on the
+ * server ("New on the server"). `recent`: only what the reader has read, the last read first.
+ */
+export type LibrarySort = 'title' | 'released' | 'added' | 'recent' | 'chapters';
+/** When the newest chapter came out. */
 export type ReleasedWithin = 'any' | 'day' | 'week' | 'month';
+/**
+ * Where the reader stands with a series or a book (1.14.0), one for each: their own status in My library
+ * (Reading, Plan to read, ...), else worked out from what they read; `new`: not in My library and not started.
+ */
+export type MyState = ListStatus | 'new';
+/** One choice of the Staff or Studios filter: a name, and the ids of the people it stands for on the server. */
+export type Credited = { name: string; ids: number[]; native?: string };
 
 /**
- * `mine`: the reader's own statuses (Reading, Plan to read, ...); missing in views saved before 1.7.0.
+ * `mine`: My status, one filter since 1.14.0 (before, "My status" and "Reading" stood side by side).
+ * `unread`: only what has chapters waiting. `released`: when the newest chapter came out.
  * `tags`: AniList and MangaUpdates tags (1.10.0), a tag on a series page opens the Library with it.
+ * `staff`, `studios` (1.14.0): who is credited; within each any one is enough.
  */
 export type LibraryFilters = {
-  read: ReadState;
   released: ReleasedWithin;
   status: string[];
   types: string[];
   genres: string[];
-  mine?: ListStatus[];
+  mine?: MyState[];
+  unread?: boolean;
   tags?: string[];
   /** Manhua, books, audiobooks (1.10.0): the Library mixes them; empty is all of them. */
   media?: MediaKind[];
   /** Only what is saved on this device (apps). */
   onDevice?: boolean;
+  staff?: Credited[];
+  studios?: Credited[];
 };
 
 /** What a card in the Library is. */
@@ -43,7 +56,7 @@ export const mediaOf = (s: Pick<LibraryCard, 'media'>): MediaKind => s.media ?? 
 /** Series and books share ids; this one doesn't. */
 export const cardKey = (s: LibraryCard) => (s.book ? `b${s.id}` : `s${s.id}`);
 
-/** A book as a Library card: one "chapter", unread until finished; Just released and New on the server are when it came. */
+/** A book as a Library card: one "chapter", unread until finished; Just released is when the book came out, New on the server when it arrived. */
 export function bookAsCard(b: BookCard): LibraryCard {
   const p = b.progress;
   const done = !!p?.completed;
@@ -63,6 +76,7 @@ export function bookAsCard(b: BookCard): LibraryCard {
     latest_chapter: null,
     added_at: b.added_at,
     updated_at: b.added_at,
+    released_at: b.released_at === undefined ? undefined : (b.released_at ?? b.year),
     next: null,
     in_library: b.in_library,
     my_status: null,
@@ -83,30 +97,88 @@ export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[]
 ];
 
 export const myStatusLabel = (s: ListStatus | null | undefined) => MY_STATUSES.find((x) => x.value === s)?.label ?? null;
+
+/** The Library's My status filter: the reader's statuses, then what they never touched. */
+export const MY_STATES: { value: MyState; label: string }[] = [...MY_STATUSES, { value: 'new', label: 'Not started' }];
+export const myStateLabel = (s: MyState) => MY_STATES.find((x) => x.value === s)?.label ?? s;
+
+/**
+ * Where the reader stands with a card. In My library it is their own status (the server sends it). Elsewhere
+ * it follows what they read, the way the server works a status out: Completed once a finished series (or a
+ * book) is read to its end, Reading once something is read, else Plan to read on the shelf and Not started off it.
+ */
+export function myStateOf(s: LibraryCard): MyState {
+  if (s.my_status) return s.my_status;
+  if (s.chapters > 0 && s.unread === 0 && (s.book || /^(completed|finished)$/i.test(s.status))) return 'completed';
+  if (s.read > 0) return 'reading';
+  return s.in_library ? 'planning' : 'new';
+}
 /** `scope`: My library or everything (kept with the view since 1.10.0); missing: My library when it has anything. */
 export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters; scope?: 'mine' | 'server' | null };
 
-export const NO_FILTERS: LibraryFilters = { read: 'any', released: 'any', status: [], types: [], genres: [], mine: [], tags: [], media: [], onDevice: false };
+export const NO_FILTERS: LibraryFilters = {
+  released: 'any',
+  status: [],
+  types: [],
+  genres: [],
+  mine: [],
+  unread: false,
+  tags: [],
+  media: [],
+  onDevice: false,
+  staff: [],
+  studios: [],
+};
 export const DEFAULT_VIEW: LibraryView = { sort: 'title', reverse: false, filters: NO_FILTERS };
 
 export const SORTS: { value: LibrarySort; label: string; line: string }[] = [
   { value: 'title', label: 'A to Z', line: 'Title' },
-  { value: 'released', label: 'Just released', line: 'Newest chapter first' },
-  { value: 'recent', label: 'Last read', line: 'What you read last first' },
-  { value: 'unread', label: 'Most unread', line: 'Most chapters waiting first' },
+  { value: 'released', label: 'Just released', line: 'By the date the newest chapter came out' },
+  { value: 'added', label: 'New on the server', line: 'What arrived on the server last, first' },
+  { value: 'recent', label: 'Last read', line: 'Only what you have read, the latest first' },
   { value: 'chapters', label: 'Most chapters', line: 'Longest first' },
-  { value: 'added', label: 'New on the server', line: 'Latest arrivals first' },
 ];
+
+/**
+ * The Library's view as any version saved it. Before 1.14.0 there were two filters for where the reader
+ * stands, "My status" and "Reading" (`read`): what was picked there carries over to the one My status and
+ * to Unread. The "Most unread" order is gone: A to Z instead.
+ */
+export function savedView(
+  v: (Partial<Omit<LibraryView, 'filters'>> & { filters?: Partial<LibraryFilters> & { read?: string } }) | null | undefined,
+): LibraryView {
+  const { read, ...filters }: LibraryFilters & { read?: string } = { ...NO_FILTERS, ...v?.filters };
+  if (read === 'unread') filters.unread = true;
+  const was: MyState[] = read === 'new' ? ['new', 'planning'] : read === 'reading' ? ['reading'] : read === 'finished' ? ['completed'] : [];
+  if (was.length) filters.mine = [...new Set([...(filters.mine ?? []), ...was])];
+  const sort = SORTS.some((o) => o.value === v?.sort) ? v!.sort! : DEFAULT_VIEW.sort;
+  return { ...DEFAULT_VIEW, ...v, sort, reverse: sort === v?.sort ? !!v.reverse : false, filters };
+}
 
 const DAY = 86_400_000;
 const WITHIN: Record<Exclude<ReleasedWithin, 'any'>, number> = { day: DAY, week: 7 * DAY, month: 30 * DAY };
 
-const readStateOf = (s: SeriesCard): Exclude<ReadState, 'any' | 'unread'> => (s.chapters > 0 && s.unread === 0 ? 'finished' : s.read > 0 ? 'reading' : 'new');
+/** A date as the server gives it ("2025-11-30", a full time, a year) in milliseconds; null: none, or not a date. */
+function time(v: string | null | undefined): number | null {
+  const t = v ? Date.parse(v) : NaN;
+  return Number.isNaN(t) ? null : t;
+}
+
+/**
+ * When the newest chapter came out (a book: when it was published). Servers before 1.14.0 don't say:
+ * there it is when the newest chapter arrived, as "Just released" went by before.
+ */
+export const releasedOf = (s: LibraryCard): string | null => (s.released_at === undefined ? (s.updated_at ?? null) : s.released_at);
+/** When the newest chapter arrived on the server (a series without chapters: when it was found). */
+export const arrivedOf = (s: LibraryCard): string | null => s.updated_at ?? s.added_at ?? null;
+
+/** Is one of these people or studios credited on the card? (The server sends who is: `people`.) */
+const credits = (s: LibraryCard, list: Credited[]) => !!s.people?.length && list.some((c) => c.ids.some((id) => s.people!.includes(id)));
 
 /** How many filters are on (each list counts once). */
 export function activeFilters(f: LibraryFilters): number {
   return (
-    (f.read !== 'any' ? 1 : 0) +
+    (f.unread ? 1 : 0) +
     (f.released !== 'any' ? 1 : 0) +
     (f.status.length ? 1 : 0) +
     (f.types.length ? 1 : 0) +
@@ -114,6 +186,8 @@ export function activeFilters(f: LibraryFilters): number {
     (f.mine?.length ? 1 : 0) +
     (f.tags?.length ? 1 : 0) +
     (f.media?.length ? 1 : 0) +
+    (f.staff?.length ? 1 : 0) +
+    (f.studios?.length ? 1 : 0) +
     (f.onDevice ? 1 : 0)
   );
 }
@@ -121,18 +195,21 @@ export function activeFilters(f: LibraryFilters): number {
 /** A series passes when it matches every filter that is on; within a list (genres, ...) any one value is enough. */
 export function matches(s: LibraryCard, f: LibraryFilters, now = Date.now()): boolean {
   if (f.media?.length && !f.media.includes(mediaOf(s))) return false;
-  if (f.read === 'unread' && !(s.unread > 0)) return false;
-  if (f.read !== 'any' && f.read !== 'unread' && readStateOf(s) !== f.read) return false;
+  if (f.unread && !(s.unread > 0)) return false;
+  if (f.mine?.length && !f.mine.includes(myStateOf(s))) return false;
   if (f.released !== 'any') {
-    const at = s.updated_at ? Date.parse(s.updated_at) : NaN;
-    if (!(now - at <= WITHIN[f.released])) return false;
+    const v = releasedOf(s);
+    const at = time(v);
+    // a day without a time ("2025-11-30") counts until that day is over
+    if (at === null || !(now - at <= WITHIN[f.released] + (v!.length <= 10 ? DAY : 0))) return false;
   }
   if (f.status.length && !f.status.includes(normal(s.status))) return false;
   if (f.types.length && !f.types.includes(normal(s.type))) return false;
   if (f.genres.length && !s.genres.some((g) => f.genres.includes(g))) return false;
-  if (f.mine?.length && !(s.my_status && f.mine.includes(s.my_status))) return false;
   // a tag can also be a genre (MangaUpdates' categories): either counts
   if (f.tags?.length && !f.tags.some((t) => s.tags?.includes(t) || s.genres.includes(t))) return false;
+  if (f.staff?.length && !credits(s, f.staff)) return false;
+  if (f.studios?.length && !credits(s, f.studios)) return false;
   return true;
 }
 
@@ -146,7 +223,7 @@ export function filterChoices(all: LibraryCard[]): {
   status: [string, number][];
   types: [string, number][];
   genres: [string, number][];
-  mine: [ListStatus, number][];
+  mine: [MyState, number][];
   tags: [string, number][];
   media: [MediaKind, number][];
 } {
@@ -157,12 +234,14 @@ export function filterChoices(all: LibraryCard[]): {
     for (const s of from) for (const v of pick(s)) m.set(v, (m.get(v) ?? 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
+  const mine = new Map<MyState, number>();
+  for (const s of all) mine.set(myStateOf(s), (mine.get(myStateOf(s)) ?? 0) + 1);
   return {
     status: count((s) => [normal(s.status)]),
     types: count((s) => [normal(s.type)]),
     genres: count((s) => s.genres, all),
-    // the reader's own statuses: always in this order, only those some series has
-    mine: MY_STATUSES.map((m): [ListStatus, number] => [m.value, list.filter((s) => s.my_status === m.value).length]).filter(([, n]) => n > 0),
+    // where the reader stands: always in this order, only those something has
+    mine: MY_STATES.map((m): [MyState, number] => [m.value, mine.get(m.value) ?? 0]).filter(([, n]) => n > 0),
     tags: count((s) => s.tags ?? []),
     media: MEDIA.map((m): [MediaKind, number] => [m.value, all.filter((s) => mediaOf(s) === m.value).length]).filter(([, n]) => n > 0),
   };
@@ -199,28 +278,46 @@ export function applyView<T extends LibraryCard>(list: T[], view: LibraryView, q
   const q = query.trim().toLowerCase();
   const hit = (s: T) => (s.searchText ?? s.title.toLowerCase()).includes(q) || (!s.book && !!found?.has(s.id));
   const out = list.filter((s) => (!q || hit(s)) && matches(s, view.filters, now));
-  const by = (key: (s: T) => string | number) => (a: T, b: T) => {
-    const x = key(a);
-    const y = key(b);
-    return x < y ? 1 : x > y ? -1 : 0; // biggest or newest first; ties keep A to Z
-  };
-  const cmp: Record<LibrarySort, ((a: T, b: T) => number) | null> = {
+  // what each order goes by; null: nothing to go by
+  const keys: Record<LibrarySort, ((s: T) => number | null) | null> = {
     title: null,
-    released: by((s) => s.updated_at ?? ''),
-    recent: by((s) => s.last_read_at ?? ''),
-    unread: by((s) => s.unread),
-    chapters: by((s) => s.chapters),
-    added: by((s) => s.added_at ?? ''),
+    released: (s) => time(releasedOf(s)),
+    added: (s) => time(arrivedOf(s)),
+    recent: (s) => time(s.last_read_at),
+    chapters: (s) => s.chapters,
   };
-  const sorter = cmp[view.sort];
-  const sorted = sorter ? [...out].sort(sorter) : out;
-  return view.reverse ? [...sorted].reverse() : sorted;
+  const key = keys[view.sort];
+  if (!key) return view.reverse ? [...out].reverse() : out;
+  // released the same day: what arrived last first
+  const second = view.sort === 'released' ? (s: T) => time(arrivedOf(s)) ?? 0 : () => 0;
+  const keyed = out.map((s) => ({ s, k: key(s), k2: second(s) }));
+  // biggest or newest first; ties keep A to Z
+  const known = keyed.filter((x) => x.k !== null).sort((a, b) => b.k! - a.k! || b.k2 - a.k2);
+  if (view.reverse) known.reverse();
+  // Last read lists only what was read; elsewhere what has no date comes last, whichever way round
+  const rest = view.sort === 'recent' ? [] : keyed.filter((x) => x.k === null);
+  return [...known, ...rest].map((x) => x.s);
 }
 
-/** The older call: search, "unread only" and a sort. */
-export function sortSeries(list: SeriesCard[], sort: LibrarySort, query: string, unreadOnly: boolean): SeriesCard[] {
-  return applyView(list, { sort, reverse: false, filters: { ...NO_FILTERS, read: unreadOnly ? 'unread' : 'any' } }, query);
+/**
+ * The choices of the Staff or the Studios filter for the cards on show: those credited there, the most
+ * credited first, each with how many of the cards credit them.
+ */
+export function creditChoices(names: Credited[], cards: LibraryCard[]): { who: Credited; count: number }[] {
+  const seriesOf = new Map<number, number[]>();
+  cards.forEach((s, i) => {
+    for (const id of s.people ?? []) (seriesOf.get(id) ?? seriesOf.set(id, []).get(id)!).push(i);
+  });
+  const out: { who: Credited; count: number }[] = [];
+  for (const who of names) {
+    const count = who.ids.length === 1 ? (seriesOf.get(who.ids[0])?.length ?? 0) : new Set(who.ids.flatMap((id) => seriesOf.get(id) ?? [])).size;
+    if (count) out.push({ who, count });
+  }
+  return out.sort((a, b) => b.count - a.count || compareTitles(a.who.name, b.who.name));
 }
+
+/** The same choice? (A studio's ids can grow as people join it; its name stays.) */
+export const sameCredit = (a: Credited, b: Credited) => a.name === b.name;
 
 /**
  * Whether the server keeps a per-user library (ManhuaScraper 2.4.0+). Older servers ignore

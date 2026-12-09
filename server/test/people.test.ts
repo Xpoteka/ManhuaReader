@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
-import { cleanRole, creditsOf, isArtistRole, isAuthorRole, nameKey, sortedNameKey } from '../people.ts';
+import { cleanRole, creditsOf, isArtistRole, isAuthorRole, isStudioName, nameKey, sortedNameKey, studioIn } from '../people.ts';
 import { fakeMeta, type FakeMeta } from './fakemeta.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
 
@@ -29,6 +29,15 @@ describe('people helpers', () => {
     assert.equal(nameKey('Ádám'), 'adam');
     assert.equal(sortedNameKey('Jang Seong-Rak'), sortedNameKey('Seong-Rak Jang'));
     assert.notEqual(nameKey('Jang Seong-Rak'), nameKey('Seong-Rak Jang'));
+  });
+
+  test('studios: in brackets behind a name, or by the name itself (1.14.0)', () => {
+    assert.equal(studioIn('DUBU (Redice Studio)'), 'Redice Studio');
+    assert.equal(studioIn('Jang Sung-rak [REDICE Studio] '), 'REDICE Studio');
+    assert.equal(studioIn('Chugong'), null);
+    assert.equal(studioIn('(Studio only)'), null); // nobody in front of the brackets
+    assert.ok(isStudioName('REDICE Studio') && isStudioName('Studio Khit') && isStudioName('Kakao Entertainment'));
+    assert.ok(!isStudioName('Chugong') && !isStudioName('Art Studious'));
   });
 
   test('roles', () => {
@@ -97,6 +106,44 @@ describe('people and companies', () => {
     assert.equal((await list('q=studio')).total, 0); // the studio in brackets is not part of the name
     assert.equal((await list('sort=works')).people[0].name, 'Writer A');
     assert.equal((await r.call('GET', '/api/people?role=nope', { token: admin })).status, 400);
+
+    // the Library's Staff and Studios filters (1.14.0): cards say who is credited, by id, and the names come apart
+    const cards = (await r.call('GET', '/api/library', { token: admin })).body as { id: number; title: string; people: number[] }[];
+    const names = (await r.call('GET', '/api/library/people', { token: admin })).body as {
+      staff: { name: string; ids: number[]; native?: string }[];
+      studios: { name: string; ids: number[] }[];
+    };
+    const credited = (ids: number[]) => cards.filter((c) => c.people.some((id) => ids.includes(id))).map((c) => c.title);
+    assert.deepEqual(
+      cards
+        .find((c) => c.id === 3)!
+        .people.slice()
+        .sort(),
+      credits.map((c) => c.id).sort(),
+    );
+    const staffNames = names.staff.map((p) => p.name);
+    assert.deepEqual(
+      staffNames,
+      [...staffNames].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' })),
+    ); // A to Z
+    for (const n of ['Writer A', 'Artist B (Studio X)', 'Trans Lator', 'Hyeon-Gun']) assert.ok(staffNames.includes(n), n);
+    assert.deepEqual(names.staff.find((p) => p.name === 'Writer A')!.ids, [writer.id]);
+    assert.deepEqual(credited([writer.id]), ['Night Garden', 'Paged Saga', 'Tower of Tests']);
+    // studios: the publisher, and the studio in brackets behind the artist, who counts for it
+    assert.deepEqual(
+      names.studios.map((p) => [p.name, p.ids]),
+      [
+        ['Big Webtoon', [company.id]],
+        ['Studio X', [artist.id]],
+      ],
+    );
+    assert.deepEqual(credited(names.studios[1].ids), ['Tower of Tests']);
+    // a reader who hides 18+ gets nobody who is only credited there, and no 18+ cards
+    const theirCards = (await r.call('GET', '/api/library', { token: reader })).body as { title: string; people: number[] }[];
+    assert.ok(!theirCards.some((c) => c.title === 'Night Garden'));
+    const theirNames = (await r.call('GET', '/api/library/people', { token: reader })).body as typeof names;
+    assert.ok(theirNames.staff.some((p) => p.name === 'Writer A'));
+    assert.equal((await r.call('GET', '/api/library/people', {})).status, 401);
 
     // the page of a person: details from AniList, works in time order, with what is on this server
     const page = (await r.call('GET', `/api/people/${writer.id}`, { token: admin })).body;

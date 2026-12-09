@@ -1,8 +1,9 @@
 /**
  * The Library (1.10.0): one list of everything, manhua, books and audiobooks mixed, from the reader's own
  * shelf ("My library") or everything on the server. Seals mark what is on the shelf. Only two controls:
- * Sort (six orders, ascending or descending) and Filter (which library, media, reading state, this device,
- * 18+, newest chapter, status, type, genres, tags), all kept on this device. The search is the app's own
+ * Sort (five orders, ascending or descending) and Filter (which library, Unread, this device, 18+, and a
+ * page each for My status, media, released, series status, type, genres, tags, staff and studios; 1.14.0),
+ * all kept on this device. The search is the app's own
  * (search.tsx, from the navigation); a search a link brings shows as a chip. Offline, it shows what is saved
  * on this device.
  *
@@ -163,7 +164,8 @@ export default function Library() {
     if (onDevice) list = list.filter((s) => !s.book && savedBySeries.has(s.id));
     return list;
   }, [all, scope, onDevice, offline, savedBySeries]);
-  const shown = useMemo(() => applyView(pool, view, query), [pool, view, query]);
+  // offline the cards have no dates and no reading state to sort by: A to Z
+  const shown = useMemo(() => applyView(pool, offline ? { ...view, sort: 'title', reverse: false } : view, query), [pool, view, query, offline]);
 
   // The grid's tiles are drawn again only when their own card changes (1.11.0): the handlers they get stay
   // the same objects, and what they do is looked up when pressed.
@@ -236,29 +238,25 @@ export default function Library() {
     void books.reload(pull);
   };
 
-  // Groups at the top of the Filter sheet: which library, and what this device and this account show.
-  const filterTop = (
+  // At the top of the Filter sheet: which library; and in its Show group, what this device and this account show.
+  const filterTop = !offline ? (
+    <Group title="Library">
+      <FilterChip testID="scope-mine" label={`My library ${shelfCount}`} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
+      <FilterChip testID="scope-server" label={`Everything ${all.length}`} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
+    </Group>
+  ) : null;
+  const filterShow = (
     <>
-      {!offline ? (
-        <Group title="Library">
-          <FilterChip testID="scope-mine" label={`My library ${shelfCount}`} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
-          <FilterChip testID="scope-server" label={`Everything ${all.length}`} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
-        </Group>
+      {downloads.supported ? (
+        <FilterChip
+          testID="on-device"
+          icon="downloaded"
+          label="On this device"
+          active={onDevice}
+          onPress={() => (offline ? device.open() : setFilters({ ...view.filters, onDevice: !view.filters.onDevice }))}
+        />
       ) : null}
-      {downloads.supported || (me?.allow_adult && !offline) ? (
-        <Group title="Show">
-          {downloads.supported ? (
-            <FilterChip
-              testID="on-device"
-              icon="downloaded"
-              label="On this device"
-              active={onDevice}
-              onPress={() => (offline ? device.open() : setFilters({ ...view.filters, onDevice: !view.filters.onDevice }))}
-            />
-          ) : null}
-          {!offline ? <AdultChip /> : null}
-        </Group>
-      ) : null}
+      {!offline ? <AdultChip /> : null}
     </>
   );
 
@@ -346,6 +344,11 @@ export default function Library() {
             </Empty>
           ) : all.length === 0 ? (
             <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
+          ) : view.sort === 'recent' && !query.trim() && !pool.some((s) => s.last_read_at) ? (
+            // Last read lists only what was read (1.14.0)
+            <Empty testID="nothing-read" title="Nothing read yet" text="Last read lists only what you have opened. Another order shows everything.">
+              <Button testID="nothing-read-sort" title="Sort A to Z" onPress={() => setView({ sort: 'title', reverse: false })} />
+            </Empty>
           ) : (
             <Empty
               testID="no-match"
@@ -376,6 +379,7 @@ export default function Library() {
         onChange={setFilters}
         onClose={() => setSheet(null)}
         top={filterTop}
+        show={filterShow}
       />
       {toast && !offline ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: barSpace + 16 }} pointerEvents="none">

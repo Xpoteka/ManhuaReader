@@ -45,6 +45,11 @@ type FrameProps = {
   onClose: () => void;
   /** After the sheet has gone, whoever closed it: the moment to open another sheet or a dialog. */
   onHidden?: () => void;
+  /**
+   * The back button (Android) and Escape ask here first: return true when the sheet went back a step
+   * inside (a page of the Library's Filter sheet), and it stays open.
+   */
+  onBack?: () => boolean;
   children: ReactNode;
   testID?: string;
 };
@@ -59,7 +64,7 @@ export function SheetFrame(props: FrameProps) {
   return width >= 700 ? <Panel {...props} /> : <BottomSheet {...props} />;
 }
 
-function Panel({ visible, onClose, onHidden, children, testID }: FrameProps) {
+function Panel({ visible, onClose, onHidden, onBack, children, testID }: FrameProps) {
   const c = useColors();
   const { width, height } = useWindowDimensions();
   const hidden = useRef(onHidden);
@@ -71,7 +76,7 @@ function Panel({ visible, onClose, onHidden, children, testID }: FrameProps) {
     if (!visible && Platform.OS !== 'ios') hidden.current?.();
   }, [visible]);
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} onDismiss={() => hidden.current?.()}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => (onBack?.() ? undefined : onClose())} onDismiss={() => hidden.current?.()}>
       <View className="flex-1 items-center justify-center p-6">
         <Scrim onPress={onClose} />
         <View
@@ -85,7 +90,7 @@ function Panel({ visible, onClose, onHidden, children, testID }: FrameProps) {
   );
 }
 
-function BottomSheet({ visible, onClose, onHidden, children, testID }: FrameProps) {
+function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: FrameProps) {
   const insets = useSafeAreaInsets();
   const { height: screen } = useWindowDimensions();
   const still = useReducedMotion();
@@ -166,7 +171,13 @@ function BottomSheet({ visible, onClose, onHidden, children, testID }: FrameProp
   const scrimStyle = useAnimatedStyle(() => ({ opacity: h.get() ? interpolate(y.get(), [0, h.get()], [1, 0], Extrapolation.CLAMP) : 0 }));
 
   return (
-    <Modal visible={visible || present} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => dismiss()}>
+    <Modal
+      visible={visible || present}
+      transparent
+      animationType="none"
+      statusBarTranslucent
+      navigationBarTranslucent
+      onRequestClose={() => (onBack?.() ? undefined : dismiss())}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <View className="flex-1 justify-end">
           <Scrim onPress={() => dismiss()} style={scrimStyle} />
