@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { Text } from '@/components/ui/text';
 import type { ListMedia, SeriesListInfo, SeriesLists as Info } from '@/lib/api';
-import { entryLine, scoreText, statusLabel } from '@/lib/lists';
+import { accountName, entryLine, listRef, scoreText, statusLabel } from '@/lib/lists';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
@@ -54,6 +54,8 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
 
   const chosen = rating ? Math.round(rating / 10) : 0;
   const linked = (info?.lists ?? []).filter((l) => l.linked);
+  /** Sites the reader linked more than one account of: those rows say which account. */
+  const several = new Set(linked.filter((l, i) => linked.findIndex((x) => x.service === l.service) !== i).map((l) => l.service));
 
   return (
     <View className="gap-3" testID="series-lists">
@@ -92,13 +94,16 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
           })}
         </View>
       </View>
-      {linked.map((l) => (
-        <View key={l.service} className="flex-row items-center gap-2" testID={`series-list-${l.service}`}>
+      {linked.map((l, i) => (
+        <View
+          key={listRef(l)}
+          className="flex-row items-center gap-2"
+          testID={linked.findIndex((x) => x.service === l.service) === i ? `series-list-${l.service}` : `series-list-${l.service}-${l.id}`}>
           <View className="min-w-0 flex-1">
-            <Text variant="ui-strong">{l.name}</Text>
+            <Text variant="ui-strong">{accountName(l, several.has(l.service))}</Text>
             <Text variant="caption" className="text-muted-foreground" numberOfLines={2}>
               {entryLine(l)}
-              {l.title && !l.adult_off && l.matched_by !== 'id' && l.title !== title ? `, as ${l.title}` : ''}
+              {l.title && !l.adult_off && l.matched_by !== 'id' && l.matched_by !== 'sibling' && l.title !== title ? `, as ${l.title}` : ''}
             </Text>
           </View>
           {l.url ? <Button title="Open" icon="external" variant="ghost" size="sm" onPress={() => void Linking.openURL(l.url!)} /> : null}
@@ -120,7 +125,7 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
       ) : null}
       {picking ? (
         <PickSheet
-          key={picking.service}
+          key={listRef(picking)}
           target={picking}
           seriesId={seriesId}
           title={title}
@@ -154,7 +159,7 @@ function PickSheet({
   const [results, setResults] = useState<ListMedia[] | null>(null);
   const [busy, setBusy] = useState<number | 'none' | 'search' | null>('search');
   const [error, setError] = useState<string | null>(null);
-  const service = target.service;
+  const service = listRef(target);
 
   const search = useCallback(
     async (text: string) => {

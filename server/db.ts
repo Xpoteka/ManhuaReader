@@ -276,6 +276,65 @@ const MIGRATIONS: string[] = [
    CREATE INDEX people_names_person ON people_names(person_id);`,
   // 11: 1.10.0. Asks for books and audiobooks (sent to Chaptarr): the author and their id at the source.
   `ALTER TABLE requests ADD COLUMN extra TEXT;`,
+  // 12: 1.19.0. Several accounts of one list site per reader: a link has its own id, and its entries hang
+  // off that id instead of (reader, site). A link can also be for 18+ series only (only_adult).
+  `ALTER TABLE trackers RENAME TO trackers_old;
+   ALTER TABLE tracker_entries RENAME TO tracker_entries_old;
+   DROP INDEX tracker_entries_series;
+   CREATE TABLE trackers (
+     id INTEGER PRIMARY KEY,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     service TEXT NOT NULL,
+     remote_user_id TEXT,
+     remote_name TEXT,
+     access_token TEXT NOT NULL,
+     refresh_token TEXT,
+     expires_at TEXT,
+     import_statuses TEXT NOT NULL DEFAULT 'reading,planning,completed,paused',
+     sync_progress INTEGER NOT NULL DEFAULT 1,
+     sync_ratings INTEGER NOT NULL DEFAULT 1,
+     add_to_list INTEGER NOT NULL DEFAULT 1,
+     sync_adult INTEGER NOT NULL DEFAULT 1,
+     only_adult INTEGER NOT NULL DEFAULT 0,
+     linked_at TEXT NOT NULL,
+     last_sync_at TEXT,
+     last_error TEXT,
+     last_summary TEXT
+   );
+   INSERT INTO trackers (user_id, service, remote_user_id, remote_name, access_token, refresh_token, expires_at, import_statuses,
+       sync_progress, sync_ratings, add_to_list, sync_adult, linked_at, last_sync_at, last_error, last_summary)
+     SELECT user_id, service, remote_user_id, remote_name, access_token, refresh_token, expires_at, import_statuses,
+       sync_progress, sync_ratings, add_to_list, sync_adult, linked_at, last_sync_at, last_error, last_summary
+     FROM trackers_old ORDER BY linked_at, user_id, service;
+   CREATE UNIQUE INDEX trackers_account ON trackers(user_id, service, remote_user_id);
+   CREATE TABLE tracker_entries (
+     tracker_id INTEGER NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     remote_id INTEGER NOT NULL,
+     series_id INTEGER,
+     matched_by TEXT,
+     title TEXT NOT NULL,
+     alt_titles TEXT NOT NULL DEFAULT '[]',
+     cover TEXT,
+     total_chapters INTEGER,
+     status TEXT,
+     progress INTEGER NOT NULL DEFAULT 0,
+     score INTEGER,
+     local_score INTEGER,
+     imported INTEGER NOT NULL DEFAULT 0,
+     synced_at TEXT,
+     adult INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (tracker_id, remote_id)
+   );
+   INSERT INTO tracker_entries (tracker_id, user_id, remote_id, series_id, matched_by, title, alt_titles, cover, total_chapters, status,
+       progress, score, local_score, imported, synced_at, adult)
+     SELECT t.id, e.user_id, e.remote_id, e.series_id, e.matched_by, e.title, e.alt_titles, e.cover, e.total_chapters, e.status,
+       e.progress, e.score, e.local_score, e.imported, e.synced_at, e.adult
+     FROM tracker_entries_old e JOIN trackers t ON t.user_id = e.user_id AND t.service = e.service;
+   CREATE INDEX tracker_entries_series ON tracker_entries(tracker_id, series_id);
+   CREATE INDEX tracker_entries_user ON tracker_entries(user_id, series_id);
+   DROP TABLE tracker_entries_old;
+   DROP TABLE trackers_old;`,
 ];
 
 export type Db = DatabaseSync;
