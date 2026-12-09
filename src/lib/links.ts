@@ -5,16 +5,15 @@
 import type { Href } from 'expo-router';
 
 export type LibraryScope = 'mine' | 'server';
-export type MoreKind = 'discover' | 'new-series' | 'short-reads' | 'read-again';
+/** Home's rows that have a page of their own behind "See more" (1.17.0: every row). */
+export const MORE_KINDS = ['just-released', 'new-on-server', 'discover', 'discover-books', 'discover-audiobooks', 'short-reads', 'read-again'] as const;
+export type MoreKind = (typeof MORE_KINDS)[number];
 
 /** `kind`: only that media (the Library mixes them since 1.10.0; left out, the media filter stays as it is). `tag` (1.8.0): only that tag, other filters off. */
-export function libraryHref(
-  opts: { scope?: LibraryScope; q?: string; focus?: boolean; sort?: 'released' | 'added'; kind?: 'comics' | 'ebook' | 'audiobook'; tag?: string } = {},
-): Href {
+export function libraryHref(opts: { scope?: LibraryScope; q?: string; focus?: boolean; kind?: 'comics' | 'ebook' | 'audiobook'; tag?: string } = {}): Href {
   const params: Record<string, string> = { t: String(Date.now()) };
   if (opts.kind) params.kind = opts.kind;
   if (opts.tag) params.tag = opts.tag;
-  if (opts.sort) params.sort = opts.sort;
   if (opts.scope) params.scope = opts.scope;
   if (opts.q !== undefined) params.q = opts.q;
   if (opts.focus) params.focus = '1';

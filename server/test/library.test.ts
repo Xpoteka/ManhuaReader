@@ -178,7 +178,8 @@ describe('scanning', () => {
     writeFileSync(join(lib, 'Bare', 'Ch 1.cbz'), cbz('b1', 1));
     r = await readerServer({ lib, legacyIds: false });
     const { admin } = await twoUsers(r);
-    const cards = (await r.call('GET', '/api/library', { token: admin })).body as { title: string; released_at: string | null; updated_at: string | null }[];
+    type Card = { title: string; released_at: string | null; updated_at: string | null; released_chapter: string | null; arrived_chapter: string | null };
+    const cards = (await r.call('GET', '/api/library', { token: admin })).body as Card[];
     assert.deepEqual(
       cards.map((c) => [c.title, c.released_at]),
       [
@@ -189,6 +190,15 @@ describe('scanning', () => {
     );
     // when they arrived is something else: all of them just now
     assert.ok(cards.every((c) => c.updated_at && Date.now() - Date.parse(c.updated_at) < 60_000));
+    // which chapter came out last (not always the highest number), and which arrived last (1.17.0)
+    assert.deepEqual(
+      cards.map((c) => [c.released_chapter, c.arrived_chapter]),
+      [
+        [null, 'Chapter 1'],
+        ['Chapter 2', 'Chapter 3'],
+        ['Chapter 1', 'Chapter 2'],
+      ],
+    );
   });
 
   test('gone, back again, renamed: the ids stay', async () => {

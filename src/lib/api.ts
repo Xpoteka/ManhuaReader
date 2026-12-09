@@ -100,6 +100,12 @@ export type SeriesCard = {
    * chapter says (1.14.0; missing on older servers and offline).
    */
   released_at?: string | null;
+  /**
+   * The chapter that came out last and the chapter that arrived last, as labels ("Chapter 12"), for Home's
+   * rows (1.17.0; missing on older servers and offline). Null: no chapter has a date, or there are no chapters.
+   */
+  released_chapter?: string | null;
+  arrived_chapter?: string | null;
   /** Ids of the people and companies credited on it, for the Staff and Studios filters (1.14.0). */
   people?: number[];
 };

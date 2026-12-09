@@ -57,6 +57,9 @@ export type Series = {
    * "2025-11-30" or a full time. Null when no chapter says (1.14.0).
    */
   released_at: string | null;
+  /** The chapter that came out last and the one that arrived last, as labels ("Chapter 12"), for Home's rows (1.17.0). */
+  released_chapter: string | null;
+  arrived_chapter: string | null;
   chapter_list: Chapter[];
 };
 
@@ -847,6 +850,7 @@ export class Library {
     const released = new Map<number, string>();
     const chapterSeries = new Map<number, number>();
     const files = new Map<number, string>();
+    const arrivedAt = new Map<number, string>();
     for (const c of chapters) {
       const list = bySeries.get(c.series_id) ?? [];
       list.push({
@@ -859,6 +863,7 @@ export class Library {
         published_at: c.published_at,
       });
       files.set(c.id, c.file);
+      arrivedAt.set(c.id, c.added_at);
       bySeries.set(c.series_id, list);
       if (c.added_at > (newest.get(c.series_id) ?? '')) newest.set(c.series_id, c.added_at);
       if (c.published_at && laterDate(c.published_at, released.get(c.series_id))) released.set(c.series_id, c.published_at);
@@ -870,6 +875,10 @@ export class Library {
       const facts = this.meta?.facts(r.id) ?? null;
       const list = (bySeries.get(r.id) ?? []).sort((a, b) => a.number - b.number || naturalCompare(files.get(a.id)!, files.get(b.id)!));
       const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || adultAge(comic?.age));
+      // the highest numbered of the chapters that came out, or arrived, last
+      const out = released.get(r.id);
+      const came = newest.get(r.id);
+      const last = (is: (c: Chapter) => boolean) => list.findLast(is)?.label ?? null;
       return {
         id: r.id,
         title: r.title,
@@ -888,7 +897,9 @@ export class Library {
         latest_chapter: facts?.latest_chapter ?? (typeof side?.latest_chapter === 'number' ? side.latest_chapter : null),
         added_at: r.added_at,
         updated_at: newest.get(r.id) ?? null,
-        released_at: released.get(r.id) ?? null,
+        released_at: out ?? null,
+        released_chapter: out ? last((c) => c.published_at === out) : null,
+        arrived_chapter: came ? last((c) => arrivedAt.get(c.id) === came) : null,
         chapter_list: list,
       };
     });

@@ -6,9 +6,12 @@ Home opens where you left off, in one row that you swipe sideways. First comes a
 
 Below that come rows of covers, each with **See more**:
 
-- **Just released**: the newest chapter of each series on the server, mixed with the books and audiobooks that just arrived. Series in your library show their unread count. See more opens Library on Everything, sorted **New on the server**.
-- **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, close to what you read (for books also the same series and author). See more opens the whole list, where the Seal on each cover adds it to your library.
+- **Just released**: what came out last, by its release date: series by the day their newest chapter came out, mixed with books and audiobooks by the day they were published. The same order as the Library's **Just released** sort. Under each cover: which chapter, and when.
+- **New on the server**: what arrived on your server last, whenever it came out: the newest chapter of each series, mixed with the books and audiobooks that arrived. The same order as the Library's **New on the server** sort.
+- **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, close to what you read (for books also the same series and author).
 - **Short reads** and **Read again**.
+
+**See more** opens the row in full on a page of its own, every row the same way: the whole list as covers, in the row's order, where the Seal on each cover adds it to your library. Back returns to Home.
 
 When you have read everything, Home says so; on your first day it welcomes you and picks a series to start with. Search at the top opens Library on **Everything** with what you typed.
 

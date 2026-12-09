@@ -1,11 +1,17 @@
 /**
- * "See more" from a row on Home: the whole list, as a shelf of covers with their Seals. Back returns to Home.
+ * "See more" from a row on Home: the row in full on a page of its own, as a shelf of covers with their Seals.
+ * Back returns to Home. Since 1.17.0 every row has one (Just released, New on the server and the book rows
+ * opened the Library before), so a page can hold series, books, or both.
+ *
+ * It reads the same lists as the Library (the same keys in cache.ts): it opens on what is already loaded, and
+ * a Seal pressed here shows in the Library too.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
-import { FlatList, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { BookTile } from '@/components/books/BookTile';
 import { Refresh } from '@/components/Refresh';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
@@ -13,68 +19,110 @@ import { Balloon, useToast } from '@/components/ui/balloon';
 import { IconButton } from '@/components/ui/button';
 import { SealMark } from '@/components/ui/seal';
 import { Text } from '@/components/ui/text';
-import type { SeriesCard } from '@/lib/api';
-import { discover, newSeriesOf, readAgain, shortReads } from '@/lib/home';
-import { withInLibrary } from '@/lib/library';
-import type { MoreKind } from '@/lib/links';
+import type { BookCard, SeriesCard } from '@/lib/api';
+import { arrivedLine, moreList, releasedLine } from '@/lib/home';
+import { cardKey, withInLibrary, type LibraryCard } from '@/lib/library';
+import { MORE_KINDS, type MoreKind } from '@/lib/links';
+import { useMe } from '@/lib/me';
 import { useMiniPlayerSpace } from '@/lib/playing';
+import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
 import { useShelfGrid } from '@/lib/useShelfGrid';
 import { useApi } from '@/lib/useApi';
 
-const KINDS: Record<MoreKind, { title: string; line: string }> = {
-  discover: { title: 'Discover', line: 'On your server, closest first to what you read' },
-  'new-series': { title: 'New on your server', line: 'Series not on your shelf, the latest arrivals first' },
-  'short-reads': { title: 'Short reads', line: 'Under 10 chapters, not started yet' },
-  'read-again': { title: 'Read again', line: 'Finished on your shelf, the latest first' },
+/** `needs`: which lists the page is made of. `when`: what is new about a cover, under it (the pages in order of time). */
+const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = {
+  'just-released': { title: 'Just released', line: 'By the day the newest chapter came out, the latest first', needs: ['series', 'books'], when: releasedLine },
+  'new-on-server': { title: 'New on the server', line: 'What arrived on your server last, first', needs: ['series', 'books'], when: arrivedLine },
+  discover: { title: 'Discover manhua', line: 'On your server, closest first to what you read', needs: ['series'] },
+  'discover-books': { title: 'Discover books', line: 'Not started yet, closest first to what you read', needs: ['books'] },
+  'discover-audiobooks': { title: 'Discover audiobooks', line: 'Not started yet, closest first to what you read and hear', needs: ['books'] },
+  'short-reads': { title: 'Short reads', line: 'Under 10 chapters, not started yet', needs: ['series'] },
+  'read-again': { title: 'Read again', line: 'Finished on your shelf, the latest first', needs: ['series'] },
 };
 
-const ALL = 1000;
-
-export function pick(kind: MoreKind, all: SeriesCard[], updates: Parameters<typeof newSeriesOf>[1]): SeriesCard[] {
-  const shelf = all.filter((s) => s.in_library);
-  switch (kind) {
-    case 'discover':
-      return discover(all, shelf, ALL);
-    case 'new-series':
-      return newSeriesOf(all, updates, ALL);
-    case 'short-reads':
-      return shortReads(
-        all.filter((s) => !s.in_library),
-        ALL,
-      );
-    case 'read-again':
-      return readAgain(shelf, ALL);
-  }
-}
+const NO_SERIES: SeriesCard[] = [];
+const NO_BOOKS: BookCard[] = [];
 
 export default function More() {
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
   const params = useLocalSearchParams<{ kind: string }>();
-  const kind = (params.kind in KINDS ? params.kind : 'discover') as MoreKind;
+  const kind: MoreKind = (MORE_KINDS as readonly string[]).includes(params.kind) ? (params.kind as MoreKind) : 'discover';
+  const { title, line, needs, when } = KINDS[kind];
   const grid = useShelfGrid(12, false);
   const shelf = useShelf();
+  const { client } = useSession();
   const [toast, say] = useToast();
-  const { data, error, loading, refreshing, reload, setData } = useApi(`more-${kind}`, async (api) => {
-    const [all, updates] = await Promise.all([api.library('server'), kind === 'new-series' ? api.updates(200, 'server') : Promise.resolve([])]);
-    return { all, updates };
-  });
-  const list = useMemo(() => (data ? pick(kind, data.all, data.updates) : []), [data, kind]);
+  const [pendingBook, setPendingBook] = useState<number | null>(null);
+  const { me, adultKey } = useMe();
+  const hasBooks = !!(me?.books?.ebooks || me?.books?.audiobooks);
+  const wantSeries = needs.includes('series');
+  const wantBooks = needs.includes('books') && hasBooks;
+  // the Library's own lists under the Library's own keys; a list the page isn't made of is not asked for
+  // (under a key of its own: never an empty list where the Library looks)
+  const series = useApi(wantSeries ? `library-${adultKey}` : 'more-no-series', (c) => (wantSeries ? c.library('server') : Promise.resolve(NO_SERIES)));
+  const books = useApi(wantBooks ? `books-${adultKey}-${hasBooks}` : 'more-no-books', (c) =>
+    wantBooks ? c.books(undefined, 'server') : Promise.resolve(NO_BOOKS),
+  );
+  const seriesData = wantSeries ? series.data : NO_SERIES;
+  const booksData = wantBooks ? books.data : NO_BOOKS;
+  const list = useMemo(() => (seriesData && booksData ? moreList(kind, seriesData, booksData) : []), [seriesData, booksData, kind]);
+  // among series a book's cover is 2:3 like theirs; a page of audiobooks alone keeps them square
+  const mixed = needs.length > 1;
 
-  if (loading) return <Loading />;
-  if (error && !data) return <ErrorView message={error} onRetry={() => reload()} />;
+  // The tiles are drawn again only when their own card changes: the handlers stay the same objects.
+  const act = useRef<{ series: (s: SeriesCard) => Promise<void>; book: (b: BookCard) => Promise<void> } | null>(null);
+  const onToggleSeries = useCallback((s: SeriesCard) => void act.current?.series(s), []);
+  const onToggleBook = useCallback((b: BookCard) => void act.current?.book(b), []);
+  const renderItem = useCallback<ListRenderItem<LibraryCard>>(
+    ({ item }) =>
+      item.book ? (
+        <BookTile b={item.book} width={grid.tile} even={mixed} subtitle={when?.(item)} onToggleLibrary={onToggleBook} pending={pendingBook === item.id} />
+      ) : (
+        <SeriesTile s={item} width={grid.tile} subtitle={when?.(item)} onToggleLibrary={onToggleSeries} pending={shelf.pending === item.id} />
+      ),
+    [grid.tile, mixed, when, onToggleBook, onToggleSeries, pendingBook, shelf.pending],
+  );
 
-  async function toggle(s: SeriesCard) {
+  async function toggleSeries(s: SeriesCard) {
     const want = !s.in_library;
-    const set = (v: boolean) => setData((cur) => (cur ? { ...cur, all: withInLibrary(cur.all, s.id, v) } : cur));
+    const set = (v: boolean) => series.setData((cur) => (cur ? withInLibrary(cur, s.id, v) : cur));
     set(want);
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) set(!want);
     else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
   }
+  async function toggleBook(b: BookCard) {
+    if (!client) return;
+    const want = !b.in_library;
+    const set = (v: boolean) => books.setData((cur) => (cur ? withInLibrary(cur, b.id, v) : cur));
+    set(want);
+    setPendingBook(b.id);
+    try {
+      await client.setBookInLibrary(b.id, want);
+      say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+    } catch {
+      set(!want);
+      say('That did not work. Try again.');
+    } finally {
+      setPendingBook(null);
+    }
+  }
+  useEffect(() => {
+    act.current = { series: toggleSeries, book: toggleBook };
+  });
 
-  const { title, line } = KINDS[kind];
+  const loading = (wantSeries && series.loading) || (wantBooks && books.loading);
+  // books never stop a page of series from opening
+  const error = wantSeries ? (series.data ? null : series.error) : books.data ? null : books.error;
+  const reload = (pull?: boolean) => {
+    if (wantSeries) void series.reload(pull);
+    if (wantBooks) void books.reload(pull);
+  };
+  if (loading) return <Loading />;
+  if (error) return <ErrorView message={error} onRetry={() => reload()} />;
+
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
   return (
     <View className="flex-1 bg-background">
@@ -85,7 +133,7 @@ export default function More() {
         onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
         data={list}
         numColumns={grid.cols}
-        keyExtractor={(s) => String(s.id)}
+        keyExtractor={cardKey}
         contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: insets.bottom + 40 + miniSpace }}
         columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
         ListHeaderComponent={
@@ -100,8 +148,8 @@ export default function More() {
           </View>
         }
         ListEmptyComponent={<Empty title="Nothing here yet" text="Come back when your server has downloaded more." />}
-        renderItem={({ item }) => <SeriesTile s={item} width={grid.tile} onToggleLibrary={(s) => void toggle(s)} pending={shelf.pending === item.id} />}
-        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
+        renderItem={renderItem}
+        refreshControl={<Refresh refreshing={series.refreshing || books.refreshing} onRefresh={() => reload(true)} />}
       />
       {toast ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: insets.bottom + 16 }} pointerEvents="none">

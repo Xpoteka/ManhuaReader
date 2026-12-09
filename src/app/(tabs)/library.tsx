@@ -10,8 +10,8 @@
  * when the navigation's search is pressed; on wide screens it is in the header. On phones the filters that
  * are on no longer show as chips on the screen (no room): the Filter button counts them, the sheet says which.
  *
- * Links (linkStamp): `scope`, `sort` (Home's "See more"), `kind` (a media), `tag` (a tag on a series page:
- * everything with it), `q` (a search), `focus` (the search field, ready to type in).
+ * Links (linkStamp): `scope`, `kind` (a media), `tag` (a tag on a series page: everything with it), `q` (a
+ * search), `focus` (the search field, ready to type in). (Home's "See more" has pages of its own since 1.17.0.)
  */
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -42,7 +42,6 @@ import {
   isAscending,
   type LibraryCard,
   type LibraryFilters,
-  type LibrarySort,
   type MediaKind,
   mixCards,
   NO_FILTERS,
@@ -79,7 +78,6 @@ export default function Library() {
     q?: string;
     scope?: Scope;
     focus?: string;
-    sort?: LibrarySort;
     kind?: MediaKind;
     tag?: string;
     t?: string;
@@ -116,10 +114,7 @@ export default function Library() {
     const patch: Partial<typeof view> = {};
     const kind = params.kind && KINDS.includes(params.kind) ? params.kind : null;
     if (params.scope === 'mine' || params.scope === 'server') patch.scope = params.scope;
-    if (params.sort && SORTS.some((o) => o.value === params.sort)) {
-      // "See more" on Home's rows: newest first, nothing filtered away
-      Object.assign(patch, { sort: params.sort, reverse: false, filters: { ...NO_FILTERS, media: kind ? [kind] : [] } });
-    } else if (params.tag) {
+    if (params.tag) {
       // a tag on a series page: everything with that tag, nothing else filtered (the sort stays)
       Object.assign(patch, { scope: 'server', filters: { ...NO_FILTERS, tags: [params.tag], media: kind ? [kind] : [] } });
     } else if (kind && !params.q) {

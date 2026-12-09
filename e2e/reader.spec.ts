@@ -491,16 +491,21 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await signIn(page);
   await expect(page.getByTestId('week')).toHaveCount(0); // no reading-week tally
 
-  // Just released has every series with new chapters, on the shelf or not, mixed with the books that arrived
-  await expect(page.getByTestId('just-released')).toContainText('Tower of Tests');
+  // Just released goes by the day the newest chapter came out (1.17.0), on the shelf or not, books among
+  // them: Long Strip came out today; Tower of Tests, the old series downloaded last, is far behind
+  const covers = (row: string) => page.getByTestId(row).locator('[data-testid^="series-"], [data-testid^="book-"]');
+  await expect(covers('just-released').first()).toContainText('Long Strip');
+  await expect(covers('just-released').first()).toContainText('Chapter 2, today');
   await expect(page.getByTestId('just-released')).toContainText('Paged Saga');
-  await expect(page.getByTestId('just-released')).toContainText('Audiobook, today');
+  await expect(page.getByTestId('just-released')).toContainText('EPUB, '); // a book, by the day it was published
+  // right under it, New on the server: what arrived last first, whenever it came out
+  await expect(covers('new-on-server').first()).toContainText('Tower of Tests');
+  await expect(covers('new-on-server').first()).toContainText('Chapter 3, today');
+  await expect(page.getByTestId('new-on-server')).toContainText('EPUB, today');
+  const top = async (row: string) => (await page.getByTestId(row).boundingBox())!.y;
+  expect(await top('just-released')).toBeLessThan(await top('new-on-server'));
+  expect(await top('new-on-server')).toBeLessThan(await top('discover'));
   await expect(page.getByTestId('new-on-shelf')).toHaveCount(0);
-  // See more on "Just released" opens Library on Everything, what arrived last first (the row's own order)
-  await page.getByTestId('just-released-more').click();
-  await expect(libraryLine(page)).toContainText('Everything');
-  await expect(page.getByTestId('sort')).toContainText('New on the server');
-  await tab(page, 'index').click();
 
   // Home's search looks through everything, even after Library was left on My library
   await library(page, 'mine');
@@ -578,12 +583,66 @@ test('See more opens the whole list, where a series can be added', async ({ page
   await signIn(page);
   await page.getByTestId('discover-more').click();
   await expect(page.getByTestId('more-discover')).toBeVisible();
-  await expect(page.getByTestId('page-title').last()).toHaveText('Discover');
+  await expect(page.getByTestId('page-title').last()).toHaveText('Discover manhua');
   await page.getByTestId('more-discover').getByTestId(`toggle-library-${paged.id}`).click();
   await expect(page.getByTestId('more-toast')).toHaveText('Added to your library.');
   await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).toContain(paged.id);
   await page.getByTestId('more-back').click();
   await expect(page.getByTestId('home')).toBeVisible();
+});
+
+test('See more on every row opens a page of its own, in the order of the row, and leaves the Library alone', async ({ page }) => {
+  const all = await api('/api/library');
+  const strip = all.find((x: { title: string }) => x.title === 'Long Strip');
+  const tower = all.find((x: { title: string }) => x.title === 'Tower of Tests');
+  const books: { id: number; kind: string; title: string; in_library: boolean }[] = await api('/api/books');
+  for (const b of books) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
+  await signIn(page);
+  const open = async (row: string, title: string) => {
+    await page.getByTestId(`${row}-more`).click();
+    await expect(page.getByTestId(`more-${row}`)).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/more/${row}$`));
+    await expect(page.getByTestId('page-title').last()).toHaveText(title);
+    return page.getByTestId(`more-${row}`).locator('[data-testid^="series-"], [data-testid^="book-"]');
+  };
+  const back = async () => {
+    await page.getByTestId('more-back').click();
+    await expect(page.getByTestId('home')).toBeVisible();
+  };
+
+  // Just released: by release date, series and books in one grid, each with which chapter and when
+  let covers = await open('just-released', 'Just released');
+  await expect(covers.first()).toHaveAttribute('data-testid', `series-${strip.id}`);
+  await expect(covers.first()).toContainText('Chapter 2, today');
+  await expect(page.getByTestId('more-just-released')).toContainText('Tower of Tests');
+  await expect(page.getByTestId('more-just-released').locator('[data-testid^="book-"]').first()).toBeVisible();
+  await back();
+
+  // New on the server: by arrival
+  covers = await open('new-on-server', 'New on the server');
+  await expect(covers.first()).toHaveAttribute('data-testid', `series-${tower.id}`);
+  await expect(covers.first()).toContainText('Chapter 3, today');
+  await expect(page.getByTestId('more-new-on-server')).toContainText('Audiobook, today');
+  await back();
+
+  // the book rows: only that kind, and the Seal adds a book to My library from there
+  covers = await open('discover-audiobooks', 'Discover audiobooks');
+  const audio = books.filter((b) => b.kind === 'audiobook' && !b.in_library);
+  await expect(covers).toHaveCount(audio.length);
+  await back();
+  covers = await open('discover-books', 'Discover books');
+  const ebooks = books.filter((b) => b.kind === 'ebook' && !b.in_library);
+  await expect(covers).toHaveCount(ebooks.length);
+  const id = Number((await covers.first().getAttribute('data-testid'))!.replace('book-', ''));
+  await page.getByTestId(`toggle-book-${id}`).click();
+  await expect(page.getByTestId('more-toast')).toHaveText('Added to your library.');
+  await expect.poll(async () => (await api('/api/books?scope=mine')).map((x: { id: number }) => x.id)).toContain(id);
+  await api(`/api/books/${id}/shelf`, { method: 'DELETE' });
+  await back();
+
+  // the Library is as it was: no sort and no filter came from Home
+  await library(page, 'server');
+  await expect(page.getByTestId('sort')).toContainText('A to Z');
 });
 
 test('an empty shelf: a welcome on Home, and Library points to everything', async ({ page }) => {
