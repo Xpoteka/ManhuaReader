@@ -9,7 +9,7 @@ import { Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } f
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookCover, BookTile } from '@/components/books/BookTile';
-import { Refresh } from '@/components/Refresh';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { Strip } from '@/components/SeriesCard';
 import { Sheet, type SheetAction, useConfirm } from '@/components/Sheet';
 import { ErrorView, Loading } from '@/components/states';
@@ -186,126 +186,125 @@ export default function BookScreen() {
           <IconButton icon="more-vertical" label="Book actions" onPress={bookMenu} variant="outline" testID="book-menu" />
         </View>
       </View>
-      <ScrollView
-        testID="book-page"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 120 + miniSpace }}
-        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}>
-        <View className={cn('pt-4', wide ? 'flex-row items-end' : 'items-center')} style={{ paddingHorizontal: pad, gap: wide ? 28 : 18 }}>
-          <BookCover b={b} style={{ width: coverW }} />
-          <View className={cn('min-w-0 gap-3', wide ? 'flex-1 pb-1' : 'w-full')}>
-            {titleBlock}
-            {badges}
-            {libraryRow}
-          </View>
-        </View>
-        {obi ? (
-          <Obi
-            testID="book-open"
-            label={obi.label}
-            meta={obi.meta}
-            quiet={obi.quiet}
-            icon={b.kind === 'audiobook' ? 'headphones' : 'book'}
-            flush
-            className="mt-7"
-            style={{ paddingHorizontal: pad }}
-            onPress={open}
-          />
-        ) : (
-          <Text variant="muted" className="mt-6" style={{ paddingHorizontal: pad }}>
-            ManhuaReader can&apos;t open this format. Download it below for another app.
-          </Text>
-        )}
-        <View style={{ paddingHorizontal: pad }} className="gap-8 pt-8">
-          {b.description ? (
-            <View className="gap-2">
-              <CaptionBox>About</CaptionBox>
-              <Text testID="book-description" numberOfLines={more || !longText ? undefined : 7}>
-                {b.description}
-              </Text>
-              {longText ? <Button variant="link" title={more ? 'Less' : 'More'} onPress={() => setMore(!more)} /> : null}
+      <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
+        <ScrollView testID="book-page" contentContainerStyle={{ paddingBottom: insets.bottom + 120 + miniSpace }}>
+          <View className={cn('pt-4', wide ? 'flex-row items-end' : 'items-center')} style={{ paddingHorizontal: pad, gap: wide ? 28 : 18 }}>
+            <BookCover b={b} style={{ width: coverW }} />
+            <View className={cn('min-w-0 gap-3', wide ? 'flex-1 pb-1' : 'w-full')}>
+              {titleBlock}
+              {badges}
+              {libraryRow}
             </View>
-          ) : null}
+          </View>
+          {obi ? (
+            <Obi
+              testID="book-open"
+              label={obi.label}
+              meta={obi.meta}
+              quiet={obi.quiet}
+              icon={b.kind === 'audiobook' ? 'headphones' : 'book'}
+              flush
+              className="mt-7"
+              style={{ paddingHorizontal: pad }}
+              onPress={open}
+            />
+          ) : (
+            <Text variant="muted" className="mt-6" style={{ paddingHorizontal: pad }}>
+              ManhuaReader can&apos;t open this format. Download it below for another app.
+            </Text>
+          )}
+          <View style={{ paddingHorizontal: pad }} className="gap-8 pt-8">
+            {b.description ? (
+              <View className="gap-2">
+                <CaptionBox>About</CaptionBox>
+                <Text testID="book-description" numberOfLines={more || !longText ? undefined : 7}>
+                  {b.description}
+                </Text>
+                {longText ? <Button variant="link" title={more ? 'Less' : 'More'} onPress={() => setMore(!more)} /> : null}
+              </View>
+            ) : null}
 
-          {b.kind === 'audiobook' && b.chapters.length > 1 ? (
-            <View className="gap-1" testID="book-chapters">
-              <CaptionBox>{`${b.chapters.length} chapters`}</CaptionBox>
-              {b.chapters.map((ch, i) => (
+            {b.kind === 'audiobook' && b.chapters.length > 1 ? (
+              <View className="gap-1" testID="book-chapters">
+                <CaptionBox>{`${b.chapters.length} chapters`}</CaptionBox>
+                {b.chapters.map((ch, i) => (
+                  <Pressable
+                    key={`${i}-${ch.start}`}
+                    testID={`book-chapter-${i}`}
+                    onPress={() => {
+                      player.play(b, ch.start);
+                      router.push(`/book/listen/${b.id}`);
+                    }}
+                    className="flex-row items-center gap-3 border-b-hairline border-border py-3 active:bg-accent">
+                    <Text variant="nombre" className="w-8 text-muted-foreground">
+                      {i + 1}
+                    </Text>
+                    <Text numberOfLines={1} className={cn('flex-1 font-sans text-sm', i === chapterNow && 'font-strong text-seal')}>
+                      {ch.title}
+                    </Text>
+                    <Text variant="caption" className="tabular-nums text-muted-foreground">
+                      {clock(ch.start)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+
+            {b.other_formats.length ? (
+              <View className="gap-3">
+                <CaptionBox>{b.kind === 'audiobook' ? 'Also as a book' : 'Also as an audiobook'}</CaptionBox>
+                <Strip>
+                  {b.other_formats.map((o) => (
+                    <BookTile key={o.id} b={o} width={120} />
+                  ))}
+                </Strip>
+              </View>
+            ) : null}
+
+            {b.series_books.length ? (
+              <View className="gap-3">
+                <CaptionBox>{`More of ${b.series}`}</CaptionBox>
+                <Strip>
+                  {b.series_books.map((o) => (
+                    <BookTile key={o.id} b={o} width={120} />
+                  ))}
+                </Strip>
+              </View>
+            ) : null}
+
+            <View className="gap-1">
+              <CaptionBox>Files</CaptionBox>
+              {b.files.slice(0, 40).map((f) => (
                 <Pressable
-                  key={`${i}-${ch.start}`}
-                  testID={`book-chapter-${i}`}
-                  onPress={() => {
-                    player.play(b, ch.start);
-                    router.push(`/book/listen/${b.id}`);
-                  }}
+                  key={f.index}
+                  testID={`book-file-${f.index}`}
+                  onPress={() => download(f.index)}
                   className="flex-row items-center gap-3 border-b-hairline border-border py-3 active:bg-accent">
-                  <Text variant="nombre" className="w-8 text-muted-foreground">
-                    {i + 1}
+                  <Icon name="download" size={16} className="text-muted-foreground" />
+                  <Text numberOfLines={1} className="flex-1 font-sans text-sm">
+                    {f.name}
                   </Text>
-                  <Text numberOfLines={1} className={cn('flex-1 font-sans text-sm', i === chapterNow && 'font-strong text-seal')}>
-                    {ch.title}
-                  </Text>
-                  <Text variant="caption" className="tabular-nums text-muted-foreground">
-                    {clock(ch.start)}
+                  <Text variant="caption" className="text-muted-foreground">
+                    {f.format.toUpperCase()}, {size(f.size)}
                   </Text>
                 </Pressable>
               ))}
+              {b.files.length > 40 ? <Text variant="muted">{`and ${b.files.length - 40} more`}</Text> : null}
             </View>
-          ) : null}
 
-          {b.other_formats.length ? (
-            <View className="gap-3">
-              <CaptionBox>{b.kind === 'audiobook' ? 'Also as a book' : 'Also as an audiobook'}</CaptionBox>
-              <Strip>
-                {b.other_formats.map((o) => (
-                  <BookTile key={o.id} b={o} width={120} />
-                ))}
-              </Strip>
-            </View>
-          ) : null}
-
-          {b.series_books.length ? (
-            <View className="gap-3">
-              <CaptionBox>{`More of ${b.series}`}</CaptionBox>
-              <Strip>
-                {b.series_books.map((o) => (
-                  <BookTile key={o.id} b={o} width={120} />
-                ))}
-              </Strip>
-            </View>
-          ) : null}
-
-          <View className="gap-1">
-            <CaptionBox>Files</CaptionBox>
-            {b.files.slice(0, 40).map((f) => (
-              <Pressable
-                key={f.index}
-                testID={`book-file-${f.index}`}
-                onPress={() => download(f.index)}
-                className="flex-row items-center gap-3 border-b-hairline border-border py-3 active:bg-accent">
-                <Icon name="download" size={16} className="text-muted-foreground" />
-                <Text numberOfLines={1} className="flex-1 font-sans text-sm">
-                  {f.name}
-                </Text>
-                <Text variant="caption" className="text-muted-foreground">
-                  {f.format.toUpperCase()}, {size(f.size)}
-                </Text>
-              </Pressable>
-            ))}
-            {b.files.length > 40 ? <Text variant="muted">{`and ${b.files.length - 40} more`}</Text> : null}
+            {[b.publisher, b.language, b.isbn, b.published].some(Boolean) || (account?.role === 'admin' && b.folder) ? (
+              <View className="gap-1.5">
+                <CaptionBox>Details</CaptionBox>
+                {b.publisher ? <Text variant="ui">Publisher: {b.publisher}</Text> : null}
+                {b.published ? <Text variant="ui">Published: {b.published}</Text> : null}
+                {b.language ? <Text variant="ui">Language: {b.language}</Text> : null}
+                {b.isbn ? <Text variant="ui">ISBN: {b.isbn}</Text> : null}
+                {account?.role === 'admin' && b.folder ? <Text variant="muted">Folder: {b.folder}</Text> : null}
+              </View>
+            ) : null}
           </View>
-
-          {[b.publisher, b.language, b.isbn, b.published].some(Boolean) || (account?.role === 'admin' && b.folder) ? (
-            <View className="gap-1.5">
-              <CaptionBox>Details</CaptionBox>
-              {b.publisher ? <Text variant="ui">Publisher: {b.publisher}</Text> : null}
-              {b.published ? <Text variant="ui">Published: {b.published}</Text> : null}
-              {b.language ? <Text variant="ui">Language: {b.language}</Text> : null}
-              {b.isbn ? <Text variant="ui">ISBN: {b.isbn}</Text> : null}
-              {account?.role === 'admin' && b.folder ? <Text variant="muted">Folder: {b.folder}</Text> : null}
-            </View>
-          ) : null}
-        </View>
-      </ScrollView>
+        </ScrollView>
+      </PullToRefresh>
       <Sheet title={b.title} actions={menu} onClose={() => setMenu(null)} />
       {dialog}
       {toast ? (

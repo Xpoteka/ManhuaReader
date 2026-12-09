@@ -12,7 +12,7 @@ import { FlatList, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookTile } from '@/components/books/BookTile';
-import { Refresh } from '@/components/Refresh';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { Balloon, useToast } from '@/components/ui/balloon';
@@ -126,31 +126,32 @@ export default function More() {
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
   return (
     <View className="flex-1 bg-background">
-      <FlatList
-        key={grid.cols}
-        testID={`more-${kind}`}
-        className="flex-1"
-        onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
-        data={list}
-        numColumns={grid.cols}
-        keyExtractor={cardKey}
-        contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: insets.bottom + 40 + miniSpace }}
-        columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
-        ListHeaderComponent={
-          <View className="flex-row items-center gap-3 pb-5" style={{ paddingTop: insets.top + 16 }}>
-            <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="more-back" />
-            <View className="min-w-0 flex-1">
-              <Text variant="title" testID="page-title">
-                {title}
-              </Text>
-              <Text variant="muted">{line}</Text>
+      <PullToRefresh refreshing={series.refreshing || books.refreshing} onRefresh={() => reload(true)}>
+        <FlatList
+          key={grid.cols}
+          testID={`more-${kind}`}
+          className="flex-1"
+          onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
+          data={list}
+          numColumns={grid.cols}
+          keyExtractor={cardKey}
+          contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: insets.bottom + 40 + miniSpace }}
+          columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
+          ListHeaderComponent={
+            <View className="flex-row items-center gap-3 pb-5" style={{ paddingTop: insets.top + 16 }}>
+              <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="more-back" />
+              <View className="min-w-0 flex-1">
+                <Text variant="title" testID="page-title">
+                  {title}
+                </Text>
+                <Text variant="muted">{line}</Text>
+              </View>
             </View>
-          </View>
-        }
-        ListEmptyComponent={<Empty title="Nothing here yet" text="Come back when your server has downloaded more." />}
-        renderItem={renderItem}
-        refreshControl={<Refresh refreshing={series.refreshing || books.refreshing} onRefresh={() => reload(true)} />}
-      />
+          }
+          ListEmptyComponent={<Empty title="Nothing here yet" text="Come back when your server has downloaded more." />}
+          renderItem={renderItem}
+        />
+      </PullToRefresh>
       {toast ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: insets.bottom + 16 }} pointerEvents="none">
           <Balloon toast tail="none" lead={<SealMark size={24} flat />} testID="more-toast">

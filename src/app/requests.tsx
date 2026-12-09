@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Refresh } from '@/components/Refresh';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { PageHeader, SectionTitle } from '@/components/PageHeader';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { useAppToast } from '@/components/Toast';
@@ -218,146 +218,145 @@ export default function Requests() {
   const rest = list.filter((r) => r.status !== 'pending');
 
   return (
-    <ScrollView
-      contentContainerStyle={{ paddingBottom: insets.bottom + 32 + miniSpace }}
-      className="flex-1 bg-background"
-      refreshControl={<Refresh refreshing={refreshing} onRefresh={() => void reload(true)} />}>
-      <View className="mx-auto w-full max-w-[760px] gap-5 px-4">
-        <PageHeader
-          title={kinds.length > 1 ? 'Ask for something' : booksOn ? 'Ask for a book' : 'Ask for a series'}
-          testID="requests-title"
-          description={admin ? 'Your own asks are added at once. Readers wait for a yes from you.' : 'An admin says yes, then it downloads into the library.'}
-          right={<IconButton icon="back" label="Back" onPress={back} variant="outline" testID="requests-back" />}
-          className="pb-0"
-        />
-        {!connected ? (
-          <Empty title="Not available here" text="Asking for series needs ManhuaScraper, and for books Chaptarr. An admin can connect them in Settings." />
-        ) : (
-          <>
-            <View className="gap-2">
-              {kinds.length > 1 ? (
-                <Segmented
-                  label="What to ask for"
-                  value={kind}
-                  onChange={(k) => {
-                    setPicked(k);
-                    setFound(null);
-                    setOutcome(null);
-                    setNote(null);
-                    latest.current++;
-                    if (q.trim().length >= 2) void search(k);
-                  }}
-                  options={kinds.map((k) => ({
-                    value: k,
-                    label: KIND_WORDS[k].label,
-                    icon: k === 'ebook' ? ('book' as const) : k === 'audiobook' ? ('headphones' as const) : undefined,
-                    testID: `ask-kind-${k}`,
-                  }))}
-                />
-              ) : null}
-              {isReady ? (
-                <>
-                  <View className="flex-row items-center gap-2">
-                    <Input
-                      testID="discover-search"
-                      icon="search"
-                      containerClassName="min-w-0 flex-1"
-                      value={q}
-                      onChangeText={setQ}
-                      onSubmitEditing={() => void search()}
-                      returnKeyType="search"
-                      placeholder={KIND_WORDS[kind].placeholder}
-                      autoCorrect={false}
-                    />
-                    <Button testID="discover-go" title="Search" size="sm" busy={busy === 'search'} onPress={() => void search()} />
-                  </View>
-                  {looks ? (
-                    <Text testID="discover-sources" variant="caption" className="text-muted-foreground">
-                      {looks}
-                    </Text>
-                  ) : null}
-                </>
-              ) : (
-                <Empty testID="ask-connect" symbol="sweat" title={connect.title} text={connect.text} className="py-8">
-                  <Button testID="ask-connect-go" title={connect.button} icon="plug" onPress={() => router.push(connect.href)} />
-                </Empty>
-              )}
-              {note ? (
-                <Text testID="requests-message" variant="ui" className={note.error ? 'text-destructive' : 'text-muted-foreground'}>
-                  {note.text}
-                </Text>
-              ) : null}
-            </View>
-            {found && isReady ? (
-              <View className="gap-1" testID="discover-results">
-                {!found.length ? <Text variant="muted">{KIND_WORDS[kind].none}</Text> : null}
-                {found.map((f) => {
-                  const d = f.d;
-                  const here = openHref(f);
-                  const s = f.book ? null : (d as Discovered);
-                  const chapters = s?.latest_chapter ? Math.floor(s.latest_chapter) : 0;
-                  const line = f.book
-                    ? [(d as DiscoveredBook).author, d.year].filter(Boolean).join(', ')
-                    : [d.type, d.year, chapters ? `${chapters} ${chapters === 1 ? 'chapter' : 'chapters'}` : null, d.adult ? '18+' : null]
-                        .filter(Boolean)
-                        .join(', ');
-                  const from = s?.source ? `On ${listWords([s.source, ...(s.also ?? [])])}` : null;
-                  const key = keyOf(d);
-                  return (
-                    <View key={key} testID={`found-${d.indexer_id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-2">
-                      <Thumb uri={d.cover} square={f.book && (d as DiscoveredBook).kind === 'audiobook'} />
-                      <View className="min-w-0 flex-1 gap-0.5">
-                        <Text variant="ui-strong" numberOfLines={2}>
-                          {d.title}
-                        </Text>
-                        <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
-                          {line}
-                        </Text>
-                        {from ? (
-                          <Text testID={`from-${d.indexer_id}`} variant="caption" className="text-muted-foreground" numberOfLines={1}>
-                            {from}
-                          </Text>
-                        ) : null}
-                      </View>
-                      {here ? (
-                        <Button title="Open" variant="outline" size="sm" onPress={() => router.push(here)} />
-                      ) : d.request ? (
-                        <Badge
-                          testID={`asked-${d.indexer_id}`}
-                          variant={asking.has(key) ? 'wash' : STATUS[d.request.status].variant}
-                          label={asking.has(key) ? (admin ? 'Adding' : 'Asked') : STATUS[d.request.status].label}
-                        />
-                      ) : s?.in_scraper ? (
-                        <Badge testID={`coming-${d.indexer_id}`} variant="outline" label="Downloading" />
-                      ) : (
-                        <Button testID={`ask-${d.indexer_id}`} title={admin ? 'Add' : 'Ask'} icon="plus" size="sm" onPress={() => ask(f)} />
-                      )}
+    <PullToRefresh refreshing={refreshing} onRefresh={() => void reload(true)}>
+      <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 + miniSpace }} className="flex-1 bg-background">
+        <View className="mx-auto w-full max-w-[760px] gap-5 px-4">
+          <PageHeader
+            title={kinds.length > 1 ? 'Ask for something' : booksOn ? 'Ask for a book' : 'Ask for a series'}
+            testID="requests-title"
+            description={admin ? 'Your own asks are added at once. Readers wait for a yes from you.' : 'An admin says yes, then it downloads into the library.'}
+            right={<IconButton icon="back" label="Back" onPress={back} variant="outline" testID="requests-back" />}
+            className="pb-0"
+          />
+          {!connected ? (
+            <Empty title="Not available here" text="Asking for series needs ManhuaScraper, and for books Chaptarr. An admin can connect them in Settings." />
+          ) : (
+            <>
+              <View className="gap-2">
+                {kinds.length > 1 ? (
+                  <Segmented
+                    label="What to ask for"
+                    value={kind}
+                    onChange={(k) => {
+                      setPicked(k);
+                      setFound(null);
+                      setOutcome(null);
+                      setNote(null);
+                      latest.current++;
+                      if (q.trim().length >= 2) void search(k);
+                    }}
+                    options={kinds.map((k) => ({
+                      value: k,
+                      label: KIND_WORDS[k].label,
+                      icon: k === 'ebook' ? ('book' as const) : k === 'audiobook' ? ('headphones' as const) : undefined,
+                      testID: `ask-kind-${k}`,
+                    }))}
+                  />
+                ) : null}
+                {isReady ? (
+                  <>
+                    <View className="flex-row items-center gap-2">
+                      <Input
+                        testID="discover-search"
+                        icon="search"
+                        containerClassName="min-w-0 flex-1"
+                        value={q}
+                        onChangeText={setQ}
+                        onSubmitEditing={() => void search()}
+                        returnKeyType="search"
+                        placeholder={KIND_WORDS[kind].placeholder}
+                        autoCorrect={false}
+                      />
+                      <Button testID="discover-go" title="Search" size="sm" busy={busy === 'search'} onPress={() => void search()} />
                     </View>
-                  );
-                })}
+                    {looks ? (
+                      <Text testID="discover-sources" variant="caption" className="text-muted-foreground">
+                        {looks}
+                      </Text>
+                    ) : null}
+                  </>
+                ) : (
+                  <Empty testID="ask-connect" symbol="sweat" title={connect.title} text={connect.text} className="py-8">
+                    <Button testID="ask-connect-go" title={connect.button} icon="plug" onPress={() => router.push(connect.href)} />
+                  </Empty>
+                )}
+                {note ? (
+                  <Text testID="requests-message" variant="ui" className={note.error ? 'text-destructive' : 'text-muted-foreground'}>
+                    {note.text}
+                  </Text>
+                ) : null}
               </View>
-            ) : null}
-            {waiting.length ? (
-              <View className="gap-1">
-                <SectionTitle title={admin ? 'Waiting for you' : 'Waiting'} right={String(waiting.length)} />
-                {waiting.map((r) => (
-                  <RequestRow key={r.id} r={r} admin={admin} busy={busy} run={run} />
-                ))}
-              </View>
-            ) : null}
-            {rest.length ? (
-              <View className="gap-1">
-                <SectionTitle title="Earlier" />
-                {rest.map((r) => (
-                  <RequestRow key={r.id} r={r} admin={admin} busy={busy} run={run} />
-                ))}
-              </View>
-            ) : null}
-            {!list.length && !found && isReady ? <Text variant="muted">Nothing asked yet. Search for a title above.</Text> : null}
-          </>
-        )}
-      </View>
-    </ScrollView>
+              {found && isReady ? (
+                <View className="gap-1" testID="discover-results">
+                  {!found.length ? <Text variant="muted">{KIND_WORDS[kind].none}</Text> : null}
+                  {found.map((f) => {
+                    const d = f.d;
+                    const here = openHref(f);
+                    const s = f.book ? null : (d as Discovered);
+                    const chapters = s?.latest_chapter ? Math.floor(s.latest_chapter) : 0;
+                    const line = f.book
+                      ? [(d as DiscoveredBook).author, d.year].filter(Boolean).join(', ')
+                      : [d.type, d.year, chapters ? `${chapters} ${chapters === 1 ? 'chapter' : 'chapters'}` : null, d.adult ? '18+' : null]
+                          .filter(Boolean)
+                          .join(', ');
+                    const from = s?.source ? `On ${listWords([s.source, ...(s.also ?? [])])}` : null;
+                    const key = keyOf(d);
+                    return (
+                      <View key={key} testID={`found-${d.indexer_id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-2">
+                        <Thumb uri={d.cover} square={f.book && (d as DiscoveredBook).kind === 'audiobook'} />
+                        <View className="min-w-0 flex-1 gap-0.5">
+                          <Text variant="ui-strong" numberOfLines={2}>
+                            {d.title}
+                          </Text>
+                          <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
+                            {line}
+                          </Text>
+                          {from ? (
+                            <Text testID={`from-${d.indexer_id}`} variant="caption" className="text-muted-foreground" numberOfLines={1}>
+                              {from}
+                            </Text>
+                          ) : null}
+                        </View>
+                        {here ? (
+                          <Button title="Open" variant="outline" size="sm" onPress={() => router.push(here)} />
+                        ) : d.request ? (
+                          <Badge
+                            testID={`asked-${d.indexer_id}`}
+                            variant={asking.has(key) ? 'wash' : STATUS[d.request.status].variant}
+                            label={asking.has(key) ? (admin ? 'Adding' : 'Asked') : STATUS[d.request.status].label}
+                          />
+                        ) : s?.in_scraper ? (
+                          <Badge testID={`coming-${d.indexer_id}`} variant="outline" label="Downloading" />
+                        ) : (
+                          <Button testID={`ask-${d.indexer_id}`} title={admin ? 'Add' : 'Ask'} icon="plus" size="sm" onPress={() => ask(f)} />
+                        )}
+                      </View>
+                    );
+                  })}
+                </View>
+              ) : null}
+              {waiting.length ? (
+                <View className="gap-1">
+                  <SectionTitle title={admin ? 'Waiting for you' : 'Waiting'} right={String(waiting.length)} />
+                  {waiting.map((r) => (
+                    <RequestRow key={r.id} r={r} admin={admin} busy={busy} run={run} />
+                  ))}
+                </View>
+              ) : null}
+              {rest.length ? (
+                <View className="gap-1">
+                  <SectionTitle title="Earlier" />
+                  {rest.map((r) => (
+                    <RequestRow key={r.id} r={r} admin={admin} busy={busy} run={run} />
+                  ))}
+                </View>
+              ) : null}
+              {!list.length && !found && isReady ? <Text variant="muted">Nothing asked yet. Search for a title above.</Text> : null}
+            </>
+          )}
+        </View>
+      </ScrollView>
+    </PullToRefresh>
   );
 }
 

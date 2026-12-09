@@ -13,6 +13,7 @@ import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { useEffect, useState } from 'react';
 import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { WIDE_SCREEN } from '@/lib/layout';
@@ -40,8 +41,8 @@ export const NAV_ITEMS: Item[] = [
 ];
 const SETTINGS: Item = { name: 'settings', label: 'Settings', icon: 'settings' };
 
-const BAR_HEIGHT = 56;
-const BAR_INSET = 12;
+export const BAR_HEIGHT = 56;
+export const BAR_INSET = 12;
 
 /** The floating tab bar's own height from the bottom edge (nothing on wide screens, where it is a sidebar). */
 export function useTabBarHeight(): number {
@@ -100,6 +101,31 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
   const current = state.routes[state.index]?.name;
   const fresh = useNewCount(current);
   const searching = useSearchBarOpen();
+  // Phones (1.21.0): the search button's capsule grows out over the tab bar (LibrarySearch.tsx) while the
+  // tab bar fades away under it. `opening` is the place that was lit when the search button was pressed: it
+  // stays lit until the capsule is there, so the Library's place doesn't flash on the way.
+  const hidden = searching && current === 'library';
+  const [opening, setOpening] = useState<string | null>(null);
+  // ... and stays lit while the tab bar fades away
+  const [held, setHeld] = useState<string | null>(null);
+  if (opening && hidden) {
+    setHeld(opening);
+    setOpening(null);
+  }
+  const away = hidden;
+  const still = useReducedMotion();
+  const fade = useSharedValue(1);
+  useEffect(() => {
+    const to = away ? 0 : 1;
+    fade.set(still ? to : withTiming(to, { duration: away ? 160 : 200, easing: Easing.out(Easing.quad) }));
+  }, [away, still, fade]);
+  // the Library may still be loading (its bar comes with the list): then the Library's place lights up after all
+  useEffect(() => {
+    if (!opening) return;
+    const back = setTimeout(() => setOpening(null), 900);
+    return () => clearTimeout(back);
+  }, [opening]);
+  const faded = useAnimatedStyle(() => ({ opacity: fade.get() }));
 
   // each press plays the icon's little move (NavIcon)
   const [played, setPlayed] = useState<Record<string, number>>({});
@@ -108,7 +134,10 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
     go(name);
   };
   // the Library as it stands (its filters and sort), with the search field ready to type in
-  const openSearch = () => router.navigate(libraryHref({ focus: true }));
+  const openSearch = () => {
+    if (!wide) setOpening(current ?? 'index');
+    router.navigate(libraryHref({ focus: true }));
+  };
   const go = (name: string) => {
     const route = state.routes.find((r) => r.name === name);
     if (!route) return;
@@ -222,58 +251,62 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
     );
   }
 
-  // the Library's search field is in the tab bar's place
-  if (searching && current === 'library') return null;
-
+  // while the Library's search field is in the tab bar's place, the tab bar is see-through and lets taps by
+  const lit = hidden ? (held ?? current) : (opening ?? current);
   return (
     <View
-      pointerEvents="box-none"
-      className="absolute bottom-0 left-0 right-0 items-center gap-2"
+      pointerEvents={away ? 'none' : 'box-none'}
+      aria-hidden={away}
+      className="absolute bottom-0 left-0 right-0"
       style={{ paddingBottom: Math.max(insets.bottom, BAR_INSET), paddingLeft: insets.left + BAR_INSET, paddingRight: insets.right + BAR_INSET }}>
-      <SavingBand className="w-full max-w-[520px] overflow-hidden rounded-xl border-hairline border-border" />
-      <View className="w-full max-w-[520px] flex-row items-center gap-2">
-        <View
-          role="tablist"
-          className={cn(
-            'min-w-0 flex-1 flex-row items-center rounded-full border-hairline border-border bg-background/90 px-1.5',
-            Platform.select({ web: 'backdrop-blur-md' }),
-          )}
-          style={{ height: BAR_HEIGHT }}>
-          {[...NAV_ITEMS, SETTINGS].map((i) => {
-            const active = current === i.name;
-            return (
-              <Pressable
-                key={i.name}
-                testID={`nav-${i.name}`}
-                role="tab"
-                aria-selected={active}
-                accessibilityLabel={i.label}
-                onPress={() => press(i.name)}
-                className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
-                <View>
-                  <NavIcon name={i.icon} play={played[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
-                  {i.name === 'calendar' && fresh ? (
-                    <View className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')} />
-                  ) : null}
-                </View>
-                <Text className={cn('font-strong text-[10px] leading-[13px]', active ? 'text-primary-foreground' : 'text-muted-foreground')}>{i.label}</Text>
-              </Pressable>
-            );
-          })}
+      <Animated.View testID={hidden ? 'tab-bar-away' : undefined} style={[{ alignItems: 'center', gap: 8 }, faded]}>
+        <SavingBand className="w-full max-w-[520px] overflow-hidden rounded-xl border-hairline border-border" />
+        <View className="w-full max-w-[520px] flex-row items-center gap-2">
+          <View
+            role="tablist"
+            className={cn(
+              'min-w-0 flex-1 flex-row items-center rounded-full border-hairline border-border bg-background/90 px-1.5',
+              Platform.select({ web: 'backdrop-blur-md' }),
+            )}
+            style={{ height: BAR_HEIGHT }}>
+            {[...NAV_ITEMS, SETTINGS].map((i) => {
+              const active = lit === i.name;
+              return (
+                <Pressable
+                  key={i.name}
+                  testID={`nav-${i.name}`}
+                  role="tab"
+                  aria-selected={active}
+                  accessibilityLabel={i.label}
+                  onPress={() => press(i.name)}
+                  className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
+                  <View>
+                    <NavIcon name={i.icon} play={played[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
+                    {i.name === 'calendar' && fresh ? (
+                      <View
+                        className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')}
+                      />
+                    ) : null}
+                  </View>
+                  <Text className={cn('font-strong text-[10px] leading-[13px]', active ? 'text-primary-foreground' : 'text-muted-foreground')}>{i.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <Pressable
+            testID="nav-search"
+            role="button"
+            accessibilityLabel="Search"
+            onPress={openSearch}
+            className={cn(
+              'items-center justify-center rounded-full border-hairline border-border bg-background/90 active:bg-accent',
+              Platform.select({ web: 'backdrop-blur-md' }),
+            )}
+            style={{ width: BAR_HEIGHT, height: BAR_HEIGHT }}>
+            <Icon name="search" size={21} className="text-foreground" />
+          </Pressable>
         </View>
-        <Pressable
-          testID="nav-search"
-          role="button"
-          accessibilityLabel="Search"
-          onPress={openSearch}
-          className={cn(
-            'items-center justify-center rounded-full border-hairline border-border bg-background/90 active:bg-accent',
-            Platform.select({ web: 'backdrop-blur-md' }),
-          )}
-          style={{ width: BAR_HEIGHT, height: BAR_HEIGHT }}>
-          <Icon name="search" size={21} className="text-foreground" />
-        </Pressable>
-      </View>
+      </Animated.View>
     </View>
   );
 }

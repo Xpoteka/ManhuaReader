@@ -705,6 +705,48 @@ async function swipe(page: Page, x: number, y0: number, y1: number, steps = 12) 
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
+test('pull to refresh on a phone: the main pages load again, under their own sign', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'touch only');
+  await signIn(page);
+  const asked: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/')) asked.push(new URL(r.url()).pathname);
+  });
+  const pull = async (from: number, to: number) => {
+    asked.length = 0;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: from }] });
+    for (let i = 1; i <= 12; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y: from + ((to - from) * i) / 12 }] });
+      await page.waitForTimeout(16);
+    }
+    return cdp;
+  };
+  const visible = (id: string) => page.locator(`[data-testid="${id}"]:visible`);
+
+  // (the Calendar has it too, but opens on Today in the middle of its list: it pulls once scrolled to its top)
+  for (const [place, list] of [
+    ['index', 'home'],
+    ['library', 'library'],
+  ] as const) {
+    await tab(page, place).click();
+    await expect(page.getByTestId(list)).toBeVisible();
+    // a short pull: the dots come, then go back without loading anything
+    let cdp = await pull(260, 340);
+    await expect(visible('pulling')).toHaveCount(1);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(visible('pulling')).toHaveCount(0);
+    expect(asked).toEqual([]);
+    // far enough: the sign says so, and letting go loads the page again under it, then it goes
+    cdp = await pull(260, 560);
+    await expect(visible('pull-ready')).toHaveCount(1);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(visible('refreshing')).toHaveCount(1);
+    await expect(visible('refreshing')).toHaveCount(0);
+    expect(asked.length).toBeGreaterThan(0);
+  }
+});
+
 test('search: the navigation opens it in the Library, where it works with the filters and the sort', async ({ page }, info) => {
   const phone = info.project.name === 'phone';
   const all = await api('/api/library');
@@ -727,9 +769,11 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await expect(field).toBeFocused();
   await expect(page).toHaveURL(/\/library/);
   await expect(libraryLine(page)).toContainText('My library');
-  // phones: the field is a bar in the tab bar's place; wide screens: in the header, the sidebar stays
+  // phones: the field is a capsule grown over the tab bar's place, the tab bar faded away under it (1.21.0);
+  // wide screens: in the header, the sidebar stays
   await expect(page.getByTestId('search-bar')).toHaveCount(phone ? 1 : 0);
-  await expect(tab(page, 'library')).toHaveCount(phone ? 0 : 1);
+  await expect(page.getByTestId('tab-bar-away')).toHaveCount(phone ? 1 : 0);
+  if (phone) await expect(page.getByTestId('tab-bar-away')).toHaveCSS('opacity', '0');
 
   // every word of it, in any order, and the line under the title says where it looked
   await field.fill('tests tower');
@@ -770,6 +814,7 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await page.getByTestId(phone ? 'search-close' : 'search-clear').click();
   await expect.poll(titles).toEqual(['Long Strip', 'Paged Saga', 'Night Garden']);
   await expect(page.getByTestId('search-bar')).toHaveCount(0);
+  await expect(page.getByTestId('tab-bar-away')).toHaveCount(0);
   await expect(tab(page, 'library')).toBeVisible();
   await expect(page.getByTestId('filters')).toContainText('Filter, 1');
   if (!phone) await expect(page.getByTestId('active-unread')).toBeVisible();
