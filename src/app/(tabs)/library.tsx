@@ -221,6 +221,7 @@ export default function Library() {
     setText('');
     setSearchOut(false);
   }, []);
+  const dropKeyboard = useCallback(() => field.current?.blur(), []);
   // Leaving the Library with the field out but nothing in it ends the search, so the tab bar is there on the way back
   const typed = useRef(text);
   useEffect(() => {
@@ -442,7 +443,10 @@ export default function Library() {
           windowSize={7}
           removeClippedSubviews={Platform.OS === 'android'}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
+          // In a browser "on-drag" means any scroll at all, also the one the list makes by itself when the search
+          // bar comes out near its end, which took the cursor straight out of the field: there, a finger moving does it.
+          keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+          onTouchMove={Platform.OS === 'web' ? dropKeyboard : undefined}
           contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: under + 40 }}
           columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
           ListHeaderComponent={header}

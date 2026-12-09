@@ -1,5 +1,5 @@
 /** Books and audiobooks (1.6.0): the words and sorts the screens share. */
-import type { AudioChapter, BookCard } from './api';
+import type { AudioChapter, BookCard, TextLine, TextSection } from './api';
 
 export type BookSort = 'title' | 'author' | 'added' | 'read' | 'series';
 
@@ -108,4 +108,38 @@ export function lengthText(seconds: number | null | undefined): string | null {
   const h = Math.floor(seconds / 3600);
   const m = Math.round((seconds % 3600) / 60);
   return h ? `${h} h${m ? ` ${m} min` : ''}` : `${Math.max(1, m)} min`;
+}
+
+// ---------------------------------------------------------------- an audiobook's text (1.16.0)
+
+/** The section of the text read at `time` (index), or -1 where the audiobook has no text (credits, before the start). */
+export function sectionAt(sections: TextSection[], time: number): number {
+  let lo = 0;
+  let hi = sections.length - 1;
+  let at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (sections[mid].start <= time + 0.05) {
+      at = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  if (at < 0) return -1;
+  // the last section goes on to the end of the book: the clock can run a little past what the server knew
+  return time < sections[at].end || at === sections.length - 1 ? at : -1;
+}
+
+/** The line read at `time` (index): the last one that has started. */
+export function lineAt(lines: TextLine[], time: number): number {
+  let lo = 0;
+  let hi = lines.length - 1;
+  let at = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].start <= time + 0.05) {
+      at = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return at;
 }

@@ -70,6 +70,7 @@ Book folders are libraries of kind `books` (`books.ts`), read the same way, on t
 - **Audiobook order**: disc and track numbers when every file has its own, else natural name order. Chapters are on the whole book's clock; files without chapters are one chapter each.
 - **18+**: an "erotica", "smut", "hentai" or "18+" genre or tag.
 - **Ids stay**: a renamed folder with the same files keeps its id; gone books are hidden for 30 days, then forgotten.
+- **An audiobook's text** (1.16.0, `booktext.ts`): to read along while listening, the text of the same book's EPUB from the library (the same title, an author in common; "(Unabridged)" and a "Series, Book 8" after a colon don't matter). An audiobook's files carry no text and nothing listens to the audio, so where a line is read is an estimate: the audiobook's chapters and the ebook's are matched in order by how long they are, helped by their names (parts only one has, like opening credits or the copyright page, are left out), and inside a chapter the lines are spread over its time by their length. The start of a chapter is right; a line in the middle of a long one can be a few paragraphs off. An audiobook without chapter marks, or cut into files anywhere, has the text spread over its whole length. No matching EPUB: no text.
 - **Chaptarr** (optional, `chaptarr.ts`): with its address and API key (**Settings › Admin › Chaptarr**), the server matches each book file by its path inside Chaptarr's root folders, fills in what the files don't say (title, series and number, description, genres, narrators, cover) and shows the books Chaptarr expects on the Calendar. It syncs hourly and after each scan. Without it, or when it is down, nothing else changes.
 
 ## The database
@@ -168,6 +169,7 @@ Book cards: `id`, `kind` (`ebook`, `audiobook`), `title`, `authors`, `narrators`
 | `GET` | `/api/books/arrived?tz=&after=&before=` | What arrived, a day at a time (`[{"day", "items"}]`), `tz` in minutes east of UTC. |
 | `GET` | `/api/books/upcoming?start=&end=` | `{"connected", "items"}`: the books Chaptarr expects (`title`, `author`, `series`, `kind`, `release_date`, `narrators`, `has_file`, `cover`). |
 | `GET` | `/api/books/{id}` | A card plus `description`, `publisher`, `published`, `language`, `isbn`, `asin`, `files`, `chapters` (`title`, `start`, `file`, `offset`), `other_formats` (the same book as an audiobook or ebook), `series_books`, `folder` (admins). |
+| `GET` | `/api/books/{id}/text` | An audiobook's text to read along (1.16.0): `{"ebook": {"id", "title"}, "sections": [{"title", "start", "end", "lines": [{"start", "text", "heading"?}]}]}`, times in seconds on the book's clock (estimates). `ebook` is `null` and `sections` empty when the library has no EPUB of it; `400` for an ebook. A very long chapter comes as several sections (the later ones without a title). |
 | `GET` | `/api/books/{id}/cover`, `/api/chaptarr/covers/{id}` | Covers. |
 | `GET` | `/api/books/{id}/files/{index}?download=1` | A file, with `Range` (audio seeks). |
 | `PUT`, `DELETE` | `/api/books/{id}/progress` | `{"position", "fraction", "completed"}`; `DELETE` starts over. |

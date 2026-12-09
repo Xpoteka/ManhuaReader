@@ -29,12 +29,16 @@ import { Text } from '@/components/ui/text';
 import type { PersonPage, PersonWork } from '@/lib/api';
 import { formatPartialDate } from '@/lib/metadata';
 import { careerLine, personFacts, timeline } from '@/lib/people';
+import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 import { completePerson, knownPerson, pageFromBrief, personKey, personLayout, WIDE } from '@/lib/warm';
 
-type Row = { kind: 'controls'; key: string } | { kind: 'year'; key: string; year: string | null; first: boolean } | { kind: 'work'; key: string; w: PersonWork; last: boolean };
+type Row =
+  | { kind: 'controls'; key: string }
+  | { kind: 'year'; key: string; year: string | null; first: boolean }
+  | { kind: 'work'; key: string; w: PersonWork; last: boolean };
 
 const open = (url: string | null) => {
   if (url) void Linking.openURL(url);
@@ -66,7 +70,11 @@ function Rail({ width, from = 0, stopAt, node }: { width: number; from?: number;
 const YearRow = memo(function YearRow({ year, first, pad, rail }: { year: string | null; first: boolean; pad: number; rail: number }) {
   return (
     <View style={{ paddingHorizontal: pad }} className="flex-row" testID={`year-${year ?? 'unknown'}`}>
-      <Rail width={rail} from={first ? 20 : 0} node={<View className="mt-[15px] h-3 w-3 rotate-45 rounded-[2px] border-rule border-foreground bg-background" />} />
+      <Rail
+        width={rail}
+        from={first ? 20 : 0}
+        node={<View className="mt-[15px] h-3 w-3 rotate-45 rounded-[2px] border-rule border-foreground bg-background" />}
+      />
       <View className="pb-2 pt-3">
         <CaptionBox>{year ?? 'Date not known'}</CaptionBox>
       </View>
@@ -85,7 +93,14 @@ const WorkRow = memo(function WorkRow({ w, last, pad, rail, thumb }: { w: Person
       <Rail
         width={rail}
         stopAt={last ? 30 : undefined}
-        node={<View className={cn('mt-[26px] h-2.5 w-2.5 rounded-full border-rule', onServer ? 'border-foreground bg-foreground' : 'border-muted-foreground bg-background')} />}
+        node={
+          <View
+            className={cn(
+              'mt-[26px] h-2.5 w-2.5 rounded-full border-rule',
+              onServer ? 'border-foreground bg-foreground' : 'border-muted-foreground bg-background',
+            )}
+          />
+        }
       />
       <Pressable
         testID={onServer ? `work-series-${w.series_id}` : 'work-elsewhere'}
@@ -133,6 +148,7 @@ const WorkRow = memo(function WorkRow({ w, last, pad, rail, thumb }: { w: Person
 
 export default function PersonScreen() {
   const insets = useSafeAreaInsets();
+  const miniSpace = useMiniPlayerSpace();
   const { width } = useWindowDimensions();
   const { client } = useSession();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -346,7 +362,7 @@ export default function PersonScreen() {
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         windowSize={7}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 64 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 64 + miniSpace }}
         refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
         ListFooterComponent={
           opening ? (

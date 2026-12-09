@@ -17,6 +17,7 @@ import type { SeriesCard } from '@/lib/api';
 import { discover, newSeriesOf, readAgain, shortReads } from '@/lib/home';
 import { withInLibrary } from '@/lib/library';
 import type { MoreKind } from '@/lib/links';
+import { useMiniPlayerSpace } from '@/lib/playing';
 import { useShelf } from '@/lib/shelf';
 import { useShelfGrid } from '@/lib/useShelfGrid';
 import { useApi } from '@/lib/useApi';
@@ -49,6 +50,7 @@ export function pick(kind: MoreKind, all: SeriesCard[], updates: Parameters<type
 
 export default function More() {
   const insets = useSafeAreaInsets();
+  const miniSpace = useMiniPlayerSpace();
   const params = useLocalSearchParams<{ kind: string }>();
   const kind = (params.kind in KINDS ? params.kind : 'discover') as MoreKind;
   const grid = useShelfGrid(12, false);
@@ -84,7 +86,7 @@ export default function More() {
         data={list}
         numColumns={grid.cols}
         keyExtractor={(s) => String(s.id)}
-        contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: insets.bottom + 40 }}
+        contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: insets.bottom + 40 + miniSpace }}
         columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
         ListHeaderComponent={
           <View className="flex-row items-center gap-3 pb-5" style={{ paddingTop: insets.top + 16 }}>

@@ -25,6 +25,7 @@ import { Text } from '@/components/ui/text';
 import type { BookDetail } from '@/lib/api';
 import { formatLabel, names, seriesLine } from '@/lib/books';
 import { chapterAt, clock, lengthText, usePlayer } from '@/lib/player';
+import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
@@ -53,6 +54,7 @@ function obiFor(b: BookDetail, playingHere: boolean): { label: string; meta?: st
 
 export default function BookScreen() {
   const insets = useSafeAreaInsets();
+  const miniSpace = useMiniPlayerSpace();
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookId = Number(id);
@@ -186,7 +188,7 @@ export default function BookScreen() {
       </View>
       <ScrollView
         testID="book-page"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 120 + miniSpace }}
         refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}>
         <View className={cn('pt-4', wide ? 'flex-row items-end' : 'items-center')} style={{ paddingHorizontal: pad, gap: wide ? 28 : 18 }}>
           <BookCover b={b} style={{ width: coverW }} />

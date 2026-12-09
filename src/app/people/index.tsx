@@ -16,6 +16,7 @@ import { Loader } from '@/components/ui/loader';
 import { FilterChip } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
 import type { PeopleRole, PersonBrief } from '@/lib/api';
+import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
 
 const ROLES: { value: PeopleRole | null; label: string }[] = [
@@ -28,6 +29,7 @@ const ROLES: { value: PeopleRole | null; label: string }[] = [
 
 export default function PeopleScreen() {
   const insets = useSafeAreaInsets();
+  const miniSpace = useMiniPlayerSpace();
   const { width } = useWindowDimensions();
   const params = useLocalSearchParams<{ q?: string; role?: PeopleRole }>();
   const { client, handleError } = useSession();
@@ -113,7 +115,7 @@ export default function PeopleScreen() {
         data={result?.people ?? []}
         keyExtractor={(p) => String(p.id)}
         ListHeaderComponent={header}
-        contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: insets.bottom + 48 }}
+        contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: insets.bottom + 48 + miniSpace }}
         keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => <PersonRow p={item} />}
         ListEmptyComponent={

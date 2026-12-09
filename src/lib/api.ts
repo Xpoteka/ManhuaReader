@@ -472,6 +472,13 @@ export type BookDetail = BookCard & {
   series_books: BookCard[];
 };
 
+/** A line of an audiobook's text and the second it is read at (an estimate: nothing listens to the audio). */
+export type TextLine = { start: number; text: string; heading?: true };
+/** A chapter of the text, from `start` to `end` on the audiobook's clock. */
+export type TextSection = { title: string | null; start: number; end: number; lines: TextLine[] };
+/** An audiobook's text to read along (1.16.0), from the same book's EPUB in the library (`ebook` null: there is none). */
+export type BookText = { ebook: { id: number; title: string } | null; sections: TextSection[] };
+
 export type ArrivedDay = { day: string; items: BookCard[] };
 
 /** A book Chaptarr expects (Calendar). */
@@ -1297,6 +1304,14 @@ export class Client {
 
   book(id: number): Promise<BookDetail> {
     return this.request(`/api/books/${id}`);
+  }
+
+  /** An audiobook's text to read along. A server from before 1.16.0 has none. */
+  bookText(id: number): Promise<BookText> {
+    return this.request<BookText>(`/api/books/${id}/text`).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return { ebook: null, sections: [] };
+      throw e;
+    });
   }
 
   /** Books in progress, the last touched first. */

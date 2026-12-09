@@ -44,6 +44,8 @@ export type Prefs = {
   /** Audiobooks: playback speed, and how far the skip buttons jump (seconds). */
   audioRate: number;
   skipSeconds: number;
+  /** The audiobook player shows the book's text to read along (1.16.0). */
+  playerText: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -64,6 +66,7 @@ export const DEFAULT_PREFS: Prefs = {
   bookFlow: 'pages',
   audioRate: 1,
   skipSeconds: 30,
+  playerText: false,
 };
 
 const KEY = 'manhuareader.prefs';

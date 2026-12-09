@@ -1,7 +1,8 @@
 /**
  * The Library's search field (1.15.0; before, the search was a page of its own). On phones it is a bar at
  * the bottom of the Library, where the tab bar is (the tab bar steps aside while it is out, see
- * lib/searchBar.ts), above the keyboard, with a round button that closes the search. On wide screens it is
+ * lib/searchBar.ts), above the keyboard, with a round button that closes the search, and the mini player
+ * above the field while an audiobook is loaded (1.16.0). On wide screens it is
  * a field in the Library's header that is always there. Either way the Library's own list is the result,
  * with its filters and its sort.
  */
@@ -9,6 +10,7 @@ import type { ComponentRef, Ref } from 'react';
 import { type TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { MiniPlayerCard } from './books/MiniPlayer';
 import { IconButton } from './ui/button';
 import { Input } from './ui/input';
 
@@ -35,8 +37,10 @@ export function SearchBar({
   return (
     <View
       testID="search-bar"
-      className="border-t-hairline border-border bg-background pt-2.5"
+      className="gap-2.5 border-t-hairline border-border bg-background pt-2.5"
       style={{ paddingBottom: Math.max(insets.bottom, 12), paddingLeft: insets.left + 12, paddingRight: insets.right + 12 }}>
+      {/* an audiobook that is playing: its mini player rides on the bar (the floating one steps aside, lib/playing.ts) */}
+      <MiniPlayerCard testID="mini-player-search" />
       <View className="flex-row items-center gap-2">
         <Input
           ref={ref}

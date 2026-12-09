@@ -46,6 +46,7 @@ src/lib/
   links.ts               links to Library, Updates and the more pages that say which scope and search to open
   search.ts, searchBar.ts  the Library's search: which cards hold the words; whether its bar is out on a phone (the tab bar steps aside)
   useShelfGrid.ts        columns and cover width of a grid of covers
+  player.tsx, playing.ts the audiobook player (one for the whole app); which book is loaded and where its mini player goes
   useApi.ts, cache.ts    loading a screen's data: shared by key between screens, an equal answer keeps the same objects
   pictures.ts            which copy of a picture to load for the width it is shown at
   warm.ts                people's pages fetched before they are opened (a finger on a name, the names of a series' About tab)
@@ -61,6 +62,7 @@ server/                  the ManhuaReader server (see server.md): library, metad
   artwork.ts             pictures from the sites kept in <data>/artwork, and the smaller copies the sites have
   matching.ts            title matching (the same scoring as ManhuaScraper)
   auth.ts                accounts, passwords, sign-ins
+  books.ts, booktext.ts  book libraries (ebooks, audiobooks); an audiobook's text from its ebook, laid along its clock
   scraper.ts             the optional ManhuaScraper: requests, series state, calendar (API key)
   reading.ts             progress, "next up", library cards
   listsync.ts, trackers.ts  AniList and MyAnimeList sync
@@ -79,7 +81,7 @@ Libraries run to thousands of series, and phones are slow. What made every tap s
 - **Tabs and covered screens rest** (`activityEnabled` on the tabs and the root Stack: React Activity). A tab out of view, or a screen with two above it, keeps its state but its effects stop, and they **run again when it comes back**: an effect that acts once (opens the search, scrolls, starts playing) must remember that it did (a ref). The readers and the player have `activityEnabled={false}`.
 - **Long lists are virtual** (`FlatList` with a small `windowSize`), never a `ScrollView` with a `.map()`: the Calendar did that and drew 30,000 elements. Where a list must know where things are without drawing them (the Calendar's Today, keeping the place when days load above), give its parts fixed heights and `getItemLayout`.
 - **Tiles and rows are `memo`** (SeriesTile, BookTile, Cover, UpdateRow, the Calendar's rows, search results) and get the same props each time: callbacks from `useCallback` (the Library looks the action up in a ref), cards that keep their identity. `useApi` gives that for free: an answer equal to the last keeps the old objects (`cache.ts`, `sameAs`).
-- **Contexts that change often stay small.** The theme has its own context (`useThemeChoice`), so a change of any other setting doesn't redraw every cover through `useColors()`. Download progress is throttled.
+- **Contexts that change often stay small.** The theme has its own context (`useThemeChoice`), so a change of any other setting doesn't redraw every cover through `useColors()`. Download progress is throttled. The player's context changes twice a second while a book plays: a screen that only needs to know that a book is loaded (to leave room for the mini player) asks `usePlayingBook()` or `useMiniPlayerSpace()` (`playing.ts`), never `usePlayer()`.
 - **No drawings that nobody sees**: the screentone under a cover only where it shows; on the web Tone and DotRow are CSS backgrounds.
 - **Nothing a reader opens waits for another site** (1.13.0). The server looks things up ahead of time (people's details and pictures: `people.ts` warm-up, the people of a series when it is opened) and answers with what it has; a second request (`?wait=`) waits for the rest. A page somebody opened goes before everything else at the sites (`pace.ts`).
 - **A page is fetched before it is opened** where a tap is likely: `usePersonLink` fetches a person's page when a finger lands on the name (`warm.ts`), and the page opens on what the list already knew (name, picture, roles) when the rest is still on its way. Never a full-screen spinner for something a list has already shown.

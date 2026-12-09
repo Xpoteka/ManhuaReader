@@ -109,6 +109,18 @@ Phones get 20px at the sides. On wide screens it is one centred column, at most 
 
 Menus are Sheets. The series menu: mark all as read or unread (after a yes in the confirm dialog), save unread or all chapters to this device (apps), and add to or remove from My library. The chapter menu: mark read or unread, mark this and earlier as read, save or remove from this device (apps).
 
+## Audiobook player and mini player
+
+In the app: `src/app/book/listen/[id].tsx`, `src/components/books/MiniPlayer.tsx`, `src/components/books/BookText.tsx`.
+
+<img src="screenshots/phone-player-text.png" alt="The audiobook player with the book's text on a phone" width="300"> <img src="screenshots/phone-mini-player.png" alt="The mini player above the tab bar on a phone" width="300">
+
+![The audiobook player with the text beside it on a computer](screenshots/desktop-player-text.png)
+
+- **The player**: the cover, the book, the chapter in seal, a seek bar over the chapter (a tap on "This chapter" switches to the whole book), previous chapter, back and forward by the skip length, play, next chapter, and three small Buttons: speed, the sleep timer and **Text**. The chapter list is the button in the top right corner.
+- **Text** (1.16.0) shows the book's text to read along, like the lyrics of a song: the chapter being read, the line it has reached on `accent` with a seal rule, kept a third of the way down the panel. A tap on a line plays from there. Scrolling by hand stops the following, and **Back to the line being read** takes it up again. On a phone the text takes the cover's place: the book in one line above it, the controls below. On a wide screen the player stays on the left and the text stands beside it in a ruled card. The choice is kept on this device. The text comes from the same book's EPUB in the library, and the marked line is an estimate (see [server.md](server.md)); the panel says so in one line. Without that ebook it says what is missing, with **Ask for the ebook** when Chaptarr is connected. Where the audiobook has something the ebook lacks (opening credits), it says there is no text for this part.
+- **The mini player** is on every screen while a book is loaded (1.16.0; before, only on the tabs): the cover, the title, the chapter, play or pause, the cross that stops, and a thin line of how far in. On a phone it floats above the tab bar, and at the bottom edge on screens without one (a series, a book, a person, a list); on a wide screen it is a card in the bottom right corner. In a reader it comes and goes with the bars and sits above the bottom one. While the Library's search bar is out on a phone, the bar carries it above its field, so the keyboard lifts both. Only the player itself has none. Pages leave room at their end so the last row scrolls out from under it.
+
 ## Reader
 
 Design: [Reader](design/Reader.png), [ReaderMenu](design/ReaderMenu.png), [ReaderEnd](design/ReaderEnd.png), [ReaderCaughtUp](design/ReaderCaughtUp.png). In the app: `src/app/read/[id].tsx`.
