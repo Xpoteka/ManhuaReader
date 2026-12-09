@@ -23,7 +23,7 @@ src/app/                 screens (file-based routes)
   login.tsx
   (tabs)/                Home (index), Library (my shelf and everything), Updates, Settings
   more/[kind].tsx        a Home row in full, behind its "See more" (every row since 1.17.0; series, books or both)
-  requests.tsx           ask for a series (when ManhuaScraper is connected)
+  requests.tsx           ask for a series (every site ManhuaScraper uses, one list) or a book (Chaptarr); admins see what is not connected yet
   series/[id].tsx
   read/[id].tsx          the reader
 src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows), Picture (a picture from the server: the copy that fits, a second try),
@@ -63,7 +63,8 @@ server/                  the ManhuaReader server (see server.md): library, metad
   matching.ts            title matching (the same scoring as ManhuaScraper)
   auth.ts                accounts, passwords, sign-ins
   books.ts, booktext.ts  book libraries (ebooks, audiobooks); an audiobook's text from its ebook, laid along its clock
-  scraper.ts             the optional ManhuaScraper: requests, series state, calendar (API key)
+  scraper.ts             the optional ManhuaScraper: requests, its metadata sites and their search, series state, calendar (API key)
+  discover.ts            one list out of the search results of those sites (the same series once)
   reading.ts             progress, "next up", library cards
   listsync.ts, trackers.ts  AniList and MyAnimeList sync
   db.ts                  SQLite schema (node:sqlite)
@@ -97,7 +98,7 @@ npx expo run:ios      # iOS simulator / device (Mac with Xcode)
 npx expo run:android  # Android emulator / device
 ```
 
-A test library to read: `npm run build:web && bash e2e/start-reader.sh` seeds a library folder and a 0.9 database in `/tmp/manhuareader-e2e` and starts the server and web app on `http://localhost:8788` (login `reader` / `reader-pass`). `node e2e/fake-scraper.mts` adds a stand-in ManhuaScraper on :8787. `npm run server` starts the server on its own (data in `./data`; set `MANHUAREADER_LIBRARY` to a folder of series).
+A test library to read: `npm run build:web && bash e2e/start-reader.sh` seeds a library folder and a 0.9 database in `/tmp/manhuareader-e2e` and starts the server and web app on `http://localhost:8788` (login `reader` / `reader-pass`). `node e2e/fake-scraper.mts` adds a stand-in ManhuaScraper on :8787 (and a stand-in Chaptarr on :8789, key `e2e-chaptarr-key`, which the server only uses once it is connected in Settings). `npm run server` starts the server on its own (data in `./data`; set `MANHUAREADER_LIBRARY` to a folder of series).
 
 ## Tests
 

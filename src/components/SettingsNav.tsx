@@ -165,7 +165,7 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
 }
 
 /** The Admin menu: each admin subject on its own page. */
-export function adminItems(scraper: boolean): MenuItem[] {
+export function adminItems(scraper: boolean, chaptarr = false): MenuItem[] {
   return [
     {
       key: 'library',
@@ -174,13 +174,19 @@ export function adminItems(scraper: boolean): MenuItem[] {
       line: 'Manhua and book folders, reading them again, details',
       icon: 'drive',
     },
-    { key: 'chaptarr', href: '/settings/admin/chaptarr', label: 'Chaptarr', line: 'Optional: book details and upcoming books', icon: 'book' },
+    {
+      key: 'chaptarr',
+      href: '/settings/admin/chaptarr',
+      label: 'Chaptarr',
+      line: chaptarr ? 'Connected' : 'Optional: asking for books, book details and upcoming books',
+      icon: 'book',
+    },
     { key: 'scraper', href: '/settings/admin/scraper', label: 'ManhuaScraper', line: scraper ? 'Connected' : 'Optional, not connected', icon: 'plug' },
     { key: 'list-sites', href: '/settings/admin/list-sites', label: 'List sites', line: 'Let readers link AniList and MyAnimeList', icon: 'link' },
     { key: 'users', href: '/settings/admin/users', label: 'Users', line: 'Accounts, roles and who may see 18+', icon: 'user-plus' },
     { key: 'security', href: '/settings/admin/security', label: 'Security', line: 'Public address, admin pages from the internet, security log', icon: 'lock' },
-    ...(scraper
-      ? [{ key: 'requests', href: '/requests' as Href, label: 'Requests', line: 'Asks for new series to say yes or no to', icon: 'plus' as IconName }]
+    ...(scraper || chaptarr
+      ? [{ key: 'requests', href: '/requests' as Href, label: 'Requests', line: 'Asks for new series and books to say yes or no to', icon: 'plus' as IconName }]
       : []),
   ];
 }

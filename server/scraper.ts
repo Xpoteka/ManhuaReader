@@ -40,11 +40,38 @@ export type ScraperSeries = {
   } | null;
 };
 
+/** A metadata site ManhuaScraper looks series up on (its "indexers": MangaUpdates first, then the others it uses). */
+export type ScraperIndexer = { key: string; name: string };
+
+/** A search result of one of those sites (GET /api/indexer/search, trimmed). */
+export type ScraperFound = {
+  indexer: string;
+  indexer_id: string;
+  title: string;
+  alt_titles: string[];
+  year: string | null;
+  type: string | null;
+  /** A picture on the web. */
+  cover: string | null;
+  /** The site doesn't let other pages show its pictures (MangaDex): this one is fetched through ManhuaScraper. */
+  cover_proxied: boolean;
+  url: string | null;
+  description: string | null;
+  latest_chapter: number | null;
+  adult: boolean;
+  /** ManhuaScraper's own id, when it has the series already. */
+  library_id: number | null;
+};
+
+/** How ManhuaScraper names an indexer in its API: also what a request is kept under. */
+export const INDEXER_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
+
 type Cached<T> = { at: number; value: Promise<T> };
 
 export class Scraper {
   config: () => ScraperConfig;
   private seriesCache = new Map<number, Cached<ScraperSeries | null>>();
+  private indexerCache: Cached<ScraperIndexer[]> | null = null;
 
   constructor(config: () => ScraperConfig) {
     this.config = config;
@@ -57,6 +84,7 @@ export class Scraper {
 
   forget(): void {
     this.seriesCache.clear();
+    this.indexerCache = null;
   }
 
   private async fetch(path: string, init: { method?: string; body?: unknown; timeout?: number } = {}): Promise<Response> {
@@ -75,7 +103,7 @@ export class Scraper {
     }
   }
 
-  private async json<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
+  private async json<T>(path: string, init: { method?: string; body?: unknown; timeout?: number } = {}): Promise<{ status: number; body: T }> {
     const res = await this.fetch(path, init);
     if (res.status === 401 || res.status === 403) throw new HttpError(502, 'ManhuaScraper refused the API key. An admin pastes the current one in Settings.');
     const body = (await res.json().catch(() => null)) as T;
@@ -89,8 +117,88 @@ export class Scraper {
     return { app: 'ManhuaScraper', version: body.version };
   }
 
-  /** Add a series by its MangaUpdates or MangaDex id and download everything. Returns ManhuaScraper's id. */
-  async addSeries(indexer: 'mangaupdates' | 'mangadex', indexerId: string): Promise<{ id: number; existed: boolean }> {
+  /**
+   * The metadata sites ManhuaScraper uses, the main one first (1.18.0); kept for five minutes. Which ones
+   * there are is ManhuaScraper's business (an admin turns them on there, some with a key of their own).
+   */
+  indexers(): Promise<ScraperIndexer[]> {
+    const hit = this.indexerCache;
+    if (hit && Date.now() - hit.at < 300_000) return hit.value;
+    const value = (async () => {
+      type One = { key?: unknown; name?: unknown };
+      const { status, body } = await this.json<(One & { all?: One[] }) | null>('/api/indexer');
+      if (status !== 200 || !body || typeof body.key !== 'string') throw new HttpError(502, `ManhuaScraper answered ${status}`);
+      const list = Array.isArray(body.all) && body.all.length ? body.all : [body];
+      const out: ScraperIndexer[] = [];
+      for (const x of list) {
+        if (typeof x?.key !== 'string' || !INDEXER_KEY.test(x.key) || out.some((o) => o.key === x.key)) continue;
+        out.push({ key: x.key, name: typeof x.name === 'string' && x.name.trim() ? x.name.trim() : x.key });
+      }
+      if (!out.length) throw new HttpError(502, 'ManhuaScraper named no metadata site');
+      return out;
+    })();
+    const entry = { at: Date.now(), value };
+    this.indexerCache = entry;
+    value.catch(() => {
+      if (this.indexerCache === entry) this.indexerCache = null;
+    });
+    return value;
+  }
+
+  /** Searches one of ManhuaScraper's metadata sites by title (or a pasted link to a series' page there). */
+  async search(q: string, indexer: string): Promise<ScraperFound[]> {
+    const { status, body } = await this.json<unknown>(`/api/indexer/search?q=${encodeURIComponent(q)}&indexer=${encodeURIComponent(indexer)}`, {
+      timeout: 30_000,
+    });
+    if (status !== 200 || !Array.isArray(body)) {
+      const detail = (body as { detail?: unknown } | null)?.detail;
+      throw new HttpError(502, typeof detail === 'string' && detail ? detail : `ManhuaScraper answered ${status}`);
+    }
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    const out: ScraperFound[] = [];
+    for (const r of body as Record<string, unknown>[]) {
+      const id = typeof r?.indexer_id === 'string' || typeof r?.indexer_id === 'number' ? String(r.indexer_id) : '';
+      const title = text(r?.title);
+      if (!id || !title) continue;
+      // a picture ManhuaScraper would fetch itself comes as its own path, with the picture's address inside
+      let cover = text(r.cover_url);
+      let proxied = false;
+      if (cover?.startsWith('/api/indexer/image?')) {
+        cover = new URLSearchParams(cover.slice(cover.indexOf('?') + 1)).get('url');
+        proxied = true;
+      }
+      if (cover && !/^https:\/\//i.test(cover)) cover = null;
+      out.push({
+        indexer: text(r.indexer) ?? indexer,
+        indexer_id: id,
+        title,
+        alt_titles: Array.isArray(r.alt_titles) ? r.alt_titles.filter((x): x is string => typeof x === 'string' && !!x.trim()) : [],
+        year: r.year === null || r.year === undefined ? null : String(r.year).slice(0, 10) || null,
+        type: text(r.type),
+        cover,
+        cover_proxied: proxied && !!cover,
+        url: text(r.url),
+        description: text(r.description),
+        latest_chapter: typeof r.latest_chapter === 'number' && Number.isFinite(r.latest_chapter) ? r.latest_chapter : null,
+        adult: !!r.adult,
+        library_id: typeof r.library_id === 'number' ? r.library_id : null,
+      });
+    }
+    return out;
+  }
+
+  /** A picture of a site that only shows them on its own pages, fetched by ManhuaScraper (which checks the address). */
+  async image(indexer: string, url: string): Promise<{ data: Buffer; type: string }> {
+    const res = await this.fetch(`/api/indexer/image?indexer=${encodeURIComponent(indexer)}&url=${encodeURIComponent(url)}`, { timeout: 20_000 });
+    const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (res.status !== 200 || !type.startsWith('image/') || type === 'image/svg+xml') throw new HttpError(404, 'No such picture');
+    const data = Buffer.from(await res.arrayBuffer());
+    if (data.length > 8_000_000) throw new HttpError(404, 'No such picture');
+    return { data, type };
+  }
+
+  /** Add a series by its id on one of ManhuaScraper's metadata sites and download everything. Returns ManhuaScraper's id. */
+  async addSeries(indexer: string, indexerId: string): Promise<{ id: number; existed: boolean }> {
     const { status, body } = await this.json<{ id?: number; detail?: { series_id?: number; message?: string } | string }>('/api/series', {
       method: 'POST',
       body: { indexer, indexer_id: indexerId, monitor: 'all' },

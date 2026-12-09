@@ -133,6 +133,34 @@ describe('Client', () => {
     ]);
   });
 
+  it('searches every site for a series to ask for, and understands a server that only knows MangaUpdates', async () => {
+    const row = {
+      indexer: 'mangadex',
+      indexer_id: 'a-1',
+      title: 'Lone',
+      alt_titles: [],
+      year: null,
+      type: null,
+      cover: null,
+      adult: false,
+      url: '',
+      series_id: null,
+      request: null,
+    };
+    const answer = { results: [{ ...row, source: 'MangaDex', also: [] }], sources: [{ key: 'mangadex', name: 'MangaDex', ok: true, found: 1 }], own: false };
+    const now = new Client('http://nas', 't', fakeFetch({ 'GET /api/discover?q=lone%20wolf&sources=all': { body: answer } }).impl);
+    expect(await now.discover('lone wolf')).toEqual(answer);
+    // before 1.18.0 the server answers with a list (MangaUpdates alone)
+    const old = new Client('http://nas', 't', fakeFetch({ 'GET /api/discover?q=lone&sources=all': { body: [row] } }).impl);
+    expect(await old.discover('lone')).toEqual({ results: [row], sources: [], own: false });
+    // a series is asked for on the site it was found on; without one, on MangaUpdates as before
+    const { impl, calls } = fakeFetch({ 'POST /api/requests': { body: { id: 1, status: 'pending' } } });
+    const c = new Client('http://nas', 't', impl);
+    await c.requestSeries({ indexer: 'mangadex', indexer_id: 'a-1', title: 'Lone' });
+    await c.requestSeries({ indexer_id: '60001', title: 'Lone' });
+    expect(calls.map((x) => JSON.parse(String(x.init?.body)).indexer)).toEqual(['mangadex', 'mangaupdates']);
+  });
+
   it("changes the user's own settings", async () => {
     const me = { username: 'alice', version: '0.5.0', show_adult: true, allow_adult: true, show_adult_choice: true };
     const { impl, calls } = fakeFetch({ 'PUT /api/me': { body: { ...me, token: 'new' } } });
