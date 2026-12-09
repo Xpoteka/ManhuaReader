@@ -1,6 +1,5 @@
 import type { BookCard, SeriesCard } from '../api';
 import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, mixCards, type MyState, NO_FILTERS, reverseFor } from '../library';
-import { searchCards } from '../search';
 
 const series = (id: number, title: string, over: Partial<SeriesCard> = {}): SeriesCard => ({
   id,
@@ -96,15 +95,18 @@ test('sorts work across media; ascending and descending', () => {
   expect(applyView(all, { ...DEFAULT_VIEW, reverse: reverseFor('title', false) })[0].title).toBe('Solo Leveling');
 });
 
-test('the search: titles, book authors, and what the server found', () => {
-  expect(searchCards(all, 'carl').ebook.map((f) => f.card.title)).toEqual(['Carl']);
-  // by author: every book of theirs
-  const by = searchCards(all, 'dinniman');
-  expect([...by.ebook, ...by.audiobook].map((f) => [f.card.title, f.why])).toEqual([
-    ['Carl', 'Matt Dinniman'],
-    ['Dungeon Anarchist', 'Matt Dinniman'],
-  ]);
-  const found = searchCards(all, 'sung', { series: [{ id: 1, field: 'person', text: 'Chugong' }], people: [], people_total: 0, tags: [] });
-  expect(found.comics.map((f) => [f.card.title, f.why])).toEqual([['Solo Leveling', 'With Chugong']]);
-  expect(searchCards(all, '  ').comics).toEqual([]);
+test('the search: titles, book authors, and what the server found, in the order of the sort (1.15.0)', () => {
+  const find = (q: string, found?: Set<number>, view = DEFAULT_VIEW) => applyView(all, view, q, undefined, found).map((c) => c.title);
+  // a book is also found by its series ("Dungeon Crawler Carl")
+  expect(find('carl')).toEqual(['Carl', 'Dungeon Anarchist']);
+  expect(find('anarch')).toEqual(['Dungeon Anarchist']);
+  // by author: every book of theirs, A to Z as the Library is sorted
+  expect(find('dinniman')).toEqual(['Carl', 'Dungeon Anarchist']);
+  expect(find('DINNIMAN matt')).toEqual(['Carl', 'Dungeon Anarchist']);
+  // the server found series 1 by one of its people: it joins the titles that match (book 1, Carl, is another thing)
+  expect(find('sung', new Set([1]))).toEqual(['Solo Leveling']);
+  // together with the filters
+  expect(find('dinniman', undefined, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, media: ['audiobook'] } })).toEqual(['Dungeon Anarchist']);
+  // no words: no search
+  expect(find('  ').length).toBe(all.length);
 });

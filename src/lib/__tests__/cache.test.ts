@@ -1,6 +1,6 @@
 import type { Client } from '../api';
 import { cached, keep, load, sameAs } from '../cache';
-import { searchCards, searchIndex } from '../search';
+import { holdsWords, searchWords } from '../search';
 import type { LibraryCard } from '../library';
 
 const client = () => ({}) as Client;
@@ -59,15 +59,20 @@ describe('the shared cache', () => {
   });
 });
 
-describe('searchIndex', () => {
+describe('the search', () => {
   const card = (id: number, title: string): LibraryCard =>
     ({ id, title, cover: '', type: null, status: '', year: null, genres: [], adult: false, chapters: 1, read: 0, unread: 1, last_read_at: null, latest_chapter: null, next: null }) as LibraryCard;
 
-  it('folds each card once and finds the same as without it', () => {
+  it('finds every word, in any order, whatever the case or the accents', () => {
     const cards = [card(1, 'Pokémon Garden'), card(2, 'Night Garden'), card(3, 'Tower')];
-    const index = searchIndex(cards);
-    expect(searchIndex(cards)[0]).toBe(index[0]);
-    expect(searchCards(index, 'pokemon').comics.map((f) => f.card.id)).toEqual([1]);
-    expect(searchCards(index, 'garden').comics.map((f) => f.card.id)).toEqual(searchCards(cards, 'garden').comics.map((f) => f.card.id));
+    const ids = (q: string) => cards.filter((c) => holdsWords(c, searchWords(q))).map((c) => c.id);
+    expect(ids('pokemon')).toEqual([1]);
+    expect(ids('GARDEN')).toEqual([1, 2]);
+    expect(ids('garden  night')).toEqual([2]);
+    expect(ids('gard pok')).toEqual([1]);
+    expect(ids('garden castle')).toEqual([]);
+    // the same card again (its text is folded once and kept)
+    expect(ids('pokémon')).toEqual([1]);
+    expect(searchWords('  ')).toEqual([]);
   });
 });

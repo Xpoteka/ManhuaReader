@@ -506,10 +506,11 @@ export function FilterSheet({
 }
 
 /**
- * The filters that are on, as chips under the toolbar: tapping one turns it off. One line that scrolls
- * sideways, so it never takes more than a row on a phone. `before`: more chips in front (the search).
+ * The filters that are on, as chips beside the toolbar: tapping one turns it off. One line that scrolls
+ * sideways. Wide screens only (1.15.0): a phone has no room for them, there the Filter button counts them
+ * and the sheet's rows say which.
  */
-export function ActiveFilters({ filters, onChange, before }: { filters: LibraryFilters; onChange: (f: LibraryFilters) => void; before?: ReactNode }) {
+export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; onChange: (f: LibraryFilters) => void }) {
   const chips: { key: string; label: string; off: LibraryFilters }[] = [];
   for (const v of filters.media ?? [])
     chips.push({
@@ -536,10 +537,9 @@ export function ActiveFilters({ filters, onChange, before }: { filters: LibraryF
     chips.push({ key: `staff-${c.name}`, label: c.name, off: { ...filters, staff: (filters.staff ?? []).filter((x) => !sameCredit(x, c)) } });
   for (const c of filters.studios ?? [])
     chips.push({ key: `studio-${c.name}`, label: c.name, off: { ...filters, studios: (filters.studios ?? []).filter((x) => !sameCredit(x, c)) } });
-  if (!chips.length && !before) return null;
+  if (!chips.length) return null;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="active-filters" contentContainerClassName="items-center gap-2">
-      {before}
       {chips.map((c) => (
         <FilterChip key={c.key} testID={`active-${c.key}`} label={c.label} active onPress={() => onChange(c.off)} />
       ))}
