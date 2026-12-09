@@ -9,12 +9,16 @@ export type AlEntry = { mediaId: number; status: string; progress: number; score
 export type MalManga = { id: number; title: string; num_chapters: number; en?: string; nsfw?: string };
 export type MalEntry = { id: number; status: string; num_chapters_read: number; score: number };
 
+/** Another account on a site: signing in with its `code` gives its `token`; it has a list of its own. */
+export type AlOther = { code: string; token: string; id: number; name: string; list: AlEntry[]; saves: Record<string, unknown>[] };
+export type MalOther = { code: string; token: string; id: number; name: string; list: MalEntry[]; saves: Record<string, string>[] };
+
 export type FakeLists = {
   urls: TrackerUrls;
   calls: string[];
   /** AniList: everything it knows, and the viewer's list. */
   /** `redirect`: the redirect URL registered on the site (null: any is taken). */
-  al: { media: AlMedia[]; list: AlEntry[]; token: string; saves: Record<string, unknown>[]; redirect: string | null };
+  al: { media: AlMedia[]; list: AlEntry[]; token: string; saves: Record<string, unknown>[]; redirect: string | null; others: AlOther[] };
   mal: {
     manga: MalManga[];
     list: MalEntry[];
@@ -23,6 +27,7 @@ export type FakeLists = {
     saves: Record<string, string>[];
     verifier: string | null;
     redirect: string | null;
+    others: MalOther[];
   };
   close: () => Promise<void>;
 };
@@ -49,6 +54,7 @@ export async function fakeLists(): Promise<FakeLists> {
       token: 'al-token',
       saves: [] as Record<string, unknown>[],
       redirect: null as string | null,
+      others: [] as AlOther[],
     },
     mal: {
       manga: [
@@ -62,6 +68,7 @@ export async function fakeLists(): Promise<FakeLists> {
       saves: [] as Record<string, string>[],
       verifier: null as string | null,
       redirect: null as string | null,
+      others: [] as MalOther[],
     },
   };
   const alMedia = (m: AlMedia) => ({
@@ -75,8 +82,8 @@ export async function fakeLists(): Promise<FakeLists> {
     title: { romaji: m.title, english: m.title, native: null },
     coverImage: { medium: `https://img/${m.id}.jpg` },
   });
-  const alEntry = (id: number) => {
-    const e = f.al.list.find((x) => x.mediaId === id);
+  const alEntry = (id: number, who: { list: AlEntry[] }) => {
+    const e = who.list.find((x) => x.mediaId === id);
     // the list entry's own id (AniList deletes by it): the series' id plus 100000 here
     return e ? { id: e.mediaId + 100000, status: e.status, progress: e.progress, score: e.score } : null;
   };
@@ -88,8 +95,8 @@ export async function fakeLists(): Promise<FakeLists> {
     alternative_titles: { en: m.en ?? '', synonyms: [] },
     main_picture: { medium: `https://mal/${m.id}.jpg` },
   });
-  const malStatus = (id: number) => {
-    const e = f.mal.list.find((x) => x.id === id);
+  const malStatus = (id: number, who: { list: MalEntry[] }) => {
+    const e = who.list.find((x) => x.id === id);
     return e ? { status: e.status, num_chapters_read: e.num_chapters_read, score: e.score } : undefined;
   };
 
@@ -107,15 +114,19 @@ export async function fakeLists(): Promise<FakeLists> {
       const b = JSON.parse(raw);
       if (f.al.redirect && b.redirect_uri !== f.al.redirect) return json(400, { error: 'invalid_request', hint: 'Check the `redirect_uri` parameter' });
       if (b.client_secret !== 'al-secret') return json(401, { error: 'invalid_client', message: 'Client authentication failed' });
-      if (b.code !== 'al-code') return json(400, { error: 'invalid_grant' });
-      return json(200, { token_type: 'Bearer', expires_in: 31536000, access_token: f.al.token, refresh_token: 'unused' });
+      const other = f.al.others.find((o) => o.code === b.code);
+      if (b.code !== 'al-code' && !other) return json(400, { error: 'invalid_grant' });
+      return json(200, { token_type: 'Bearer', expires_in: 31536000, access_token: other?.token ?? f.al.token, refresh_token: 'unused' });
     }
     if (url.pathname === '/al/graphql') {
-      if (auth !== `Bearer ${f.al.token}`) return json(400, { errors: [{ message: 'Invalid token', status: 401 }], data: null });
+      const other = f.al.others.find((o) => auth === `Bearer ${o.token}`);
+      if (auth !== `Bearer ${f.al.token}` && !other) return json(400, { errors: [{ message: 'Invalid token', status: 401 }], data: null });
+      // whose list this is: the first account's (f.al) or another one's
+      const who: { list: AlEntry[]; saves: Record<string, unknown>[] } = other ?? f.al;
       const { query, variables } = JSON.parse(raw) as { query: string; variables: Record<string, any> };
-      if (query.includes('Viewer')) return json(200, { data: { Viewer: { id: 77, name: 'alice_al' } } });
+      if (query.includes('Viewer')) return json(200, { data: { Viewer: other ? { id: other.id, name: other.name } : { id: 77, name: 'alice_al' } } });
       if (query.includes('MediaListCollection')) {
-        const entries = f.al.list.map((e) => ({
+        const entries = who.list.map((e) => ({
           status: e.status,
           progress: e.progress,
           score: e.score,
@@ -124,28 +135,28 @@ export async function fakeLists(): Promise<FakeLists> {
         return json(200, { data: { MediaListCollection: { hasNextChunk: false, lists: [{ entries }] } } });
       }
       if (query.includes('SaveMediaListEntry')) {
-        f.al.saves.push(variables);
-        let e = f.al.list.find((x) => x.mediaId === variables.mediaId);
-        if (!e) f.al.list.push((e = { mediaId: variables.mediaId, status: 'PLANNING', progress: 0, score: 0 }));
+        who.saves.push(variables);
+        let e = who.list.find((x) => x.mediaId === variables.mediaId);
+        if (!e) who.list.push((e = { mediaId: variables.mediaId, status: 'PLANNING', progress: 0, score: 0 }));
         if (variables.status) e.status = variables.status;
         if (variables.progress !== undefined) e.progress = variables.progress;
         if (variables.scoreRaw !== undefined) e.score = variables.scoreRaw;
         return json(200, { data: { SaveMediaListEntry: { status: e.status, progress: e.progress, score: e.score } } });
       }
       if (query.includes('DeleteMediaListEntry')) {
-        f.al.saves.push({ deleted: variables.id });
-        const before = f.al.list.length;
-        f.al.list = f.al.list.filter((x) => x.mediaId + 100000 !== variables.id);
-        return json(200, { data: { DeleteMediaListEntry: { deleted: f.al.list.length < before } } });
+        who.saves.push({ deleted: variables.id });
+        const before = who.list.length;
+        who.list = who.list.filter((x) => x.mediaId + 100000 !== variables.id);
+        return json(200, { data: { DeleteMediaListEntry: { deleted: who.list.length < before } } });
       }
       if (query.includes('Media(id')) {
         const m = f.al.media.find((x) => x.id === variables.id);
-        return json(200, { data: { Media: m ? { ...alMedia(m), mediaListEntry: alEntry(m.id) } : null } });
+        return json(200, { data: { Media: m ? { ...alMedia(m), mediaListEntry: alEntry(m.id, who) } : null } });
       }
       if (query.includes('Page(')) {
         const q = String(variables.q).toLowerCase();
         const hits = f.al.media.filter((m) => m.title.toLowerCase().includes(q));
-        return json(200, { data: { Page: { media: hits.map((m) => ({ ...alMedia(m), mediaListEntry: alEntry(m.id) })) } } });
+        return json(200, { data: { Page: { media: hits.map((m) => ({ ...alMedia(m), mediaListEntry: alEntry(m.id, who) })) } } });
       }
       return json(400, { errors: [{ message: 'unknown query' }] });
     }
@@ -154,50 +165,56 @@ export async function fakeLists(): Promise<FakeLists> {
       const b = new URLSearchParams(raw);
       if (b.get('grant_type') === 'authorization_code') {
         if (f.mal.redirect && b.get('redirect_uri') !== f.mal.redirect) return json(401, { error: 'invalid_client', message: 'Client authentication failed' });
-        if (b.get('code') !== 'mal-code' || b.get('code_verifier') !== f.mal.verifier) return json(400, { error: 'invalid_grant' });
+        const other = f.mal.others.find((o) => o.code === b.get('code'));
+        if ((b.get('code') !== 'mal-code' && !other) || b.get('code_verifier') !== f.mal.verifier) return json(400, { error: 'invalid_grant' });
+        if (other) return json(200, { token_type: 'Bearer', expires_in: 2678400, access_token: other.token, refresh_token: `${other.token}-refresh` });
       } else if (b.get('grant_type') === 'refresh_token') {
+        const other = f.mal.others.find((o) => b.get('refresh_token') === `${o.token}-refresh`);
+        if (other) return json(200, { token_type: 'Bearer', expires_in: 2678400, access_token: other.token, refresh_token: `${other.token}-refresh` });
         if (b.get('refresh_token') !== f.mal.refresh) return json(400, { error: 'invalid_grant' });
       }
       return json(200, { token_type: 'Bearer', expires_in: 2678400, access_token: f.mal.token, refresh_token: f.mal.refresh });
     }
     if (url.pathname.startsWith('/mal/api/')) {
-      if (auth !== `Bearer ${f.mal.token}`) return json(401, { error: 'invalid_token' });
+      const other = f.mal.others.find((o) => auth === `Bearer ${o.token}`);
+      if (auth !== `Bearer ${f.mal.token}` && !other) return json(401, { error: 'invalid_token' });
+      const who: { list: MalEntry[]; saves: Record<string, string>[] } = other ?? f.mal;
       const p = url.pathname.slice('/mal/api'.length);
       let m: RegExpExecArray | null;
-      if (p === '/users/@me') return json(200, { id: 55, name: 'alice_mal' });
+      if (p === '/users/@me') return json(200, other ? { id: other.id, name: other.name } : { id: 55, name: 'alice_mal' });
       if (p === '/users/@me/mangalist') {
         return json(200, {
-          data: f.mal.list.map((e) => ({ node: malNode(f.mal.manga.find((x) => x.id === e.id)!), list_status: malStatus(e.id) })),
+          data: who.list.map((e) => ({ node: malNode(f.mal.manga.find((x) => x.id === e.id)!), list_status: malStatus(e.id, who) })),
           paging: {},
         });
       }
       if ((m = /^\/manga\/(\d+)\/my_list_status$/.exec(p)) && req.method === 'DELETE') {
         const id = Number(m[1]);
-        f.mal.saves.push({ id: m[1], deleted: 'true' });
-        if (!f.mal.list.some((x) => x.id === id)) return json(404, { error: 'not_found' });
-        f.mal.list = f.mal.list.filter((x) => x.id !== id);
+        who.saves.push({ id: m[1], deleted: 'true' });
+        if (!who.list.some((x) => x.id === id)) return json(404, { error: 'not_found' });
+        who.list = who.list.filter((x) => x.id !== id);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end('[]');
       }
       if ((m = /^\/manga\/(\d+)\/my_list_status$/.exec(p)) && req.method === 'PATCH') {
         const form = Object.fromEntries(new URLSearchParams(raw));
-        f.mal.saves.push({ id: m[1], ...form });
+        who.saves.push({ id: m[1], ...form });
         const id = Number(m[1]);
-        let e = f.mal.list.find((x) => x.id === id);
-        if (!e) f.mal.list.push((e = { id, status: 'plan_to_read', num_chapters_read: 0, score: 0 }));
+        let e = who.list.find((x) => x.id === id);
+        if (!e) who.list.push((e = { id, status: 'plan_to_read', num_chapters_read: 0, score: 0 }));
         if (form.status) e.status = form.status;
         if (form.num_chapters_read) e.num_chapters_read = Number(form.num_chapters_read);
         if (form.score) e.score = Number(form.score);
-        return json(200, malStatus(id));
+        return json(200, malStatus(id, who));
       }
       if ((m = /^\/manga\/(\d+)$/.exec(p))) {
         const x = f.mal.manga.find((y) => y.id === Number(m![1]));
-        return x ? json(200, { ...malNode(x), my_list_status: malStatus(x.id) }) : json(404, { error: 'not_found' });
+        return x ? json(200, { ...malNode(x), my_list_status: malStatus(x.id, who) }) : json(404, { error: 'not_found' });
       }
       if (p === '/manga') {
         const q = (url.searchParams.get('q') ?? '').toLowerCase();
         return json(200, {
-          data: f.mal.manga.filter((x) => x.title.toLowerCase().includes(q)).map((x) => ({ node: { ...malNode(x), my_list_status: malStatus(x.id) } })),
+          data: f.mal.manga.filter((x) => x.title.toLowerCase().includes(q)).map((x) => ({ node: { ...malNode(x), my_list_status: malStatus(x.id, who) } })),
         });
       }
     }

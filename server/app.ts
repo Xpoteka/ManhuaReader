@@ -23,7 +23,7 @@ import { Chaptarr } from './chaptarr.ts';
 import { type FoundSeries, mergeFound } from './discover.ts';
 import { originOf } from './net.ts';
 import { Library, LIBRARY_KINDS, type LibraryKind, type Series } from './library.ts';
-import { ListSync } from './listsync.ts';
+import { CONTENTS, type Content, contentOf, leftOut, ListSync, type TrackerRow } from './listsync.ts';
 import { artVersion, Metadata, type MetadataUrls } from './metadata.ts';
 import { nameKey, People, type PeopleRole } from './people.ts';
 import {
@@ -1766,20 +1766,38 @@ export function createApp(opts: AppOptions) {
 
   // ------------------------------------------------------------------ the reader's own lists (AniList, MyAnimeList) and ratings
 
+  // `:service` in these addresses is a site ("anilist", "mal": the reader's first account there, which is all
+  // apps from before 1.19.0 know) or the id of one linked account ("7"), now that a site can be linked more than once.
   const serviceOf = (ctx: Ctx): ServiceKey => lists.service(ctx.params.service).key;
+  /** The linked account an address means; 404 when the site isn't linked. */
+  const linkOf = (ctx: Ctx): TrackerRow => {
+    const { key, link } = lists.resolve(ctx.user.id, ctx.params.service);
+    if (!link) throw new HttpError(404, `${lists.services[key].name} isn't linked`);
+    return link;
+  };
+  /** `?accounts=1`: every linked account (1.19.0 apps); without it, one row per site as before. */
+  const everyAccount = (ctx: Ctx) => ['1', 'true'].includes(ctx.url.searchParams.get('accounts') ?? '');
+  const contentIn = (v: unknown): Content | undefined => {
+    if (v === undefined || v === null) return undefined;
+    if (!(CONTENTS as unknown[]).includes(v)) throw new HttpError(400, `content is one of ${CONTENTS.join(', ')}`);
+    return v as Content;
+  };
 
-  function listJson(user: User, k: ServiceKey) {
+  /** One linked account, or (row null) a site the reader hasn't linked. */
+  function listJson(k: ServiceKey, row: TrackerRow | null, accounts = row ? 1 : 0) {
     const svc = lists.services[k];
-    const row = lists.link(user.id, k);
+    const content = row ? contentOf(row) : 'all';
     const counts = row
       ? (db
           .prepare(
             `SELECT COUNT(*) AS entries, SUM(series_id IS NOT NULL) AS matched FROM tracker_entries
-             WHERE user_id = ? AND service = ? AND remote_id > 0 AND status IS NOT NULL AND (adult = 0 OR ? = 1)`,
+             WHERE tracker_id = ? AND remote_id > 0 AND status IS NOT NULL AND (? = 'all' OR adult = (? = 'adult'))`,
           )
-          .get(user.id, k, row.sync_adult) as { entries: number; matched: number | null })
+          .get(row.id, content, content) as { entries: number; matched: number | null })
       : null;
     return {
+      /** The linked account's id, for the addresses below (null: not linked) (1.19.0). */
+      id: row?.id ?? null,
       service: k,
       name: svc.name,
       available: !!lists.client(k),
@@ -1787,6 +1805,8 @@ export function createApp(opts: AppOptions) {
       paste: lists.pasteMode(k),
       linked: !!row,
       account: row?.remote_name ?? null,
+      /** How many accounts of this site the reader linked (1.19.0). */
+      accounts,
       linked_at: row?.linked_at ?? null,
       last_sync_at: row?.last_sync_at ?? null,
       last_error: row?.last_error ?? null,
@@ -1797,27 +1817,46 @@ export function createApp(opts: AppOptions) {
       sync_progress: row ? !!row.sync_progress : true,
       sync_ratings: row ? !!row.sync_ratings : true,
       add_to_list: row ? !!row.add_to_list : true,
+      /** What syncs with this account: "all", "safe" (18+ series left out) or "adult" (18+ series only) (1.19.0). */
+      content,
       sync_adult: row ? !!row.sync_adult : true,
     };
   }
   const DEFAULT_IMPORT: Status[] = ['reading', 'planning', 'completed', 'paused'];
 
-  router.get('/api/lists', 'user', (ctx) => SERVICES.map((k) => listJson(ctx.user, k)));
+  /** The reader's lists: every linked account (`all`), or one row per site, its first account. */
+  function listsJson(user: User, all: boolean) {
+    const mine = lists.links(user.id);
+    return SERVICES.flatMap((k) => {
+      const of = mine.filter((r) => r.service === k);
+      if (!of.length) return [listJson(k, null)];
+      return (all ? of : of.slice(0, 1)).map((row) => listJson(k, row, of.length));
+    });
+  }
+  /** One account after a change (or what its site is left with once it is unlinked). */
+  const oneJson = (user: User, k: ServiceKey, id: number | null) => {
+    const of = lists.links(user.id).filter((r) => r.service === k);
+    const row = (id === null ? undefined : of.find((r) => r.id === id)) ?? of[0] ?? null;
+    return listJson(k, row, of.length);
+  };
 
+  router.get('/api/lists', 'user', (ctx) => listsJson(ctx.user, everyAccount(ctx)));
+
+  /** Starts linking an account of a site: the first, another one, or one whose sign-in ended. */
   router.post('/api/lists/:service/link', 'user', async (ctx) => {
-    const k = serviceOf(ctx);
+    const k = lists.resolve(ctx.user.id, ctx.params.service).key;
     const body = await readJson(ctx.req);
     if (!publicBase(ctx.req) && !lists.registered(k))
       throw new HttpError(400, 'An admin has to save the public address first (Settings › Admin › Security), or the redirect URL registered on the site.');
-    return lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true);
+    return lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true, contentIn(body.content));
   });
 
   /** The reader pastes what the site gave them: the address it sent them to, the code, or AniList's token. */
   router.post('/api/lists/:service/finish', 'user', async (ctx) => {
-    const k = serviceOf(ctx);
+    const k = lists.resolve(ctx.user.id, ctx.params.service).key;
     const body = await readJson(ctx.req);
-    await lists.finishPasted(ctx.user.id, k, str(body.input, 'input') ?? '');
-    return listJson(ctx.user, k);
+    const done = await lists.finishPasted(ctx.user.id, k, str(body.input, 'input') ?? '', contentIn(body.content));
+    return { ...oneJson(ctx.user, k, done.id), again: done.again };
   });
 
   // The list site sends the reader's browser back here; the state says whose account it is.
@@ -1829,6 +1868,7 @@ export function createApp(opts: AppOptions) {
     let text: string;
     let ok = false;
     let web = false;
+    let back = '';
     const pending = q.get('state') ?? '';
     try {
       if (q.get('error'))
@@ -1841,15 +1881,18 @@ export function createApp(opts: AppOptions) {
       const done = await lists.finish(k, code, pending);
       web = done.web;
       ok = true;
-      title = `${name} is linked`;
-      text = `Signed in as ${done.account.name}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.`;
+      back = `&account=${encodeURIComponent(done.account.name)}${done.again ? '&again=1' : ''}`;
+      title = done.again ? `${done.account.name} was linked already` : `${name} is linked`;
+      text = done.again
+        ? `You are signed in to ${name} as ${done.account.name}, which ManhuaReader already has. To link another account, sign out on ${name}, sign in as the other one, then link again from ManhuaReader.`
+        : `Signed in as ${done.account.name}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.`;
     } catch (e) {
       title = `${name} isn't linked`;
       text = e instanceof HttpError ? e.message : 'Something went wrong. Try again from ManhuaReader.';
       if (!(e instanceof HttpError)) console.error(e);
     }
     if (web) {
-      ctx.res.writeHead(302, { Location: `/settings/lists?list=${k}&linked=${ok ? 1 : 0}`, 'Cache-Control': 'no-store' });
+      ctx.res.writeHead(302, { Location: `/settings/lists?list=${k}&linked=${ok ? 1 : 0}${back}`, 'Cache-Control': 'no-store' });
       ctx.res.end();
       return HANDLED;
     }
@@ -1868,51 +1911,51 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   });
 
   router.delete('/api/lists/:service', 'user', (ctx) => {
-    const k = serviceOf(ctx);
-    lists.unlink(ctx.user.id, k);
-    return listJson(ctx.user, k);
+    const { key, link } = lists.resolve(ctx.user.id, ctx.params.service);
+    if (link) lists.unlink(link.id);
+    return oneJson(ctx.user, key, null);
   });
 
   router.put('/api/lists/:service', 'user', async (ctx) => {
-    const k = serviceOf(ctx);
+    const link = linkOf(ctx);
     const body = await readJson(ctx.req);
     let statuses: Status[] | undefined;
     if (body.import_statuses !== undefined) {
       if (!Array.isArray(body.import_statuses)) throw new HttpError(400, `import_statuses is a list of ${STATUSES.join(', ')}`);
       statuses = body.import_statuses as Status[];
     }
-    lists.updateLink(ctx.user.id, k, {
+    lists.updateLink(link.id, {
       import_statuses: statuses,
       sync_progress: bool(body.sync_progress, 'sync_progress'),
       sync_ratings: bool(body.sync_ratings, 'sync_ratings'),
       add_to_list: bool(body.add_to_list, 'add_to_list'),
       sync_adult: bool(body.sync_adult, 'sync_adult'),
+      content: contentIn(body.content),
     });
-    return listJson(ctx.user, k);
+    return oneJson(ctx.user, link.service, link.id);
   });
 
   router.post('/api/lists/:service/sync', 'user', async (ctx) => {
-    const k = serviceOf(ctx);
-    const summary = await lists.sync(ctx.user.id, k);
-    return { ...listJson(ctx.user, k), summary };
+    const link = linkOf(ctx);
+    const summary = await lists.sync(link.id);
+    return { ...oneJson(ctx.user, link.service, link.id), summary };
   });
 
   /** What is on the list, and which series here each entry is (null: not on this server). */
   router.get('/api/lists/:service/entries', 'user', async (ctx) => {
-    const k = serviceOf(ctx);
+    const link = linkOf(ctx);
     const only = ctx.url.searchParams.get('only');
     const visible = new Map(visibleSeries(ctx.user).map((s) => [s.id, s]));
-    const adultOff = !lists.link(ctx.user.id, k)?.sync_adult;
     return lists
-      .entries(ctx.user.id, k)
-      .filter((e) => e.status !== null && !(adultOff && (e.adult || (e.series_id !== null && visible.get(e.series_id)?.adult))))
+      .entries(link.id)
+      .filter((e) => e.status !== null && !leftOut(link, !!e.adult || (e.series_id !== null && !!visible.get(e.series_id)?.adult)))
       .filter((e) => (only === 'unmatched' ? e.series_id === null : only === 'matched' ? e.series_id !== null : true))
       .filter((e) => e.series_id === null || visible.has(e.series_id))
       .map((e) => ({
         remote_id: e.remote_id,
         title: e.title,
         cover: e.cover,
-        url: lists.services[k].url(e.remote_id),
+        url: lists.services[link.service].url(e.remote_id),
         status: e.status,
         progress: e.progress,
         score: e.score,
@@ -1924,25 +1967,24 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
   });
 
   router.get('/api/lists/:service/search', 'user', async (ctx) => {
-    const k = serviceOf(ctx);
-    return lists.search(ctx.user.id, k, ctx.url.searchParams.get('q') ?? '');
+    return lists.search(linkOf(ctx).id, ctx.url.searchParams.get('q') ?? '');
   });
 
   router.get('/api/series/:id/lists', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     seriesOr404(ctx.user, id);
-    return { rating: lists.rating(ctx.user.id, id), lists: await lists.tracking(ctx.user.id, id) };
+    return { rating: lists.rating(ctx.user.id, id), lists: await lists.tracking(ctx.user.id, id, everyAccount(ctx)) };
   });
 
   /** The reader picks the entry on a list for a series: `{"remote_id": 105398}`, or `null` for "not on this site". */
   router.put('/api/series/:id/lists/:service', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    const k = serviceOf(ctx);
+    const link = linkOf(ctx);
     seriesOr404(ctx.user, id);
     const body = await readJson(ctx.req);
     const rid = body.remote_id === null ? null : int(body.remote_id as number, 'remote_id', { min: 1 });
-    await lists.match(ctx.user.id, k, id, rid);
-    return { rating: lists.rating(ctx.user.id, id), lists: await lists.tracking(ctx.user.id, id) };
+    await lists.match(link.id, id, rid);
+    return { rating: lists.rating(ctx.user.id, id), lists: await lists.tracking(ctx.user.id, id, everyAccount(ctx)) };
   });
 
   /** The reader's own rating, 1 to 100 (null: none). Goes to the linked lists too. */
