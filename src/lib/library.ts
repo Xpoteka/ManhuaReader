@@ -1,6 +1,8 @@
 import type { BookCard, ListStatus, SeriesCard } from './api';
 import type { IconName } from '@/components/ui/icon';
 
+import { holdsWords, searchWords } from './search';
+
 /**
  * How the Library is sorted (1.14.0). Each has its natural order; `reverse` flips it.
  * `released`: by the day the newest chapter came out. `added`: by when the newest chapter arrived on the
@@ -271,13 +273,14 @@ export const isAscending = (v: Pick<LibraryView, 'sort' | 'reverse'>) => (v.sort
 export const reverseFor = (sort: LibrarySort, ascending: boolean) => (sort === 'title' ? !ascending : ascending);
 
 /**
- * Search, filters and sorting of a library grid (the server sends it A to Z). The search matches titles;
- * `found` adds the series the server's search found by other titles, people and tags.
+ * Search, filters and sorting of a library grid (the server sends it A to Z), all three together (1.15.0:
+ * the app's search is the Library's). The search matches titles, every word of it (search.ts); `found` adds
+ * the series the server's search found by other titles, people and tags.
  */
 export function applyView<T extends LibraryCard>(list: T[], view: LibraryView, query = '', now = Date.now(), found?: Set<number>): T[] {
-  const q = query.trim().toLowerCase();
-  const hit = (s: T) => (s.searchText ?? s.title.toLowerCase()).includes(q) || (!s.book && !!found?.has(s.id));
-  const out = list.filter((s) => (!q || hit(s)) && matches(s, view.filters, now));
+  const words = searchWords(query);
+  const hit = (s: T) => holdsWords(s, words) || (!s.book && !!found?.has(s.id));
+  const out = list.filter((s) => (!words.length || hit(s)) && matches(s, view.filters, now));
   // what each order goes by; null: nothing to go by
   const keys: Record<LibrarySort, ((s: T) => number | null) | null> = {
     title: null,
@@ -294,8 +297,9 @@ export function applyView<T extends LibraryCard>(list: T[], view: LibraryView, q
   // biggest or newest first; ties keep A to Z
   const known = keyed.filter((x) => x.k !== null).sort((a, b) => b.k! - a.k! || b.k2 - a.k2);
   if (view.reverse) known.reverse();
-  // Last read lists only what was read; elsewhere what has no date comes last, whichever way round
-  const rest = view.sort === 'recent' ? [] : keyed.filter((x) => x.k === null);
+  // Last read lists only what was read, but a search still finds the rest; what has no date comes last,
+  // whichever way round
+  const rest = view.sort === 'recent' && !words.length ? [] : keyed.filter((x) => x.k === null);
   return [...known, ...rest].map((x) => x.s);
 }
 

@@ -28,6 +28,7 @@ src/app/                 screens (file-based routes)
   read/[id].tsx          the reader
 src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows), Picture (a picture from the server: the copy that fits, a second try),
                          Sheet (menus, confirm; SheetDrag: swipe down to close), DeviceSheet (saved chapters), SeriesAdmin (Fix match, ManhuaScraper line),
+                         LibraryFilters (the Library's Sort and Filter sheets), LibrarySearch (its search field: a bar on phones, in the header on wide screens),
                          AdminSettings (Library, ManhuaScraper, list sites, users), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
 src/components/ui/       primitives of the design system: Text, Icon, Button, Badge, Input, Segmented, Switch, Card,
                          Stamp, Seal, Obi, CaptionBox, Balloon, Loader, Tone, Mark, Symbol
@@ -43,6 +44,7 @@ src/lib/
   metadata.ts            rich metadata helpers (tags, cast, volumes)
   home.ts                Home: greeting, Discover, new series and the other picks
   links.ts               links to Library, Updates and the more pages that say which scope and search to open
+  search.ts, searchBar.ts  the Library's search: which cards hold the words; whether its bar is out on a phone (the tab bar steps aside)
   useShelfGrid.ts        columns and cover width of a grid of covers
   useApi.ts, cache.ts    loading a screen's data: shared by key between screens, an equal answer keeps the same objects
   pictures.ts            which copy of a picture to load for the width it is shown at

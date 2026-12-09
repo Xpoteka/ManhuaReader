@@ -9,6 +9,7 @@ import Animated, { Extrapolation, interpolate, useAnimatedStyle, useReducedMotio
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { WIDE_SCREEN } from '@/lib/layout';
 import { lift, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
@@ -58,10 +59,14 @@ type FrameProps = {
  * The bottom sheet (phone) or ruled panel (wide) that holds any content. On a phone it slides up over a
  * fading scrim and follows the finger down: a swipe down closes it. Put a sheet's long list in a
  * SheetScroll (not a ScrollView), so the list scrolls inside the sheet and swiping down works from it too.
+ *
+ * Which of the two follows the navigation (1.15.0): a drawer wherever the app shows its tab bar (a phone held
+ * sideways, a small tablet, a narrow window), a panel only beside the sidebar. Before, a screen from 700
+ * wide got the panel under the phone's tab bar.
  */
 export function SheetFrame(props: FrameProps) {
   const { width } = useWindowDimensions();
-  return width >= 700 ? <Panel {...props} /> : <BottomSheet {...props} />;
+  return width >= WIDE_SCREEN ? <Panel {...props} /> : <BottomSheet {...props} />;
 }
 
 function Panel({ visible, onClose, onHidden, onBack, children, testID }: FrameProps) {
@@ -193,7 +198,7 @@ function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: F
   );
 }
 
-/** A panel takes the room there is (1.11.0): 360 on a small tablet, up to 640 on a big screen. */
+/** A panel takes the room there is (1.11.0): 405 beside the sidebar on a small screen, up to 640 on a big one. */
 export function panelWidth(screen: number) {
   return Math.min(640, Math.max(360, Math.round(screen * 0.45)));
 }

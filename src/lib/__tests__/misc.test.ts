@@ -46,6 +46,12 @@ test('library search, unread filter and sorting', () => {
   // Last read lists only what was read (1.14.0): Beta was never opened, either way round
   expect(ids({ sort: 'recent' })).toEqual([3, 1]);
   expect(ids({ sort: 'recent', reverse: true })).toEqual([1, 3]);
+  // the search works with the filters and the sort (1.15.0): every word, any order, in the sort's order
+  expect(ids({ sort: 'recent' }, 'a')).toEqual([3, 1, 2]); // a search still finds what was never read, after the rest
+  expect(ids({ sort: 'recent', filters: { ...NO_FILTERS, unread: true } }, 'a')).toEqual([3, 2]);
+  expect(ids({ reverse: true }, 'a')).toEqual([3, 2, 1]);
+  expect(ids({}, 'ma gam')).toEqual([3]);
+  expect(ids({}, 'gamma delta')).toEqual([]);
 });
 
 test('Just released goes by the date the newest chapter came out, New on the server by when it arrived (1.14.0)', () => {
