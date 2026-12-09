@@ -449,7 +449,7 @@ export function ChaptarrSettings() {
     <SettingsCard
       title="Chaptarr (optional)"
       testID="chaptarr-settings"
-      description="Not needed to read: the books folders are read without it. Connected, books it downloaded get its titles, series and covers, and the Calendar shows the books it expects.">
+      description="Not needed to read: the books folders are read without it. Connected, books and audiobooks can be asked for (it searches for them and downloads them), books it downloaded get its titles, series and covers, and the Calendar shows the books it expects.">
       <View className="gap-2.5 pb-1">
         <Input
           testID="chaptarr-url"

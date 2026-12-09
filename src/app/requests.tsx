@@ -1,7 +1,11 @@
 /**
- * Ask for a series (1.0.0): search MangaUpdates, ask, and see what happened to the asks. Admins say yes
- * or no; ManhuaScraper then downloads it into the library. Only there when ManhuaScraper is connected.
+ * Ask for a series (1.0.0): search, ask, and see what happened to the asks. Admins say yes or no;
+ * ManhuaScraper then downloads it into the library. Only there when ManhuaScraper is connected.
  * Books and audiobooks (1.8.0): the same, searched in and sent to Chaptarr when an admin connected it.
+ *
+ * A series is looked for on every metadata site ManhuaScraper uses (1.18.0: MangaUpdates, MangaDex,
+ * PornhwaDB, whatever it has turned on), as one list: the same series on two sites is one row, which says
+ * where it was found. An admin also sees the kinds that are not connected yet, with the way to connect them.
  *
  * Asking is optimistic (1.1.0): the result shows as asked at once and the reader can go on; a Balloon says
  * how it went when the server answers, on whatever screen is open by then. If it failed, the ask is undone.
@@ -21,20 +25,41 @@ import { Button, IconButton } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Segmented } from '@/components/ui/segmented';
 import { Text } from '@/components/ui/text';
-import type { BookKind, Discovered, DiscoveredBook, RequestStatus, SeriesRequest } from '@/lib/api';
+import type { BookKind, Discovered, DiscoveredBook, DiscoverSource, RequestStatus, SeriesRequest } from '@/lib/api';
 import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 
 type AskKind = 'comics' | BookKind;
 const KIND_WORDS: Record<AskKind, { label: string; placeholder: string; none: string }> = {
-  comics: { label: 'Manhua', placeholder: 'Title, as on MangaUpdates', none: 'Nothing found on MangaUpdates. Try another title.' },
+  comics: { label: 'Manhua', placeholder: 'Title, or a link to its page', none: 'Nothing found. Try another title, or paste a link to its page.' },
   ebook: { label: 'Book', placeholder: 'Book title or author', none: 'Chaptarr found nothing. Try another title or the author.' },
   audiobook: { label: 'Audiobook', placeholder: 'Audiobook title or author', none: 'Chaptarr found nothing. Try another title or the author.' },
 };
 
+/** What an admin reads on a kind that is not connected yet, and where it is connected. */
+const CONNECT = {
+  scraper: {
+    title: 'ManhuaScraper is not connected',
+    text: 'Series are asked for through ManhuaScraper: it looks them up and downloads them into the library.',
+    button: 'Connect ManhuaScraper',
+    href: '/settings/admin/scraper',
+  },
+  chaptarr: {
+    title: 'Chaptarr is not connected',
+    text: 'Books and audiobooks are asked for through Chaptarr: it searches for them and downloads them.',
+    button: 'Connect Chaptarr',
+    href: '/settings/admin/chaptarr',
+  },
+} as const;
+
+/** "A", "A and B", "A, B and C". */
+const listWords = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
 /** A search result of either source, in one shape. */
 type Found = { d: Discovered | DiscoveredBook; book: boolean };
+/** Two sites can use the same id: a result is told apart by both. */
+const keyOf = (d: { indexer: string; indexer_id: string }) => `${d.indexer}:${d.indexer_id}`;
 const openHref = (f: Found) =>
   f.book
     ? (f.d as DiscoveredBook).book_id
@@ -64,6 +89,9 @@ export default function Requests() {
   // asks on their way to the server, by the source's id
   const [asking, setAsking] = useState<Set<string>>(new Set());
   const [found, setFound] = useState<Found[] | null>(null);
+  // how the last series search went: the sites asked, and whether ManhuaScraper answered at all
+  const [outcome, setOutcome] = useState<{ sources: DiscoverSource[]; own: boolean } | null>(null);
+  const latest = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
 
@@ -85,18 +113,30 @@ export default function Requests() {
 
   const series = !!data?.connected;
   const booksOn = !!data?.books;
-  const kinds: AskKind[] = [...(series ? ['comics' as const] : []), ...(booksOn ? ['ebook' as const, 'audiobook' as const] : [])];
-  const wanted = picked ?? params.kind ?? 'comics';
+  const ready = (k: AskKind) => (k === 'comics' ? series : booksOn);
+  // an admin also sees what is not connected yet (and how to connect it); a reader only what can be asked for
+  const kinds: AskKind[] = admin
+    ? ['comics', 'ebook', 'audiobook']
+    : [...(series ? ['comics' as const] : []), ...(booksOn ? ['ebook' as const, 'audiobook' as const] : [])];
+  const wanted = picked ?? params.kind ?? (series || !booksOn ? 'comics' : 'ebook');
   const kind: AskKind = kinds.includes(wanted) ? wanted : (kinds[0] ?? 'comics');
 
   const search = (k: AskKind = kind) =>
     run('search', async () => {
+      if (!ready(k)) return;
       if (q.trim().length < 2) throw new Error('Type at least two letters.');
-      setFound(
-        k === 'comics'
-          ? (await client!.discover(q.trim())).map((d) => ({ d, book: false }))
-          : (await client!.discoverBooks(q.trim(), k)).map((d) => ({ d, book: true })),
-      );
+      const mine = ++latest.current;
+      if (k === 'comics') {
+        const answer = await client!.discover(q.trim());
+        if (mine !== latest.current) return; // another search was started meanwhile
+        setFound(answer.results.map((d) => ({ d, book: false })));
+        setOutcome({ sources: answer.sources, own: answer.own });
+      } else {
+        const books = await client!.discoverBooks(q.trim(), k);
+        if (mine !== latest.current) return;
+        setFound(books.map((d) => ({ d, book: true })));
+        setOutcome(null);
+      }
     });
 
   // Coming from the Library's search with a title: look it up at once.
@@ -108,8 +148,8 @@ export default function Requests() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, params.q, data]);
 
-  const mark = (id: string, request: Discovered['request']) =>
-    setFound((list) => (list ?? []).map((x) => (x.d.indexer_id === id ? { ...x, d: { ...x.d, request } } : x)));
+  const mark = (key: string, request: Discovered['request']) =>
+    setFound((list) => (list ?? []).map((x) => (keyOf(x.d) === key ? { ...x, d: { ...x.d, request } } : x)));
   const setAsk = (id: string, on: boolean) =>
     setAsking((cur) => {
       const next = new Set(cur);
@@ -122,9 +162,10 @@ export default function Requests() {
   function ask(f: Found) {
     const d = f.d;
     const what = f.book ? `${d.title}${(d as DiscoveredBook).author ? ` by ${(d as DiscoveredBook).author}` : ''}` : d.title;
+    const key = keyOf(d);
     setNote(null);
-    setAsk(d.indexer_id, true);
-    mark(d.indexer_id, { id: -1, status: admin ? 'approved' : 'pending', mine: true });
+    setAsk(key, true);
+    mark(key, { id: -1, status: admin ? 'approved' : 'pending', mine: true });
     const body = f.book
       ? {
           indexer: d.indexer,
@@ -135,11 +176,11 @@ export default function Requests() {
           author: (d as DiscoveredBook).author,
           foreign_author_id: (d as DiscoveredBook).foreign_author_id,
         }
-      : { indexer_id: d.indexer_id, title: d.title, cover: d.cover, year: d.year, type: d.type, adult: d.adult };
+      : { indexer: d.indexer, indexer_id: d.indexer_id, title: d.title, cover: d.cover, year: d.year, type: d.type, adult: d.adult };
     client!
       .requestSeries(body)
       .then((r) => {
-        mark(d.indexer_id, { id: r.id, status: r.status, mine: true });
+        mark(key, { id: r.id, status: r.status, mine: true });
         const done = f.book ? `${what} is sent to Chaptarr. It shows up once it is downloaded.` : `${d.title} is added. Chapters show up as they download.`;
         say(r.status === 'approved' ? done : `Asked for ${what}. An admin says yes or no.`, {
           seal: true,
@@ -148,16 +189,31 @@ export default function Requests() {
         void reload();
       })
       .catch((e) => {
-        mark(d.indexer_id, d.request);
+        mark(key, d.request);
         say(`${d.title} was not ${admin ? 'added' : 'asked for'}. ${handleError(e)}`, { symbol: 'sweat', testID: 'request-toast', ms: 5000 });
       })
-      .finally(() => setAsk(d.indexer_id, false));
+      .finally(() => setAsk(key, false));
   }
 
   if (loading) return <Loading label="Opening requests" />;
   if (error && !data) return <ErrorView title="Requests did not load" message={error} onRetry={() => reload()} />;
-  const connected = series || booksOn;
+  const connected = kinds.length > 0;
   const list = data?.requests ?? [];
+  const isReady = ready(kind);
+  const connect = CONNECT[kind === 'comics' ? 'scraper' : 'chaptarr'];
+  // where the search looks: said before a search, and after one when a site did not answer
+  const siteNames = (data?.sources ?? []).map((x) => x.name);
+  const silent = (outcome?.sources ?? []).filter((x) => !x.ok).map((x) => x.name);
+  const looks =
+    kind !== 'comics'
+      ? 'Looks in Chaptarr.'
+      : outcome?.own
+        ? 'ManhuaScraper did not answer, so only MangaUpdates was searched.'
+        : silent.length
+          ? `${listWords(silent)} did not answer. The rest is below.`
+          : siteNames.length
+            ? `Looks on ${listWords(siteNames)}.`
+            : null;
   const waiting = list.filter((r) => r.status === 'pending');
   const rest = list.filter((r) => r.status !== 'pending');
 
@@ -168,7 +224,7 @@ export default function Requests() {
       refreshControl={<Refresh refreshing={refreshing} onRefresh={() => void reload(true)} />}>
       <View className="mx-auto w-full max-w-[760px] gap-5 px-4">
         <PageHeader
-          title={booksOn ? (series ? 'Ask for something' : 'Ask for a book') : 'Ask for a series'}
+          title={kinds.length > 1 ? 'Ask for something' : booksOn ? 'Ask for a book' : 'Ask for a series'}
           testID="requests-title"
           description={admin ? 'Your own asks are added at once. Readers wait for a yes from you.' : 'An admin says yes, then it downloads into the library.'}
           right={<IconButton icon="back" label="Back" onPress={back} variant="outline" testID="requests-back" />}
@@ -186,6 +242,9 @@ export default function Requests() {
                   onChange={(k) => {
                     setPicked(k);
                     setFound(null);
+                    setOutcome(null);
+                    setNote(null);
+                    latest.current++;
                     if (q.trim().length >= 2) void search(k);
                   }}
                   options={kinds.map((k) => ({
@@ -196,37 +255,56 @@ export default function Requests() {
                   }))}
                 />
               ) : null}
-              <View className="flex-row items-center gap-2">
-                <Input
-                  testID="discover-search"
-                  icon="search"
-                  containerClassName="min-w-0 flex-1"
-                  value={q}
-                  onChangeText={setQ}
-                  onSubmitEditing={() => void search()}
-                  returnKeyType="search"
-                  placeholder={KIND_WORDS[kind].placeholder}
-                  autoCorrect={false}
-                />
-                <Button testID="discover-go" title="Search" size="sm" busy={busy === 'search'} onPress={() => void search()} />
-              </View>
+              {isReady ? (
+                <>
+                  <View className="flex-row items-center gap-2">
+                    <Input
+                      testID="discover-search"
+                      icon="search"
+                      containerClassName="min-w-0 flex-1"
+                      value={q}
+                      onChangeText={setQ}
+                      onSubmitEditing={() => void search()}
+                      returnKeyType="search"
+                      placeholder={KIND_WORDS[kind].placeholder}
+                      autoCorrect={false}
+                    />
+                    <Button testID="discover-go" title="Search" size="sm" busy={busy === 'search'} onPress={() => void search()} />
+                  </View>
+                  {looks ? (
+                    <Text testID="discover-sources" variant="caption" className="text-muted-foreground">
+                      {looks}
+                    </Text>
+                  ) : null}
+                </>
+              ) : (
+                <Empty testID="ask-connect" symbol="sweat" title={connect.title} text={connect.text} className="py-8">
+                  <Button testID="ask-connect-go" title={connect.button} icon="plug" onPress={() => router.push(connect.href)} />
+                </Empty>
+              )}
               {note ? (
                 <Text testID="requests-message" variant="ui" className={note.error ? 'text-destructive' : 'text-muted-foreground'}>
                   {note.text}
                 </Text>
               ) : null}
             </View>
-            {found ? (
+            {found && isReady ? (
               <View className="gap-1" testID="discover-results">
                 {!found.length ? <Text variant="muted">{KIND_WORDS[kind].none}</Text> : null}
                 {found.map((f) => {
                   const d = f.d;
                   const here = openHref(f);
+                  const s = f.book ? null : (d as Discovered);
+                  const chapters = s?.latest_chapter ? Math.floor(s.latest_chapter) : 0;
                   const line = f.book
                     ? [(d as DiscoveredBook).author, d.year].filter(Boolean).join(', ')
-                    : [d.type, d.year, d.adult ? '18+' : null].filter(Boolean).join(', ');
+                    : [d.type, d.year, chapters ? `${chapters} ${chapters === 1 ? 'chapter' : 'chapters'}` : null, d.adult ? '18+' : null]
+                        .filter(Boolean)
+                        .join(', ');
+                  const from = s?.source ? `On ${listWords([s.source, ...(s.also ?? [])])}` : null;
+                  const key = keyOf(d);
                   return (
-                    <View key={d.indexer_id} testID={`found-${d.indexer_id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-2">
+                    <View key={key} testID={`found-${d.indexer_id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-2">
                       <Thumb uri={d.cover} square={f.book && (d as DiscoveredBook).kind === 'audiobook'} />
                       <View className="min-w-0 flex-1 gap-0.5">
                         <Text variant="ui-strong" numberOfLines={2}>
@@ -235,15 +313,22 @@ export default function Requests() {
                         <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
                           {line}
                         </Text>
+                        {from ? (
+                          <Text testID={`from-${d.indexer_id}`} variant="caption" className="text-muted-foreground" numberOfLines={1}>
+                            {from}
+                          </Text>
+                        ) : null}
                       </View>
                       {here ? (
                         <Button title="Open" variant="outline" size="sm" onPress={() => router.push(here)} />
                       ) : d.request ? (
                         <Badge
                           testID={`asked-${d.indexer_id}`}
-                          variant={asking.has(d.indexer_id) ? 'wash' : STATUS[d.request.status].variant}
-                          label={asking.has(d.indexer_id) ? (admin ? 'Adding' : 'Asked') : STATUS[d.request.status].label}
+                          variant={asking.has(key) ? 'wash' : STATUS[d.request.status].variant}
+                          label={asking.has(key) ? (admin ? 'Adding' : 'Asked') : STATUS[d.request.status].label}
                         />
+                      ) : s?.in_scraper ? (
+                        <Badge testID={`coming-${d.indexer_id}`} variant="outline" label="Downloading" />
                       ) : (
                         <Button testID={`ask-${d.indexer_id}`} title={admin ? 'Add' : 'Ask'} icon="plus" size="sm" onPress={() => ask(f)} />
                       )}
@@ -268,7 +353,7 @@ export default function Requests() {
                 ))}
               </View>
             ) : null}
-            {!list.length && !found ? <Text variant="muted">Nothing asked yet. Search for a title above.</Text> : null}
+            {!list.length && !found && isReady ? <Text variant="muted">Nothing asked yet. Search for a title above.</Text> : null}
           </>
         )}
       </View>
@@ -276,13 +361,15 @@ export default function Requests() {
   );
 }
 
-/** A cover from MangaUpdates (outside this server), or a blank one. */
+/** A cover from the site it was found on, or through this server (a path) when the site keeps its pictures to itself; or a blank one. */
 function Thumb({ uri, square }: { uri: string | null; square?: boolean }) {
+  const { client } = useSession();
   const size = { width: 44, height: square ? 44 : 62 };
+  const source = !uri ? null : uri.startsWith('/') ? (client ? client.picture(uri) : null) : { uri };
   return (
     <View className="items-center justify-center" style={{ width: 44, height: 62 }}>
       <View className="overflow-hidden rounded-sm bg-muted" style={size}>
-        {uri ? <Image source={{ uri }} style={size} contentFit="cover" /> : null}
+        {source ? <Image source={source} style={size} contentFit="cover" /> : null}
       </View>
     </View>
   );
