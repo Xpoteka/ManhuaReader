@@ -11,14 +11,15 @@
  * in the app jumps the queue. Details are read again after a week. Pictures are fetched on first use
  * and kept in <data>/artwork.
  */
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { ArtStore, artVersion, type Kept, type PictureSize, sizedUrl, sizesHint } from './artwork.ts';
 import { type Db, nowIso } from './db.ts';
-import { HttpError } from './http.ts';
 import { sidecarIds, type Library, type MetaFacts, type MetaSource, type SeriesIds } from './library.ts';
 import { AUTO_LINK, bestScore, searchTerms } from './matching.ts';
+import { Throttle, type Ticket, type Urgency } from './pace.ts';
+
+export { artVersion };
 
 export type MetadataUrls = { anilist: string; mangaupdates: string; mangadex: string };
 export const DEFAULT_META_URLS: MetadataUrls = {
@@ -326,20 +327,6 @@ export function mangaupdatesId(value: unknown): number | null {
 
 // ---------------------------------------------------------------------- the service
 
-class Throttle {
-  private next = 0;
-  private gapMs: number;
-  constructor(gapMs: number) {
-    this.gapMs = gapMs;
-  }
-  async wait(): Promise<void> {
-    const now = Date.now();
-    const at = Math.max(now, this.next);
-    this.next = at + this.gapMs;
-    if (at > now) await new Promise((r) => setTimeout(r, at - now));
-  }
-}
-
 export type MetadataOptions = {
   db: Db;
   library: Library;
@@ -347,6 +334,8 @@ export type MetadataOptions = {
   urls?: MetadataUrls;
   /** Gaps between requests (ms); the tests use 0. */
   gaps?: { anilist: number; mangaupdates: number; mangadex: number };
+  /** Where pictures are kept (one store for the whole server); its own by default. */
+  art?: ArtStore;
   /** Run the background queue (off in tests that drive it by hand). */
   background?: boolean;
 };
@@ -355,7 +344,11 @@ export class Metadata implements MetaSource {
   db: Db;
   library: Library;
   urls: MetadataUrls;
-  artDir: string;
+  art: ArtStore;
+  /** The pause between two requests to each site at the steady pace (ms; 0 in the tests). */
+  gaps: { anilist: number; mangaupdates: number; mangadex: number };
+  /** When each site last said "too many requests". */
+  private slowed: Partial<Record<keyof MetadataUrls, number>> = {};
   private rows = new Map<number, MetaRow>();
   private parsed = new Map<number, MetaData | null>();
   private gen = 0;
@@ -364,6 +357,8 @@ export class Metadata implements MetaSource {
   private stopped = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private throttles: Record<keyof MetadataUrls, Throttle>;
+  /** How urgent the look-up in hand is: a series somebody opened goes ahead of the queue's own work. */
+  private mood: Urgency = 'idle';
   enabled: () => boolean;
   private background: boolean;
   /** Called after a series' details were stored (people.ts indexes its credits). */
@@ -373,9 +368,11 @@ export class Metadata implements MetaSource {
     this.db = opts.db;
     this.library = opts.library;
     this.urls = opts.urls ?? DEFAULT_META_URLS;
-    this.artDir = join(opts.dataDir, 'artwork');
-    const gaps = opts.gaps ?? { anilist: 2_100, mangaupdates: 1_100, mangadex: 300 };
-    this.throttles = { anilist: new Throttle(gaps.anilist), mangaupdates: new Throttle(gaps.mangaupdates), mangadex: new Throttle(gaps.mangadex) };
+    this.art = opts.art ?? new ArtStore(join(opts.dataDir, 'artwork'));
+    // AniList allows 30 requests a minute: 5 at once and one more every 2.6 s stay under it (pace.ts)
+    const gaps = opts.gaps ?? { anilist: 2_600, mangaupdates: 1_100, mangadex: 300 };
+    this.gaps = gaps;
+    this.throttles = { anilist: new Throttle(gaps.anilist, 5, 2), mangaupdates: new Throttle(gaps.mangaupdates, 4, 2), mangadex: new Throttle(gaps.mangadex, 3) };
     this.enabled = opts.enabled ?? (() => true);
     this.reload();
     opts.library.meta = this;
@@ -438,35 +435,64 @@ export class Metadata implements MetaSource {
 
   // ------------------------------------------------------------------ HTTP
 
-  async call(site: keyof MetadataUrls, path: string, init: RequestInit = {}): Promise<AniMedia | null> {
-    await this.throttles[site].wait();
-    let res: Response;
-    try {
-      res = await fetch(`${this.urls[site]}${path}`, {
-        ...init,
-        headers: { Accept: 'application/json', 'User-Agent': 'ManhuaReader (self-hosted reader)', ...(init.headers ?? {}) },
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch (e) {
-      throw new Error(`${site}: can't reach it (${(e as Error).message})`);
+  /**
+   * One request to a site, in its turn (pace.ts). `who`: how urgent it is ("now": somebody is waiting for
+   * it); by default the look-up queue's own pace. A site that says "too many requests" is left alone for
+   * as long as it asks, and the request is tried once more after that.
+   */
+  async call(site: keyof MetadataUrls, path: string, init: RequestInit = {}, who?: Urgency | Ticket): Promise<AniMedia | null> {
+    const ticket: Ticket = typeof who === 'object' ? who : { urgency: who ?? this.mood };
+    for (let attempt = 0; ; attempt++) {
+      await this.throttles[site].wait(ticket);
+      let res: Response;
+      try {
+        res = await fetch(`${this.urls[site]}${path}`, {
+          ...init,
+          headers: { Accept: 'application/json', 'User-Agent': 'ManhuaReader (self-hosted reader)', ...(init.headers ?? {}) },
+          signal: AbortSignal.timeout(30_000),
+        });
+      } catch (e) {
+        throw new Error(`${site}: can't reach it (${(e as Error).message})`);
+      }
+      if (res.status === 404) return null;
+      if (res.status === 429) {
+        const after = Number(res.headers.get('retry-after'));
+        const ms = Number.isFinite(after) && after > 0 ? Math.min(after, 120) * 1000 : 60_000;
+        this.throttles[site].pause(ms);
+        // (said once a pause: every request that was on its way gets the same answer)
+        if (Date.now() - (this.slowed[site] ?? 0) > 10_000) console.warn(`${site}: asked to slow down, nothing is asked of it for ${Math.round(ms / 1000)} s`);
+        this.slowed[site] = Date.now();
+        if (attempt === 0) continue; // once more, when the site takes requests again
+        throw new Error(`${site}: too many requests, trying later`);
+      }
+      const left = res.headers.get('x-ratelimit-remaining');
+      if (left !== null) this.throttles[site].observe(Number(left));
+      if (!res.ok) throw new Error(`${site}: answered ${res.status}`);
+      return (await res.json()) as AniMedia;
     }
-    if (res.status === 404) return null;
-    if (res.status === 429) throw new Error(`${site}: too many requests, trying later`);
-    if (!res.ok) throw new Error(`${site}: answered ${res.status}`);
-    return (await res.json()) as AniMedia;
   }
 
-  async anilist(query: string, variables: Record<string, unknown>): Promise<AniMedia | null> {
-    const body = await this.call('anilist', '', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, variables }),
-    });
+  async anilist(query: string, variables: Record<string, unknown>, who?: Urgency | Ticket): Promise<AniMedia | null> {
+    const body = await this.call(
+      'anilist',
+      '',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, variables }),
+      },
+      who,
+    );
     if (body?.errors?.length && !Object.values(body.data ?? {}).some((v) => v != null)) {
       if (body.errors.some((e: AniMedia) => e.status === 404)) return null;
       throw new Error(`anilist: ${body.errors[0]?.message ?? 'error'}`);
     }
     return body?.data ?? null;
+  }
+
+  /** A ticket became more urgent (somebody opened the page it is for): the lines are looked at again. */
+  nudge(): void {
+    for (const t of Object.values(this.throttles)) t.nudge();
   }
 
   private async anilistMedia(ids: { id?: number | null; mal?: number | null }): Promise<AniMedia | null> {
@@ -649,6 +675,7 @@ export class Metadata implements MetaSource {
       );
     this.reload();
     this.onStored?.(seriesId);
+    if (this.background) this.keepPictures(seriesId, false);
   }
 
   private compose(
@@ -837,8 +864,11 @@ export class Metadata implements MetaSource {
     this.running = (async () => {
       try {
         while (!this.stopped && this.enabled()) {
-          const id = this.wanted.shift() ?? this.due()[0];
+          const asked = this.wanted.shift();
+          const id = asked ?? this.due()[0];
           if (id === undefined) break;
+          // a series somebody opened doesn't wait for the queue's gaps
+          this.mood = asked === undefined ? 'idle' : 'soon';
           try {
             await this.refresh(id);
           } catch (e) {
@@ -852,6 +882,7 @@ export class Metadata implements MetaSource {
           }
         }
       } finally {
+        this.mood = 'idle';
         this.running = null;
         this.schedule(3_600_000);
       }
@@ -878,32 +909,44 @@ export class Metadata implements MetaSource {
     return list[Number(m[2])]?.image ?? null;
   }
 
-  /** A picture, fetched once and then served from <data>/artwork. */
-  async image(seriesId: number, name: string): Promise<{ data: Buffer; type: string } | null> {
+  /** A picture, fetched once and then served from <data>/artwork; `size`: the smaller copy the site has, when it has one. */
+  async image(seriesId: number, name: string, size: PictureSize | null = null): Promise<Kept | null> {
     const url = this.imageUrl(seriesId, name);
     if (!url) return null;
-    const dir = join(this.artDir, String(seriesId));
-    const stem = `${name}-${artVersion(url)}`;
-    if (existsSync(dir)) {
-      const hit = readdirSync(dir).find((f) => f.startsWith(`${stem}.`));
-      if (hit) return { data: readFileSync(join(dir, hit)), type: typeOf(hit) };
+    const small = size ? sizedUrl(url, size) : null;
+    if (small) {
+      try {
+        return await this.art.get(String(seriesId), name, small);
+      } catch {
+        // the site has no smaller copy of this one after all: the picture itself
+      }
     }
-    let res: Response;
-    try {
-      res = await fetch(url, {
-        headers: { Accept: 'image/avif,image/webp,image/*,*/*;q=0.8', 'User-Agent': 'ManhuaReader' },
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch {
-      throw new HttpError(502, "Can't fetch that picture right now");
+    return this.art.get(String(seriesId), name, url);
+  }
+
+  /**
+   * Fetches a series' pictures ahead of time (1.13.0), with the smaller copies lists show, so nothing
+   * waits for another site: its poster when its details are stored (`all` false: lists and timelines show
+   * it), and the banner, cast, staff and related covers as well when somebody opens its page. A few at a
+   * time; what is kept already costs nothing.
+   */
+  keepPictures(seriesId: number, all = true): void {
+    const d = this.data(seriesId);
+    if (!d || !this.enabled()) return;
+    const folder = String(seriesId);
+    const want: [string, string | null | undefined][] = [['poster', d.poster_url]];
+    if (all) {
+      want.push(
+        ['banner', d.banner_url],
+        ...d.characters.map((p, i): [string, string | null] => [`character-${i}`, p.image]),
+        ...d.staff.map((p, i): [string, string | null] => [`staff-${i}`, p.image]),
+        ...d.relations.map((r, i): [string, string | null] => [`relation-${i}`, r.image]),
+      );
     }
-    if (!res.ok) throw new HttpError(res.status === 404 ? 404 : 502, 'The picture is not available');
-    const type = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0];
-    const ext = ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' } as Record<string, string>)[type] ?? 'jpg';
-    const data = Buffer.from(await res.arrayBuffer());
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `${stem}.${ext}`), data);
-    return { data, type: typeOf(`x.${ext}`) };
+    for (const [name, url] of want) {
+      if (!url) continue;
+      for (const u of [sizedUrl(url, 's'), name === 'poster' ? sizedUrl(url, 'm') : null, url]) if (u) void this.art.warm(folder, name, u);
+    }
   }
 
   /** The rich part of a series page, in the shape the apps know (ManhuaScraper 2.2.0's). */
@@ -964,15 +1007,6 @@ function splitNames(s: string | undefined): string[] {
     .filter(Boolean);
 }
 
-export function artVersion(url: string): string {
-  return createHash('sha1').update(url).digest('hex').slice(0, 10);
-}
-
 export function artPath(seriesId: number, name: string, url: string): string {
-  return `/api/series/${seriesId}/art/${name}?v=${artVersion(url)}`;
-}
-
-function typeOf(file: string): string {
-  const ext = file.split('.').pop()?.toLowerCase();
-  return ({ png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' } as Record<string, string>)[ext ?? ''] ?? 'image/jpeg';
+  return `/api/series/${seriesId}/art/${name}?v=${artVersion(url)}${sizesHint(url)}`;
 }

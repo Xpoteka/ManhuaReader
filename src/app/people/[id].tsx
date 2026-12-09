@@ -2,15 +2,20 @@
  * A person's or a company's page (1.8.0): their picture, names, facts and what they are about, then
  * everything they worked on as a timeline, year by year. Series on this server open in the app (with
  * covers and what is unread); works elsewhere open on AniList or MangaUpdates.
+ *
+ * 1.13.0: the page opens at once. It was fetched when a finger landed on the name (warm.ts), so it is
+ * usually here already; when it isn't, the page opens on what the list knew (name, picture, roles) and
+ * the rest follows. It never stands behind a look-up: the server answers with what it has, and a second
+ * request waits for details it is still fetching.
  */
-import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { FlatList, Linking, Platform, Pressable, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { FlatList, Linking, Platform, Pressable, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BlankCover, Cover } from '@/components/Cover';
 import { PersonPicture } from '@/components/People';
+import { Picture, useGone } from '@/components/Picture';
 import { Refresh } from '@/components/Refresh';
 import { ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
@@ -27,6 +32,7 @@ import { careerLine, personFacts, timeline } from '@/lib/people';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
+import { completePerson, knownPerson, pageFromBrief, personKey, personLayout, WIDE } from '@/lib/warm';
 
 type Row = { kind: 'controls'; key: string } | { kind: 'year'; key: string; year: string | null; first: boolean } | { kind: 'work'; key: string; w: PersonWork; last: boolean };
 
@@ -35,24 +41,15 @@ const open = (url: string | null) => {
 };
 
 /** A work's picture from elsewhere (an API path), on the blank cover while it loads. */
-function WorkImage({ path, title, seed }: { path: string | null; title: string; seed: number }) {
-  const { client } = useSession();
-  const [failed, setFailed] = useState(false);
+const WorkImage = memo(function WorkImage({ path, title, seed, width }: { path: string | null; title: string; seed: number; width: number }) {
+  const [gone, onGone] = useGone(path);
   return (
     <View className="aspect-[2/3] w-full overflow-hidden rounded-sm border-rule border-keyline">
       <BlankCover seriesId={seed} title={title} small />
-      {path && client && !failed ? (
-        <Image
-          source={{ uri: client.imageUrl(path), cacheKey: client.url(path) }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={150}
-          onError={() => setFailed(true)}
-        />
-      ) : null}
+      {path && !gone ? <Picture path={path} width={width} onGone={onGone} /> : null}
     </View>
   );
-}
+});
 
 /** The line of the timeline, down the middle of the rail; `stopAt` ends it there (the last work). */
 function Rail({ width, from = 0, stopAt, node }: { width: number; from?: number; stopAt?: number; node?: React.ReactNode }) {
@@ -65,28 +62,121 @@ function Rail({ width, from = 0, stopAt, node }: { width: number; from?: number;
   );
 }
 
+/** A year of the timeline. */
+const YearRow = memo(function YearRow({ year, first, pad, rail }: { year: string | null; first: boolean; pad: number; rail: number }) {
+  return (
+    <View style={{ paddingHorizontal: pad }} className="flex-row" testID={`year-${year ?? 'unknown'}`}>
+      <Rail width={rail} from={first ? 20 : 0} node={<View className="mt-[15px] h-3 w-3 rotate-45 rounded-[2px] border-rule border-foreground bg-background" />} />
+      <View className="pb-2 pt-3">
+        <CaptionBox>{year ?? 'Date not known'}</CaptionBox>
+      </View>
+    </View>
+  );
+});
+
+/** One work of the timeline. A row of its own that only draws again when its work changes (1.13.0). */
+const WorkRow = memo(function WorkRow({ w, last, pad, rail, thumb }: { w: PersonWork; last: boolean; pad: number; rail: number; thumb: number }) {
+  const onServer = w.series_id !== null;
+  const roles = w.roles.join(', ');
+  const date = w.date && w.date.length > 4 ? formatPartialDate(w.date) : null;
+  const line = [roles, date].filter(Boolean).join(', ');
+  return (
+    <View style={{ paddingHorizontal: pad }} className="flex-row">
+      <Rail
+        width={rail}
+        stopAt={last ? 30 : undefined}
+        node={<View className={cn('mt-[26px] h-2.5 w-2.5 rounded-full border-rule', onServer ? 'border-foreground bg-foreground' : 'border-muted-foreground bg-background')} />}
+      />
+      <Pressable
+        testID={onServer ? `work-series-${w.series_id}` : 'work-elsewhere'}
+        role="link"
+        disabled={!onServer && !w.url}
+        accessibilityLabel={`${w.title}${onServer ? ', on this server' : ''}`}
+        onPress={() => (onServer ? router.push(`/series/${w.series_id}`) : open(w.url))}
+        className={cn(
+          'my-1 min-w-0 flex-1 flex-row items-center gap-3 rounded-md p-2',
+          onServer ? 'border-rule border-keyline bg-card' : '',
+          Platform.select({ web: 'cursor-pointer hover:bg-accent' }),
+        )}>
+        <View style={{ width: thumb }}>
+          {onServer ? (
+            <Cover seriesId={w.series_id!} poster={w.poster} title={w.title} small={thumb < 60} width={thumb} />
+          ) : (
+            <WorkImage path={w.image} title={w.title} seed={w.title.length} width={thumb} />
+          )}
+        </View>
+        <View className="min-w-0 flex-1 gap-0.5">
+          <Text variant={onServer ? 'ui-strong' : 'ui'} numberOfLines={2}>
+            {w.title}
+          </Text>
+          {line ? (
+            <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
+              {line}
+            </Text>
+          ) : null}
+          <View className="mt-1 flex-row flex-wrap items-center gap-1.5">
+            {w.type || w.format ? <Badge variant="wash" label={w.format && w.format !== 'Manga' ? w.format : (w.type ?? w.format)!} /> : null}
+            {onServer ? (
+              <Badge>
+                <Text>{w.unread ? `${w.unread} unread` : `${w.chapters ?? 0} ${w.chapters === 1 ? 'chapter' : 'chapters'}`}</Text>
+              </Badge>
+            ) : null}
+            {w.adult ? <Badge variant="adult" label="18+" /> : null}
+          </View>
+        </View>
+        {onServer && w.in_library ? <SealMark size={22} flat /> : null}
+        {!onServer && w.url ? <Icon name="external" size={14} className="text-muted-foreground" /> : null}
+      </Pressable>
+    </View>
+  );
+});
+
 export default function PersonScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const { client } = useSession();
   const { id } = useLocalSearchParams<{ id: string }>();
   const personId = Number(id);
-  const { data, error, loading, refreshing, reload } = useApi<PersonPage>(`person-${personId}`, (cl) => cl.person(personId));
+  // at once, with what the server has: it never waits for a look-up (the effect below asks for the rest)
+  const { data: loaded, error, loading, refreshing, reload, setData } = useApi<PersonPage>(personKey(personId), (cl) => cl.person(personId));
   const [newestFirst, setNewestFirst] = useState(false);
   const [onlyHere, setOnlyHere] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [scrolled, setScrolled] = useState(false);
 
-  // the first look-up of their details may outlast the first answer: ask again shortly
-  const pending = data?.details === 'pending';
-  useEffect(() => {
-    if (!pending) return;
-    const t = setTimeout(() => void reload(), 5_000);
-    return () => clearTimeout(t);
-  }, [pending, reload]);
+  // the page of this person (while another one's is still held, right after a change of id: nothing)
+  const mine = loaded && loaded.id === personId ? loaded : null;
+  // before it arrives: what the list they were tapped in knew of them
+  const brief = mine ? null : knownPerson(client, personId);
+  const data = useMemo(() => mine ?? (brief ? pageFromBrief(brief) : null), [mine, brief]);
+  const opening = !mine;
 
-  const wide = width >= 760;
+  // details the server is still looking up: one request that waits for them (asked again if it ends without)
+  const pending = mine?.details === 'pending';
+  useEffect(() => {
+    if (!pending || !client) return;
+    let live = true;
+    void (async () => {
+      for (let i = 0; i < 4 && live; i++) {
+        try {
+          const page = await completePerson(client, personId);
+          if (!live) return;
+          setData(page);
+          if (page.details !== 'pending') return;
+        } catch {
+          await new Promise((r) => setTimeout(r, 3_000));
+        }
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [pending, client, personId, setData]);
+
+  const wide = width >= WIDE;
   const pad = wide ? Math.max(32, (width - 936) / 2) : 20;
   const rail = wide ? 64 : 40;
+  const { portrait, cover: thumb } = personLayout(width);
   const onScroll = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
       const gone = e.nativeEvent.contentOffset.y > (wide ? 180 : 220);
@@ -110,8 +200,8 @@ export default function PersonScreen() {
     return out;
   }, [data, newestFirst, showHereOnly]);
 
-  if (loading) return <Loading label="Opening their page" />;
-  if (error && !data) return <ErrorView title="This page did not load" message={error} onRetry={() => reload()} />;
+  if (!data && loading) return <Loading label="Opening their page" />;
+  if (!data && error) return <ErrorView title="This page did not load" message={error} onRetry={() => reload()} />;
   if (!data) return null;
   const p = data;
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
@@ -124,7 +214,7 @@ export default function PersonScreen() {
   const header = (
     <View style={{ paddingHorizontal: pad }} className={wide ? 'gap-8 pb-2 pt-6' : 'gap-6 pb-2 pt-4'} testID="person-header">
       <View className={wide ? 'flex-row gap-8' : 'flex-row gap-5'}>
-        <PersonPicture person={p} size={wide ? 168 : 112} />
+        <PersonPicture person={p} size={portrait} priority="high" />
         <View className="min-w-0 flex-1 justify-end gap-2">
           <Text variant={wide ? 'title-xl' : 'title'} testID="person-name">
             {p.name}
@@ -165,7 +255,7 @@ export default function PersonScreen() {
         </View>
       ) : null}
       {pending ? (
-        <View className="flex-row items-center gap-2">
+        <View className="flex-row items-center gap-2" testID="person-pending">
           <Loader />
           <Text variant="caption" className="text-muted-foreground">
             Looking up their picture and works
@@ -195,39 +285,39 @@ export default function PersonScreen() {
       <View className={cn('border-b-hairline border-border pb-3 pt-5', wide ? 'flex-row items-center gap-3' : 'gap-3')}>
         <View className={wide ? 'min-w-0 flex-1' : undefined}>
           <Text variant="heading">{company ? 'Published' : 'Works'}</Text>
-          <Text variant="caption" className="text-muted-foreground" testID="person-career">
-            {careerLine(p.works)}
-          </Text>
+          {opening ? null : (
+            <Text variant="caption" className="text-muted-foreground" testID="person-career">
+              {careerLine(p.works)}
+            </Text>
+          )}
         </View>
         <View className="flex-row items-center gap-2">
-        {here > 0 && here < p.works.length ? (
-          <Segmented
-            size="sm"
-            label="Which works"
-            value={showHereOnly ? 'here' : 'all'}
-            onChange={(v) => setOnlyHere(v === 'here')}
-            options={[
-              { value: 'all', label: 'All', testID: 'works-all' },
-              { value: 'here', label: 'On this server', testID: 'works-here' },
-            ]}
-          />
-        ) : null}
-        {p.works.length > 1 ? (
-          <Button
-            testID="works-order"
-            variant="ghost"
-            size="sm"
-            title={newestFirst ? 'Newest first' : 'Oldest first'}
-            icon={newestFirst ? 'sort-down' : 'sort-up'}
-            onPress={() => setNewestFirst(!newestFirst)}
-          />
-        ) : null}
+          {here > 0 && here < p.works.length ? (
+            <Segmented
+              size="sm"
+              label="Which works"
+              value={showHereOnly ? 'here' : 'all'}
+              onChange={(v) => setOnlyHere(v === 'here')}
+              options={[
+                { value: 'all', label: 'All', testID: 'works-all' },
+                { value: 'here', label: 'On this server', testID: 'works-here' },
+              ]}
+            />
+          ) : null}
+          {p.works.length > 1 ? (
+            <Button
+              testID="works-order"
+              variant="ghost"
+              size="sm"
+              title={newestFirst ? 'Newest first' : 'Oldest first'}
+              icon={newestFirst ? 'sort-down' : 'sort-up'}
+              onPress={() => setNewestFirst(!newestFirst)}
+            />
+          ) : null}
         </View>
       </View>
     </View>
   );
-
-  const thumb = wide ? 64 : 52;
 
   return (
     <View className="flex-1 bg-background">
@@ -252,86 +342,32 @@ export default function PersonScreen() {
         stickyHeaderIndices={[1]}
         onScroll={onScroll}
         scrollEventThrottle={32}
+        // a few screens of works kept drawn, not twenty: their covers load when they come near
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
         contentContainerStyle={{ paddingBottom: insets.bottom + 64 }}
         refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
         ListFooterComponent={
-          p.works.length === 0 ? (
+          opening ? (
+            <View style={{ paddingHorizontal: pad }} className="flex-row items-center justify-center gap-2 py-10" testID="person-opening">
+              <Loader />
+              <Text variant="caption" className="text-muted-foreground">
+                Opening their page
+              </Text>
+            </View>
+          ) : p.works.length === 0 ? (
             <View style={{ paddingHorizontal: pad }} className="py-10">
               <Text variant="muted" className="text-center">
-                No works found yet.
+                {pending ? 'Their works are on their way.' : 'No works found yet.'}
               </Text>
             </View>
           ) : undefined
         }
         renderItem={({ item }) => {
           if (item.kind === 'controls') return controls;
-          if (item.kind === 'year')
-            return (
-              <View style={{ paddingHorizontal: pad }} className="flex-row" testID={`year-${item.year ?? 'unknown'}`}>
-                <Rail
-                  width={rail}
-                  from={item.first ? 20 : 0}
-                  node={<View className="mt-[15px] h-3 w-3 rotate-45 rounded-[2px] border-rule border-foreground bg-background" />}
-                />
-                <View className="pb-2 pt-3">
-                  <CaptionBox>{item.year ?? 'Date not known'}</CaptionBox>
-                </View>
-              </View>
-            );
-          const { w } = item;
-          const onServer = w.series_id !== null;
-          const roles = w.roles.join(', ');
-          const date = w.date && w.date.length > 4 ? formatPartialDate(w.date) : null;
-          const line = [roles, date].filter(Boolean).join(', ');
-          return (
-            <View style={{ paddingHorizontal: pad }} className="flex-row">
-              <Rail
-                width={rail}
-                stopAt={item.last ? 30 : undefined}
-                node={<View className={cn('mt-[26px] h-2.5 w-2.5 rounded-full border-rule', onServer ? 'border-foreground bg-foreground' : 'border-muted-foreground bg-background')} />}
-              />
-              <Pressable
-                testID={onServer ? `work-series-${w.series_id}` : 'work-elsewhere'}
-                role="link"
-                disabled={!onServer && !w.url}
-                accessibilityLabel={`${w.title}${onServer ? ', on this server' : ''}`}
-                onPress={() => (onServer ? router.push(`/series/${w.series_id}`) : open(w.url))}
-                className={cn(
-                  'my-1 min-w-0 flex-1 flex-row items-center gap-3 rounded-md p-2',
-                  onServer ? 'border-rule border-keyline bg-card' : '',
-                  Platform.select({ web: 'cursor-pointer hover:bg-accent' }),
-                )}>
-                <View style={{ width: thumb }}>
-                  {onServer ? (
-                    <Cover seriesId={w.series_id!} poster={w.poster} title={w.title} small={thumb < 60} />
-                  ) : (
-                    <WorkImage path={w.image} title={w.title} seed={w.title.length} />
-                  )}
-                </View>
-                <View className="min-w-0 flex-1 gap-0.5">
-                  <Text variant={onServer ? 'ui-strong' : 'ui'} numberOfLines={2}>
-                    {w.title}
-                  </Text>
-                  {line ? (
-                    <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
-                      {line}
-                    </Text>
-                  ) : null}
-                  <View className="mt-1 flex-row flex-wrap items-center gap-1.5">
-                    {w.type || w.format ? <Badge variant="wash" label={w.format && w.format !== 'Manga' ? w.format : (w.type ?? w.format)!} /> : null}
-                    {onServer ? (
-                      <Badge>
-                        <Text>{w.unread ? `${w.unread} unread` : `${w.chapters ?? 0} ${w.chapters === 1 ? 'chapter' : 'chapters'}`}</Text>
-                      </Badge>
-                    ) : null}
-                    {w.adult ? <Badge variant="adult" label="18+" /> : null}
-                  </View>
-                </View>
-                {onServer && w.in_library ? <SealMark size={22} flat /> : null}
-                {!onServer && w.url ? <Icon name="external" size={14} className="text-muted-foreground" /> : null}
-              </Pressable>
-            </View>
-          );
+          if (item.kind === 'year') return <YearRow year={item.year} first={item.first} pad={pad} rail={rail} />;
+          return <WorkRow w={item.w} last={item.last} pad={pad} rail={rail} thumb={thumb} />;
         }}
       />
     </View>

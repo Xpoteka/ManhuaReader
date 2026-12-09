@@ -26,7 +26,7 @@ src/app/                 screens (file-based routes)
   requests.tsx           ask for a series (when ManhuaScraper is connected)
   series/[id].tsx
   read/[id].tsx          the reader
-src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows),
+src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows), Picture (a picture from the server: the copy that fits, a second try),
                          Sheet (menus, confirm; SheetDrag: swipe down to close), DeviceSheet (saved chapters), SeriesAdmin (Fix match, ManhuaScraper line),
                          AdminSettings (Library, ManhuaScraper, list sites, users), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
 src/components/ui/       primitives of the design system: Text, Icon, Button, Badge, Input, Segmented, Switch, Card,
@@ -45,13 +45,18 @@ src/lib/
   links.ts               links to Library, Updates and the more pages that say which scope and search to open
   useShelfGrid.ts        columns and cover width of a grid of covers
   useApi.ts, cache.ts    loading a screen's data: shared by key between screens, an equal answer keeps the same objects
+  pictures.ts            which copy of a picture to load for the width it is shown at
+  warm.ts                people's pages fetched before they are opened (a finger on a name, the names of a series' About tab)
   theme.ts               colours as values, stocks, the one shadow
 public/                  web only: index.html template (tab icon, home screen icon, manifest, theme colour) and the icons it links
 server/                  the ManhuaReader server (see server.md): library, metadata, accounts, progress, the web app
   app.ts                 the API
   library.ts             scans the library folders (series, chapters, pages, manhua.json, ComicInfo.xml, ids)
   zip.ts, images.ts      reading CBZ/ZIP files and picture sizes, without dependencies
-  metadata.ts            AniList, MangaUpdates and MangaDex look-ups, artwork cache
+  metadata.ts            AniList, MangaUpdates and MangaDex look-ups
+  people.ts              people and companies: credits, their details and pictures looked up ahead of time
+  pace.ts                how often the metadata sites are asked, and who goes first (now, soon, idle)
+  artwork.ts             pictures from the sites kept in <data>/artwork, and the smaller copies the sites have
   matching.ts            title matching (the same scoring as ManhuaScraper)
   auth.ts                accounts, passwords, sign-ins
   scraper.ts             the optional ManhuaScraper: requests, series state, calendar (API key)
@@ -65,7 +70,7 @@ Dockerfile               the server and the web app in one image
 
 The apps talk only to the ManhuaReader server ([server.md](server.md)). It reads the library folders itself; ManhuaScraper is optional (requests, what is still downloading, release dates) and only ever reached by the server.
 
-## Keeping it fast (1.12.0)
+## Keeping it fast (1.12.0, 1.13.0)
 
 Libraries run to thousands of series, and phones are slow. What made every tap stutter before 1.12.0, and the rules that keep it away:
 
@@ -74,6 +79,9 @@ Libraries run to thousands of series, and phones are slow. What made every tap s
 - **Tiles and rows are `memo`** (SeriesTile, BookTile, Cover, UpdateRow, the Calendar's rows, search results) and get the same props each time: callbacks from `useCallback` (the Library looks the action up in a ref), cards that keep their identity. `useApi` gives that for free: an answer equal to the last keeps the old objects (`cache.ts`, `sameAs`).
 - **Contexts that change often stay small.** The theme has its own context (`useThemeChoice`), so a change of any other setting doesn't redraw every cover through `useColors()`. Download progress is throttled.
 - **No drawings that nobody sees**: the screentone under a cover only where it shows; on the web Tone and DotRow are CSS backgrounds.
+- **Nothing a reader opens waits for another site** (1.13.0). The server looks things up ahead of time (people's details and pictures: `people.ts` warm-up, the people of a series when it is opened) and answers with what it has; a second request (`?wait=`) waits for the rest. A page somebody opened goes before everything else at the sites (`pace.ts`).
+- **A page is fetched before it is opened** where a tap is likely: `usePersonLink` fetches a person's page when a finger lands on the name (`warm.ts`), and the page opens on what the list already knew (name, picture, roles) when the rest is still on its way. Never a full-screen spinner for something a list has already shown.
+- **Pictures go through `Picture`** (and `Cover`, which uses it): it loads the copy that fits the width it is shown at (`pictures.ts`: the server's `&sizes=` hint, `&size=m|s`), tries a failed picture once more, and forgets a failure when the address changes. Say how wide a picture is shown (`width`, or a `style` with a width). The server has no image library, so the smaller copies are the ones the sites keep (AniList, MangaDex, MangaUpdates); a cover from a chapter file has none.
 - To measure: seed a big library (a thousand series), build the web app, and record long tasks with Playwright on a phone viewport with `Emulation.setCPUThrottlingRate` 4, one tap at a time.
 
 ## Running

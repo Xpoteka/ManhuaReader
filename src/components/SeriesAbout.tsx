@@ -4,11 +4,10 @@
  * links and the details (authors, artists and publishers open their pages too). The chapters have their own tab, so this
  * can take the room it needs.
  */
-import { router } from 'expo-router';
-import { Fragment, type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
-import { personHref } from '@/components/People';
+import { usePersonLink } from '@/components/People';
 import { Credits, Links, People, Related, Section, Tags } from '@/components/SeriesExtras';
 import { SeriesLists } from '@/components/SeriesLists';
 import { Button } from '@/components/ui/button';
@@ -19,7 +18,9 @@ import type { SeriesCredit, SeriesDetail } from '@/lib/api';
 import { mainCastFirst, staffByName } from '@/lib/metadata';
 import { formatBytes } from '@/lib/offline-types';
 import { creditFacts, staffCredits } from '@/lib/people';
+import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
+import { rememberPerson, warmPeople } from '@/lib/warm';
 
 export type Keep = {
   supported: boolean;
@@ -36,6 +37,18 @@ export type Keep = {
  */
 const ALT_SHOWN = 6;
 
+/** A name in the Details that opens their page (fetched when a finger lands on it, People.tsx). */
+function FactPerson({ p }: { p: SeriesCredit }) {
+  const link = usePersonLink(p);
+  return (
+    <Pressable testID={`fact-person-${p.id}`} role="link" accessibilityLabel={`${p.name}, open their page`} {...link} className={Platform.select({ web: 'cursor-pointer' })}>
+      <Text variant="ui" className="underline">
+        {p.name}
+      </Text>
+    </Pressable>
+  );
+}
+
 function Fact({ label, value, wide, people, children }: { label: string; value?: string; wide: boolean; people?: SeriesCredit[]; children?: ReactNode }) {
   return (
     <View className={wide ? 'flex-row gap-4 border-b-hairline border-border py-2.5' : 'gap-1 border-b-hairline border-border py-2.5'}>
@@ -46,16 +59,7 @@ function Fact({ label, value, wide, people, children }: { label: string; value?:
         <View className={cn('flex-row flex-wrap items-center', wide && 'min-w-0 flex-1')}>
           {people.map((p, i) => (
             <Fragment key={p.id}>
-              <Pressable
-                testID={`fact-person-${p.id}`}
-                role="link"
-                accessibilityLabel={`${p.name}, open their page`}
-                onPress={() => router.push(personHref(p.id))}
-                className={Platform.select({ web: 'cursor-pointer' })}>
-                <Text variant="ui" className="underline">
-                  {p.name}
-                </Text>
-              </Pressable>
+              <FactPerson p={p} />
               {i < people.length - 1 ? <Text variant="ui">, </Text> : null}
             </Fragment>
           ))}
@@ -72,6 +76,15 @@ function Fact({ label, value, wide, people, children }: { label: string; value?:
 
 export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide: boolean; pending: boolean; keep: Keep }) {
   const [expanded, setExpanded] = useState(false);
+  const { client } = useSession();
+  // 1.13.0: the pages of the people named here are fetched while this tab is read (who wrote it, who drew
+  // it, who publishes it first, then the staff), so a tap on a name opens a page that is already here
+  const named = s.credits;
+  useEffect(() => {
+    if (!named?.length) return;
+    for (const p of named) rememberPerson(client, p);
+    warmPeople(client, [...creditFacts(named).flatMap((f) => f.people.map((p) => p.id)), ...staffCredits(named).map((p) => p.id)]);
+  }, [client, named]);
   const cast = mainCastFirst(s.characters).map((p) => ({
     name: p.name,
     sub: p.role,

@@ -8,9 +8,11 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
+import { type Kept, type PictureSize, sizesHint } from './artwork.ts';
 import { Accounts, hidesAdult, maySeeAdult, MEDIA_TOKEN_HOURS, MIN_PASSWORD, publicUser, type Session, type User } from './auth.ts';
 import { type Db, nowIso, Settings } from './db.ts';
 import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
@@ -205,7 +207,7 @@ export function createApp(opts: AppOptions) {
     background: opts.metadataBackground,
     enabled: metadataOn,
   });
-  const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir });
+  const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir, background: opts.metadataBackground });
   people.backfill();
   const lists = new ListSync({ db, settings, library, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
   const timers: ReturnType<typeof setInterval>[] = [];
@@ -889,6 +891,37 @@ export function createApp(opts: AppOptions) {
     return HANDLED;
   }
 
+  /** `?size=m` or `?size=s` on a picture: the smaller copy its site keeps (artwork.ts), for lists and rows. */
+  function sizeOf(ctx: Ctx): PictureSize | null {
+    const size = ctx.url.searchParams.get('size');
+    return size === 'm' || size === 's' ? size : null;
+  }
+
+  /**
+   * Sends a kept picture (artwork.ts) from the disk. A kept picture never changes (a new address is a new
+   * file under a new `?v=`), so the apps keep it for a year and never ask again.
+   */
+  async function sendKept(ctx: Ctx, kept: Kept): Promise<typeof HANDLED> {
+    const cache = 'private, max-age=31536000, immutable';
+    const etag = `"${kept.key.replace(/[^\w.-]/g, '_')}"`;
+    if (ctx.req.headers['if-none-match'] === etag) {
+      ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
+      ctx.res.end();
+      return HANDLED;
+    }
+    let size: number;
+    try {
+      size = (await stat(kept.path)).size;
+    } catch {
+      metadata.art.forget(kept); // the file was taken away: fetched again the next time
+      throw new HttpError(404, 'No such picture');
+    }
+    ctx.res.writeHead(200, { 'Content-Type': kept.type, 'Content-Length': size, 'Cache-Control': cache, ETag: etag });
+    if (ctx.req.method === 'HEAD') ctx.res.end();
+    else createReadStream(kept.path).pipe(ctx.res);
+    return HANDLED;
+  }
+
   router.get('/api/library', 'user', async (ctx) => {
     const scope = ctx.url.searchParams.get('scope') ?? 'server';
     if (scope !== 'server' && scope !== 'mine') throw new HttpError(400, 'scope is server or mine');
@@ -978,10 +1011,17 @@ export function createApp(opts: AppOptions) {
     return r;
   }
 
+  /**
+   * A person's page. It never waits for another site unless asked to: `?wait=` (seconds, at most 25)
+   * holds the answer until their first details arrive, for the app's second request when the first said
+   * "pending" (1.13.0). Without it (apps before 1.13.0): three seconds at most.
+   */
   router.get('/api/people/:id', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     personOr404(ctx.user, id);
-    await people.ensure(id, 8_000);
+    const wait = ctx.url.searchParams.get('wait');
+    // `ahead`: the app fetches the page before anybody opens it, so its look-up stands behind the ones somebody waits for
+    await people.ensure(id, wait === null ? 3_000 : int(wait, 'wait', { min: 0, max: 25 }) * 1000, ctx.url.searchParams.get('ahead') === '1' ? 'soon' : 'now');
     const r = people.row(id)!;
     const sees = seesSeries(ctx.user);
     const hide = hides(ctx.user);
@@ -1047,7 +1087,7 @@ export function createApp(opts: AppOptions) {
         status: w.status,
         cover: null,
         poster: null,
-        image: w.image ? `/api/people/${id}/art/work-${i}?v=${artVersion(w.image)}` : null,
+        image: w.image ? `/api/people/${id}/art/work-${i}?v=${artVersion(w.image)}${sizesHint(w.image)}` : null,
         url: w.url,
         adult: w.adult,
       });
@@ -1055,7 +1095,7 @@ export function createApp(opts: AppOptions) {
     // oldest first; works without a date at the end, A to Z
     const when = (w: Record<string, unknown>) => (typeof w.date === 'string' && w.date ? w.date : '9999');
     works.sort((a, b) => when(a).localeCompare(when(b)) || String(a.title).localeCompare(String(b.title)));
-    const brief = people.list({ visible: sees }).find((p) => p.id === id) ?? null;
+    const brief = people.briefOf(id, sees);
     return {
       ...(brief ?? {
         id,
@@ -1086,18 +1126,18 @@ export function createApp(opts: AppOptions) {
   router.get('/api/people/:id/picture', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     personOr404(ctx.user, id);
-    const img = await people.image(id, 'picture');
+    const img = await people.image(id, 'picture', sizeOf(ctx));
     if (!img) throw new HttpError(404, 'No picture');
-    return sendBytes(ctx, img.data, img.type, 'private, max-age=2592000, immutable');
+    return sendKept(ctx, img);
   });
 
   router.get('/api/people/:id/art/:name', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     if (!/^work-\d{1,3}$/.test(ctx.params.name)) throw new HttpError(404, 'No such picture');
     personOr404(ctx.user, id);
-    const img = await people.image(id, ctx.params.name);
+    const img = await people.image(id, ctx.params.name, sizeOf(ctx));
     if (!img) throw new HttpError(404, 'No such picture');
-    return sendBytes(ctx, img.data, img.type, 'private, max-age=2592000, immutable');
+    return sendKept(ctx, img);
   });
 
   router.put('/api/shelf/:id', 'user', async (ctx) => {
@@ -1230,6 +1270,11 @@ export function createApp(opts: AppOptions) {
     const id = int(ctx.params.id, 'id');
     const s = seriesOr404(ctx.user, id);
     metadata.want(id);
+    // somebody is looking at this series: its pictures and the pages of its people are made ready (1.13.0)
+    if (opts.metadataBackground) {
+      metadata.keepPictures(id);
+      people.prefetch(id);
+    }
     const hide = hides(ctx.user);
     const progress = progressMap(db, ctx.user.id, [id]);
     const shelf = shelfIds(db, ctx.user.id);
@@ -1274,9 +1319,9 @@ export function createApp(opts: AppOptions) {
     const id = int(ctx.params.id, 'id');
     if (!/^(banner|poster|(character|staff|relation)-\d{1,3})$/.test(ctx.params.name)) throw new HttpError(404, 'No such picture');
     seriesOr404(ctx.user, id);
-    const img = await metadata.image(id, ctx.params.name);
+    const img = await metadata.image(id, ctx.params.name, sizeOf(ctx));
     if (!img) throw new HttpError(404, 'No such picture');
-    return sendBytes(ctx, img.data, img.type, 'private, max-age=2592000, immutable');
+    return sendKept(ctx, img);
   });
 
   /** What ManhuaScraper says about this series: still downloading, missing chapters, next release. Null when not connected. */
@@ -2002,6 +2047,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     for (const t of timers) clearInterval(t);
     lists.stop();
     metadata.stop();
+    people.stop();
   }
 
   return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, people, db, lists, close, setupCode: () => setupCode };

@@ -2,23 +2,46 @@
  * People and companies (1.9.0): their picture (or their initials on a stock in tone), a row in a list,
  * and the strip of matches in the Library's search. Tapping one opens their page (people/[id]).
  */
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, View } from 'react-native';
 
 import type { PersonBrief } from '@/lib/api';
 import { initialsOf, rolesLine } from '@/lib/people';
 import { useSession } from '@/lib/session';
 import { stockFor, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import { rememberPerson, warmPerson } from '@/lib/warm';
 
+import { Picture, useGone } from './Picture';
 import { Button } from './ui/button';
 import { Icon } from './ui/icon';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
 
 export const personHref = (id: number) => ({ pathname: '/people/[id]' as const, params: { id: String(id) } });
+
+/**
+ * Props of something that opens a person's page (1.13.0): their page is fetched the moment a finger or a
+ * pointer lands on it, before the tap is over, and what is known of them here (name, picture, roles) is
+ * kept, so the page opens on that at once.
+ */
+export function usePersonLink(p: PersonBrief | null | undefined): { onPress: () => void; onPressIn: () => void; onHoverIn: () => void } {
+  const { client } = useSession();
+  const id = p?.id;
+  const warm = () => {
+    if (p) rememberPerson(client, p);
+    if (id !== undefined) warmPerson(client, id);
+  };
+  return {
+    onPressIn: warm,
+    onHoverIn: warm,
+    onPress: () => {
+      if (id === undefined) return;
+      warm();
+      router.push(personHref(id));
+    },
+  };
+}
 
 /**
  * A person's picture, 4:5; a company's mark, square. Without a picture: their initials on a stock in tone
@@ -29,33 +52,30 @@ export function PersonPicture({
   size,
   round,
   className,
+  priority,
 }: {
   person: Pick<PersonBrief, 'id' | 'name' | 'kind' | 'image'>;
   /** Width in points; the height follows (4:5, or square for companies and `round`). */
   size: number;
   round?: boolean;
   className?: string;
+  /** The portrait that leads their page: loaded before the rest, the small copy shown meanwhile. */
+  priority?: 'high';
 }) {
   const { client } = useSession();
   const c = useColors();
-  const [failed, setFailed] = useState(false);
+  // a picture that could not be loaded (a new one, found by a later look-up, gets its own try)
+  const [gone, onGone] = useGone(person.image);
   const square = round || person.kind === 'company';
   const height = square ? size : Math.round(size * 1.25);
-  const showImage = !!person.image && !!client && !failed;
+  const showImage = !!person.image && !!client && !gone;
   return (
     <View
       className={cn('items-center justify-center overflow-hidden border-rule border-keyline', round ? 'rounded-full' : 'rounded-md', className)}
       style={{ width: size, height, backgroundColor: c.stock[stockFor(person.name)] }}>
       <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
       {showImage ? (
-        <Image
-          source={{ uri: client!.imageUrl(person.image!), cacheKey: client!.url(person.image!) }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={150}
-          onError={() => setFailed(true)}
-          accessibilityIgnoresInvertColors
-        />
+        <Picture path={person.image!} width={size} preview={priority === 'high'} priority={priority} onGone={onGone} />
       ) : (
         <Text
           className={cn('text-stock-foreground', person.kind === 'company' ? 'font-display' : 'font-heading')}
@@ -69,12 +89,13 @@ export function PersonPicture({
 
 /** One person in a list: picture, name, roles, how many series here. */
 export function PersonRow({ p, testID }: { p: PersonBrief; testID?: string }) {
+  const link = usePersonLink(p);
   return (
     <Pressable
       testID={testID ?? `person-${p.id}`}
       role="link"
       accessibilityLabel={`${p.name}, ${rolesLine(p)}`}
-      onPress={() => router.push(personHref(p.id))}
+      {...link}
       className={cn(
         'min-h-[64px] flex-row items-center gap-3 border-b-hairline border-border py-2.5 active:bg-accent',
         Platform.select({ web: 'cursor-pointer hover:bg-accent' }),
@@ -121,24 +142,26 @@ export function PeopleStrip({ people, total, query }: { people: PersonBrief[]; t
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 pr-4">
         {people.map((p) => (
-          <Pressable
-            key={p.id}
-            testID={`search-person-${p.id}`}
-            role="link"
-            onPress={() => router.push(personHref(p.id))}
-            className={cn('w-[72px] items-center gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
-            <PersonPicture person={p} size={56} round />
-            <View className="items-center">
-              <Text variant="caption-strong" numberOfLines={2} className="text-center">
-                {p.name}
-              </Text>
-              <Text variant="caption" numberOfLines={1} className="text-center text-muted-foreground">
-                {p.kind === 'company' ? 'Publisher' : p.author && p.artist ? 'Story, art' : p.author ? 'Story' : p.artist ? 'Art' : (p.roles[0] ?? '')}
-              </Text>
-            </View>
-          </Pressable>
+          <StripPerson key={p.id} p={p} />
         ))}
       </ScrollView>
     </View>
+  );
+}
+
+function StripPerson({ p }: { p: PersonBrief }) {
+  const link = usePersonLink(p);
+  return (
+    <Pressable testID={`search-person-${p.id}`} role="link" {...link} className={cn('w-[72px] items-center gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
+      <PersonPicture person={p} size={56} round />
+      <View className="items-center">
+        <Text variant="caption-strong" numberOfLines={2} className="text-center">
+          {p.name}
+        </Text>
+        <Text variant="caption" numberOfLines={1} className="text-center text-muted-foreground">
+          {p.kind === 'company' ? 'Publisher' : p.author && p.artist ? 'Story, art' : p.author ? 'Story' : p.artist ? 'Art' : (p.roles[0] ?? '')}
+        </Text>
+      </View>
+    </Pressable>
   );
 }

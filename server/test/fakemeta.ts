@@ -65,9 +65,13 @@ export async function fakeMeta(): Promise<FakeMeta> {
         return json(res, 200, { data: { Page: { staff: [...staff.values()].filter((x) => x.name.full.toLowerCase() === q) } } });
       }
       if (query.includes('Staff(id')) {
+        // one request asks for four pages of their works, each under its own name (p1 with their facts)
         calls.push(`anilist staff ${v.id}`);
         const hit = staff.get(Number(v.id));
-        return hit ? json(res, 200, { data: { Staff: hit } }) : json(res, 404, { data: { Staff: null }, errors: [{ message: 'Not Found.', status: 404 }] });
+        if (!hit) return json(res, 404, { data: { p1: null, p2: null, p3: null, p4: null }, errors: [{ message: 'Not Found.', status: 404 }] });
+        const edges = (hit.staffMedia?.edges ?? []) as AniMedia[];
+        const page = (n: number) => ({ id: hit.id, staffMedia: { edges: edges.slice((n - 1) * 25, n * 25) } });
+        return json(res, 200, { data: { p1: { ...hit, ...page(1) }, p2: page(2), p3: page(3), p4: page(4) } });
       }
       if (typeof v.q === 'string') {
         calls.push(`anilist search ${v.q}`);
