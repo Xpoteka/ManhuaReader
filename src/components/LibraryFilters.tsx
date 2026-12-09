@@ -4,7 +4,7 @@
  * its own page in the same sheet: My status, media, when the newest chapter came out, series status, type,
  * genres, tags, staff, studios and publishers. Only the values the library has, most common first. Filters
  * of different kinds all have to match; within one kind, any value does. A page slides in from the right and
- * goes back with the arrow, Escape, Android's back button or a swipe right that follows the finger (1.19.0).
+ * goes back with the arrow, Escape, Android's back button or a swipe right that follows the finger (1.20.0).
  */
 import { type ReactNode, useEffect, useMemo, useState, useTransition } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View, type ViewStyle } from 'react-native';
@@ -260,7 +260,7 @@ export function FilterSheet({
   const [limit, setLimit] = useState(FIRST);
   // the first page's height: a page with little on it is as tall, so the sheet doesn't jump down and up
   const [firstHeight, setFirstHeight] = useState(0);
-  // A page lies over the first page and slides (1.19.0): x is how far right of its place it is (0: open,
+  // A page lies over the first page and slides (1.20.0): x is how far right of its place it is (0: open,
   // the width: gone, AWAY while the first page shows). `under`: the first page shows beneath it, while a
   // page slides in, goes back or follows a finger.
   const still = useReducedMotion();

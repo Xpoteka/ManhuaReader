@@ -14,7 +14,7 @@ export function closeDuration(left: number, velocity: number) {
 }
 
 /**
- * Let go after a swipe right on a page of a sheet (1.19.0): back to the first page when the page went a third
+ * Let go after a swipe right on a page of a sheet (1.20.0): back to the first page when the page went a third
  * of the way across, or the finger was flicked right. Less springs the page back into place.
  */
 export function shouldGoBack(x: number, velocity: number, width: number) {

@@ -20,7 +20,7 @@ describe('swipe down on a sheet (1.11.0)', () => {
   });
 });
 
-describe('swipe right to go back a page in a sheet (1.19.0)', () => {
+describe('swipe right to go back a page in a sheet (1.20.0)', () => {
   test('a third of the way across goes back, less springs back', () => {
     expect(shouldGoBack(100, 0, 390)).toBe(false);
     expect(shouldGoBack(140, 0, 390)).toBe(true);

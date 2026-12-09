@@ -1,5 +1,5 @@
 /**
- * Swipe right to go back a page inside a sheet (1.19.0), on iOS and Android: a pan on the page that only
+ * Swipe right to go back a page inside a sheet (1.20.0), on iOS and Android: a pan on the page that only
  * takes a finger moving right, and moves the page with it. Let go a third of the way across or with a
  * flick and the page slides off the rest of the way; less and it springs back. Up and down stays with the
  * page's list and the sheet's swipe down. The web has its own version (SwipeBack.web.tsx) on touch events.

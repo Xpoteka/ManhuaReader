@@ -1,5 +1,5 @@
 /**
- * Swipe right to go back a page inside a sheet, in a phone's browser (1.19.0). Plain touch events on the page:
+ * Swipe right to go back a page inside a sheet, in a phone's browser (1.20.0). Plain touch events on the page:
  * a finger that starts out moving right takes the page, anything else is left to the browser (the list
  * scrolls) and to the sheet (swipe down). The page says `touch-action: pan-y`, so the browser never claims
  * a sideways finger for itself.
