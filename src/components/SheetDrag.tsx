@@ -76,6 +76,11 @@ export function SheetDrag({
   );
 }
 
+/** The sheet's list gesture, for another gesture inside the sheet that has to run alongside the list (SwipeBack). Null outside a bottom sheet. */
+export function useSheetScrollGesture() {
+  return useContext(SheetScrollCtx)?.native ?? null;
+}
+
 /** The part of a sheet that scrolls. Use it instead of ScrollView inside a sheet, so swipe down works from the list too. */
 export function SheetScroll({ style, ...props }: ScrollViewProps) {
   const ctx = useContext(SheetScrollCtx);

@@ -897,6 +897,64 @@ test('sheets on a phone: the list scrolls inside, a short pull springs back, a s
   await expect(page.getByTestId('sort-sheet')).toHaveCount(0);
 });
 
+/** A finger moving sideways from x0 to x1 at y; `hold` keeps it down at the end (phone project only). */
+async function swipeX(page: Page, y: number, x0: number, x1: number, { steps = 12, hold = false } = {}) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+  for (let i = 1; i <= steps; i++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 + ((x1 - x0) * i) / steps, y }] });
+    await page.waitForTimeout(16);
+  }
+  const up = () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  if (!hold) await up();
+  return up;
+}
+
+test('Filter pages on a phone: a swipe right goes back with the finger, a short one springs back', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'touch only');
+  await signIn(page);
+  await library(page, 'server');
+  await page.getByTestId('filters').click();
+  await expect(page.getByTestId('filter-sheet')).toBeVisible();
+  await page.waitForTimeout(400); // slid up
+  await page.getByTestId('filter-row-genres').click();
+  await expect(page.getByTestId('filter-page-title')).toHaveText('Genres');
+  await expect(page.getByTestId('filter-unread')).toHaveCount(0); // slid in, the first page is gone from under it
+  const sub = page.getByTestId('filter-page');
+  const home = (await sub.boundingBox())!;
+  const y = home.y + 120; // over the chips
+  // the page follows the finger, with the first page beneath it
+  const up = await swipeX(page, y, home.x + 30, home.x + 130, { hold: true });
+  expect((await sub.boundingBox())!.x).toBeGreaterThan(home.x + 60);
+  await expect(page.getByTestId('filter-row-genres')).toHaveCount(1);
+  await up(); // let go before a third of the way: back into place, still on Genres
+  await page.waitForTimeout(500);
+  expect(Math.round((await sub.boundingBox())!.x)).toBe(Math.round(home.x));
+  await expect(page.getByTestId('filter-page-title')).toHaveText('Genres');
+  await expect(page.getByTestId('filter-row-genres')).toHaveCount(0);
+  // far enough: back on the first page
+  await swipeX(page, y, home.x + 20, home.x + home.width * 0.7);
+  await expect(page.getByTestId('filter-page-title')).toHaveCount(0);
+  await expect(page.getByTestId('filter-row-genres')).toContainText('Any'); // the chips the finger crossed were not picked
+  // a quick flick goes back too
+  await page.getByTestId('filter-row-genres').click();
+  await expect(page.getByTestId('filter-page-title')).toHaveText('Genres');
+  await page.waitForTimeout(400);
+  await swipeX(page, y, home.x + 20, home.x + 80, { steps: 3 });
+  await expect(page.getByTestId('filter-page-title')).toHaveCount(0);
+  // up and down on a page is still the sheet's: a swipe down from the page's title closes the sheet
+  await page.getByTestId('filter-row-genres').click();
+  await expect(page.getByTestId('filter-page-title')).toHaveText('Genres');
+  await page.waitForTimeout(400);
+  const title = (await page.getByTestId('filter-page-title').boundingBox())!;
+  await swipe(page, title.x + 20, title.y + 10, title.y + 400);
+  await expect(page.getByTestId('filter-sheet')).toHaveCount(0);
+  // and it opens on its first page again
+  await page.getByTestId('filters').click();
+  await expect(page.getByTestId('filter-row-genres')).toBeVisible();
+  await expect(page.getByTestId('filter-page-title')).toHaveCount(0);
+});
+
 test('Library: sort, filters and the quick 18+ switch', async ({ page }, info) => {
   const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
   await api('/api/progress', { method: 'POST', body: { series_id: tower.id } }); // all read
