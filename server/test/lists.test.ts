@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
+import { openDb } from '../db.ts';
 import { normalizeTitle } from '../listsync.ts';
 import { fakeLists, type FakeLists } from './fakelists.ts';
 import { sidecar, writeJson } from './fixtures.ts';
@@ -31,6 +34,8 @@ beforeEach(async () => {
   sites.mal.token = 'mal-token';
   sites.al.redirect = null;
   sites.mal.redirect = null;
+  sites.al.others = [];
+  sites.mal.others = [];
   r = await readerServer({ trackerUrls: sites.urls });
   ({ admin, reader: alice } = await twoUsers(r));
   const s = await r.call('PUT', '/api/settings', {
@@ -55,6 +60,29 @@ async function link(service: 'anilist' | 'mal', token = alice, web = false) {
 }
 
 const lists = async (token = alice) => (await r.call('GET', '/api/lists', { token })).body as any[];
+/** As 1.18.0 apps ask: every linked account, not one row per site. */
+const accounts = async (token = alice) => (await r.call('GET', '/api/lists?accounts=1', { token })).body as any[];
+
+/** Another AniList account of the same reader: its own sign-in code, token and list. */
+function otherAl(name: string, list: FakeLists['al']['list'] = []) {
+  const o = { code: `code-${name}`, token: `token-${name}`, id: 100 + sites.al.others.length, name, list, saves: [] as Record<string, unknown>[] };
+  sites.al.others.push(o);
+  return o;
+}
+
+/** Signs in with `code` (which account the site says it is) and comes back; `content`: what the new account syncs. */
+async function linkAs(service: 'anilist' | 'mal', code: string, token = alice, content?: string, web = false) {
+  const start = await r.call('POST', `/api/lists/${service}/link`, { token, body: { web, content } });
+  assert.equal(start.status, 200, JSON.stringify(start.body));
+  const url = new URL(start.body.url);
+  if (service === 'mal') sites.mal.verifier = url.searchParams.get('code_challenge');
+  const back = await fetch(`${r.url}/api/lists/${service}/callback?code=${code}&state=${encodeURIComponent(url.searchParams.get('state')!)}`, {
+    redirect: 'manual',
+  });
+  const text = await back.text();
+  await r.app.lists.idle();
+  return { back, text };
+}
 
 describe('setting up', () => {
   test('admins register the apps; the redirect address is shown and the secret never comes back', async () => {
@@ -105,7 +133,7 @@ describe('linking', () => {
     assert.equal(url.searchParams.get('code_challenge_method'), 'plain');
     assert.ok(url.searchParams.get('code_challenge')!.length >= 43);
     assert.equal(back.status, 302);
-    assert.equal(back.headers.get('location'), '/settings/lists?list=mal&linked=1');
+    assert.equal(back.headers.get('location'), '/settings/lists?list=mal&linked=1&account=alice_mal');
     assert.equal((await lists()).find((x) => x.service === 'mal').account, 'alice_mal');
   });
 
@@ -713,6 +741,326 @@ describe('18+ series', () => {
     const s = await r.call('POST', '/api/lists/mal/sync', { token: admin });
     assert.equal(s.body.summary.skipped_adult, 1);
     assert.equal((await r.call('GET', '/api/library?scope=mine&all=true', { token: admin })).body.length, 0);
+  });
+});
+
+describe('several accounts of one site', () => {
+  test('a second AniList account is a link of its own, with its own list and choices', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'CURRENT', progress: 0, score: 0 }];
+    const alt = otherAl('alice_alt', [{ mediaId: 1004, status: 'PLANNING', progress: 0, score: 0 }]);
+    await link('anilist');
+    const second = await linkAs('anilist', alt.code);
+    assert.match(second.text, /Signed in as alice_alt/);
+    // Apps from before 1.18.0 keep seeing one row per site: the first account
+    const old = await lists();
+    assert.deepEqual(
+      old.map((x) => [x.service, x.account, x.accounts]),
+      [
+        ['anilist', 'alice_al', 2],
+        ['mal', null, 0],
+      ],
+    );
+    const all = await accounts();
+    assert.deepEqual(
+      all.map((x) => [x.service, x.account, x.linked]),
+      [
+        ['anilist', 'alice_al', true],
+        ['anilist', 'alice_alt', true],
+        ['mal', null, false],
+      ],
+    );
+    const [one, two] = all;
+    assert.ok(one.id && two.id && one.id !== two.id);
+    // Both lists came into the one library
+    const mine = (await r.call('GET', '/api/library?scope=mine&all=true', { token: alice })).body as { id: number }[];
+    assert.deepEqual(mine.map((s) => s.id).sort(), [3, 4]);
+    assert.deepEqual([one.entries, two.entries], [1, 2]); // the second one got Tower of Tests from the library too
+    assert.ok(alt.list.some((e) => e.mediaId === 1003));
+    // Choices are per account
+    const put = await r.call('PUT', `/api/lists/${two.id}`, { token: alice, body: { sync_progress: false } });
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    assert.deepEqual([put.body.id, put.body.account, put.body.sync_progress], [two.id, 'alice_alt', false]);
+    assert.equal((await accounts())[0].sync_progress, true);
+    await r.call('PUT', '/api/progress/30', { token: alice, body: { page: 3, pages: 4 } });
+    await r.app.lists.idle();
+    assert.equal(sites.al.list.find((e) => e.mediaId === 1003)!.progress, 1);
+    assert.equal(alt.list.find((e) => e.mediaId === 1003)!.progress, 0);
+    // One account's list, by its id
+    const held = (await r.call('GET', `/api/lists/${two.id}/entries`, { token: alice })).body;
+    assert.deepEqual(held.map((e: any) => e.remote_id).sort(), [1003, 1004]);
+    const synced = await r.call('POST', `/api/lists/${two.id}/sync`, { token: alice });
+    assert.deepEqual([synced.status, synced.body.account], [200, 'alice_alt']);
+    // Somebody else's link is not theirs to touch
+    assert.equal((await r.call('PUT', `/api/lists/${two.id}`, { token: admin, body: { sync_ratings: false } })).status, 404);
+    assert.equal((await r.call('POST', `/api/lists/${two.id}/sync`, { token: admin })).status, 404);
+    // Unlinking one leaves the other as it was
+    const gone = await r.call('DELETE', `/api/lists/${two.id}`, { token: alice });
+    assert.deepEqual([gone.body.account, gone.body.accounts], ['alice_al', 1]);
+    assert.deepEqual(
+      (await accounts()).map((x) => x.account),
+      ['alice_al', null],
+    );
+    assert.equal((r.app.db.prepare('SELECT COUNT(*) AS n FROM tracker_entries WHERE tracker_id = ?').get(one.id) as { n: number }).n, 1);
+    assert.equal((r.app.db.prepare('SELECT COUNT(*) AS n FROM tracker_entries WHERE tracker_id = ?').get(two.id) as { n: number }).n, 0);
+  });
+
+  test('signing in as an account that is linked already renews it and says so', async () => {
+    await link('anilist');
+    await r.call('PUT', '/api/lists/anilist', { token: alice, body: { sync_ratings: false } });
+    sites.al.token = 'al-token-renewed';
+    const again = await linkAs('anilist', 'al-code', alice, 'adult');
+    assert.match(again.text, /alice_al was linked already/);
+    assert.match(again.text, /sign out on AniList/);
+    const all = await accounts();
+    assert.deepEqual(
+      all.map((x) => [x.account, x.content, x.sync_ratings]),
+      [
+        ['alice_al', 'all', false], // its choices stay; "18+ only" was for a new account
+        [null, 'all', true],
+      ],
+    );
+    const rows = r.app.db.prepare('SELECT access_token FROM trackers').all() as { access_token: string }[];
+    assert.deepEqual(
+      rows.map((x) => x.access_token),
+      ['al-token-renewed'],
+    );
+    // In the browser the way back says so too
+    const web = await linkAs('anilist', 'al-code', alice, undefined, true);
+    assert.equal(web.back.headers.get('location'), '/settings/lists?list=anilist&linked=1&account=alice_al&again=1');
+  });
+
+  test('a second MyAnimeList account, pasted in: the answer is that account', async () => {
+    await r.call('PUT', '/api/settings', { token: admin, body: { mal_redirect_url: 'https://example.com/back' } });
+    sites.mal.others.push({ code: 'code-mal-2', token: 'mal-token-2nd', id: 56, name: 'alice_mal2', list: [], saves: [] });
+    const first = await r.call('POST', '/api/lists/mal/link', { token: alice, body: {} });
+    sites.mal.verifier = new URL(first.body.url).searchParams.get('code_challenge');
+    const one = await r.call('POST', '/api/lists/mal/finish', { token: alice, body: { input: 'mal-code' } });
+    assert.deepEqual([one.status, one.body.account, one.body.again], [200, 'alice_mal', false]);
+    await r.app.lists.idle();
+    const start = await r.call('POST', `/api/lists/${one.body.id}/link`, { token: alice, body: { content: 'adult' } }); // by the first one's id works too
+    sites.mal.verifier = new URL(start.body.url).searchParams.get('code_challenge');
+    const two = await r.call('POST', '/api/lists/mal/finish', { token: alice, body: { input: 'code-mal-2' } });
+    assert.deepEqual([two.status, two.body.account, two.body.again, two.body.content, two.body.accounts], [200, 'alice_mal2', false, 'adult', 2]);
+    await r.app.lists.idle();
+    assert.equal((await r.call('POST', '/api/lists/mal/link', { token: alice, body: { content: 'everything' } })).status, 400);
+  });
+
+  test('an entry picked by hand for one account counts for the other account of that site', async () => {
+    const alt = otherAl('alice_alt');
+    await link('anilist');
+    await linkAs('anilist', alt.code);
+    const [one, two] = await accounts();
+    // Paged Saga: the library only knows its MyAnimeList id; the reader picks it on the first account
+    let t = (await r.call('PUT', `/api/series/2/lists/${one.id}?accounts=1`, { token: alice, body: { remote_id: 1002 } })).body;
+    await r.app.lists.idle();
+    assert.deepEqual(
+      t.lists.map((x: any) => [x.id, x.account, x.remote_id]),
+      [
+        [one.id, 'alice_al', 1002],
+        [two.id, 'alice_alt', 1002],
+        [null, null, 2002],
+      ],
+    );
+    assert.ok(sites.al.list.some((e) => e.mediaId === 1002));
+    assert.ok(alt.list.some((e) => e.mediaId === 1002)); // sent to the other account as well
+    await r.call('POST', `/api/lists/${two.id}/sync`, { token: alice });
+    t = (await r.call('GET', '/api/series/2/lists?accounts=1', { token: alice })).body;
+    assert.deepEqual([t.lists[1].on_list, t.lists[1].matched_by], [true, 'sibling']);
+    // Without ?accounts=1: one row per site, as before
+    t = (await r.call('GET', '/api/series/2/lists', { token: alice })).body;
+    assert.deepEqual(
+      t.lists.map((x: any) => x.service),
+      ['anilist', 'mal'],
+    );
+  });
+});
+
+describe('an account for 18+ series only', () => {
+  beforeEach(async () => {
+    await r.call('PUT', '/api/settings', { token: admin, body: { show_adult_default: true } });
+  });
+
+  test('one account without 18+, one with only 18+: each series syncs with the account it belongs on', async () => {
+    sites.al.list = [{ mediaId: 1003, status: 'CURRENT', progress: 0, score: 0 }];
+    const spicy = otherAl('owner_spicy', [
+      { mediaId: 1001, status: 'CURRENT', progress: 0, score: 90 }, // Night Garden: 18+ in the library
+      { mediaId: 1666, status: 'CURRENT', progress: 3, score: 0 }, // 18+ on AniList, not on the server
+      { mediaId: 1004, status: 'PLANNING', progress: 0, score: 0 }, // Waiting: not 18+
+    ]);
+    // What each account is for is said when linking, so the first sync already keeps to it
+    await linkAs('anilist', 'al-code', admin, 'safe');
+    await linkAs('anilist', spicy.code, admin, 'adult');
+    const [main, adult] = await accounts(admin);
+    assert.deepEqual([main.content, main.sync_adult, adult.content, adult.sync_adult], ['safe', false, 'adult', true]);
+    const mine = (await r.call('GET', '/api/library?scope=mine&all=true', { token: admin })).body as { id: number }[];
+    assert.deepEqual(mine.map((s) => s.id).sort(), [1, 3]); // Waiting stays out: the 18+ account's other series are left alone
+    assert.equal(adult.last_summary.skipped_other, 1);
+    assert.equal(adult.last_summary.skipped_adult, 0);
+    assert.deepEqual([adult.entries, adult.unmatched], [2, 1]); // Waiting isn't counted; Spicy Elsewhere is missing here
+    assert.equal((await r.call('GET', '/api/series/1', { token: admin })).body.my_rating, 90);
+    // Nothing of the library went onto the wrong account
+    assert.ok(!spicy.saves.some((x) => x.mediaId === 1003));
+    assert.ok(!sites.al.saves.some((x) => x.mediaId === 1001));
+    // Reading: each series moves on its own account only
+    await r.call('PUT', '/api/progress/10', { token: admin, body: { page: 1, pages: 2 } });
+    await r.call('PUT', '/api/progress/30', { token: admin, body: { page: 3, pages: 4 } });
+    await r.app.lists.idle();
+    assert.equal(spicy.list.find((e) => e.mediaId === 1001)!.progress, 1);
+    assert.equal(sites.al.list.find((e) => e.mediaId === 1003)!.progress, 1);
+    assert.ok(!spicy.list.some((e) => e.mediaId === 1003));
+    assert.ok(!sites.al.list.some((e) => e.mediaId === 1001));
+    // A series page says which account it syncs with
+    const night = (await r.call('GET', '/api/series/1/lists?accounts=1', { token: admin })).body.lists;
+    assert.deepEqual(
+      night.slice(0, 2).map((x: any) => [x.account, x.left_out, x.on_list]),
+      [
+        ['alice_al', 'adult', false],
+        ['owner_spicy', null, true],
+      ],
+    );
+    const tower = (await r.call('GET', '/api/series/3/lists?accounts=1', { token: admin })).body.lists;
+    assert.deepEqual(
+      tower.slice(0, 2).map((x: any) => [x.account, x.left_out, x.adult_off, x.on_list]),
+      [
+        ['alice_al', null, false, true],
+        ['owner_spicy', 'other', true, false],
+      ],
+    );
+    // A series added to the library goes on the account it belongs on
+    await r.call('PUT', '/api/shelf/4', { token: admin });
+    await r.app.lists.idle();
+    assert.ok(sites.al.list.some((e) => e.mediaId === 1004));
+    assert.ok(!spicy.saves.some((x) => x.mediaId === 1004));
+    // Everything after all: what was left out counts as first seen
+    const put = await r.call('PUT', `/api/lists/${adult.id}`, { token: admin, body: { content: 'all' } });
+    assert.deepEqual([put.body.content, put.body.sync_adult], ['all', true]);
+    const s = await r.call('POST', `/api/lists/${adult.id}/sync`, { token: admin });
+    assert.equal(s.body.summary.skipped_other, 0);
+    assert.equal(s.body.entries, 4); // Tower of Tests was put on it too
+    assert.ok(spicy.list.some((e) => e.mediaId === 1003));
+  });
+
+  test('the switch of older apps still means with or without 18+, and leaves "18+ only" alone when it says the same', async () => {
+    await link('anilist', admin);
+    const [one] = await accounts(admin);
+    let put = await r.call('PUT', '/api/lists/anilist', { token: admin, body: { sync_adult: false } });
+    assert.equal(put.body.content, 'safe');
+    put = await r.call('PUT', '/api/lists/anilist', { token: admin, body: { sync_adult: true } });
+    assert.equal(put.body.content, 'all');
+    put = await r.call('PUT', `/api/lists/${one.id}`, { token: admin, body: { content: 'adult' } });
+    assert.deepEqual([put.body.content, put.body.sync_adult], ['adult', true]);
+    put = await r.call('PUT', '/api/lists/anilist', { token: admin, body: { sync_adult: true, sync_ratings: false } }); // an older app saving another switch
+    assert.deepEqual([put.body.content, put.body.sync_ratings], ['adult', false]);
+    assert.equal((await r.call('PUT', `/api/lists/${one.id}`, { token: admin, body: { content: 'none' } })).status, 400);
+  });
+
+  test('on an 18+ only account, a series only the site calls 18+ still counts as 18+', async () => {
+    await r.call('PUT', '/api/series/1/adult', { token: admin, body: { adult: false } }); // the library doesn't know
+    sites.mal.list = [{ id: 1111, status: 'reading', num_chapters_read: 1, score: 0 }];
+    const start = await r.call('POST', '/api/lists/mal/link', { token: admin, body: { content: 'adult' } });
+    const url = new URL(start.body.url);
+    sites.mal.verifier = url.searchParams.get('code_challenge');
+    await (await fetch(`${r.url}/api/lists/mal/callback?code=mal-code&state=${url.searchParams.get('state')}`)).text();
+    await r.app.lists.idle();
+    const [, mal] = await accounts(admin);
+    assert.deepEqual([mal.content, mal.entries, mal.last_summary.added, mal.last_summary.read_here], ['adult', 1, 1, 1]);
+  });
+});
+
+describe('upgrading from before 1.18.0', () => {
+  test('links and what their lists held are kept, each under its own id', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'mr-lists-')), 'reader.db');
+    const old = openDb(path, 11);
+    old
+      .prepare(
+        "INSERT INTO users (id, username, role, created_at) VALUES (1, 'owner', 'admin', '2026-12-01T00:00:00Z'), (2, 'alice', 'reader', '2026-12-01T00:00:00Z')",
+      )
+      .run();
+    old
+      .prepare(
+        `INSERT INTO trackers (user_id, service, remote_user_id, remote_name, access_token, refresh_token, import_statuses, sync_ratings, sync_adult, linked_at, last_sync_at)
+         VALUES (1, 'mal', '55', 'owner_mal', 'tok-mal', 'ref-mal', 'reading', 0, 1, '2026-12-06T22:56:00Z', '2026-12-09T10:00:00Z'),
+                (1, 'anilist', '77', 'owner_al', 'tok-al', NULL, 'reading,planning', 1, 0, '2026-12-06T22:55:00Z', NULL),
+                (2, 'anilist', '78', 'alice_al', 'tok-alice', NULL, 'reading', 1, 1, '2026-12-07T08:00:00Z', NULL)`,
+      )
+      .run();
+    old
+      .prepare(
+        `INSERT INTO tracker_entries (user_id, service, remote_id, series_id, matched_by, title, status, progress, score, local_score, imported, synced_at, adult)
+         VALUES (1, 'anilist', 1003, 3, 'id', 'Tower of Tests', 'reading', 2, 80, 80, 1, '2026-12-09T10:00:00Z', 0),
+                (1, 'anilist', -2, NULL, 'manual', '', NULL, 0, NULL, NULL, 0, '2026-12-09T10:00:00Z', 0),
+                (1, 'mal', 3003, 3, 'title', 'Tower of Tests', 'reading', 2, 80, 80, 1, '2026-12-09T10:00:00Z', 0),
+                (2, 'anilist', 1003, 3, 'id', 'Tower of Tests', 'planning', 0, NULL, NULL, 1, '2026-12-09T10:00:00Z', 0)`,
+      )
+      .run();
+    old.close();
+    const db = openDb(path);
+    const links = db
+      .prepare(
+        'SELECT id, user_id, service, remote_name, access_token, refresh_token, import_statuses, sync_ratings, sync_adult, only_adult, last_sync_at FROM trackers ORDER BY id',
+      )
+      .all();
+    assert.deepEqual(
+      links.map((l: any) => ({ ...l })),
+      [
+        {
+          id: 1,
+          user_id: 1,
+          service: 'anilist',
+          remote_name: 'owner_al',
+          access_token: 'tok-al',
+          refresh_token: null,
+          import_statuses: 'reading,planning',
+          sync_ratings: 1,
+          sync_adult: 0,
+          only_adult: 0,
+          last_sync_at: null,
+        },
+        {
+          id: 2,
+          user_id: 1,
+          service: 'mal',
+          remote_name: 'owner_mal',
+          access_token: 'tok-mal',
+          refresh_token: 'ref-mal',
+          import_statuses: 'reading',
+          sync_ratings: 0,
+          sync_adult: 1,
+          only_adult: 0,
+          last_sync_at: '2026-12-09T10:00:00Z',
+        },
+        {
+          id: 3,
+          user_id: 2,
+          service: 'anilist',
+          remote_name: 'alice_al',
+          access_token: 'tok-alice',
+          refresh_token: null,
+          import_statuses: 'reading',
+          sync_ratings: 1,
+          sync_adult: 1,
+          only_adult: 0,
+          last_sync_at: null,
+        },
+      ],
+    );
+    const held = db
+      .prepare('SELECT tracker_id, user_id, remote_id, series_id, matched_by, status, progress, score FROM tracker_entries ORDER BY tracker_id, remote_id')
+      .all();
+    assert.deepEqual(
+      held.map((e: any) => Object.values(e)),
+      [
+        [1, 1, -2, null, 'manual', null, 0, null],
+        [1, 1, 1003, 3, 'id', 'reading', 2, 80],
+        [2, 1, 3003, 3, 'title', 'reading', 2, 80],
+        [3, 2, 1003, 3, 'id', 'planning', 0, null],
+      ],
+    );
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name LIKE '%_old'").get()!.n, 0);
+    // Removing a reader still takes their links and entries along
+    db.prepare('DELETE FROM users WHERE id = 2').run();
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM tracker_entries WHERE tracker_id = 3').get() as { n: number }).n, 0);
+    db.close();
   });
 });
 

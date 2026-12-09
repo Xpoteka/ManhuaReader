@@ -1,7 +1,8 @@
 /**
- * Settings, Lists: the reader's own AniList and MyAnimeList. Linking goes through the site's own sign-in
- * page (ManhuaReader never sees that password); after that the server syncs every hour, and right away
- * after reading, rating or adding to the library.
+ * Settings, Lists: the reader's own AniList and MyAnimeList accounts, as many of each as they like (1.18.0),
+ * each with its own choices: say one account for everything but 18+, another for 18+ only. Linking goes
+ * through the site's own sign-in page (ManhuaReader never sees that password); after that the server syncs
+ * every 15 minutes, and right away after reading, rating or adding to the library.
  */
 import { useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
@@ -13,19 +14,24 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
+import { Segmented } from '@/components/ui/segmented';
 import { Switch } from '@/components/ui/switch';
 import { Text } from '@/components/ui/text';
-import type { ListEntry, ListLink, ListService, ListStatus } from '@/lib/api';
-import { LIST_STATUSES, linkLine, scoreText, statusLabel, summaryText } from '@/lib/lists';
+import type { ListContent, ListEntry, ListLink, ListService, ListStatus } from '@/lib/api';
+import { LIST_CONTENTS, LIST_STATUSES, accountName, contentOf, linkLine, listRef, scoreText, statusLabel, summaryText } from '@/lib/lists';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 
 type Note = { text: string; error: boolean } | null;
 
+const siteName = (s: string) => (s === 'mal' ? 'MyAnimeList' : 'AniList');
+/** The same account, whether the server knows ids (1.18.0) or not. */
+const same = (a: ListLink, b: ListLink) => (a.id != null && b.id != null ? a.id === b.id : a.service === b.service);
+
 /** `always`: on its own page, say so when there is nothing to link, instead of showing nothing. */
 export function ListsSettings({ always }: { always?: boolean } = {}) {
   const { client, handleError } = useSession();
-  const params = useLocalSearchParams<{ list?: string; linked?: string }>();
+  const params = useLocalSearchParams<{ list?: string; linked?: string; account?: string; again?: string }>();
   const [links, setLinks] = useState<ListLink[] | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -35,7 +41,9 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
   } | null>(null);
   const [ask, dialog] = useConfirm();
   // The site the reader went to allow ManhuaReader on, while they paste what it gave them.
-  const [pasting, setPasting] = useState<{ service: ListService; input: string } | null>(null);
+  const [pasting, setPasting] = useState<{ service: ListService; input: string; content?: ListContent } | null>(null);
+  // Linking another account of a site: what it will sync, picked before going to the site.
+  const [adding, setAdding] = useState<{ service: ListService; content: ListContent } | null>(null);
 
   const load = useCallback(() => {
     client
@@ -48,15 +56,14 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
   // Back from the site's sign-in page: in the browser the server sends us to /settings/lists?list=…; apps just come back.
   const backFrom = params.list === 'anilist' || params.list === 'mal' ? params.list : null;
   const backNote: Note = backFrom
-    ? params.linked === '1'
-      ? {
-          text: `${backFrom === 'mal' ? 'MyAnimeList' : 'AniList'} is linked. Your list is coming over now.`,
-          error: false,
-        }
-      : {
-          text: `${backFrom === 'mal' ? 'MyAnimeList' : 'AniList'} isn't linked. Try again.`,
-          error: true,
-        }
+    ? params.linked !== '1'
+      ? { text: `${siteName(backFrom)} isn't linked. Try again.`, error: true }
+      : params.again === '1'
+        ? { text: againText(siteName(backFrom), params.account), error: true }
+        : {
+            text: `${siteName(backFrom)} is linked${params.account ? ` as ${params.account}` : ''}. Your list is coming over now.`,
+            error: false,
+          }
     : null;
   useEffect(() => {
     if (!backFrom) return;
@@ -82,7 +89,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     );
   }
 
-  const replace = (l: ListLink) => setLinks((cur) => (cur ?? []).map((x) => (x.service === l.service ? l : x)));
+  const replace = (l: ListLink) => setLinks((cur) => (cur ?? []).map((x) => (same(x, l) ? l : x)));
 
   async function run(what: string, fn: () => Promise<string | null>) {
     setBusy(what);
@@ -98,7 +105,8 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     }
   }
 
-  const link = (s: ListService) => {
+  /** Sends the reader to the site to allow ManhuaReader. `content`: what a new account syncs. */
+  const link = (s: ListService, content?: ListContent) => {
     const web = Platform.OS === 'web';
     const paste = !!links.find((x) => x.service === s)?.paste;
     // A tab opened right away, before the server answers, so the browser doesn't block it; this page keeps the paste box.
@@ -106,13 +114,14 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     return run(`link-${s}`, async () => {
       let start;
       try {
-        start = await client!.linkList(s, web);
+        start = await client!.linkList(s, web, content);
       } catch (e) {
         tab?.close();
         throw e;
       }
-      const name = start.paste ? links.find((x) => x.service === s)?.name : null;
-      if (start.paste) setPasting({ service: s, input: '' });
+      const name = start.paste ? siteName(s) : null;
+      if (start.paste) setPasting({ service: s, input: '', content });
+      setAdding(null);
       if (web && !start.paste) {
         window.location.assign(start.url);
         return null;
@@ -127,34 +136,35 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     });
   };
 
-  const finish = (s: ListService, input: string) =>
+  const finish = (s: ListService, input: string, content?: ListContent) =>
     run(`finish-${s}`, async () => {
-      const l = await client!.finishList(s, input);
-      replace(l);
+      const l = await client!.finishList(s, input, content);
       setPasting(null);
+      load();
       setTimeout(load, 2500); // the first sync runs in the background
+      if (l.again) throw new Error(againText(l.name, l.account));
       return `${l.name} is linked as ${l.account}. Your list is coming over now.`;
     });
 
-  const sync = (l: ListLink) =>
-    run(`sync-${l.service}`, async () => {
-      const r = await client!.syncList(l.service);
+  const sync = (l: ListLink, label: string) =>
+    run(`sync-${listRef(l)}`, async () => {
+      const r = await client!.syncList(listRef(l));
       replace(r);
-      return `${l.name}: ${summaryText(r.summary, l.name)}`;
+      return `${label}: ${summaryText(r.summary, l.name)}`;
     });
 
-  async function unlink(l: ListLink) {
+  async function unlink(l: ListLink, label: string) {
     const ok = await ask({
-      title: `Unlink ${l.name}?`,
+      title: `Unlink ${label}?`,
       text: `Nothing changes on ${l.name} or in your library here; they just stop syncing.`,
       ok: 'Unlink',
       destructive: true,
     });
-    if (ok) await run(`unlink-${l.service}`, async () => (replace(await client!.unlinkList(l.service)), null));
+    if (ok) await run(`unlink-${listRef(l)}`, async () => (await client!.unlinkList(listRef(l)), load(), null));
   }
 
   const change = (l: ListLink, body: Parameters<NonNullable<typeof client>['updateList']>[1]) =>
-    run(`set-${l.service}`, async () => (replace(await client!.updateList(l.service, body)), null));
+    run(`set-${listRef(l)}`, async () => (replace(await client!.updateList(listRef(l), body)), null));
 
   function toggleStatus(l: ListLink, s: ListStatus) {
     const next = l.import_statuses.includes(s) ? l.import_statuses.filter((x) => x !== s) : [...l.import_statuses, s];
@@ -162,178 +172,265 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     void change(l, { import_statuses: next });
   }
 
-  async function showMissing(l: ListLink) {
-    setMissing({ name: l.name, entries: null });
+  function setContent(l: ListLink, c: ListContent) {
+    replace({ ...l, content: l.content ? c : undefined, sync_adult: c !== 'safe' });
+    // A server before 1.18.0 only has the 18+ switch.
+    void change(l, l.content ? { content: c } : { sync_adult: c !== 'safe' });
+  }
+
+  async function showMissing(l: ListLink, label: string) {
+    setMissing({ name: label, entries: null });
     try {
-      const entries = await client!.listEntries(l.service, 'unmatched');
-      setMissing({ name: l.name, entries });
+      const entries = await client!.listEntries(listRef(l), 'unmatched');
+      setMissing({ name: label, entries });
     } catch (e) {
       setMissing(null);
       setNote({ text: handleError(e), error: true });
     }
   }
 
+  // One block per site: its accounts (or the Link button), then linking another one.
+  const sites = [...new Set(links.map((l) => l.service))].map((service) => ({ service, rows: links.filter((l) => l.service === service) }));
+
   return (
     <SettingsCard
       title="Lists"
       testID="lists-settings"
-      description="Link your own AniList or MyAnimeList. Series saved there come into your library, and chapters read and ratings go both ways, every hour and right after you read.">
-      {links.map((l, i) => (
-        <View key={l.service} testID={`list-${l.service}`} className={cn('gap-1 py-3', i < links.length - 1 && 'border-b-hairline border-border')}>
-          <View className="flex-row items-center gap-3">
-            <View className="min-w-0 flex-1 gap-0.5">
-              <Text variant="ui-strong">{l.name}</Text>
-              <Text variant="caption" className="text-muted-foreground" testID={`list-${l.service}-status`}>
-                {linkLine(l)}
-              </Text>
-            </View>
-            {l.linked ? (
-              <>
+      description="Link your own AniList or MyAnimeList, more than one account each if you like. Series saved there come into your library, and chapters read and ratings go both ways, every 15 minutes and right after you read.">
+      {sites.map(({ service, rows }, si) => {
+        const linked = rows.filter((l) => l.linked);
+        const site = rows[0];
+        const several = linked.length > 1;
+        const pasteHere = pasting?.service === service;
+        const addingHere = adding?.service === service;
+        return (
+          <View key={service} testID={`list-${service}`} className={cn('gap-1 py-3', si < sites.length - 1 && 'border-b-hairline border-border')}>
+            {!linked.length ? (
+              <View className="flex-row items-center gap-3">
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text variant="ui-strong">{site.name}</Text>
+                  <Text variant="caption" className="text-muted-foreground" testID={`list-${service}-status`}>
+                    {linkLine(site)}
+                  </Text>
+                </View>
                 <Button
-                  testID={`list-${l.service}-sync`}
-                  title="Sync now"
-                  icon="refresh"
+                  testID={`list-${service}-link`}
+                  title="Link"
+                  icon="link"
                   variant="outline"
                   size="sm"
-                  busy={busy === `sync-${l.service}`}
-                  onPress={() => void sync(l)}
+                  disabled={!site.available}
+                  busy={busy === `link-${service}`}
+                  onPress={() => void link(service)}
                 />
-                <Button testID={`list-${l.service}-unlink`} title="Unlink" variant="ghost" size="sm" onPress={() => void unlink(l)} />
-              </>
-            ) : (
-              <Button
-                testID={`list-${l.service}-link`}
-                title="Link"
-                icon="link"
-                variant="outline"
-                size="sm"
-                disabled={!l.available}
-                busy={busy === `link-${l.service}`}
-                onPress={() => void link(l.service)}
-              />
-            )}
-          </View>
-          {pasting?.service === l.service && !l.linked ? (
-            <View className="gap-2 pt-1" testID={`list-${l.service}-paste`}>
-              <Text variant="caption" className="text-muted-foreground">
-                After allowing ManhuaReader on {l.name}, copy the address of the page you land on (even if it does not open), or the code {l.name} shows.
-              </Text>
-              <Input
-                testID={`list-${l.service}-paste-input`}
-                icon="link"
-                value={pasting.input}
-                onChangeText={(v) => setPasting({ service: l.service, input: v })}
-                placeholder={l.service === 'anilist' ? 'Address, code or token' : 'Address or code'}
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <View className="flex-row flex-wrap gap-2">
-                <Button
-                  testID={`list-${l.service}-finish`}
-                  title="Finish linking"
-                  size="sm"
-                  disabled={!pasting.input.trim()}
-                  busy={busy === `finish-${l.service}`}
-                  onPress={() => void finish(l.service, pasting.input)}
-                />
-                <Button title="Cancel" variant="ghost" size="sm" onPress={() => setPasting(null)} />
               </View>
-            </View>
-          ) : null}
-          {!l.linked && l.paste && pasting?.service !== l.service && l.available ? (
-            <View className="flex-row">
-              <Button
-                testID={`list-${l.service}-have-code`}
-                title="I already have the address or code"
-                variant="link"
-                size="sm"
-                onPress={() => setPasting({ service: l.service, input: '' })}
-              />
-            </View>
-          ) : null}
-          {l.linked && l.last_error ? (
-            <View className="flex-row flex-wrap items-center gap-2">
-              <Text variant="ui" className="text-destructive">
-                {l.last_error}
-              </Text>
-              {/ended/.test(l.last_error) ? <Button title="Link again" variant="link" size="sm" onPress={() => void link(l.service)} /> : null}
-            </View>
-          ) : null}
-          {l.linked ? (
-            <>
-              {l.last_summary ? (
-                <Text variant="caption" className="text-muted-foreground">
-                  Last sync: {summaryText(l.last_summary, l.name)} {l.entries} on your list.
-                </Text>
-              ) : null}
-              {l.unmatched ? (
-                <View className="flex-row flex-wrap items-center gap-x-2">
-                  <Text variant="caption" className="text-muted-foreground">
-                    {l.unmatched} {l.unmatched === 1 ? "isn't" : "aren't"} on this server yet.
-                  </Text>
-                  <Button testID={`list-${l.service}-missing`} title="Show" variant="link" size="sm" onPress={() => void showMissing(l)} />
-                </View>
-              ) : null}
-              <SettingRow title="Bring into my library" description="Series with these statuses there come into your library once." below>
-                {LIST_STATUSES.map((s) => {
-                  const on = l.import_statuses.includes(s.value);
-                  return (
+            ) : null}
+            {linked.map((l, i) => {
+              // The first account keeps the site's own test ids (list-anilist-sync ...), as before several accounts.
+              const p = i === 0 ? `list-${service}` : `list-${service}-${i + 1}`;
+              const label = accountName(l, several);
+              const content = contentOf(l);
+              const choices = l.content ? LIST_CONTENTS : LIST_CONTENTS.filter((c) => c.value !== 'adult');
+              return (
+                <View key={listRef(l)} testID={`${p}-account`} className={cn('gap-1', i > 0 && 'mt-2 border-t-hairline border-border pt-3')}>
+                  <View className="flex-row items-center gap-3">
+                    <View className="min-w-0 flex-1 gap-0.5">
+                      <View className="flex-row flex-wrap items-center gap-x-2">
+                        <Text variant="ui-strong">{l.name}</Text>
+                        {content !== 'all' ? (
+                          <Text variant="caption-strong" className="text-seal" testID={`${p}-content-tag`}>
+                            {content === 'adult' ? 'Only 18+' : 'No 18+'}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Text variant="caption" className="text-muted-foreground" testID={`${p}-status`}>
+                        {linkLine(l)}
+                      </Text>
+                    </View>
                     <Button
-                      key={s.value}
-                      testID={`list-${l.service}-import-${s.value}`}
+                      testID={`${p}-sync`}
+                      title="Sync now"
+                      icon="refresh"
+                      variant="outline"
                       size="sm"
-                      variant={on ? 'default' : 'outline'}
-                      accessibilityState={{ selected: on }}
-                      icon={on ? 'check' : undefined}
-                      title={s.label}
-                      onPress={() => toggleStatus(l, s.value)}
+                      busy={busy === `sync-${listRef(l)}`}
+                      onPress={() => void sync(l, label)}
                     />
-                  );
-                })}
-              </SettingRow>
-              <SettingRow title="Chapters read" description="Whichever side is further wins. Nothing is ever marked unread.">
-                <Switch
-                  testID={`list-${l.service}-progress`}
-                  label="Sync chapters read"
-                  value={l.sync_progress}
-                  onValueChange={(v) => void change(l, { sync_progress: v })}
+                    <Button testID={`${p}-unlink`} title="Unlink" variant="ghost" size="sm" onPress={() => void unlink(l, label)} />
+                  </View>
+                  {l.last_error ? (
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      <Text variant="ui" className="text-destructive">
+                        {l.last_error}
+                      </Text>
+                      {/ended/.test(l.last_error) ? <Button title="Link again" variant="link" size="sm" onPress={() => void link(service)} /> : null}
+                    </View>
+                  ) : null}
+                  {l.last_summary ? (
+                    <Text variant="caption" className="text-muted-foreground">
+                      Last sync: {summaryText(l.last_summary, l.name)} {l.entries} on your list.
+                    </Text>
+                  ) : null}
+                  {l.unmatched ? (
+                    <View className="flex-row flex-wrap items-center gap-x-2">
+                      <Text variant="caption" className="text-muted-foreground">
+                        {l.unmatched} {l.unmatched === 1 ? "isn't" : "aren't"} on this server yet.
+                      </Text>
+                      <Button testID={`${p}-missing`} title="Show" variant="link" size="sm" onPress={() => void showMissing(l, label)} />
+                    </View>
+                  ) : null}
+                  <SettingRow title="Bring into my library" description="Series with these statuses there come into your library once." below>
+                    {LIST_STATUSES.map((s) => {
+                      const on = l.import_statuses.includes(s.value);
+                      return (
+                        <Button
+                          key={s.value}
+                          testID={`${p}-import-${s.value}`}
+                          size="sm"
+                          variant={on ? 'default' : 'outline'}
+                          accessibilityState={{ selected: on }}
+                          icon={on ? 'check' : undefined}
+                          title={s.label}
+                          onPress={() => toggleStatus(l, s.value)}
+                        />
+                      );
+                    })}
+                  </SettingRow>
+                  {l.sync_adult !== undefined ? (
+                    <SettingRow title="18+ series" description={LIST_CONTENTS.find((c) => c.value === content)!.text} below>
+                      <Segmented
+                        size="sm"
+                        label="What syncs with this account"
+                        value={content}
+                        options={choices.map((c) => ({ value: c.value, label: c.label, testID: `${p}-content-${c.value}` }))}
+                        onChange={(c) => c !== content && setContent(l, c)}
+                      />
+                    </SettingRow>
+                  ) : null}
+                  <SettingRow title="Chapters read" description="Whichever side is further wins. Nothing is ever marked unread.">
+                    <Switch
+                      testID={`${p}-progress`}
+                      label="Sync chapters read"
+                      value={l.sync_progress}
+                      onValueChange={(v) => void change(l, { sync_progress: v })}
+                    />
+                  </SettingRow>
+                  <SettingRow title="Ratings" description="Your rating of a series, on its page here.">
+                    <Switch testID={`${p}-ratings`} label="Sync ratings" value={l.sync_ratings} onValueChange={(v) => void change(l, { sync_ratings: v })} />
+                  </SettingRow>
+                  <SettingRow
+                    title={`Keep my library on ${label}`}
+                    description="Series you add here, or start reading, go on the list too. Taken out here, they come off the list, or are marked Dropped if you read some. Completed ones stay."
+                    last>
+                    <Switch
+                      testID={`${p}-add`}
+                      label={`Keep my library on ${label}`}
+                      value={l.add_to_list}
+                      onValueChange={(v) => void change(l, { add_to_list: v })}
+                    />
+                  </SettingRow>
+                </View>
+              );
+            })}
+            {/* Another account of this site (servers from 1.18.0 on: they give each account an id). */}
+            {linked.length && linked[0].id != null && site.available && !addingHere && !pasteHere ? (
+              <View className="flex-row pt-1">
+                <Button
+                  testID={`list-${service}-another`}
+                  title={`Link another ${site.name} account`}
+                  icon="plus"
+                  variant="outline"
+                  size="sm"
+                  onPress={() => setAdding({ service, content: linked.some((l) => contentOf(l) !== 'adult') ? 'adult' : 'safe' })}
                 />
-              </SettingRow>
-              <SettingRow title="Ratings" description="Your rating of a series, on its page here.">
-                <Switch
-                  testID={`list-${l.service}-ratings`}
-                  label="Sync ratings"
-                  value={l.sync_ratings}
-                  onValueChange={(v) => void change(l, { sync_ratings: v })}
+              </View>
+            ) : null}
+            {addingHere ? (
+              <View className="gap-2 rounded-md border-hairline border-border p-3" testID={`list-${service}-adding`}>
+                <Text variant="ui-strong">Another {site.name} account</Text>
+                <Text variant="caption" className="text-muted-foreground">
+                  {site.name} signs you in as whoever is signed in there now. Sign out on {site.name} first (or use a private window), then sign in as the other
+                  account.
+                </Text>
+                <Text variant="caption-strong" className="pt-1 text-muted-foreground">
+                  What syncs with it
+                </Text>
+                <Segmented
+                  size="sm"
+                  label="What syncs with the new account"
+                  value={adding.content}
+                  options={LIST_CONTENTS.map((c) => ({ value: c.value, label: c.label, testID: `list-${service}-new-${c.value}` }))}
+                  onChange={(c) => setAdding({ service, content: c })}
                 />
-              </SettingRow>
-              {l.sync_adult !== undefined ? (
-                <SettingRow
-                  title="18+ series"
-                  description="Off: 18+ series stay out of the sync, both ways. They don't come into your library, and their progress and ratings stay where they are.">
-                  <Switch
-                    testID={`list-${l.service}-adult`}
-                    label="Sync 18+ series"
-                    value={l.sync_adult}
-                    onValueChange={(v) => void change(l, { sync_adult: v })}
+                <Text variant="caption" className="text-muted-foreground">
+                  {LIST_CONTENTS.find((c) => c.value === adding.content)!.text}
+                </Text>
+                <View className="flex-row flex-wrap gap-2 pt-1">
+                  <Button
+                    testID={`list-${service}-link-another`}
+                    title={`Continue to ${site.name}`}
+                    icon="link"
+                    size="sm"
+                    busy={busy === `link-${service}`}
+                    onPress={() => void link(service, adding.content)}
                   />
-                </SettingRow>
-              ) : null}
-              <SettingRow
-                title={`Keep my library on ${l.name}`}
-                description="Series you add here, or start reading, go on the list too. Taken out here, they come off the list, or are marked Dropped if you read some. Completed ones stay."
-                last>
-                <Switch
-                  testID={`list-${l.service}-add`}
-                  label={`Keep my library on ${l.name}`}
-                  value={l.add_to_list}
-                  onValueChange={(v) => void change(l, { add_to_list: v })}
+                  {site.paste ? (
+                    <Button
+                      title="I already have the address or code"
+                      variant="link"
+                      size="sm"
+                      onPress={() => {
+                        setPasting({ service, input: '', content: adding.content });
+                        setAdding(null);
+                      }}
+                    />
+                  ) : null}
+                  <Button title="Cancel" variant="ghost" size="sm" onPress={() => setAdding(null)} />
+                </View>
+              </View>
+            ) : null}
+            {pasteHere ? (
+              <View className="gap-2 pt-1" testID={`list-${service}-paste`}>
+                <Text variant="caption" className="text-muted-foreground">
+                  After allowing ManhuaReader on {site.name}, copy the address of the page you land on (even if it does not open), or the code {site.name}{' '}
+                  shows.
+                </Text>
+                <Input
+                  testID={`list-${service}-paste-input`}
+                  icon="link"
+                  value={pasting.input}
+                  onChangeText={(v) => setPasting({ ...pasting, input: v })}
+                  placeholder={service === 'anilist' ? 'Address, code or token' : 'Address or code'}
+                  autoCapitalize="none"
+                  autoCorrect={false}
                 />
-              </SettingRow>
-            </>
-          ) : null}
-        </View>
-      ))}
+                <View className="flex-row flex-wrap gap-2">
+                  <Button
+                    testID={`list-${service}-finish`}
+                    title="Finish linking"
+                    size="sm"
+                    disabled={!pasting.input.trim()}
+                    busy={busy === `finish-${service}`}
+                    onPress={() => void finish(service, pasting.input, pasting.content)}
+                  />
+                  <Button title="Cancel" variant="ghost" size="sm" onPress={() => setPasting(null)} />
+                </View>
+              </View>
+            ) : null}
+            {!linked.length && site.paste && !pasteHere && site.available ? (
+              <View className="flex-row">
+                <Button
+                  testID={`list-${service}-have-code`}
+                  title="I already have the address or code"
+                  variant="link"
+                  size="sm"
+                  onPress={() => setPasting({ service, input: '' })}
+                />
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
       {(note ?? backNote) ? (
         <Text testID="lists-message" variant="ui" className={cn('pt-2', (note ?? backNote)!.error ? 'text-destructive' : 'text-muted-foreground')}>
           {(note ?? backNote)!.text}
@@ -377,4 +474,9 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
       {dialog}
     </SettingsCard>
   );
+}
+
+/** Signed in as an account that was linked already: how to link another one instead. */
+function againText(name: string, account?: string | null): string {
+  return `${account ?? 'That account'} was linked already. To link another ${name} account, sign out on ${name} first (or use a private window), then try again.`;
 }

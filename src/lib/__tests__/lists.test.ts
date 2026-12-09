@@ -1,5 +1,5 @@
 import type { ListLink, SeriesListInfo } from '../api';
-import { ago, entryLine, linkLine, scoreText, statusLabel, summaryText } from '../lists';
+import { accountName, ago, contentOf, entryLine, linkLine, listRef, scoreText, statusLabel, summaryText } from '../lists';
 
 const summary = { at: '', entries: 0, matched: 0, unmatched: 0, added: 0, listed: 0, read_here: 0, read_there: 0, rated_here: 0, rated_there: 0 };
 
@@ -15,6 +15,8 @@ test('what a sync did, in words', () => {
   expect(summaryText({ ...summary, added: 3, read_here: 1, rated_there: 2 }, 'AniList')).toBe('Added 3 series to your library, marked 1 chapter read here, synced 2 ratings.');
   expect(summaryText({ ...summary, listed: 1 }, 'MyAnimeList')).toBe('Put 1 series on MyAnimeList.');
   expect(summaryText({ ...summary, skipped_adult: 2 }, 'AniList')).toBe('Nothing new. Left out 2 18+ series.');
+  expect(summaryText({ ...summary, skipped_other: 1 }, 'AniList')).toBe("Nothing new. Left out 1 series that isn't 18+.");
+  expect(summaryText({ ...summary, skipped_adult: 1, skipped_other: 3 }, 'AniList')).toBe("Nothing new. Left out 1 18+ series and 3 series that aren't 18+.");
 });
 
 test('the line under each list', () => {
@@ -33,5 +35,18 @@ test('one list on a series page', () => {
   expect(entryLine({ ...i, remote_id: null })).toBe("Not found on AniList, so it doesn't sync");
   expect(entryLine({ ...i, matched_by: 'none' })).toBe('Not on AniList');
   expect(entryLine({ ...i, adult_off: true })).toBe('18+, not synced with AniList');
+  expect(entryLine({ ...i, adult_off: true, left_out: 'adult' })).toBe('18+, not synced with AniList');
+  expect(entryLine({ ...i, adult_off: true, left_out: 'other' })).toBe('Not 18+, and this AniList account is for 18+ only');
   expect(statusLabel(null)).toBe('Not on the list');
+});
+
+test('several accounts of one site', () => {
+  expect(accountName({ name: 'AniList', account: 'alice' }, false)).toBe('AniList');
+  expect(accountName({ name: 'AniList', account: 'alice' }, true)).toBe('AniList (alice)');
+  expect(listRef({ id: 7, service: 'anilist' })).toBe(7);
+  expect(listRef({ id: null, service: 'mal' })).toBe('mal');
+  expect(listRef({ service: 'mal' })).toBe('mal'); // a server before 1.18.0
+  expect(contentOf({ content: 'adult', sync_adult: true })).toBe('adult');
+  expect(contentOf({ sync_adult: false })).toBe('safe');
+  expect(contentOf({})).toBe('all');
 });

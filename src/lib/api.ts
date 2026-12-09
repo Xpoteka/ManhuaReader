@@ -649,6 +649,13 @@ export type ReleaseCalendar = {
 /** The list sites a reader can link (ManhuaReader 0.9.0 and later). */
 export type ListService = 'anilist' | 'mal';
 export type ListStatus = 'reading' | 'planning' | 'completed' | 'paused' | 'dropped';
+/** What syncs with one linked account: everything, everything but 18+ series, or 18+ series only (1.18.0). */
+export type ListContent = 'all' | 'safe' | 'adult';
+/**
+ * Which linked account a call is about: its id (1.18.0, several accounts of one site), or the site, which
+ * means the reader's first account there (and is all a server before 1.18.0 understands).
+ */
+export type ListRef = ListService | number;
 
 /** An admin registers ManhuaReader once on each site; the secret itself is never sent back. */
 export type ListSiteSettings = {
@@ -724,10 +731,14 @@ export type ListSyncSummary = {
   rated_there: number;
   /** 18+ entries left alone (18+ switched off for this list). */
   skipped_adult?: number;
+  /** Entries that aren't 18+, left alone because this account is for 18+ only (1.18.0). */
+  skipped_other?: number;
 };
 
-/** One list site for the signed-in reader: linked or not, and how it syncs. */
+/** One linked account (or a site not linked yet) for the signed-in reader: how it syncs. */
 export type ListLink = {
+  /** The account's id (null: the site isn't linked; missing: a server before 1.18.0). */
+  id?: number | null;
   service: ListService;
   name: string;
   /** An admin has set the site up on this server. */
@@ -737,6 +748,8 @@ export type ListLink = {
   linked: boolean;
   /** The reader's name on the site. */
   account: string | null;
+  /** How many accounts of this site the reader linked (1.18.0). */
+  accounts?: number;
   linked_at: string | null;
   last_sync_at: string | null;
   last_error: string | null;
@@ -750,6 +763,8 @@ export type ListLink = {
   add_to_list: boolean;
   /** Off: 18+ series are left out of this list's sync, both ways. */
   sync_adult?: boolean;
+  /** What syncs with this account (1.18.0); older servers only have `sync_adult`. */
+  content?: ListContent;
 };
 
 export type ListEntry = {
@@ -782,6 +797,10 @@ export type ListMedia = {
 
 /** What one list says about a series. */
 export type SeriesListInfo = {
+  /** The linked account's id (1.18.0; null when the site isn't linked). */
+  id?: number | null;
+  /** The reader's name on the site (1.18.0). */
+  account?: string | null;
   service: ListService;
   name: string;
   available: boolean;
@@ -798,6 +817,8 @@ export type SeriesListInfo = {
   total_chapters: number | null;
   /** An 18+ series and the reader left 18+ out of this list: nothing syncs for it. */
   adult_off?: boolean;
+  /** Why nothing syncs for it with this account: it is 18+ and those are left out, or it isn't and the account is for 18+ only (1.18.0). */
+  left_out?: 'adult' | 'other' | null;
 };
 
 export type SeriesLists = { rating: number | null; lists: SeriesListInfo[] };
@@ -1249,50 +1270,62 @@ export class Client {
 
   // ---------------------------------------------------------------- the reader's own lists (0.9.0)
 
+  /** Every linked account, and a row for each site not linked yet (a server before 1.18.0: one row per site). */
   lists(): Promise<ListLink[]> {
-    return this.request('/api/lists');
+    return this.request('/api/lists?accounts=1');
   }
 
-  /** The site's sign-in page to send the reader to. `web`: come back to /settings in this browser. */
-  linkList(service: ListService, web: boolean): Promise<ListLinkStart> {
-    return this.request(`/api/lists/${service}/link`, { method: 'POST', body: { web } });
+  /**
+   * The site's sign-in page to send the reader to. `web`: come back to /settings in this browser.
+   * `content`: what a new account syncs (an account linked already keeps its choices).
+   */
+  linkList(service: ListService, web: boolean, content?: ListContent): Promise<ListLinkStart> {
+    return this.request(`/api/lists/${service}/link`, { method: 'POST', body: { web, content } });
   }
 
-  /** Finishes a link with what the reader copied: the address the site sent them to, its code, or AniList's token. */
-  finishList(service: ListService, input: string): Promise<ListLink> {
-    return this.request(`/api/lists/${service}/finish`, { method: 'POST', body: { input } });
+  /** Finishes a link with what the reader copied: the address the site sent them to, its code, or AniList's token. `again`: that account was linked already. */
+  finishList(service: ListService, input: string, content?: ListContent): Promise<ListLink & { again?: boolean }> {
+    return this.request(`/api/lists/${service}/finish`, { method: 'POST', body: { input, content } });
   }
 
-  unlinkList(service: ListService): Promise<ListLink> {
-    return this.request(`/api/lists/${service}`, { method: 'DELETE' });
+  unlinkList(ref: ListRef): Promise<ListLink> {
+    return this.request(`/api/lists/${ref}`, { method: 'DELETE' });
   }
 
   updateList(
-    service: ListService,
-    body: { import_statuses?: ListStatus[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean; sync_adult?: boolean },
+    ref: ListRef,
+    body: {
+      import_statuses?: ListStatus[];
+      sync_progress?: boolean;
+      sync_ratings?: boolean;
+      add_to_list?: boolean;
+      sync_adult?: boolean;
+      content?: ListContent;
+    },
   ): Promise<ListLink> {
-    return this.request(`/api/lists/${service}`, { method: 'PUT', body });
+    return this.request(`/api/lists/${ref}`, { method: 'PUT', body });
   }
 
-  syncList(service: ListService): Promise<ListLink & { summary: ListSyncSummary }> {
-    return this.request(`/api/lists/${service}/sync`, { method: 'POST' });
+  syncList(ref: ListRef): Promise<ListLink & { summary: ListSyncSummary }> {
+    return this.request(`/api/lists/${ref}/sync`, { method: 'POST' });
   }
 
-  listEntries(service: ListService, only?: 'matched' | 'unmatched'): Promise<ListEntry[]> {
-    return this.request(`/api/lists/${service}/entries${only ? `?only=${only}` : ''}`);
+  listEntries(ref: ListRef, only?: 'matched' | 'unmatched'): Promise<ListEntry[]> {
+    return this.request(`/api/lists/${ref}/entries${only ? `?only=${only}` : ''}`);
   }
 
-  searchList(service: ListService, q: string): Promise<ListMedia[]> {
-    return this.request(`/api/lists/${service}/search?q=${encodeURIComponent(q)}`);
+  searchList(ref: ListRef, q: string): Promise<ListMedia[]> {
+    return this.request(`/api/lists/${ref}/search?q=${encodeURIComponent(q)}`);
   }
 
+  /** What each linked account says about a series. */
   seriesLists(seriesId: number): Promise<SeriesLists> {
-    return this.request(`/api/series/${seriesId}/lists`);
+    return this.request(`/api/series/${seriesId}/lists?accounts=1`);
   }
 
   /** Picks the entry on a list for a series; null: it isn't on that site. */
-  matchSeries(seriesId: number, service: ListService, remoteId: number | null): Promise<SeriesLists> {
-    return this.request(`/api/series/${seriesId}/lists/${service}`, { method: 'PUT', body: { remote_id: remoteId } });
+  matchSeries(seriesId: number, ref: ListRef, remoteId: number | null): Promise<SeriesLists> {
+    return this.request(`/api/series/${seriesId}/lists/${ref}?accounts=1`, { method: 'PUT', body: { remote_id: remoteId } });
   }
 
   /** The reader's rating, 1 to 100 (null clears it). */

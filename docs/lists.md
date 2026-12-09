@@ -10,7 +10,13 @@ Every reader can link their own [AniList](https://anilist.co) and [MyAnimeList](
 | **Chapters read** | both ways | The number of the last chapter read. Whichever side is further wins, and nothing is ever marked unread. Chapters read elsewhere are marked read here (only those in the library). Reading the last chapter the site knows marks the series Completed there. |
 | **Ratings** | both ways | Your rating out of 10, on a series page. The side that changed since the last sync wins. MyAnimeList only keeps whole points, so 8.5 is 9 there. |
 
-**18+ series** can be left out per list (**Settings › Lists › 18+ series**, on by default). Switched off, a series that is 18+ on the site (AniList's adult flag, MyAnimeList's "nsfw") or in the library is left alone both ways: it doesn't come into your library, isn't put on your list, and its chapters read and rating don't sync. Its entry isn't counted or listed as missing either. Switched back on, the next sync treats those entries as new: progress catches up and a rating set here wins.
+**18+ series** are a choice per account (**Settings › Lists › 18+ series**): **Everything** (the default), **No 18+** or **Only 18+** (1.18.0). A series counts as 18+ when it is on the site (AniList's adult flag, MyAnimeList's "nsfw") or in the library. With **No 18+**, 18+ series are left alone both ways: they don't come into your library, aren't put on your list, and their chapters read and ratings don't sync. **Only 18+** is the other way round: only 18+ series sync with that account, everything else is left alone there. Entries left out aren't counted or listed as missing. When the choice changes, the next sync treats the entries that come in as new: progress catches up and a rating set here wins.
+
+## Several accounts of one site
+
+A reader can link more than one account of each site (1.18.0), say a main AniList on **No 18+** and a second one on **Only 18+**. Under a linked account, **Link another AniList account** asks what the new account syncs, then goes to the site. Sign out on the site first (or use a private window): the site signs you in as whoever is signed in there, and signing in as an account that is linked already only renews its sign-in.
+
+Each account keeps its own choices and its own record of what its list held, and every account syncs with the one library here: a series added here goes onto each account it belongs on, chapters read go to each, and a status or rating changed on one account comes here and goes on to the others. An entry picked by hand on a series page counts for the other accounts of that site too (they are the same series there). With several accounts of a site, the series page and the log name the account: "AniList (reader_after_dark)".
 
 Changes made here go to the lists by themselves a few seconds later: finishing a chapter (or marking chapters read), rating a series, adding one to your library or taking one out. Changes made on the sites come here every 15 minutes, right after linking, and when you tap **Sync now** in **Settings › Lists**. The server's log has a line for each change it sends (`List sync: …`).
 
@@ -69,4 +75,4 @@ A MyAnimeList account that signs in with Google (or Apple, or Facebook) links th
 
 ## Privacy
 
-Each account's sign-in tokens stay in ManhuaReader's database (`trackers` table) and are only sent to the site they belong to. Unlinking forgets them and what the list held; your library, progress and ratings here stay. Removing an account removes its links and ratings.
+Each account's sign-in tokens stay in ManhuaReader's database (`trackers` table, one row per linked account) and are only sent to the site they belong to. Unlinking forgets them and what the list held; your library, progress and ratings here stay. Removing an account removes its links and ratings.
