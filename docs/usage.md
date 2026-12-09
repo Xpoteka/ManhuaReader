@@ -30,7 +30,7 @@ Library holds both your shelf and everything on the server. **My library** / **E
 
 A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf keeps its chapters on the server and your reading progress.
 
-On a computer or a tablet held sideways, Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone or a tablet held upright they are in the bar floating at the bottom. Pull down (apps) to refresh.
+On a computer or a tablet held sideways, Home, Library, Updates and Settings are in the sidebar (the button beside the name folds it to icons); on a phone or a tablet held upright they are in the bar floating at the bottom. Pull down from the top of a page to load it again (apps and phone browsers).
 
 ## Books and audiobooks
 

@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BlankCover, Cover } from '@/components/Cover';
 import { PersonPicture } from '@/components/People';
 import { Picture, useGone } from '@/components/Picture';
-import { Refresh } from '@/components/Refresh';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button, IconButton } from '@/components/ui/button';
@@ -350,42 +350,43 @@ export default function PersonScreen() {
           <View style={{ width: 40 }} />
         </View>
       </View>
-      <FlatList
-        testID="person"
-        data={rows}
-        keyExtractor={(r) => r.key}
-        ListHeaderComponent={header}
-        stickyHeaderIndices={[1]}
-        onScroll={onScroll}
-        scrollEventThrottle={32}
-        // a few screens of works kept drawn, not twenty: their covers load when they come near
-        initialNumToRender={8}
-        maxToRenderPerBatch={8}
-        windowSize={7}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 64 + miniSpace }}
-        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
-        ListFooterComponent={
-          opening ? (
-            <View style={{ paddingHorizontal: pad }} className="flex-row items-center justify-center gap-2 py-10" testID="person-opening">
-              <Loader />
-              <Text variant="caption" className="text-muted-foreground">
-                Opening their page
-              </Text>
-            </View>
-          ) : p.works.length === 0 ? (
-            <View style={{ paddingHorizontal: pad }} className="py-10">
-              <Text variant="muted" className="text-center">
-                {pending ? 'Their works are on their way.' : 'No works found yet.'}
-              </Text>
-            </View>
-          ) : undefined
-        }
-        renderItem={({ item }) => {
-          if (item.kind === 'controls') return controls;
-          if (item.kind === 'year') return <YearRow year={item.year} first={item.first} pad={pad} rail={rail} />;
-          return <WorkRow w={item.w} last={item.last} pad={pad} rail={rail} thumb={thumb} />;
-        }}
-      />
+      <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
+        <FlatList
+          testID="person"
+          data={rows}
+          keyExtractor={(r) => r.key}
+          ListHeaderComponent={header}
+          stickyHeaderIndices={[1]}
+          onScroll={onScroll}
+          scrollEventThrottle={32}
+          // a few screens of works kept drawn, not twenty: their covers load when they come near
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 64 + miniSpace }}
+          ListFooterComponent={
+            opening ? (
+              <View style={{ paddingHorizontal: pad }} className="flex-row items-center justify-center gap-2 py-10" testID="person-opening">
+                <Loader />
+                <Text variant="caption" className="text-muted-foreground">
+                  Opening their page
+                </Text>
+              </View>
+            ) : p.works.length === 0 ? (
+              <View style={{ paddingHorizontal: pad }} className="py-10">
+                <Text variant="muted" className="text-center">
+                  {pending ? 'Their works are on their way.' : 'No works found yet.'}
+                </Text>
+              </View>
+            ) : undefined
+          }
+          renderItem={({ item }) => {
+            if (item.kind === 'controls') return controls;
+            if (item.kind === 'year') return <YearRow year={item.year} first={item.first} pad={pad} rail={rail} />;
+            return <WorkRow w={item.w} last={item.last} pad={pad} rail={rail} thumb={thumb} />;
+          }}
+        />
+      </PullToRefresh>
     </View>
   );
 }

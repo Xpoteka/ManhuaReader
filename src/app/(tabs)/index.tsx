@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookTile } from '@/components/books/BookTile';
 import { ContinueRow, CoverRow, type Tile } from '@/components/HomeRows';
-import { Refresh } from '@/components/Refresh';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { host, useTabBarSpace } from '@/components/AppNav';
 import { SectionTitle } from '@/components/PageHeader';
 import { Bookmark, SeriesTile } from '@/components/SeriesCard';
@@ -329,21 +329,22 @@ export default function Home() {
     />
   );
   return (
-    <ScrollView
-      testID="home"
-      className="flex-1 bg-background"
-      contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: barSpace + 40, gap: 28 }}
-      onLayout={(e) => setMainW(Math.round(e.nativeEvent.layout.width))}
-      refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}>
-      {header}
-      {top}
-      {releasedRow}
-      {arrivedRow}
-      {discoverManhua}
-      {discoverEbooks}
-      {discoverAudio}
-      {allRead ? null : short}
-      {again}
-    </ScrollView>
+    <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
+      <ScrollView
+        testID="home"
+        className="flex-1 bg-background"
+        contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: barSpace + 40, gap: 28 }}
+        onLayout={(e) => setMainW(Math.round(e.nativeEvent.layout.width))}>
+        {header}
+        {top}
+        {releasedRow}
+        {arrivedRow}
+        {discoverManhua}
+        {discoverEbooks}
+        {discoverAudio}
+        {allRead ? null : short}
+        {again}
+      </ScrollView>
+    </PullToRefresh>
   );
 }

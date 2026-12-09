@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Refresh } from '@/components/Refresh';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { Cover, useCoverUri } from '@/components/Cover';
 import { SavingBand } from '@/components/DeviceSheet';
 import { placeIn } from '@/components/SeriesCard';
@@ -561,131 +561,132 @@ export default function SeriesScreen() {
           <IconButton icon="more-vertical" label="Series actions" onPress={seriesMenu} variant="outline" testID="series-menu" />
         </View>
       </View>
-      <FlatList
-        ref={listRef}
-        testID="chapters"
-        data={items}
-        keyExtractor={(r) => r.key}
-        ListHeaderComponent={header}
-        stickyHeaderIndices={[1]}
-        // a long series has hundreds of chapters: draw a few screens of them at a time (1.11.0)
-        initialNumToRender={14}
-        maxToRenderPerBatch={10}
-        windowSize={7}
-        onScroll={onScroll}
-        scrollEventThrottle={32}
-        contentContainerStyle={{ paddingBottom: insets.bottom + 96 + miniSpace }}
-        refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
-        renderItem={({ item }) => {
-          const inner = { paddingHorizontal: pad } as const;
-          if (item.kind === 'tabs') return tabs;
-          if (item.kind === 'about')
+      <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
+        <FlatList
+          ref={listRef}
+          testID="chapters"
+          data={items}
+          keyExtractor={(r) => r.key}
+          ListHeaderComponent={header}
+          stickyHeaderIndices={[1]}
+          // a long series has hundreds of chapters: draw a few screens of them at a time (1.11.0)
+          initialNumToRender={14}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          onScroll={onScroll}
+          scrollEventThrottle={32}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 96 + miniSpace }}
+          renderItem={({ item }) => {
+            const inner = { paddingHorizontal: pad } as const;
+            if (item.kind === 'tabs') return tabs;
+            if (item.kind === 'about')
+              return (
+                <View style={inner}>
+                  <SeriesAbout
+                    s={s}
+                    wide={wide}
+                    pending={pending}
+                    keep={{
+                      supported: downloads.supported,
+                      kept,
+                      saved: savedHere.length,
+                      bytes: savedBytes,
+                      onChange: (v) => update({ keep: { ...prefs.keep, [String(s.id)]: v } }),
+                    }}
+                  />
+                </View>
+              );
+            if (item.kind === 'scraper')
+              return (
+                <View style={inner} className="pt-3">
+                  <ScraperLine seriesId={s.id} />
+                </View>
+              );
+            if (item.kind === 'empty')
+              return (
+                <View style={inner} className="py-10">
+                  <Text variant="muted" className="text-center">
+                    No chapters in the library yet.
+                  </Text>
+                </View>
+              );
+            if (item.kind === 'volume') {
+              return (
+                <View style={inner} className="mb-1 mt-6">
+                  <CaptionBox>{item.label}</CaptionBox>
+                </View>
+              );
+            }
+            if (item.kind !== 'chapter') return null;
+            const { ch } = item;
+            const read = !!ch.progress?.completed;
+            const place = placeText(ch);
+            const isCurrent = !!place;
+            const dl = downloads.supported ? downloads.stateOf(ch.id) : 'none';
+            const date = shortDate(ch.published_at);
+            const named = !!ch.title && ch.title !== ch.label; // phones put the name on its own line
             return (
               <View style={inner}>
-                <SeriesAbout
-                  s={s}
-                  wide={wide}
-                  pending={pending}
-                  keep={{
-                    supported: downloads.supported,
-                    kept,
-                    saved: savedHere.length,
-                    bytes: savedBytes,
-                    onChange: (v) => update({ keep: { ...prefs.keep, [String(s.id)]: v } }),
-                  }}
-                />
-              </View>
-            );
-          if (item.kind === 'scraper')
-            return (
-              <View style={inner} className="pt-3">
-                <ScraperLine seriesId={s.id} />
-              </View>
-            );
-          if (item.kind === 'empty')
-            return (
-              <View style={inner} className="py-10">
-                <Text variant="muted" className="text-center">
-                  No chapters in the library yet.
-                </Text>
-              </View>
-            );
-          if (item.kind === 'volume') {
-            return (
-              <View style={inner} className="mb-1 mt-6">
-                <CaptionBox>{item.label}</CaptionBox>
-              </View>
-            );
-          }
-          if (item.kind !== 'chapter') return null;
-          const { ch } = item;
-          const read = !!ch.progress?.completed;
-          const place = placeText(ch);
-          const isCurrent = !!place;
-          const dl = downloads.supported ? downloads.stateOf(ch.id) : 'none';
-          const date = shortDate(ch.published_at);
-          const named = !!ch.title && ch.title !== ch.label; // phones put the name on its own line
-          return (
-            <View style={inner}>
-              <View
-                className={cn(
-                  'min-h-[60px] flex-row items-center gap-3 py-2.5 pl-2 pr-1',
-                  isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
-                )}>
-                <Pressable
-                  testID={`chapter-${ch.id}`}
-                  role="link"
-                  accessibilityLabel={`${ch.label}${ch.title && ch.title !== ch.label ? `, ${ch.title}` : ''}${read ? ', read' : ''}`}
-                  onPress={() => router.push(`/read/${ch.id}`)}
-                  onLongPress={() => chapterMenu(ch)}
-                  className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}>
-                  <View className="w-3.5 items-center">{read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}</View>
-                  <View className="min-w-0 shrink gap-0.5">
-                    <Text numberOfLines={1} variant={read ? 'ui' : 'ui-strong'} className={read ? 'text-muted-foreground' : ''}>
-                      {ch.label}
-                      {wide && named ? (
-                        <Text variant="ui" className="text-muted-foreground">
-                          {' '}
+                <View
+                  className={cn(
+                    'min-h-[60px] flex-row items-center gap-3 py-2.5 pl-2 pr-1',
+                    isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
+                  )}>
+                  <Pressable
+                    testID={`chapter-${ch.id}`}
+                    role="link"
+                    accessibilityLabel={`${ch.label}${ch.title && ch.title !== ch.label ? `, ${ch.title}` : ''}${read ? ', read' : ''}`}
+                    onPress={() => router.push(`/read/${ch.id}`)}
+                    onLongPress={() => chapterMenu(ch)}
+                    className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}>
+                    <View className="w-3.5 items-center">{read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}</View>
+                    <View className="min-w-0 shrink gap-0.5">
+                      <Text numberOfLines={1} variant={read ? 'ui' : 'ui-strong'} className={read ? 'text-muted-foreground' : ''}>
+                        {ch.label}
+                        {wide && named ? (
+                          <Text variant="ui" className="text-muted-foreground">
+                            {' '}
+                            {ch.title}
+                          </Text>
+                        ) : null}
+                      </Text>
+                      {!wide && named ? (
+                        <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
                           {ch.title}
                         </Text>
                       ) : null}
-                    </Text>
-                    {!wide && named ? (
-                      <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
-                        {ch.title}
+                      {place ? (
+                        <Text variant="caption-strong" className="text-seal-ink">
+                          {place}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <View className="relative h-1.5 min-w-4 flex-1">
+                      <DotRow color={c.tone} />
+                    </View>
+                    {date ? (
+                      <Text variant="caption" className="text-muted-foreground">
+                        {date}
                       </Text>
                     ) : null}
-                    {place ? (
-                      <Text variant="caption-strong" className="text-seal-ink">
-                        {place}
-                      </Text>
-                    ) : null}
-                  </View>
-                  <View className="relative h-1.5 min-w-4 flex-1">
-                    <DotRow color={c.tone} />
-                  </View>
-                  {date ? (
-                    <Text variant="caption" className="text-muted-foreground">
-                      {date}
-                    </Text>
-                  ) : null}
-                </Pressable>
-                {dl === 'done' ? <Icon name="downloaded" size={16} className="text-success" /> : null}
-                {dl === 'downloading' ? <Loader className="bg-muted-foreground" label="Saving" /> : null}
-                {dl === 'queued' ? <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel="Waiting to save" /> : null}
-                <IconButton
-                  icon="more"
-                  size="sm"
-                  className="h-9 w-9 px-0"
-                  label={`Actions for ${ch.label}`}
-                  onPress={() => chapterMenu(ch)}
-                  testID={`chapter-menu-${ch.id}`}
-                />
+                  </Pressable>
+                  {dl === 'done' ? <Icon name="downloaded" size={16} className="text-success" /> : null}
+                  {dl === 'downloading' ? <Loader className="bg-muted-foreground" label="Saving" /> : null}
+                  {dl === 'queued' ? <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel="Waiting to save" /> : null}
+                  <IconButton
+                    icon="more"
+                    size="sm"
+                    className="h-9 w-9 px-0"
+                    label={`Actions for ${ch.label}`}
+                    onPress={() => chapterMenu(ch)}
+                    testID={`chapter-menu-${ch.id}`}
+                  />
+                </View>
               </View>
-            </View>
-          );
-        }}
-      />
+            );
+          }}
+        />
+      </PullToRefresh>
       <View className="absolute bottom-0 left-0 right-0">
         {toast ? (
           <View className="items-start px-4 pb-4" pointerEvents="none">

@@ -25,7 +25,7 @@ import { ActiveFilters, FilterSheet, Group, SortSheet } from '@/components/Libra
 import { SearchBar, SearchField, type SearchInput } from '@/components/LibrarySearch';
 import { PageHeader } from '@/components/PageHeader';
 import { PeopleStrip } from '@/components/People';
-import { Refresh } from '@/components/Refresh';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { SeriesTile } from '@/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { Balloon, useToast } from '@/components/ui/balloon';
@@ -424,72 +424,73 @@ export default function Library() {
   return (
     <KeyboardAvoidingView className="flex-1 bg-background" behavior={Platform.OS === 'web' ? undefined : 'padding'} enabled={searchBar}>
       <View className="flex-1">
-        <FlatList
-          key={grid.cols}
-          testID="library"
-          className="flex-1"
-          onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
-          data={shown}
-          numColumns={grid.cols}
-          keyExtractor={cardKey}
-          // a few screens of covers at a time, not 21 (the default): a phone has hundreds of series to scroll past
-          initialNumToRender={4}
-          maxToRenderPerBatch={3}
-          windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android'}
-          keyboardShouldPersistTaps="handled"
-          // In a browser "on-drag" means any scroll at all, also the one the list makes by itself when the search
-          // bar comes out near its end, which took the cursor straight out of the field: there, a finger moving does it.
-          keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
-          onTouchMove={Platform.OS === 'web' ? dropKeyboard : undefined}
-          contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: under + 40 }}
-          columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
-          ListHeaderComponent={header}
-          ListEmptyComponent={
-            nothingOnShelf ? (
-              <Empty
-                testID="library-empty"
-                title="Nothing on your shelf yet"
-                text={`Add ${noun} from everything on your server. Your shelf keeps them apart from the rest.`}>
-                <Button testID="empty-browse" title="Show everything" onPress={() => setView({ scope: 'server' })} />
-              </Empty>
-            ) : all.length === 0 ? (
-              <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
-            ) : view.sort === 'recent' && !query.trim() && !pool.some((s) => s.last_read_at) ? (
-              // Last read lists only what was read (1.14.0)
-              <Empty testID="nothing-read" title="Nothing read yet" text="Last read lists only what you have opened. Another order shows everything.">
-                <Button testID="nothing-read-sort" title="Sort A to Z" onPress={() => setView({ sort: 'title', reverse: false })} />
-              </Empty>
-            ) : (
-              <Empty
-                testID="no-match"
-                symbol="sweat"
-                stock="tamago"
-                title={`No ${noun} match`}
-                text={
-                  outside > 0
-                    ? `Nothing in My library. The rest of the server has ${outside}.`
-                    : canAsk && query.trim()
-                      ? 'Try another search, turn off a filter, or ask for it.'
-                      : 'Try another search, or turn off a filter.'
-                }>
-                <View className="flex-row flex-wrap justify-center gap-2">
-                  {outside > 0 ? (
-                    <Button testID="search-everything" icon="server" title={`Show ${outside} from everything`} onPress={() => setView({ scope: 'server' })} />
-                  ) : null}
-                  {activeFilters(view.filters) ? (
-                    <Button testID="no-match-clear" variant="outline" title="Clear filters" onPress={() => setFilters(NO_FILTERS)} />
-                  ) : null}
-                  {canAsk && query.trim() ? (
-                    <Button testID="no-match-ask" icon="plus" title={`Ask for ${query.trim()}`} onPress={() => askFor(query.trim())} />
-                  ) : null}
-                </View>
-              </Empty>
-            )
-          }
-          renderItem={renderItem}
-          refreshControl={<Refresh refreshing={refreshing} onRefresh={() => reload(true)} />}
-        />
+        <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
+          <FlatList
+            key={grid.cols}
+            testID="library"
+            className="flex-1"
+            onLayout={(e) => grid.onLayout(e.nativeEvent.layout.width)}
+            data={shown}
+            numColumns={grid.cols}
+            keyExtractor={cardKey}
+            // a few screens of covers at a time, not 21 (the default): a phone has hundreds of series to scroll past
+            initialNumToRender={4}
+            maxToRenderPerBatch={3}
+            windowSize={7}
+            removeClippedSubviews={Platform.OS === 'android'}
+            keyboardShouldPersistTaps="handled"
+            // In a browser "on-drag" means any scroll at all, also the one the list makes by itself when the search
+            // bar comes out near its end, which took the cursor straight out of the field: there, a finger moving does it.
+            keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+            onTouchMove={Platform.OS === 'web' ? dropKeyboard : undefined}
+            contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: under + 40 }}
+            columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
+            ListHeaderComponent={header}
+            ListEmptyComponent={
+              nothingOnShelf ? (
+                <Empty
+                  testID="library-empty"
+                  title="Nothing on your shelf yet"
+                  text={`Add ${noun} from everything on your server. Your shelf keeps them apart from the rest.`}>
+                  <Button testID="empty-browse" title="Show everything" onPress={() => setView({ scope: 'server' })} />
+                </Empty>
+              ) : all.length === 0 ? (
+                <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
+              ) : view.sort === 'recent' && !query.trim() && !pool.some((s) => s.last_read_at) ? (
+                // Last read lists only what was read (1.14.0)
+                <Empty testID="nothing-read" title="Nothing read yet" text="Last read lists only what you have opened. Another order shows everything.">
+                  <Button testID="nothing-read-sort" title="Sort A to Z" onPress={() => setView({ sort: 'title', reverse: false })} />
+                </Empty>
+              ) : (
+                <Empty
+                  testID="no-match"
+                  symbol="sweat"
+                  stock="tamago"
+                  title={`No ${noun} match`}
+                  text={
+                    outside > 0
+                      ? `Nothing in My library. The rest of the server has ${outside}.`
+                      : canAsk && query.trim()
+                        ? 'Try another search, turn off a filter, or ask for it.'
+                        : 'Try another search, or turn off a filter.'
+                  }>
+                  <View className="flex-row flex-wrap justify-center gap-2">
+                    {outside > 0 ? (
+                      <Button testID="search-everything" icon="server" title={`Show ${outside} from everything`} onPress={() => setView({ scope: 'server' })} />
+                    ) : null}
+                    {activeFilters(view.filters) ? (
+                      <Button testID="no-match-clear" variant="outline" title="Clear filters" onPress={() => setFilters(NO_FILTERS)} />
+                    ) : null}
+                    {canAsk && query.trim() ? (
+                      <Button testID="no-match-ask" icon="plus" title={`Ask for ${query.trim()}`} onPress={() => askFor(query.trim())} />
+                    ) : null}
+                  </View>
+                </Empty>
+              )
+            }
+            renderItem={renderItem}
+          />
+        </PullToRefresh>
         {toast && !offline ? (
           <View className="absolute left-4 right-4 items-start" style={{ bottom: under + 16 }} pointerEvents="none">
             <Balloon toast tail="none" lead={<SealMark size={24} flat />} testID="library-toast">

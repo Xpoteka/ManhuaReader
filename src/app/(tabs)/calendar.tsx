@@ -13,6 +13,7 @@ import { useTabBarSpace } from '@/components/AppNav';
 import { BookCover } from '@/components/books/BookTile';
 import { Cover } from '@/components/Cover';
 import { PageHeader } from '@/components/PageHeader';
+import { PullToRefresh } from '@/components/PullToRefresh';
 import { Empty, ErrorView, Loading } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -88,7 +89,7 @@ export default function Calendar() {
   const chaptarr = !!me?.chaptarr;
   const key = `agenda-${adultKey}-${connected}-${hasBooks}-${chaptarr}`;
 
-  const { data, error, loading, reload } = useApi(key, async (c) => {
+  const { data, error, loading, refreshing, reload } = useApi(key, async (c) => {
     const now = Date.now();
     const [first, cal, arrived, upcoming] = await Promise.all([
       c.releases(undefined, 14),
@@ -213,56 +214,59 @@ export default function Calendar() {
           right={<Button variant="outline" size="sm" title="Today" icon="calendar" testID="agenda-today" onPress={toToday} />}
         />
       </View>
-      <FlatList
-        ref={scroller}
-        testID="calendar"
-        className="flex-1"
-        data={items}
-        keyExtractor={(it) => it.key}
-        getItemLayout={getItemLayout}
-        initialScrollIndex={todayIndex > 0 ? todayIndex : undefined}
-        initialNumToRender={8}
-        maxToRenderPerBatch={4}
-        windowSize={5}
-        removeClippedSubviews={Platform.OS === 'android'}
-        onScroll={onScroll}
-        scrollEventThrottle={32}
-        onLayout={(e) => (at.current.viewport = e.nativeEvent.layout.height)}
-        onContentSizeChange={onContentSizeChange}
-        contentContainerStyle={[column, { paddingBottom: barSpace + Math.max(40, height * 0.5) }]}
-        renderItem={({ item }) =>
-          item.type === 'top' ? (
-            <View className="items-center justify-center" style={{ height: TOP_H }} testID="agenda-top">
-              {loadingOlder ? (
-                <Loader label="Loading earlier days" />
-              ) : olderError ? (
-                <Button variant="ghost" size="sm" title="Load earlier days" onPress={() => void loadOlder()} />
-              ) : cursor ? (
-                <Button variant="ghost" size="sm" title="Earlier days" onPress={() => void loadOlder()} testID="agenda-earlier" />
-              ) : days.length ? (
-                <Text variant="caption" className="text-muted-foreground" testID="agenda-start">
-                  Nothing came in before this.
-                </Text>
-              ) : null}
-            </View>
-          ) : (
-            <Part item={item} />
-          )
-        }
-        ListFooterComponent={
-          empty ? (
-            <Empty
-              symbol="asleep"
-              title="Nothing here yet"
-              text={
-                connected
-                  ? 'Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.'
-                  : 'Chapters your server gets show up here day by day.'
-              }
-            />
-          ) : undefined
-        }
-      />
+      {/* pulled down at the top of what is loaded: the days again, and what is due (1.18.0) */}
+      <PullToRefresh refreshing={refreshing} onRefresh={() => void reload(true)}>
+        <FlatList
+          ref={scroller}
+          testID="calendar"
+          className="flex-1"
+          data={items}
+          keyExtractor={(it) => it.key}
+          getItemLayout={getItemLayout}
+          initialScrollIndex={todayIndex > 0 ? todayIndex : undefined}
+          initialNumToRender={8}
+          maxToRenderPerBatch={4}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          onScroll={onScroll}
+          scrollEventThrottle={32}
+          onLayout={(e) => (at.current.viewport = e.nativeEvent.layout.height)}
+          onContentSizeChange={onContentSizeChange}
+          contentContainerStyle={[column, { paddingBottom: barSpace + Math.max(40, height * 0.5) }]}
+          renderItem={({ item }) =>
+            item.type === 'top' ? (
+              <View className="items-center justify-center" style={{ height: TOP_H }} testID="agenda-top">
+                {loadingOlder ? (
+                  <Loader label="Loading earlier days" />
+                ) : olderError ? (
+                  <Button variant="ghost" size="sm" title="Load earlier days" onPress={() => void loadOlder()} />
+                ) : cursor ? (
+                  <Button variant="ghost" size="sm" title="Earlier days" onPress={() => void loadOlder()} testID="agenda-earlier" />
+                ) : days.length ? (
+                  <Text variant="caption" className="text-muted-foreground" testID="agenda-start">
+                    Nothing came in before this.
+                  </Text>
+                ) : null}
+              </View>
+            ) : (
+              <Part item={item} />
+            )
+          }
+          ListFooterComponent={
+            empty ? (
+              <Empty
+                symbol="asleep"
+                title="Nothing here yet"
+                text={
+                  connected
+                    ? 'Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.'
+                    : 'Chapters your server gets show up here day by day.'
+                }
+              />
+            ) : undefined
+          }
+        />
+      </PullToRefresh>
     </View>
   );
 }
