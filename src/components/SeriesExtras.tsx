@@ -1,8 +1,7 @@
 /** Rich metadata on the series page: tags as outline Badges, Cast as 4:5 panels, related series, links. */
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { ReactNode, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, View } from 'react-native';
 
 import type { ExternalLink, Person, Relation, SeriesCredit, Tag } from '@/lib/api';
 import { libraryHref } from '@/lib/links';
@@ -12,7 +11,8 @@ import { stockFor, useColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
 import { BlankCover } from './Cover';
-import { PersonPicture, personHref } from './People';
+import { PersonPicture, usePersonLink } from './People';
+import { Picture, useGone } from './Picture';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Icon } from './ui/icon';
@@ -32,21 +32,15 @@ export function Section({ title, children, right }: { title: string; children: R
 }
 
 /** An image from the API on a stock in tone (the stock shows while it loads, or when there is none). */
-function ApiImage({ path, seed, className }: { path: string | null; seed: string; className?: string }) {
+function ApiImage({ path, seed, width, className }: { path: string | null; seed: string; width: number; className?: string }) {
   const { client } = useSession();
   const c = useColors();
-  const [failed, setFailed] = useState(false);
+  const [gone, onGone] = useGone(path);
   return (
     <View className={cn('items-center justify-center overflow-hidden border-rule border-keyline', className)} style={{ backgroundColor: c.stock[stockFor(seed)] }}>
       <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
-      {path && client && !failed ? (
-        <Image
-          source={{ uri: client.imageUrl(path), cacheKey: client.url(path) }}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={150}
-          onError={() => setFailed(true)}
-        />
+      {path && client && !gone ? (
+        <Picture path={path} width={width} onGone={onGone} />
       ) : (
         <Icon name="user" size={22} className="text-stock-foreground opacity-50" />
       )}
@@ -121,7 +115,7 @@ export function People({ title, people, testID }: { title: string; people: { nam
             onPress={() => open(person.url)}
             disabled={!person.url}
             className={cn('w-[76px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
-            <ApiImage path={person.image} seed={name} className="aspect-[4/5] w-full rounded-md" />
+            <ApiImage path={person.image} seed={name} width={76} className="aspect-[4/5] w-full rounded-md" />
             <View>
               <Text numberOfLines={2} variant="caption-strong">
                 {name}
@@ -148,26 +142,33 @@ export function Credits({ title, people, testID }: { title: string; people: Seri
       right={<Button testID="all-people" variant="link" size="sm" title="All people" onPress={() => router.push('/people')} className="h-[26px]" />}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 pr-4" testID={testID}>
         {people.slice(0, 30).map((p) => (
-          <Pressable
-            key={p.id}
-            testID={`credit-${p.id}`}
-            role="link"
-            accessibilityLabel={`${p.name}, ${p.credited.join(', ')}`}
-            onPress={() => router.push(personHref(p.id))}
-            className={cn('w-[76px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
-            <PersonPicture person={p} size={76} />
-            <View>
-              <Text numberOfLines={2} variant="caption-strong">
-                {p.name}
-              </Text>
-              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
-                {p.credited.join(', ')}
-              </Text>
-            </View>
-          </Pressable>
+          <Credit key={p.id} p={p} />
         ))}
       </ScrollView>
     </Section>
+  );
+}
+
+/** One of the staff: their page is fetched when a finger lands on them (People.tsx). */
+function Credit({ p }: { p: SeriesCredit }) {
+  const link = usePersonLink(p);
+  return (
+    <Pressable
+      testID={`credit-${p.id}`}
+      role="link"
+      accessibilityLabel={`${p.name}, ${p.credited.join(', ')}`}
+      {...link}
+      className={cn('w-[76px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
+      <PersonPicture person={p} size={76} />
+      <View>
+        <Text numberOfLines={2} variant="caption-strong">
+          {p.name}
+        </Text>
+        <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+          {p.credited.join(', ')}
+        </Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -202,18 +203,9 @@ export function Related({ relations }: { relations?: Relation[] }) {
 }
 
 function RelImage({ path }: { path: string }) {
-  const { client } = useSession();
-  const [failed, setFailed] = useState(false);
-  if (!client || failed) return null;
-  return (
-    <Image
-      source={{ uri: client.imageUrl(path), cacheKey: client.url(path) }}
-      style={StyleSheet.absoluteFill}
-      contentFit="cover"
-      transition={150}
-      onError={() => setFailed(true)}
-    />
-  );
+  const [gone, onGone] = useGone(path);
+  if (gone) return null;
+  return <Picture path={path} width={100} onGone={onGone} />;
 }
 
 export function Links({ links }: { links?: ExternalLink[] }) {

@@ -19,17 +19,25 @@ export function sizesOf(path: string): string {
   return m ? m[1] : '';
 }
 
+/** Up to this wide (in points) a picture is a thumbnail: a row's cover, a face in a list. */
+const THUMB = 64;
+
 /**
  * For a picture shown `points` wide on a screen with `scale` pixels a point: `size`, the smallest copy
  * that is still sharp there (a tenth short is not seen), or null for the picture itself; and `first`,
  * the small copy to show while that one loads, when it isn't the one being loaded.
+ *
+ * A thumbnail takes the small copy up to 1.6 times its width (a 52-point cover on a phone with three
+ * pixels a point): that small, the difference is not seen, and it is a quarter of the bytes and one
+ * request instead of two.
  */
 export function pickSize(path: string, points: number | undefined, scale: number): { size: PictureSize | null; first: PictureSize | null } {
   const sizes = sizesOf(path);
   if (!points || !sizes) return { size: null, first: null };
   const need = points * Math.min(Math.max(scale, 1), 3);
   let size: PictureSize | null = null;
-  for (const s of ['s', 'm'] as const) if (!size && sizes.includes(s) && WIDTH[s] * 1.12 >= need) size = s;
+  if (sizes.includes('s') && WIDTH.s * (points <= THUMB ? 1.6 : 1.12) >= need) size = 's';
+  else if (sizes.includes('m') && WIDTH.m * 1.12 >= need) size = 'm';
   return { size, first: sizes.includes('s') && size !== 's' ? 's' : null };
 }
 

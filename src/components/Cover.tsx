@@ -1,5 +1,5 @@
 /** A series cover from the server (or the offline copy). Without one, the blank cover: the title on a stock. */
-import { memo, useState } from 'react';
+import { memo } from 'react';
 import { View, ViewStyle } from 'react-native';
 
 import { offlineCover } from '@/lib/offline';
@@ -7,7 +7,7 @@ import { useSession } from '@/lib/session';
 import { stockFor, useColors, type Stock } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 
-import { Picture } from './Picture';
+import { Picture, useGone } from './Picture';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
 
@@ -92,16 +92,16 @@ export const Cover = memo(function Cover({
   const { client } = useSession();
   const local = offlineCover(seriesId);
   const path = poster || `/api/series/${seriesId}/cover`;
-  // the picture that could not be loaded: another one (a poster found later) gets its own try
-  const [gone, setGone] = useState<string | null>(null);
-  const shown = (!!local || !!client) && gone !== path;
+  // a picture that could not be loaded: another one (a poster found later) gets its own try
+  const [gone, onGone] = useGone(path);
+  const shown = (!!local || !!client) && !gone;
   const shownWidth = width ?? (typeof style?.width === 'number' ? style.width : undefined);
   return (
     <View
       className={cn('aspect-[2/3] overflow-hidden border-rule border-keyline bg-muted', small ? 'rounded-sm' : 'rounded-md', className)}
       style={style}>
       <BlankCover seriesId={seriesId} title={title} small={small} plain={shown} />
-      {shown ? <Picture path={path} local={local} width={shownWidth} onGone={() => setGone(path)} /> : null}
+      {shown ? <Picture path={path} local={local} width={shownWidth} onGone={onGone} /> : null}
     </View>
   );
 }, sameCoverProps);

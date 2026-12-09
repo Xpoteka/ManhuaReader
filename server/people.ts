@@ -239,8 +239,14 @@ export type PersonBrief = {
 
 export type SeriesCredit = PersonBrief & { credited: string[] };
 
-/** How many people the warm-up looks up at a time (the sites' pace is kept by pace.ts, whatever this is). */
-const WARM_AT_ONCE = 3;
+/**
+ * The warm-up looks up one person at a time, and starts the next no sooner than two of AniList's gaps
+ * after the last (one every five seconds or so): under half of what AniList allows an address, so the
+ * series queue, a page somebody opens and ManhuaScraper on the same network keep the rest.
+ */
+const WARM_GAPS = 2;
+/** The covers of this many of their works (the first ones their page shows) are kept ahead for the staff of a series somebody opened. */
+const WORKS_AHEAD = 24;
 /** The warm-up looks again this often for details that got old. */
 const WARM_EVERY_MS = 6 * 3_600_000;
 /** Details kept parsed in memory: the pages somebody looked at lately. */
@@ -642,16 +648,18 @@ export class People {
         const line = this.backlog();
         const total = line.length;
         const before = this.art.warmed;
-        const worker = async () => {
-          for (;;) {
-            if (this.stopped || !this.meta.enabled()) return;
-            const id = line.shift();
-            if (id === undefined) return;
-            const r = this.row(id);
-            if (r && this.due(r)) await this.start(id, 'idle');
-          }
-        };
-        await Promise.all(Array.from({ length: WARM_AT_ONCE }, worker));
+        const gap = this.meta.gaps.anilist * WARM_GAPS;
+        for (;;) {
+          if (this.stopped || !this.meta.enabled()) break;
+          const id = line.shift();
+          if (id === undefined) break;
+          const r = this.row(id);
+          if (!r || !this.due(r)) continue;
+          const began = Date.now();
+          await this.start(id, 'idle');
+          const rest = gap - (Date.now() - began);
+          if (rest > 0 && line.length) await sleep(rest);
+        }
         if (!this.stopped && this.meta.enabled()) await this.checkPictures();
         if (total || this.art.warmed > before) console.log(`People: details of ${total} looked up ahead of time, ${this.art.warmed - before} pictures kept`);
       } catch (e) {
@@ -905,8 +913,9 @@ export class People {
     }
     this.remember(id, keep);
     // their pictures now, so their page never waits for another site: their own always; the covers of
-    // their works for a page somebody is on their way to, and for those who write and draw
-    if (this.ahead && now) this.keepPictures(now, keep, ticket.urgency !== 'idle' || this.main(now));
+    // all their works for those who write, draw or publish; of the first ones their page shows for the
+    // other staff of a series somebody is looking at (a letterer may have worked on hundreds)
+    if (this.ahead && now) this.keepPictures(now, keep, this.main(now) ? Infinity : ticket.urgency !== 'idle' ? WORKS_AHEAD : 0);
   }
 
   // ------------------------------------------------------------------ pictures
@@ -929,9 +938,10 @@ export class People {
     }
   }
 
-  private keepPictures(r: PersonRow, d: PersonDetails | null, works: boolean): void {
+  /** Keeps their picture and the covers of the first `works` of their works (as their page lists them: oldest first). */
+  private keepPictures(r: PersonRow, d: PersonDetails | null, works: number): void {
     if (r.image_url) this.keepPicture(r.image_url);
-    if (works) for (const w of d?.works ?? []) if (w.image) this.keepPicture(w.image, 'work');
+    if (works > 0) for (const w of (d?.works ?? []).slice(0, works)) if (w.image) this.keepPicture(w.image, 'work');
   }
 
   /** Once after each start: the pictures of people whose details were fetched before pictures were kept ahead (an upgrade), or lost. */
@@ -943,7 +953,7 @@ export class People {
       if (!r.fetched_at) continue;
       const main = this.main(r);
       if (!r.image_url && !main) continue;
-      this.keepPictures(r, main ? this.details(r) : null, main);
+      this.keepPictures(r, main ? this.details(r) : null, main ? Infinity : 0);
       await pause();
     }
   }

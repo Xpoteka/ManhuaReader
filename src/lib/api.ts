@@ -142,7 +142,7 @@ export type PersonWork = {
   my_status?: ListStatus | null;
 };
 
-export type PersonPage = PersonBrief & {
+export type PersonPage = Omit<PersonBrief, 'works'> & {
   alt_names: string[];
   description: string | null;
   born: string | null;
@@ -1066,8 +1066,13 @@ export class Client {
    * what there is, more holds the answer until the details arrive (1.13.0 servers; older ones wait a few
    * seconds whatever is asked).
    */
-  person(id: number, wait = 0): Promise<PersonPage> {
-    return this.request(`/api/people/${id}?wait=${wait}`);
+  /**
+   * A person's page. The server answers with what it has; with `wait` (seconds) it holds the request while
+   * it looks up details it hasn't got. `ahead`: nobody is looking at the page yet (it is fetched for
+   * later), so the look-up stands behind the ones somebody waits for.
+   */
+  person(id: number, wait = 0, ahead = false): Promise<PersonPage> {
+    return this.request(`/api/people/${id}?wait=${wait}${ahead ? '&ahead=1' : ''}`);
   }
 
   chapter(id: number): Promise<ChapterDetail> {

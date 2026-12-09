@@ -345,6 +345,10 @@ export class Metadata implements MetaSource {
   library: Library;
   urls: MetadataUrls;
   art: ArtStore;
+  /** The pause between two requests to each site at the steady pace (ms; 0 in the tests). */
+  gaps: { anilist: number; mangaupdates: number; mangadex: number };
+  /** When each site last said "too many requests". */
+  private slowed: Partial<Record<keyof MetadataUrls, number>> = {};
   private rows = new Map<number, MetaRow>();
   private parsed = new Map<number, MetaData | null>();
   private gen = 0;
@@ -367,7 +371,8 @@ export class Metadata implements MetaSource {
     this.art = opts.art ?? new ArtStore(join(opts.dataDir, 'artwork'));
     // AniList allows 30 requests a minute: 5 at once and one more every 2.6 s stay under it (pace.ts)
     const gaps = opts.gaps ?? { anilist: 2_600, mangaupdates: 1_100, mangadex: 300 };
-    this.throttles = { anilist: new Throttle(gaps.anilist, 5), mangaupdates: new Throttle(gaps.mangaupdates, 4), mangadex: new Throttle(gaps.mangadex, 3) };
+    this.gaps = gaps;
+    this.throttles = { anilist: new Throttle(gaps.anilist, 5, 2), mangaupdates: new Throttle(gaps.mangaupdates, 4, 2), mangadex: new Throttle(gaps.mangadex, 3) };
     this.enabled = opts.enabled ?? (() => true);
     this.reload();
     opts.library.meta = this;
@@ -454,6 +459,9 @@ export class Metadata implements MetaSource {
         const after = Number(res.headers.get('retry-after'));
         const ms = Number.isFinite(after) && after > 0 ? Math.min(after, 120) * 1000 : 60_000;
         this.throttles[site].pause(ms);
+        // (said once a pause: every request that was on its way gets the same answer)
+        if (Date.now() - (this.slowed[site] ?? 0) > 10_000) console.warn(`${site}: asked to slow down, nothing is asked of it for ${Math.round(ms / 1000)} s`);
+        this.slowed[site] = Date.now();
         if (attempt === 0) continue; // once more, when the site takes requests again
         throw new Error(`${site}: too many requests, trying later`);
       }

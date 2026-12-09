@@ -35,11 +35,15 @@ export class Throttle {
   private seq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  /** `gapMs` 0: no limit (the tests). */
-  constructor(gapMs: number, burst = 1) {
+  /**
+   * `gapMs` 0: no limit (the tests). `start`: the tokens in the bucket at first. A server that was just
+   * restarted doesn't know what the one before it used of the site's count, so it starts with less than
+   * a full bucket.
+   */
+  constructor(gapMs: number, burst = 1, start = burst) {
     this.gapMs = gapMs;
     this.burst = Math.max(1, burst);
-    this.tokens = this.burst;
+    this.tokens = Math.min(this.burst, Math.max(0, start));
   }
 
   /** Tokens a request leaves in the bucket for the more urgent ones. */

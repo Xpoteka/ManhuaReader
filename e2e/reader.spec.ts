@@ -200,9 +200,18 @@ test('About: details on every screen, tags open the Library, people have pages w
   await expect(tile(page, 'Long Strip')).toBeVisible();
   // the writer's page: their works on this server, oldest first, each opening its series
   await page.goto(`/series/${tower.id}`);
+  // (1.13.0: the pages of the people named in About are fetched while it is read, so a tap opens one that is already there)
+  const ahead = page.waitForResponse((r) => r.url().includes(`/api/people/${writer.id}?wait=0&ahead=1`) && r.ok());
   await page.getByTestId('tab-about').click();
+  await ahead;
+  let asked = 0;
+  page.on('request', (r) => {
+    if (r.url().includes(`/api/people/${writer.id}?`)) asked++;
+  });
   await page.getByTestId(`fact-person-${writer.id}`).click();
   await expect(page.getByTestId('person-name')).toHaveText('Writer A');
+  await expect(page.getByTestId('person-opening')).toHaveCount(0);
+  expect(asked).toBeLessThanOrEqual(1); // the page checks once behind itself; the touch asked for nothing new
   await expect(page.getByTestId('person-career')).toContainText('works');
   await expect(page.getByTestId(`work-series-${tower.id}`)).toBeVisible();
   const paged = (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga');

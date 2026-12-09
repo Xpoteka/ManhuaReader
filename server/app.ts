@@ -1020,7 +1020,8 @@ export function createApp(opts: AppOptions) {
     const id = int(ctx.params.id, 'id');
     personOr404(ctx.user, id);
     const wait = ctx.url.searchParams.get('wait');
-    await people.ensure(id, wait === null ? 3_000 : int(wait, 'wait', { min: 0, max: 25 }) * 1000, 'now');
+    // `ahead`: the app fetches the page before anybody opens it, so its look-up stands behind the ones somebody waits for
+    await people.ensure(id, wait === null ? 3_000 : int(wait, 'wait', { min: 0, max: 25 }) * 1000, ctx.url.searchParams.get('ahead') === '1' ? 'soon' : 'now');
     const r = people.row(id)!;
     const sees = seesSeries(ctx.user);
     const hide = hides(ctx.user);

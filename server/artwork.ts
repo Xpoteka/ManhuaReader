@@ -22,8 +22,8 @@ export type PictureSize = 'm' | 's';
 
 const EXT: Record<string, string> = { 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' };
 const TYPE: Record<string, string> = { png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' };
-/** A picture fetched ahead of time holds its place in the line at least this long: some fifteen a second at most. */
-const QUIET_MS = 200;
+/** A picture fetched ahead of time holds its place in the line at least this long: five a second at most, whatever the size of the library. */
+const QUIET_MS = 400;
 const GONE_MS = 24 * 3_600_000;
 const RETRY_MS = 2 * 60_000;
 
@@ -80,7 +80,9 @@ export class ArtStore {
   /** Addresses that failed, and until when they are left alone. */
   private failed = new Map<string, { until: number; status: number }>();
   /** Pictures fetched ahead of time go a few at a time, gently; one somebody is looking at never waits for them. */
-  private quiet = new Gate(3);
+  private quiet = new Gate(2);
+  /** How long each of those holds its place (the tests don't wait). */
+  quietMs = QUIET_MS;
   /** How many were fetched ahead of time since the start (the log line of the warm-up). */
   warmed = 0;
 
@@ -142,7 +144,7 @@ export class ArtStore {
     try {
       return await this.quiet.run(async () => {
         if (this.find(folder, name, url)) return this.find(folder, name, url);
-        const [kept] = await Promise.all([this.get(folder, name, url), new Promise((r) => setTimeout(r, QUIET_MS))]);
+        const [kept] = await Promise.all([this.get(folder, name, url), new Promise((r) => setTimeout(r, this.quietMs))]);
         this.warmed++;
         return kept;
       });
