@@ -34,9 +34,9 @@ import { useApi } from '@/lib/useApi';
 const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = {
   'just-released': { title: 'Just released', line: 'By the day the newest chapter came out, the latest first', needs: ['series', 'books'], when: releasedLine },
   'new-on-server': { title: 'New on the server', line: 'What arrived on your server last, first', needs: ['series', 'books'], when: arrivedLine },
-  discover: { title: 'Discover manhua', line: 'On your server, closest first to what you read', needs: ['series'] },
-  'discover-books': { title: 'Discover books', line: 'Not started yet, closest first to what you read', needs: ['books'] },
-  'discover-audiobooks': { title: 'Discover audiobooks', line: 'Not started yet, closest first to what you read and hear', needs: ['books'] },
+  discover: { title: 'Discover manhua', line: 'Picked for you from what you read lately and most, and the time of year', needs: ['series'] },
+  'discover-books': { title: 'Discover books', line: 'Not started yet, picked for you from what you read', needs: ['books'] },
+  'discover-audiobooks': { title: 'Discover audiobooks', line: 'Not started yet, picked for you from what you read and hear', needs: ['books'] },
   'short-reads': { title: 'Short reads', line: 'Under 10 chapters, not started yet', needs: ['series'] },
   'read-again': { title: 'Read again', line: 'Finished on your shelf, the latest first', needs: ['series'] },
 };
@@ -65,9 +65,26 @@ export default function More() {
   const books = useApi(wantBooks ? `books-${adultKey}-${hasBooks}` : 'more-no-books', (c) =>
     wantBooks ? c.books(undefined, 'server') : Promise.resolve(NO_BOOKS),
   );
+  // Discover's pages (1.23.0): the server's picks for this reader, more of them, each with why; an older
+  // server leaves them null and the page picks as before
+  const isDiscover = kind === 'discover' || kind === 'discover-books' || kind === 'discover-audiobooks';
+  const forYou = useApi(isDiscover ? `for-you-more-${adultKey}` : 'more-no-picks', (c) =>
+    isDiscover ? c.forYou(300).catch(() => null) : Promise.resolve(null),
+  );
+  const picks = isDiscover ? forYou.data : null;
+  const reasons = useMemo(() => {
+    const m = new Map<string, string>();
+    if (picks) {
+      for (const p of picks.series) m.set(`s${p.id}`, p.reason);
+      for (const p of [...picks.ebooks, ...picks.audiobooks]) m.set(`b${p.id}`, p.reason);
+    }
+    return m;
+  }, [picks]);
+  const why = useCallback((c: LibraryCard) => reasons.get(c.book ? `b${c.book.id}` : `s${c.id}`) || undefined, [reasons]);
   const seriesData = wantSeries ? series.data : NO_SERIES;
   const booksData = wantBooks ? books.data : NO_BOOKS;
-  const list = useMemo(() => (seriesData && booksData ? moreList(kind, seriesData, booksData) : []), [seriesData, booksData, kind]);
+  const list = useMemo(() => (seriesData && booksData ? moreList(kind, seriesData, booksData, picks) : []), [seriesData, booksData, kind, picks]);
+  const subtitle = when ?? (picks ? why : undefined);
   // among series a book's cover is 2:3 like theirs; a page of audiobooks alone keeps them square
   const mixed = needs.length > 1;
 
@@ -78,11 +95,11 @@ export default function More() {
   const renderItem = useCallback<ListRenderItem<LibraryCard>>(
     ({ item }) =>
       item.book ? (
-        <BookTile b={item.book} width={grid.tile} even={mixed} subtitle={when?.(item)} onToggleLibrary={onToggleBook} pending={pendingBook === item.id} />
+        <BookTile b={item.book} width={grid.tile} even={mixed} subtitle={subtitle?.(item)} onToggleLibrary={onToggleBook} pending={pendingBook === item.id} />
       ) : (
-        <SeriesTile s={item} width={grid.tile} subtitle={when?.(item)} onToggleLibrary={onToggleSeries} pending={shelf.pending === item.id} />
+        <SeriesTile s={item} width={grid.tile} subtitle={subtitle?.(item)} onToggleLibrary={onToggleSeries} pending={shelf.pending === item.id} />
       ),
-    [grid.tile, mixed, when, onToggleBook, onToggleSeries, pendingBook, shelf.pending],
+    [grid.tile, mixed, subtitle, onToggleBook, onToggleSeries, pendingBook, shelf.pending],
   );
 
   async function toggleSeries(s: SeriesCard) {
@@ -113,12 +130,13 @@ export default function More() {
     act.current = { series: toggleSeries, book: toggleBook };
   });
 
-  const loading = (wantSeries && series.loading) || (wantBooks && books.loading);
+  const loading = (wantSeries && series.loading) || (wantBooks && books.loading) || (isDiscover && forYou.loading);
   // books never stop a page of series from opening
   const error = wantSeries ? (series.data ? null : series.error) : books.data ? null : books.error;
   const reload = (pull?: boolean) => {
     if (wantSeries) void series.reload(pull);
     if (wantBooks) void books.reload(pull);
+    if (isDiscover) void forYou.reload(pull);
   };
   if (loading) return <Loading />;
   if (error) return <ErrorView message={error} onRetry={() => reload()} />;

@@ -335,6 +335,18 @@ const MIGRATIONS: string[] = [
    CREATE INDEX tracker_entries_user ON tracker_entries(user_id, series_id);
    DROP TABLE tracker_entries_old;
    DROP TABLE trackers_old;`,
+  // 13: 1.23.0. For you: what each reader did with Discover's picks, as the apps see it (on screen on how
+  // many days, opened how often and when last). Nothing the reader sets.
+  `CREATE TABLE discover_signals (
+     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+     item TEXT NOT NULL CHECK (item IN ('series', 'book')),
+     item_id INTEGER NOT NULL,
+     shown_days INTEGER NOT NULL DEFAULT 0,
+     shown_on TEXT,
+     opens INTEGER NOT NULL DEFAULT 0,
+     opened_at TEXT,
+     PRIMARY KEY (user_id, item, item_id)
+   );`,
 ];
 
 export type Db = DatabaseSync;

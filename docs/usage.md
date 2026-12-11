@@ -8,7 +8,7 @@ Below that come rows of covers, each with **See more**:
 
 - **Just released**: what came out last, by its release date: series by the day their newest chapter came out, mixed with books and audiobooks by the day they were published. The same order as the Library's **Just released** sort. Under each cover: which chapter, and when.
 - **New on the server**: what arrived on your server last, whenever it came out: the newest chapter of each series, mixed with the books and audiobooks that arrived. The same order as the Library's **New on the server** sort.
-- **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, close to what you read (for books also the same series and author).
+- **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, picked for you alone from what you read lately and most, your ratings, the mood your last reads show, the time of year and what you open or skip. Nothing to set: it learns as you read. Under each cover it says why.
 - **Short reads** and **Read again**.
 
 **See more** opens the row in full on a page of its own, every row the same way: the whole list as covers, in the row's order, where the Seal on each cover adds it to your library. Back returns to Home.

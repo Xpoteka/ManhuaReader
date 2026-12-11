@@ -5,6 +5,8 @@ import {
   continueItems,
   discover,
   discoverBooks,
+  forYouNote,
+  fromPicks,
   greeting,
   homeLine,
   justReleased,
@@ -222,5 +224,31 @@ describe('home rows (1.8.0)', () => {
     ];
     expect(discoverBooks(all, 'audiobook').map((b) => b.id)).toEqual([2, 3, 4, 5, 6]);
     expect(discoverBooks(all, 'ebook').map((b) => b.id)).toEqual([8]);
+  });
+
+  test('for you: the server picks in its order with why; missing cards left out; the pages follow them', () => {
+    const series = [card(1), card(2), card(3)];
+    const books = [book(11, { kind: 'audiobook' }), book(12)];
+    const answer = {
+      series: [
+        { id: 3, reason: 'Winter pick' },
+        { id: 9, reason: 'gone' },
+        { id: 1, reason: 'Like Two' },
+      ],
+      ebooks: [{ id: 12, reason: 'Next in Carl' }],
+      audiobooks: [{ id: 11, reason: '' }],
+      mood: null,
+      season: { key: 'winter', label: 'Winter pick' },
+    };
+    expect(fromPicks(answer.series, series).map((x) => [x.item.id, x.reason])).toEqual([
+      [3, 'Winter pick'],
+      [1, 'Like Two'],
+    ]);
+    expect(moreList('discover', series, books, answer).map(cardKey)).toEqual(['s3', 's1']);
+    expect(moreList('discover-books', series, books, answer).map(cardKey)).toEqual(['b12']);
+    expect(moreList('discover-audiobooks', series, books, answer).map(cardKey)).toEqual(['b11']);
+    expect(forYouNote(null, 'Old line')).toBe('Old line');
+    expect(forYouNote(answer, 'Old line')).toBe('Picked for you from what you read');
+    expect(forYouNote({ ...answer, mood: { key: 'epic', label: 'Epic' } }, 'x')).toBe('Picked for you, leaning epic like your last reads');
   });
 });

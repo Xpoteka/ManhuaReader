@@ -577,6 +577,27 @@ test('Home: one Continue row, the last open first, then series and books two to 
   for (const b of [epub, audio]) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
 });
 
+test('Discover is picked for the reader, says why, and learns from what was on screen and opened', async ({ page }) => {
+  // a series not in My library and not started is something to discover
+  const paged = (await api('/api/library')).find((x: { title: string }) => x.title === 'Paged Saga');
+  await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
+  const picks = await api('/api/for-you?limit=20');
+  expect(picks.series.length).toBeGreaterThan(0);
+  const first = picks.series[0];
+  await signIn(page);
+  const row = page.getByTestId('discover');
+  await expect(row).toBeVisible();
+  // the server's order, each cover with why (or its chapters when there is nothing to say)
+  const cover = row.locator('[data-testid^="series-"]').first();
+  await expect(cover).toHaveAttribute('data-testid', `series-${first.id}`);
+  if (first.reason) await expect(cover).toContainText(first.reason);
+  // nothing to set: no mood to pick, no "Not for me"
+  await expect(page.getByTestId('discover-mood')).toHaveCount(0);
+  // a cover opens its series (the server counts the opening, without asking anything)
+  await cover.click();
+  await expect(page).toHaveURL(new RegExp(`/series/${first.id}$`));
+});
+
 test('See more opens the whole list, where a series can be added', async ({ page }) => {
   const paged = (await api('/api/library')).find((x: { title: string }) => x.title === 'Paged Saga');
   await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
