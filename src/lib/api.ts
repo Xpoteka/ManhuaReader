@@ -404,6 +404,28 @@ export type LibraryKind = 'comics' | 'books';
 /** A folder on the server that ManhuaReader reads series (or books) from (1.0.0). */
 export type LibraryFolder = { id: number; path: string; kind?: LibraryKind; added_at: string };
 
+/** A folder in Settings › Library's folder browser (1.22.0); `library` when it already is one. */
+export type ServerFolder = {
+  name?: string;
+  path: string;
+  exists?: boolean;
+  library?: { id: number; kind: LibraryKind } | null;
+};
+
+/** One step of the folder browser: the places to start from, or the folders inside `path`. */
+export type FolderListing = {
+  places: ServerFolder[];
+  path: string | null;
+  /** One level up, or null at a place. */
+  parent: string | null;
+  library?: { id: number; kind: LibraryKind } | null;
+  /** Libraries inside this folder, or holding it: their series would show twice. */
+  overlaps?: string[];
+  folders: ServerFolder[];
+  /** More folders than shown. */
+  more: boolean;
+};
+
 export type LibraryStatus = {
   libraries: LibraryFolder[];
   scan: { running: boolean; started_at: string | null; finished_at: string | null; error: string | null; folders: number; changed: number };
@@ -1205,6 +1227,11 @@ export class Client {
 
   testChaptarr(): Promise<{ ok: boolean; app: string; version: string }> {
     return this.request('/api/settings/chaptarr/test', { method: 'POST' });
+  }
+
+  /** The folders an admin can make libraries: the places to start from, or the folders inside `path` (1.22.0). */
+  folders(path?: string | null): Promise<FolderListing> {
+    return this.request(`/api/admin/folders${path ? `?path=${encodeURIComponent(path)}` : ''}`);
   }
 
   removeLibrary(id: number): Promise<LibraryStatus> {

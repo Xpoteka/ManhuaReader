@@ -26,7 +26,7 @@ docker run -d --name manhuareader -p 8788:8080 \
 | `MANHUAREADER_BOOKS` | Book and audiobook folders inside the container, separated by `:` (1.6.0), like `/books:/audiobooks`. Added on the first start; admins add more in **Settings › Admin › Library folders** (kind **Books and audiobooks**). |
 | `CHAPTARR_URL`, `CHAPTARR_API_KEY` | Optional (1.6.0). Chaptarr's address and API key: book details, covers and the books it expects on the Calendar. Better set in **Settings › Admin › Chaptarr**; what is saved there wins. |
 | `MANHUAREADER_METADATA` | `off`: never look anything up on AniList, MangaUpdates or MangaDex. Also a switch in **Settings › Library**. |
-| `MANHUAREADER_LIBRARY_ROOTS` | Folders admins may add libraries in, separated by `:` (`/library` in the image). Empty: any folder. |
+| `MANHUAREADER_LIBRARY_ROOTS` | Folders admins may add libraries in, separated by `:` (`/library` in the image), besides every folder mounted into the container (1.22.0). Empty: any folder. |
 | `MANHUASCRAPER_URL` | Optional. ManhuaScraper's address, as the container reaches it (not `localhost`). |
 | `MANHUASCRAPER_API_KEY` | Optional. ManhuaScraper's API key. |
 | `PORT` | 8080. |
@@ -75,3 +75,7 @@ Through TestFlight: install the TestFlight app, then open the invitation. Setup 
 2. Enter your ManhuaReader user name and password.
 
 The device keeps its own sign-in for a year (the password isn't stored). Changing your password, or an admin signing you out, ends it.
+
+## More libraries (1.22.0)
+
+**Settings › Library › Add a library** lists the folders mounted into the container and lets you open them and add one (or a folder inside one) as a manhua or a book library. A container only sees what is mounted, so a new disk folder needs a volume first: add a line like `- /mnt/HDDs/Media/manga-latest:/manga-latest:ro` under `volumes` in ManhuaReader's YAML, restart the app, and `/manga-latest` shows up in the list. Mounted folders can be added without changing `MANHUAREADER_LIBRARY_ROOTS`. The data folder and the system's own folders are never offered.
