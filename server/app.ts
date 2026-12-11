@@ -20,6 +20,7 @@ import { imageType } from './images.ts';
 import { bookRoutes } from './bookroutes.ts';
 import { Books } from './books.ts';
 import { Chaptarr } from './chaptarr.ts';
+import { allowedPath, folderPlaces, inside, listFolders, mountHow, notMountedHelp, readMounts, realPath } from './folders.ts';
 import { type FoundSeries, mergeFound } from './discover.ts';
 import { originOf } from './net.ts';
 import { Library, LIBRARY_KINDS, type LibraryKind, type Series } from './library.ts';
@@ -82,6 +83,11 @@ export type AppOptions = {
    * library must be one of them or inside one. Empty: any folder.
    */
   libraryRoots?: string[];
+  /**
+   * Where the container's mounts are listed (default /proc/self/mountinfo): mounted folders may be
+   * added as libraries too, and Settings offers them (1.22.0). Tests point it at a file of their own.
+   */
+  mountInfo?: string;
   /** No console messages (the tests). */
   quiet?: boolean;
 };
@@ -679,14 +685,64 @@ export function createApp(opts: AppOptions) {
 
   router.get('/api/admin/library', 'admin', () => libraryStatus());
 
+  function folderOptions() {
+    return { roots: libraryRoots, mounts: readMounts(opts.mountInfo), hidden: [opts.dataDir, opts.webRoot ?? ''] };
+  }
+
+  /**
+   * The folder browser behind Settings › Library › Add a library (1.22.0). Without a path: the places
+   * to start from (the mounted folders and MANHUAREADER_LIBRARY_ROOTS). With one: the folders in it.
+   */
+  router.get('/api/admin/folders', 'admin', (ctx) => {
+    const o = folderOptions();
+    const places = folderPlaces(o);
+    const libs = library.libraries();
+    const libOf = (p: string) => {
+      const l = libs.find((x) => x.path === p);
+      return l ? { id: l.id, kind: l.kind } : null;
+    };
+    const placeList = places.map((p) => ({ path: p, exists: existsSync(p), library: libOf(p) }));
+    const asked = (ctx.url.searchParams.get('path') ?? '').trim();
+    if (!asked) return { places: placeList, path: null, parent: null, folders: [], more: false };
+    const path = resolve(asked);
+    if (!existsSync(path)) throw new HttpError(404, notMountedHelp(path, places));
+    if (!allowedPath(path, o) || !allowedPath(realPath(path), o))
+      throw new HttpError(400, `Only folders in ${places.join(' or ')} can be libraries: the folders mounted into ManhuaReader.`);
+    if (!statSync(path).isDirectory()) throw new HttpError(400, `${path} is a file, not a folder`);
+    let listed: ReturnType<typeof listFolders>;
+    try {
+      listed = listFolders(path);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    const place = places.find((p) => inside(path, p));
+    const up = resolve(path, '..');
+    const parent = path === place || up === path || (place && !inside(up, place)) ? null : up;
+    return {
+      places: placeList,
+      path,
+      parent,
+      library: libOf(path),
+      // a library inside another one, or holding one, would show its series twice
+      overlaps: libs.filter((l) => l.path !== path && (inside(path, l.path) || inside(l.path, path))).map((l) => l.path),
+      folders: listed.folders.filter((f) => allowedPath(f.path, o)).map((f) => ({ ...f, library: libOf(f.path) })),
+      more: listed.more,
+    };
+  });
+
   router.post('/api/admin/libraries', 'admin', async (ctx) => {
     const body = await readJson(ctx.req);
     const path = str(body.path, 'path') ?? '';
     const kind = (str(body.kind, 'kind', { optional: true }) ?? 'comics') as LibraryKind;
     if (!LIBRARY_KINDS.includes(kind)) throw new HttpError(400, 'kind is comics or books');
+    if (!path.trim()) throw new HttpError(400, 'Choose a folder, or type it as ManhuaReader sees it, like /library.');
     const resolved = resolve(path.trim());
-    if (libraryRoots.length && !libraryRoots.some((root) => resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep)))
-      throw new HttpError(400, `Libraries must be in ${libraryRoots.join(' or ')} (the folders mounted for ManhuaReader).`);
+    const o = folderOptions();
+    if (!existsSync(resolved)) throw new HttpError(400, notMountedHelp(resolved, folderPlaces(o)));
+    if (!allowedPath(resolved, o) || !allowedPath(realPath(resolved), o)) {
+      const places = folderPlaces(o);
+      throw new HttpError(400, `Libraries must be in ${places.join(' or ')}: the folders mounted into ManhuaReader. ${mountHow(resolved)}`);
+    }
     accounts.log('library_added', { user: ctx.user, ip: ctx.ip, detail: resolved });
     try {
       library.addLibrary(path, true, kind);

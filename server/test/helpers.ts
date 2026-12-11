@@ -49,6 +49,8 @@ export type ReaderOptions = {
   /** Chaptarr's address (a fake one); its key is CHAPTARR_KEY. */
   chaptarrUrl?: string;
   libraryRoots?: string[];
+  /** A mountinfo file (see folders.ts); default: one that lists nothing. */
+  mountInfo?: string;
 };
 
 export const CHAPTARR_KEY = 'chaptarr-test-key';
@@ -81,6 +83,7 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
     metadataBackground: false,
     quiet: true,
     libraryRoots: opts.libraryRoots,
+    mountInfo: opts.mountInfo ?? '/nonexistent/mountinfo',
   });
   if (opts.scan !== false) await app.library.scan();
   if (opts.scan !== false && opts.books) await app.books.scan();

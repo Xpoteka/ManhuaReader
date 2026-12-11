@@ -41,6 +41,8 @@ const app = createApp({
   chaptarrUrl: process.env.CHAPTARR_URL ?? '',
   chaptarrApiKey: process.env.CHAPTARR_API_KEY ?? '',
   libraryRoots: (process.env.MANHUAREADER_LIBRARY_ROOTS ?? '').split(':').filter(Boolean),
+  // where the container's mounts are listed (the end-to-end tests point it elsewhere)
+  mountInfo: process.env.MANHUAREADER_MOUNTINFO || undefined,
   // Every library: a quick look every 15 minutes (only changed folders are read again).
   scanEveryMs: 15 * 60_000,
   metadataBackground: true,

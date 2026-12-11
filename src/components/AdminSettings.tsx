@@ -6,6 +6,7 @@ import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, View } from 'react-native';
 
+import { FolderPicker } from '@/components/FolderPicker';
 import { SettingRow, SettingsCard } from '@/components/SettingsCard';
 import { useConfirm } from '@/components/Sheet';
 import { Badge } from '@/components/ui/badge';
@@ -81,6 +82,7 @@ export function LibrarySettings() {
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
   const [showSecret, setShowSecret] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [ask, dialog] = useConfirm();
 
   const load = useCallback(() => {
@@ -115,13 +117,14 @@ export function LibrarySettings() {
     }
   }
 
-  const add = () =>
+  const add = (folder = path) =>
     run('add', async () => {
-      if (!path.trim())
+      if (!folder.trim())
         throw new Error(kind === 'books' ? 'Type the folder as the server sees it, like /books.' : 'Type the folder as the server sees it, like /library.');
-      setSt(await client!.addLibrary(path.trim(), kind));
+      setSt(await client!.addLibrary(folder.trim(), kind));
       setPath('');
-      return 'Added. Reading it now.';
+      setPicking(false);
+      return `Added ${folder.trim()}. Reading it now.`;
     });
   const scan = () =>
     run('scan', async () => {
@@ -185,36 +188,64 @@ export function LibrarySettings() {
         </View>
       ))}
       <View className="gap-2.5 border-b-hairline border-border py-3">
-        <Segmented
-          size="sm"
-          label="What the folder holds"
-          value={kind}
-          onChange={setKind}
-          options={[
-            { value: 'comics', label: 'Manhua', testID: 'library-kind-comics' },
-            { value: 'books', label: 'Books and audiobooks', testID: 'library-kind-books' },
-          ]}
-        />
+        {picking ? (
+          <>
+            <View className="flex-row items-center gap-2">
+              <Text variant="ui-strong" className="min-w-0 flex-1">
+                Add a library
+              </Text>
+              <Button testID="library-pick-close" title="Cancel" variant="link" size="sm" onPress={() => setPicking(false)} />
+            </View>
+            <Segmented
+              size="sm"
+              label="What the folder holds"
+              value={kind}
+              onChange={setKind}
+              options={[
+                { value: 'comics', label: 'Manhua', testID: 'library-kind-comics' },
+                { value: 'books', label: 'Books and audiobooks', testID: 'library-kind-books' },
+              ]}
+            />
+            <FolderPicker kind={kind} busy={busy === 'add'} onAdd={(p) => void add(p)} />
+            <Text variant="caption" className="text-muted-foreground">
+              Not listed? ManhuaReader runs in a container and only sees the folders mounted into it. Add the folder as a volume in its YAML (on TrueNAS: Apps,
+              ManhuaReader, Edit), like {'"- /mnt/pool/manga2:/manga2:ro"'}, restart the app, and it shows up here. Or type a folder it sees:
+            </Text>
+            <View className="flex-row flex-wrap items-center gap-2">
+              <Input
+                testID="library-path"
+                icon="drive"
+                containerClassName="min-w-[200px] flex-1"
+                value={path}
+                onChangeText={setPath}
+                placeholder={
+                  kind === 'books'
+                    ? 'The books folder on the server, like /books'
+                    : st?.libraries.length
+                      ? 'Another folder, like /library2'
+                      : 'The folder on the server, like /library'
+                }
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <Button testID="library-add" title="Add folder" icon="plus" variant="outline" size="sm" busy={busy === 'add'} onPress={() => void add()} />
+            </View>
+          </>
+        ) : null}
         <View className="flex-row flex-wrap items-center gap-2">
-          <Input
-            testID="library-path"
-            icon="drive"
-            containerClassName="min-w-[200px] flex-1"
-            value={path}
-            onChangeText={setPath}
-            placeholder={
-              kind === 'books'
-                ? 'The books folder on the server, like /books'
-                : st?.libraries.length
-                  ? 'Another folder, like /library2'
-                  : 'The folder on the server, like /library'
-            }
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <Button testID="library-add" title="Add folder" icon="plus" variant="outline" size="sm" busy={busy === 'add'} onPress={() => void add()} />
-        </View>
-        <View className="flex-row flex-wrap items-center gap-2">
+          {picking ? null : (
+            <Button
+              testID="library-new"
+              title="Add a library"
+              icon="plus"
+              variant="outline"
+              size="sm"
+              onPress={() => {
+                setNote(null);
+                setPicking(true);
+              }}
+            />
+          )}
           <Button
             testID="library-scan"
             title="Read the folders now"

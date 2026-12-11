@@ -6,5 +6,6 @@ ROOT="${E2E_ROOT:-/tmp/manhuareader-e2e}"
 node --disable-warning=ExperimentalWarning e2e/seed.mts "$ROOT"
 export MANHUAREADER_DATA="$ROOT/reader" MANHUAREADER_LIBRARY="$ROOT/library" MANHUAREADER_BOOKS="$ROOT/books" MANHUAREADER_WEB="${MANHUAREADER_WEB:-dist}" PORT=8788 HOST=127.0.0.1
 export MANHUASCRAPER_URL="http://127.0.0.1:${MANHUASCRAPER_PORT:-8787}" MANHUASCRAPER_API_KEY="e2e-scraper-key-0123456789abcdef"
+export MANHUAREADER_LIBRARY_ROOTS="$ROOT/library:$ROOT/books" MANHUAREADER_MOUNTINFO=/nonexistent # only the seeded folders in Settings › Library
 export MANHUAREADER_METADATA=off # no look-ups on the real AniList and MangaUpdates
 exec node --disable-warning=ExperimentalWarning server/main.ts

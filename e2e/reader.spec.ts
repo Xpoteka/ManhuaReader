@@ -1505,11 +1505,41 @@ test('audiobooks: the text to read along, and the mini player on every screen wh
   await expect(page.getByTestId('player-title')).toHaveText('Two Discs');
 });
 
+test('libraries: an admin browses the mounted folders to add one', async ({ page }) => {
+  await signIn(page);
+  await settings(page, 'admin', 'library');
+  await page.getByTestId('library-new').click();
+  const picker = page.getByTestId('folder-picker');
+  await expect(picker).toContainText('Folders ManhuaReader can see');
+  // the seeded library is a place, marked as a library; open it and go into a series folder
+  const lib = picker.locator('[data-testid^="folder-/"]').filter({ hasText: '/library' });
+  await expect(lib).toContainText('Manhua library');
+  await lib.click();
+  await expect(page.getByTestId('folder-path')).toHaveText(/\/library$/);
+  await expect(picker).toContainText('This folder is already a library.');
+  await page.getByTestId('folder-Paged Saga').click();
+  await expect(page.getByTestId('folder-path')).toHaveText(/\/library\/Paged Saga$/);
+  await expect(page.getByTestId('folder-overlap')).toContainText('would show twice');
+  await expect(page.getByTestId('folder-add')).toBeVisible();
+  await page.getByTestId('folder-up').click();
+  await page.getByTestId('folder-up').click();
+  await expect(picker).toContainText('Folders ManhuaReader can see');
+  // a NAS folder that isn't mounted: the answer says how to mount it
+  await page.getByTestId('library-path').fill('/mnt/HDDs/Media/manga-latest');
+  await page.getByTestId('library-add').click();
+  await expect(page.getByTestId('library-message')).toContainText('only sees the folders mounted into it');
+  await expect(page.getByTestId('library-message')).toContainText('/mnt/HDDs/Media/manga-latest:/manga-latest:ro');
+  await page.getByTestId('library-pick-close').click();
+  await expect(picker).toHaveCount(0);
+});
+
 test('books: an admin sees book folders and the optional Chaptarr page', async ({ page }) => {
   await signIn(page);
   await settings(page, 'admin', 'library');
   await expect(page.getByTestId('library-settings')).toContainText('Books and audiobooks');
   await expect(page.getByTestId('books-status')).toContainText('audiobook');
+  await page.getByTestId('library-new').click();
+  await expect(page.getByTestId('folder-picker')).toBeVisible();
   await page.getByTestId('library-kind-books').click();
   await expect(page.getByTestId('library-path')).toHaveAttribute('placeholder', /books/);
   await settings(page, 'admin', 'chaptarr');
