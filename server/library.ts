@@ -502,7 +502,10 @@ export class Library {
 
   /** Folders a webhook named ("Solo Leveling", or a file path in it) as scan targets. */
   targetsFor(folder: string): string[] {
-    const top = folder.replace(/\\/g, '/').split('/').filter(Boolean)[0];
+    const parts = folder.replace(/\\/g, '/').split('/').filter(Boolean);
+    // ManhuaScraper names folders of its second (latest releases) folder "@latest/<series>"
+    if (parts.length > 1 && parts[0].startsWith('@')) parts.shift();
+    const top = parts[0];
     if (!top || top === '.' || top === '..' || top.startsWith('.') || SKIP_DIR.test(top)) return [];
     return this.comicLibraries()
       .filter((l) => existsSync(join(l.path, top)))
