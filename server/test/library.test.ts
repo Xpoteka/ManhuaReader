@@ -292,6 +292,12 @@ describe('scanning', () => {
     // nothing outside the library
     const out = await r.call('POST', '/api/library/changed', { body: { series: { folder: '../..' } }, token: secret });
     assert.equal(out.body.scanning, 'all');
+    // ManhuaScraper's latest releases folder: "@latest/<series>" is the series folder in whichever library holds it
+    const latest = await r.call('POST', '/api/library/changed', {
+      body: { series: { folder: '@latest/Paged Saga' }, chapter: { file: '@latest/Paged Saga/Chapter 3.cbz' } },
+      token: secret,
+    });
+    assert.equal(latest.body.scanning, 1);
   });
 
   test('admins add and remove library folders', async () => {
