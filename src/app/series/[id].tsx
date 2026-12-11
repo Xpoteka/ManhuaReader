@@ -40,6 +40,7 @@ import { useShelf } from '@/lib/shelf';
 import { useColors } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
+import { useCountOpen } from '@/lib/opened';
 
 /** "page 9 of 24" for a chapter being read, or null. */
 function placeText(ch: ChapterItem): string | null {
@@ -77,6 +78,7 @@ export default function SeriesScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const seriesId = Number(id);
   const { client, handleError, account } = useSession();
+  useCountOpen('series', seriesId);
   const downloads = useDownloads();
   const { prefs, update } = usePrefs();
   const shelf = useShelf();

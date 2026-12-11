@@ -114,6 +114,19 @@ export type SeriesCard = {
 export type FilterName = { name: string; ids: number[]; native?: string };
 export type FilterNames = { staff: FilterName[]; studios: FilterName[] };
 
+/** One of Discover's picks (1.23.0): what, and why ("Like X", "Winter pick"). */
+export type ForYouPick = { id: number; reason: string };
+export type ForYouAnswer = {
+  series: ForYouPick[];
+  ebooks: ForYouPick[];
+  audiobooks: ForYouPick[];
+  /** The mood the last weeks of reading show (guessed, never asked); null: nothing clear. */
+  mood: { key: string; label: string } | null;
+  season: { key: string; label: string } | null;
+};
+/** What the apps saw, told without asking anything: a Discover pick on screen, a series' or book's page opened. */
+export type DiscoverEvent = { type: 'shown' | 'open'; item: 'series' | 'book'; id: number };
+
 /** A person or a company behind series: author, artist, other staff, publisher (1.8.0). */
 export type PersonBrief = {
   id: number;
@@ -1114,6 +1127,21 @@ export class Client {
   /** Sets the reader's own status for a series (1.7.0); puts it in My library when it isn't. */
   setMyStatus(seriesId: number, status: ListStatus): Promise<{ series_id: number; in_library: boolean; my_status: ListStatus }> {
     return this.request(`/api/shelf/${seriesId}/status`, { method: 'PUT', body: { status } });
+  }
+
+  /**
+   * Discover picked for this reader (1.23.0): series, ebooks and audiobooks with why, and the mood their last
+   * reads show. Servers before 1.23.0 answer 404: Home then falls back on its own picks.
+   */
+  forYou(limit = 20): Promise<ForYouAnswer> {
+    const d = new Date();
+    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return this.request(`/api/for-you?limit=${limit}&today=${today}`);
+  }
+
+  /** What the apps saw (DiscoverEvent), for the picks to learn from. */
+  discoverEvents(events: DiscoverEvent[]): Promise<{ recorded: number }> {
+    return this.request('/api/for-you/events', { method: 'POST', body: { events } });
   }
 
   continueReading(limit = 20): Promise<SeriesCard[]> {

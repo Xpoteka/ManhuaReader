@@ -29,6 +29,7 @@ import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
+import { useCountOpen } from '@/lib/opened';
 
 function size(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
@@ -59,6 +60,7 @@ export default function BookScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookId = Number(id);
   const { client, handleError, account } = useSession();
+  useCountOpen('book', bookId);
   const player = usePlayer();
   const [toast, say] = useToast();
   const [ask, dialog] = useConfirm();

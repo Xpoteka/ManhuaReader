@@ -23,7 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Loader } from '@/components/ui/loader';
 import { Skeleton } from '@/components/ui/misc';
 import { Text } from '@/components/ui/text';
-import type { BookCard, SeriesCard } from '@/lib/api';
+import type { BookCard, DiscoverEvent, SeriesCard } from '@/lib/api';
 import { dayLabel } from '@/lib/dates';
 import { useDownloads } from '@/lib/downloads';
 import {
@@ -31,6 +31,8 @@ import {
   continueItems,
   discover,
   discoverBooks,
+  forYouNote,
+  fromPicks,
   greeting,
   homeLine,
   justReleased,
@@ -111,11 +113,19 @@ export default function Home() {
     return { all, cont, mine, bookCont, books };
   });
 
+  // For you (1.23.0): Discover picked for this reader by the server, from what they read and did. An older
+  // server (or none) leaves it null and Home picks as before. Asked apart, so it never holds Home up.
+  const forYou = useApi(`for-you-${adultKey}`, (api) => api.forYou(20).catch(() => null));
+  const picks = forYou.data ?? null;
+  // until the first answer, the Discover rows wait (rather than show other picks for a moment)
+  const picksPending = forYou.loading;
+
   const derived = useMemo(() => {
     if (!data) return null;
     const shelf = data.all.filter((s) => s.in_library);
     const open = continueItems(data.cont, data.bookCont);
     const cards = mixCards(data.all, data.books);
+    const none = picksPending ? [] : null;
     return {
       shelf,
       open,
@@ -123,14 +133,26 @@ export default function Home() {
       arrived: newOnServer(cards),
       waiting: shelf.reduce((n, s) => n + s.unread, 0),
       newToday: data.mine.filter((u) => isToday(u.downloaded_at)).length,
-      discover: discover(data.all, shelf),
-      ebooks: discoverBooks(data.books, 'ebook'),
-      audiobooks: discoverBooks(data.books, 'audiobook'),
+      discover: none ?? (picks ? fromPicks(picks.series, data.all) : discover(data.all, shelf).map((item) => ({ item, reason: '' }))),
+      ebooks: none ?? (picks ? fromPicks(picks.ebooks, data.books) : discoverBooks(data.books, 'ebook').map((item) => ({ item, reason: '' }))),
+      audiobooks: none ?? (picks ? fromPicks(picks.audiobooks, data.books) : discoverBooks(data.books, 'audiobook').map((item) => ({ item, reason: '' }))),
       short: shortReads(data.all.filter((s) => !s.in_library)),
       again: readAgain(shelf),
       booksKept: data.books.some((b) => b.in_library),
     };
-  }, [data]);
+  }, [data, picks, picksPending]);
+
+  // What was on screen, for the picks to learn from without asking anything: the first covers of each
+  // Discover row (what a phone shows without scrolling, and a little more), once for each answer
+  useEffect(() => {
+    if (!client || !picks || !derived) return;
+    const events: DiscoverEvent[] = [
+      ...derived.discover.slice(0, 6).map((x) => ({ type: 'shown' as const, item: 'series' as const, id: x.item.id })),
+      ...derived.ebooks.slice(0, 6).map((x) => ({ type: 'shown' as const, item: 'book' as const, id: x.item.id })),
+      ...derived.audiobooks.slice(0, 6).map((x) => ({ type: 'shown' as const, item: 'book' as const, id: x.item.id })),
+    ];
+    if (events.length) client.discoverEvents(events).catch(() => {});
+  }, [client, picks, derived]);
 
   // The Bookmark shows the series' artwork: its banner when it has one.
   const first = derived?.open[0];
@@ -282,8 +304,8 @@ export default function Home() {
     <CoverRow
       {...row}
       title={allRead ? 'Start something new' : 'Discover manhua'}
-      note="On your server, close to what you read"
-      tiles={derived.discover.map((s) => seriesTile(s, chaptersLine(s)))}
+      note={forYouNote(picks, 'On your server, close to what you read')}
+      tiles={derived.discover.map(({ item: s, reason }) => seriesTile(s, reason || chaptersLine(s)))}
       onMore={() => router.navigate(moreHref('discover'))}
       testID="discover"
     />
@@ -292,8 +314,8 @@ export default function Home() {
     <CoverRow
       {...row}
       title="Discover books"
-      note="Close to what you read"
-      tiles={derived.ebooks.map((b) => bookTile(b))}
+      note={picks ? 'Picked for you from what you read' : 'Close to what you read'}
+      tiles={derived.ebooks.map(({ item: b, reason }) => bookTile(b, reason || undefined))}
       onMore={() => router.navigate(moreHref('discover-books'))}
       testID="discover-books"
     />
@@ -302,8 +324,8 @@ export default function Home() {
     <CoverRow
       {...row}
       title="Discover audiobooks"
-      note="Close to what you read and hear"
-      tiles={derived.audiobooks.map((b) => bookTile(b))}
+      note={picks ? 'Picked for you from what you read and hear' : 'Close to what you read and hear'}
+      tiles={derived.audiobooks.map(({ item: b, reason }) => bookTile(b, reason || undefined))}
       onMore={() => router.navigate(moreHref('discover-audiobooks'))}
       testID="discover-audiobooks"
     />
@@ -329,7 +351,12 @@ export default function Home() {
     />
   );
   return (
-    <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
+    <PullToRefresh
+      refreshing={refreshing}
+      onRefresh={() => {
+        void forYou.reload(true);
+        return reload(true);
+      }}>
       <ScrollView
         testID="home"
         className="flex-1 bg-background"

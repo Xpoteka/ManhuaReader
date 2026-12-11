@@ -1,5 +1,5 @@
 /** Home's line and its rows of picks. Pure functions, unit tested. */
-import type { BookCard, BookKind, SeriesCard } from './api';
+import type { BookCard, BookKind, ForYouAnswer, ForYouPick, SeriesCard } from './api';
 import { formatLabel } from './books';
 import { dayLabel, monthLabel } from './dates';
 import { applyView, arrivedOf, cardOfBook, mixCards, NO_FILTERS, releasedOf, type LibraryCard } from './library';
@@ -26,6 +26,26 @@ export function discover(server: SeriesCard[], shelf: SeriesCard[], limit = 20):
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .slice(0, limit)
     .map((x) => x.s);
+}
+
+/**
+ * For you (1.23.0): the server's picks for this reader, in its order, as the cards of `list` (what is not in
+ * the list, such as a series that just went away, is left out), each with why it is there.
+ */
+export function fromPicks<T extends { id: number }>(picks: ForYouPick[], list: T[]): { item: T; reason: string }[] {
+  const byId = new Map(list.map((x) => [x.id, x]));
+  const out: { item: T; reason: string }[] = [];
+  for (const p of picks) {
+    const item = byId.get(p.id);
+    if (item) out.push({ item, reason: p.reason });
+  }
+  return out;
+}
+
+/** The short line beside a Discover row's title: picked for the reader, and the mood they seem to be in. */
+export function forYouNote(answer: ForYouAnswer | null | undefined, fallback: string): string {
+  if (!answer) return fallback;
+  return answer.mood ? `Picked for you, leaning ${answer.mood.label.toLowerCase()} like your last reads` : 'Picked for you from what you read';
 }
 
 /** Short reads: series under 10 chapters that the reader has not started, fewest first. */
@@ -68,7 +88,10 @@ export function continueItems(series: SeriesCard[], books: BookCard[]): OpenItem
     ...books.filter((b) => b.progress && !b.progress.completed).map((b) => ({ kind: 'book' as const, b, at: b.progress?.updated_at ?? '' })),
   ];
   // stable: series keep the server's order among themselves when times tie
-  return out.map((x, i) => ({ x, i })).sort((a, b) => b.x.at.localeCompare(a.x.at) || a.i - b.i).map(({ x }) => x);
+  return out
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) => b.x.at.localeCompare(a.x.at) || a.i - b.i)
+    .map(({ x }) => x);
 }
 
 /** Pairs for the columns of two beside the Bookmark: [[a, b], [c, d], [e]]. */
@@ -148,8 +171,12 @@ export const arrivedLine = (c: LibraryCard, now = new Date()) => line(c.book ? f
 const WHOLE = 1000;
 
 /** A Home row in full, for its own page: the same picks in the same order as the row, only more of them. */
-export function moreList(kind: MoreKind, series: SeriesCard[], books: BookCard[]): LibraryCard[] {
+export function moreList(kind: MoreKind, series: SeriesCard[], books: BookCard[], picks?: ForYouAnswer | null): LibraryCard[] {
   const shelf = series.filter((s) => s.in_library);
+  // For you (1.23.0): the server's own picks for this reader, when it has them
+  if (picks && kind === 'discover') return fromPicks(picks.series, series).map((x) => x.item);
+  if (picks && kind === 'discover-books') return fromPicks(picks.ebooks, books).map((x) => cardOfBook(x.item));
+  if (picks && kind === 'discover-audiobooks') return fromPicks(picks.audiobooks, books).map((x) => cardOfBook(x.item));
   switch (kind) {
     case 'just-released':
       return justReleased(mixCards(series, books), WHOLE);
