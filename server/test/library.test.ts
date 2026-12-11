@@ -240,6 +240,10 @@ describe('scanning', () => {
     const { admin } = await twoUsers(r);
     let s = (await r.call('GET', '/api/library', { token: admin })).body[0];
     assert.ok(s.id > 1_000_000);
+    // metadata found its people meanwhile: they must not stop the series moving to its old id
+    const db = r.app.db;
+    db.prepare("INSERT INTO people (id, kind, name, key, sorted_key) VALUES (1, 'person', 'Ann Author', 'ann author', 'author ann')").run();
+    db.prepare("INSERT INTO series_people (series_id, person_id, role, position) VALUES (?, 1, 'story', 0)").run(s.id);
     writeJson(
       join(lib, 'Late Sidecar', 'manhua.json'),
       sidecar({
@@ -257,6 +261,7 @@ describe('scanning', () => {
       s.chapter_list.map((c: { id: number }) => c.id),
       [120, 121],
     );
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
   });
 
   test('a long scan lets the server answer in between', async () => {
