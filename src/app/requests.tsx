@@ -16,20 +16,21 @@ import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PullToRefresh } from '@/components/PullToRefresh';
-import { PageHeader, SectionTitle } from '@/components/PageHeader';
-import { Empty, ErrorView, Loading } from '@/components/states';
-import { useAppToast } from '@/components/Toast';
-import { Badge } from '@/components/ui/badge';
-import { Button, IconButton } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Segmented } from '@/components/ui/segmented';
-import { Text } from '@/components/ui/text';
-import type { BookKind, Discovered, DiscoveredBook, DiscoverSource, RequestStatus, SeriesRequest } from '@/lib/api';
-import { useMiniPlayerSpace } from '@/lib/playing';
-import { useSession } from '@/lib/session';
-import { useApi } from '@/lib/useApi';
-import { andList, N_, t, tn, translatedMap } from '@/lib/i18n';
+import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
+import { PageHeader, SectionTitle } from '@/shared/ui/organisms/PageHeader';
+import { Empty, ErrorView, Loading } from '@/shared/ui/organisms/states';
+import { useAppToast } from '@/domains/shell/components/Toast';
+import { Badge } from '@/shared/ui/atoms/badge';
+import { Button, IconButton } from '@/shared/ui/molecules/button';
+import { Input } from '@/shared/ui/molecules/input';
+import { Segmented } from '@/shared/ui/molecules/segmented';
+import { Text } from '@/shared/ui/atoms/text';
+import type { BookKind, DiscoveredBook } from '@/domains/books/model/types';
+import type { Discovered, DiscoverSource, RequestStatus, SeriesRequest } from '@/domains/requests/model/types';
+import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
+import { useSession } from '@/shared/session/session';
+import { useApi } from '@/shared/api/useApi';
+import { andList, N_, t, tn, translatedMap } from '@/shared/i18n/i18n';
 
 type AskKind = 'comics' | BookKind;
 const KIND_WORDS: Record<AskKind, { label: string; placeholder: string; none: string }> = translatedMap({

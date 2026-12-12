@@ -1,0 +1,61 @@
+/**
+ * The quick 18+ switch: shows or hides 18+ series for this account right away, from the Library, the
+ * sidebar and Settings. Only there when an admin allows 18+ for the account; the server checks it too.
+ * It sets the account's own choice (Settings › Account can put it back on the server default).
+ */
+import { useState } from 'react';
+import { View } from 'react-native';
+
+import { useMe } from '@/shared/session/me';
+import { useSession } from '@/shared/session/session';
+
+import { useAppToast } from '@/domains/shell/components/Toast';
+import { FilterChip } from '@/shared/ui/molecules/segmented';
+import { Switch } from '@/shared/ui/atoms/switch';
+import { Text } from '@/shared/ui/atoms/text';
+import { t } from '@/shared/i18n/i18n';
+
+function useAdultSwitch() {
+  const { me, setShowAdult } = useMe();
+  const { handleError } = useSession();
+  const say = useAppToast();
+  const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState<boolean | null>(null);
+  const value = shown ?? !!me?.show_adult;
+  const toggle = async (next: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setShown(next); // at once; the lists follow when the server answers
+    try {
+      await setShowAdult(next);
+      say(next ? t('18+ series are shown.') : t('18+ series are hidden.'), { testID: 'adult-toast' });
+    } catch (e) {
+      say(t('18+ did not change. {handleError}', { handleError: handleError(e) }), { symbol: 'sweat', testID: 'adult-toast' });
+    } finally {
+      setShown(null);
+      setBusy(false);
+    }
+  };
+  return { allowed: !!me?.allow_adult, value, toggle };
+}
+
+/** A FilterChip "18+" in the Library's filter row: filled when 18+ series are shown. */
+export function AdultChip() {
+  const a = useAdultSwitch();
+  if (!a.allowed) return null;
+  return <FilterChip testID="adult-chip" icon={a.value ? 'eye' : 'eye-off'} label={t('18+ series')} active={a.value} onPress={() => void a.toggle(!a.value)} />;
+}
+
+/** A row with a Switch, for the sidebar and Settings. */
+export function AdultRow({ compact }: { compact?: boolean }) {
+  const a = useAdultSwitch();
+  if (!a.allowed) return null;
+  return (
+    <View className="flex-row items-center gap-3">
+      <View className="min-w-0 flex-1">
+        <Text variant={compact ? 'caption-strong' : 'ui-strong'}>{t('Show 18+ series')}</Text>
+      </View>
+      <Switch testID={compact ? 'adult-switch-nav' : 'adult-switch'} label={t('Show 18+ series')} value={a.value} onValueChange={(v) => void a.toggle(v)} />
+    </View>
+  );
+}

@@ -9,29 +9,38 @@ import { Link } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, type NativeScrollEvent, type NativeSyntheticEvent, Platform, Pressable, useWindowDimensions, View } from 'react-native';
 
-import { useTabBarSpace } from '@/components/AppNav';
-import { BookCover } from '@/components/books/BookTile';
-import { Cover } from '@/components/Cover';
-import { PageHeader } from '@/components/PageHeader';
-import { PullToRefresh } from '@/components/PullToRefresh';
-import { Empty, ErrorView, Loading } from '@/components/states';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { CaptionBox } from '@/components/ui/caption-box';
-import { Icon } from '@/components/ui/icon';
-import { Loader } from '@/components/ui/loader';
-import { UnreadDot } from '@/components/ui/stamp';
-import { Text } from '@/components/ui/text';
-import type { ReleaseCalendar, ReleaseDay, ReleasePage } from '@/lib/api';
-import { formatLabel, names } from '@/lib/books';
-import { type AgendaBooks, type AgendaRow as Row, type AgendaSection, arrivedLine, chaptersLabel, entryNote, lateLine, timeline } from '@/lib/calendar';
-import { dayLabel } from '@/lib/dates';
-import { WIDE_SCREEN } from '@/lib/layout';
-import { useMe } from '@/lib/me';
-import { useSession } from '@/lib/session';
-import { useApi } from '@/lib/useApi';
-import { cn } from '@/lib/utils';
-import { t, tn } from '@/lib/i18n';
+import { useTabBarSpace } from '@/domains/shell/components/AppNav';
+import { BookCover } from '@/domains/books/components/BookTile';
+import { Cover } from '@/domains/series/components/Cover';
+import { PageHeader } from '@/shared/ui/organisms/PageHeader';
+import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
+import { Empty, ErrorView, Loading } from '@/shared/ui/organisms/states';
+import { Badge } from '@/shared/ui/atoms/badge';
+import { Button } from '@/shared/ui/molecules/button';
+import { CaptionBox } from '@/shared/ui/molecules/caption-box';
+import { Icon } from '@/shared/ui/atoms/icon';
+import { Loader } from '@/shared/ui/atoms/loader';
+import { UnreadDot } from '@/shared/ui/atoms/stamp';
+import { Text } from '@/shared/ui/atoms/text';
+import type { ReleaseCalendar, ReleaseDay, ReleasePage } from '@/domains/calendar/model/types';
+import { formatLabel, names } from '@/domains/books/model/books';
+import {
+  type AgendaBooks,
+  type AgendaRow as Row,
+  type AgendaSection,
+  arrivedLine,
+  chaptersLabel,
+  entryNote,
+  lateLine,
+  timeline,
+} from '@/domains/calendar/model/calendar';
+import { dayLabel } from '@/shared/lib/dates';
+import { WIDE_SCREEN } from '@/shared/lib/screen';
+import { useMe } from '@/shared/session/me';
+import { useSession } from '@/shared/session/session';
+import { useApi } from '@/shared/api/useApi';
+import { cn } from '@/shared/lib/utils';
+import { t, tn } from '@/shared/i18n/i18n';
 
 const DAY = 86_400_000;
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);

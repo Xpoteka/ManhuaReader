@@ -1,6 +1,6 @@
-import { SettingsPage } from '@/components/SettingsNav';
-import { DeviceSettings } from '@/components/SettingsSections';
-import { t } from '@/lib/i18n';
+import { SettingsPage } from '@/domains/settings/components/SettingsNav';
+import { DeviceSettings } from '@/domains/settings/components/SettingsSections';
+import { t } from '@/shared/i18n/i18n';
 
 export default function DevicePage() {
   return (

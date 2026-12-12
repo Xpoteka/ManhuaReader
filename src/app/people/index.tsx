@@ -8,17 +8,17 @@ import { useEffect, useState } from 'react';
 import { FlatList, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PersonRow } from '@/components/People';
-import { Empty, ErrorView } from '@/components/states';
-import { Button, IconButton } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Loader } from '@/components/ui/loader';
-import { FilterChip } from '@/components/ui/segmented';
-import { Text } from '@/components/ui/text';
-import type { PeopleRole, PersonBrief } from '@/lib/api';
-import { useMiniPlayerSpace } from '@/lib/playing';
-import { useSession } from '@/lib/session';
-import { N_, t, tn, translated } from '@/lib/i18n';
+import { PersonRow } from '@/domains/people/components/People';
+import { Empty, ErrorView } from '@/shared/ui/organisms/states';
+import { Button, IconButton } from '@/shared/ui/molecules/button';
+import { Input } from '@/shared/ui/molecules/input';
+import { Loader } from '@/shared/ui/atoms/loader';
+import { FilterChip } from '@/shared/ui/molecules/segmented';
+import { Text } from '@/shared/ui/atoms/text';
+import type { PeopleRole, PersonBrief } from '@/domains/people/model/types';
+import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
+import { useSession } from '@/shared/session/session';
+import { N_, t, tn, translated } from '@/shared/i18n/i18n';
 
 const ROLES: { value: PeopleRole | null; label: string }[] = translated([
   { value: null, label: N_('Everyone') },

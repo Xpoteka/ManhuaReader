@@ -1,0 +1,45 @@
+name: Update screenshots
+
+# The components' pictures (src/**/__screenshots__) are taken in the same Playwright image CI compares them
+# in. After a change of look that is meant, add the label "update-screenshots" to the pull request (or run
+# this workflow on the branch from the Actions tab): it takes the pictures again and commits them to the
+# branch, then takes the label off. Look at the pictures in that commit before merging. Its commit starts
+# no CI run of its own (GitHub's rule for this token): the next push does.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    if: github.event_name == 'workflow_dispatch' || (github.event.label.name == 'update-screenshots' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.66.0-noble
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref || github.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:components -- --update
+      - name: Commit the new pictures
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add -A -- '*.png'
+          if git diff --cached --quiet; then echo "No picture changed"; else git commit -m "Update component screenshots" && git push; fi
+      - name: Take the label off
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS -X DELETE -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/labels/update-screenshots" || true

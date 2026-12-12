@@ -29,7 +29,7 @@ jobs:
           node -e "const p=require('./package.json').version,a=require('./app.json').expo.version; if(p!==a){console.error('package.json '+p+' vs app.json '+a);process.exit(1)}"
       - run: npm run typecheck
       - run: npm run lint
-      - run: npx jest --coverage
+      - run: npm run test:coverage
       - run: npm run test:server
       - run: npm run build:web
       # End-to-end: the web build, served by ManhuaReader's server, reading a seeded library folder (e2e/seed.mts)
@@ -39,11 +39,34 @@ jobs:
         if: failure()
         with:
           name: playwright-results
-          path: test-results/
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 7
+
+  # Storybook: every story drawn in Chromium, its play run, its picture compared with the one in the repo
+  # (src/**/__screenshots__). A wanted change of look: run the "Update screenshots" workflow on the branch.
+  components:
+    runs-on: ubuntu-latest
+    # one pinned system and browser, so the pictures compare (keep the tag equal to @playwright/test)
+    container: mcr.microsoft.com/playwright:v1.66.0-noble
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:components
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screenshot-differences
+          path: .vitest/attachments/
           retention-days: 7
 
   docker:
-    needs: test
+    needs: [test, components]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

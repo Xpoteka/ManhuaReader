@@ -2,14 +2,14 @@ import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icon';
-import { Input } from '@/components/ui/input';
-import { Mark } from '@/components/ui/mark';
-import { Text } from '@/components/ui/text';
-import { ApiError, Client, normalizeServer } from '@/lib/api';
-import { useSession } from '@/lib/session';
-import { t } from '@/lib/i18n';
+import { Button } from '@/shared/ui/molecules/button';
+import { Icon } from '@/shared/ui/atoms/icon';
+import { Input } from '@/shared/ui/molecules/input';
+import { Mark } from '@/shared/ui/atoms/mark';
+import { Text } from '@/shared/ui/atoms/text';
+import { ApiError, Client, normalizeServer } from '@/shared/api/client';
+import { useSession } from '@/shared/session/session';
+import { t } from '@/shared/i18n/i18n';
 
 export default function Login() {
   const { signIn, setup, suggestedServer, sameOrigin } = useSession();

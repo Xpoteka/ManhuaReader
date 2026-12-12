@@ -1,0 +1,120 @@
+/** Settings for admins: the optional ManhuaScraper, users, list sites, library and book folders. */
+import { expect, test } from './support/fixtures';
+import { api } from './support/api';
+
+test('an admin checks the optional ManhuaScraper and adds a user in Settings', async ({ page, app }) => {
+  for (const u of await api('/api/users')) if (u.username === 'bob') await api(`/api/users/${u.id}`, { method: 'DELETE' });
+  await app.signIn();
+  await app.nav.settings('admin', 'scraper');
+  await page.getByTestId('scraper-test').click();
+  await expect(page.getByTestId('scraper-message')).toContainText('Connected to ManhuaScraper 4.0.0');
+  await app.nav.settings('admin', 'users');
+  await expect(async () => {
+    await page.getByTestId('new-user-name').fill('bob');
+    await page.getByTestId('new-user-password').fill('bob-password');
+    await expect(page.getByTestId('new-user-name')).toHaveValue('bob', { timeout: 500 });
+  }).toPass();
+  await page.getByTestId('add-user').click();
+  await expect(page.getByTestId('users-message')).toContainText('bob can now sign in');
+  await expect(page.getByTestId('user-bob')).toBeVisible();
+  await app.nav.settings('account');
+  await page.getByTestId('sign-out').click();
+  await app.signIn('bob', 'bob-password');
+});
+
+test('lists: an admin sets up AniList, readers see where to link it, and a series can be rated', async ({ page, app }) => {
+  await api('/api/settings', { method: 'PUT', body: { anilist_client_id: '', mal_client_id: '', anilist_redirect_url: '', mal_redirect_url: '' } });
+  const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
+  await api(`/api/series/${tower.id}/rating`, { method: 'PUT', body: { score: null } });
+  await app.signIn();
+  await app.nav.settings('lists');
+  // Nothing set up yet: readers are told an admin does it first
+  await expect(page.getByTestId('lists-settings')).toContainText('An admin sets this up first');
+  await app.nav.settings('admin', 'list-sites');
+  await expect(page.getByTestId('redirect-anilist')).toHaveText('http://localhost:8788/api/lists/anilist/callback');
+  await expect(async () => {
+    await page.getByTestId('anilist-client-id').fill('12345');
+    await page.getByTestId('anilist-client-secret').fill('secret-from-anilist');
+    await expect(page.getByTestId('anilist-client-id')).toHaveValue('12345', { timeout: 500 });
+  }).toPass();
+  await page.getByTestId('list-sites-save').click();
+  await expect(page.getByTestId('list-sites-message')).toContainText('Saved');
+  await expect(page.getByTestId('anilist-client-secret')).toHaveAttribute('placeholder', /Secret set/);
+  expect((await api('/api/settings')).lists.anilist.ready).toBe(true);
+  // The reader's own Lists card now offers AniList (signing in happens on anilist.co)
+  await app.nav.settings('lists');
+  await expect(page.getByTestId('list-anilist-status')).toHaveText('Not linked');
+  await expect(page.getByTestId('list-anilist-link')).toBeEnabled();
+  await expect(page.getByTestId('list-mal-status')).toHaveText('Not set up on this server yet');
+  await expect(page.getByTestId('list-anilist-have-code')).toHaveCount(0); // the site comes back here by itself
+
+  // A server AniList can't send readers back to: AniList's copy-the-code page, and a box to paste into
+  await app.nav.settings('admin', 'list-sites');
+  await page.getByTestId('anilist-use-pin').click();
+  await expect(page.getByTestId('anilist-redirect')).toHaveValue('https://anilist.co/api/v2/oauth/pin');
+  await page.getByTestId('list-sites-save').click();
+  await expect(page.getByTestId('list-sites-message')).toContainText('Saved');
+  await expect(page.getByTestId('redirect-anilist')).toHaveText('https://anilist.co/api/v2/oauth/pin');
+  await app.nav.settings('lists');
+  await page.getByTestId('list-anilist-have-code').click();
+  await page.getByTestId('list-anilist-paste-input').fill('https://anilist.co/api/v2/oauth/pin?error=access_denied');
+  await page.getByTestId('list-anilist-finish').click();
+  await expect(page.getByTestId('lists-message')).toContainText("You didn't allow ManhuaReader on AniList");
+  await api('/api/settings', { method: 'PUT', body: { anilist_redirect_url: '' } });
+
+  // Rating a series, out of 10, on its About tab
+  await page.goto(`/series/${tower.id}`);
+  await page.getByTestId('tab-about').click();
+  await expect(page.getByTestId('my-rating')).toHaveText('Not rated');
+  await page.getByTestId('rate-8').click();
+  await expect(page.getByTestId('my-rating')).toHaveText('8 out of 10');
+  await expect.poll(async () => (await api(`/api/series/${tower.id}`)).my_rating).toBe(80);
+  await page.reload();
+  await page.getByTestId('tab-about').click();
+  await expect(page.getByTestId('my-rating')).toHaveText('8 out of 10');
+  await page.getByTestId('clear-rating').click();
+  await expect(page.getByTestId('my-rating')).toHaveText('Not rated');
+  await api('/api/settings', { method: 'PUT', body: { anilist_client_id: '' } });
+});
+
+test('libraries: an admin browses the mounted folders to add one', async ({ page, app }) => {
+  await app.signIn();
+  await app.nav.settings('admin', 'library');
+  await page.getByTestId('library-new').click();
+  const picker = page.getByTestId('folder-picker');
+  await expect(picker).toContainText('Folders ManhuaReader can see');
+  // the seeded library is a place, marked as a library; open it and go into a series folder
+  const lib = picker.locator('[data-testid^="folder-/"]').filter({ hasText: '/library' });
+  await expect(lib).toContainText('Manhua library');
+  await lib.click();
+  await expect(page.getByTestId('folder-path')).toHaveText(/\/library$/);
+  await expect(picker).toContainText('This folder is already a library.');
+  await page.getByTestId('folder-Paged Saga').click();
+  await expect(page.getByTestId('folder-path')).toHaveText(/\/library\/Paged Saga$/);
+  await expect(page.getByTestId('folder-overlap')).toContainText('would show twice');
+  await expect(page.getByTestId('folder-add')).toBeVisible();
+  await page.getByTestId('folder-up').click();
+  await page.getByTestId('folder-up').click();
+  await expect(picker).toContainText('Folders ManhuaReader can see');
+  // a NAS folder that isn't mounted: the answer says how to mount it
+  await page.getByTestId('library-path').fill('/mnt/HDDs/Media/manga-latest');
+  await page.getByTestId('library-add').click();
+  await expect(page.getByTestId('library-message')).toContainText('only sees the folders mounted into it');
+  await expect(page.getByTestId('library-message')).toContainText('/mnt/HDDs/Media/manga-latest:/manga-latest:ro');
+  await page.getByTestId('library-pick-close').click();
+  await expect(picker).toHaveCount(0);
+});
+
+test('books: an admin sees book folders and the optional Chaptarr page', async ({ page, app }) => {
+  await app.signIn();
+  await app.nav.settings('admin', 'library');
+  await expect(page.getByTestId('library-settings')).toContainText('Books and audiobooks');
+  await expect(page.getByTestId('books-status')).toContainText('audiobook');
+  await page.getByTestId('library-new').click();
+  await expect(page.getByTestId('folder-picker')).toBeVisible();
+  await page.getByTestId('library-kind-books').click();
+  await expect(page.getByTestId('library-path')).toHaveAttribute('placeholder', /books/);
+  await app.nav.settings('admin', 'chaptarr');
+  await expect(page.getByTestId('chaptarr-settings')).toBeVisible();
+  await expect(page.getByTestId('chaptarr-test')).toBeDisabled();
+});

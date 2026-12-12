@@ -6,12 +6,12 @@
 
 ### Styling
 
-Tailwind CSS 3 through [NativeWind](https://www.nativewind.dev) 4 (`className` on React Native components, on web, Android and iOS). The look is the **Ink & Seal** design system: [design-system.md](design-system.md) has the tokens, type, icons and components, [screens.md](screens.md) each screen. The components live in the repo (`src/components/ui/`) and are ours to change.
+Tailwind CSS 3 through [NativeWind](https://www.nativewind.dev) 4 (`className` on React Native components, on web, Android and iOS). The look is the **Ink & Seal** design system: [design-system.md](design-system.md) has the tokens, type, icons and components, [screens.md](screens.md) each screen. The components live in the repo (`src/shared/ui/`) and are ours to change.
 
-- Colours are CSS variables in `src/global.css` (`--background`, `--seal`, `--keyline` ...), used as `bg-background`, `text-seal-ink` and so on. `dark:` follows the theme in Settings (`useSyncColorScheme` in `src/lib/theme.ts`), which also mirrors the colours as values for the few places that need them (navigation, SVG drawings, the reader, which is always black).
+- Colours are CSS variables in `src/global.css` (`--background`, `--seal`, `--keyline` ...), used as `bg-background`, `text-seal-ink` and so on. `dark:` follows the theme in Settings (`useSyncColorScheme` in `src/shared/lib/theme.ts`), which also mirrors the colours as values for the few places that need them (navigation, SVG drawings, the reader, which is always black).
 - Fonts are bundled in `assets/fonts/` (Mochiy Pop One, M PLUS Rounded 1c in four weights, each its own family because Android can't pick weights), cut down to Latin and Cyrillic (1.24.0; Mochiy Pop One has no Cyrillic, so its file carries M PLUS Rounded 1c ExtraBold's) and loaded in `src/app/_layout.tsx` before the splash screen hides.
-- Icons are the app's own, in `src/components/ui/icons.json`, drawn with react-native-svg by `<Icon name>`. There is no icon library (Lucide is gone). The logo and the six state Symbols are in `mark-paths.ts` and `symbol-paths.ts`.
-- `cn()` in `src/lib/utils.ts` merges classes with tailwind-merge, **extended** for our line weights (`border-hairline`, `border-rule`, `border-heavy`) and font families (`font-display`, `font-sans`, `font-body`, `font-strong`, `font-heading`). Add a new custom width or family there too, or tailwind-merge may drop it next to a colour class. Variants use `class-variance-authority`.
+- Icons are the app's own, in `src/shared/ui/atoms/icons.json`, drawn with react-native-svg by `<Icon name>`. There is no icon library (Lucide is gone). The logo and the six state Symbols are in `mark-paths.ts` and `symbol-paths.ts`.
+- `cn()` in `src/shared/lib/utils.ts` merges classes with tailwind-merge, **extended** for our line weights (`border-hairline`, `border-rule`, `border-heavy`) and font families (`font-display`, `font-sans`, `font-body`, `font-strong`, `font-heading`). Add a new custom width or family there too, or tailwind-merge may drop it next to a colour class. Variants use `class-variance-authority`.
 - On the web, don't use `hairlineWidth()` in the Tailwind config (it prints invalid CSS), and give an `<Svg>` a width and height or wrap it in a sized View (react-native-svg's web default is 300 by 150).
 - Config: `tailwind.config.js`, `babel.config.js` (NativeWind's JSX), `metro.config.js` (`withNativeWind`).
 
@@ -26,35 +26,31 @@ src/app/                 screens (file-based routes)
   requests.tsx           ask for a series (every site ManhuaScraper uses, one list) or a book (Chaptarr); admins see what is not connected yet
   series/[id].tsx
   read/[id].tsx          the reader
-src/components/          AppNav (sidebar, rail, tab bar), SeriesCard (tiles, Bookmark, ContinueCard, rows), Picture (a picture from the server: the copy that fits, a second try),
-                         Sheet (menus, confirm; SheetDrag: swipe down to close; SwipeBack: swipe right to go back a page), DeviceSheet (saved chapters), SeriesAdmin (Fix match, ManhuaScraper line),
-                         LibraryFilters (the Library's Sort and Filter sheets), LibrarySearch (its search field: a bar on phones, in the header on wide screens),
-                         AdminSettings (Library, ManhuaScraper, list sites, users), states; reader/VerticalReader.tsx and reader/PagedReader.tsx
-src/components/ui/       primitives of the design system: Text, Icon, Button, Badge, Input, Segmented, Switch, Card,
-                         Stamp, Seal, Obi, CaptionBox, Balloon, Loader, Tone, Mark, Symbol
-src/lib/
-  api.ts                 client of the ManhuaReader server
-  session.tsx            sign-in, token (secure.ts: Keychain/Keystore; secure.web.ts: localStorage)
-  progress.ts            batched progress saving with an offline queue
-  offline.ts             offline chapters (expo-file-system); offline.web.ts: none on the web
-  downloads.tsx          download queue
-  layout.ts              reader geometry (page heights, page on screen, tap zones)
-  prefs.tsx              reader settings
-  shelf.ts, library.ts   My library: add and remove series, sorting and filters
-  metadata.ts            rich metadata helpers (tags, cast, volumes)
-  home.ts                Home: greeting, Just released, New on the server, Discover and the other picks; a row in full for its page
-  links.ts               links to Library, Updates and the more pages that say which scope and search to open
-  search.ts, searchBar.ts  the Library's search: which cards hold the words; whether its bar is out on a phone (the tab bar steps aside)
-  useShelfGrid.ts        columns and cover width of a grid of covers
-  player.tsx, playing.ts the audiobook player (one for the whole app); which book is loaded and where its mini player goes
-  useApi.ts, cache.ts    loading a screen's data: shared by key between screens, an equal answer keeps the same objects
-  pictures.ts            which copy of a picture to load for the width it is shown at
-  pageSource.ts          which copy of a chapter's page to load, signed in by a header (one key per page on the phone)
-  connection.ts          mobile data or slow: lighter pages and covers, fewer pages ahead; the Picture quality setting
-  pictureCache.ts        what the apps keep of pictures: a ceiling, pages of the last few chapters only, Storage numbers
-  warm.ts                people's pages fetched before they are opened (a finger on a name, the names of a series' About tab)
-  theme.ts               colours as values, stocks, the one shadow
-  i18n.ts, language.tsx  texts in the reader's language (t, tn, N_), which language and choosing one (1.24.0); locales.ts loads locales/
+src/shared/              what every domain builds on (never imports a domain; ESLint checks it). See architecture.md
+  api/                   client.ts: the ManhuaReader server's client; cache.ts, useApi.ts: a screen's data, shared by key, an equal answer keeps the same objects
+  session/               sign-in and token (secure.ts: Keychain/Keystore; secure.web.ts: localStorage), the account (me.tsx), whose unsent progress waits
+  i18n/                  texts in the reader's language (t, tn, N_), choosing one (language.tsx); locales.ts loads locales/; values.ts, tagNames.ts for the extractor
+  lib/                   cn() (utils.ts), device storage (store.ts), dates, colours as values and the theme choice (theme.ts), screen.ts (WIDE_SCREEN),
+                         connection.ts (mobile data or slow: lighter pictures), pictures.ts (which copy of a picture to load for its width)
+  ui/atoms/              the smallest parts of Ink & Seal: Text, Icon, Badge, Stamp, Switch, Seal, Loader, Tone, Mark, Symbol, Progress
+  ui/molecules/          made of atoms: Button, Input, Segmented, Card, Obi, CaptionBox, Balloon, Picture (a picture from the server: the copy that fits, a second try)
+  ui/organisms/          PageHeader, states (loading, empty, error); sheet/ (menus, confirm; SheetDrag: swipe down to close; SwipeBack: swipe right to go back a page);
+                         pull/ (pull to refresh and its sign)
+src/domains/<domain>/    one folder per part of the app: model/ (its data types and pure rules, unit tested), services/ (device and server work),
+                         hooks/ (React state), components/ (its pieces of screens, with their stories)
+  account/               account settings, security (two-step sign-in, devices), the quick 18+ switch; the server's account types
+  books/                 books and audiobooks: shelves, EPUB and PDF pages, the player (one for the app) and its mini player, the text to read along
+  calendar/              the agenda: what arrived and what is coming
+  home/                  Home's rows and picks (greeting, Just released, Discover)
+  library/               My library and everything: sorts and filters (library.ts), search, links into the Library, the Sort and Filter sheets
+  lists/                 AniList and MyAnimeList: words for statuses and scores, the Lists settings, a series' ratings
+  people/                people and companies, their pages fetched before they are opened (warm.ts)
+  reader/                reading: page geometry (layout.ts), progress saving, offline chapters and their queue, which page copy to load,
+                         the picture cache's ceiling, VerticalReader and PagedReader, the saved-chapters sheet
+  requests/              asking ManhuaScraper and Chaptarr for a series or a book (types; the page is src/app/requests.tsx)
+  series/                a series: covers, cards (tiles, Bookmark, ContinueCard, update rows), About, extras, the admin line
+  settings/              this device's settings (prefs.tsx), Settings' pages and the admin pages (library folders, ManhuaScraper, users)
+  shell/                 the app's frame: the navigation (sidebar, rail, tab bar), the toast, the language-change cover
 locales/                 one JSON file per language (en.json is made by `npm run i18n`), read by the app and the server
 scripts/i18n.mts         finds the texts in the code, writes en.json, checks every language (`npm run i18n [-- --check]`)
 public/                  web only: index.html template (tab icon, home screen icon, manifest, theme colour) and the icons it links
@@ -77,7 +73,8 @@ server/                  the ManhuaReader server (see server.md): library, metad
   listsync.ts, trackers.ts  AniList and MyAnimeList sync
   db.ts                  SQLite schema (node:sqlite)
   test/                  node:test tests: a library folder made on the fly (fixtures.ts), fake metadata sites and ManhuaScraper (fakemeta.ts)
-e2e/                     Playwright tests; seed.mts (library folder and a 0.9 database), fake-scraper.mts
+e2e/                     Playwright: one spec per feature, page objects in pages/, fixtures in support/; seed.mts (library folder and a 0.9 database), fake-scraper.mts
+.storybook/              Storybook (React Native Web on Vite): preview, fixtures, stubs; stories are *.stories.tsx beside their component
 Dockerfile               the server and the web app in one image
 ```
 
@@ -85,14 +82,14 @@ The apps talk only to the ManhuaReader server ([server.md](server.md)). It reads
 
 ## Languages (1.24.0)
 
-Every text a person reads goes through `src/lib/i18n.ts` (app) or `server/i18n.ts` (server), with the English as the key and `{name}` for what goes in: `t('Open {title}', { title })`, `tn('{n} chapters', count)` for texts that change with a number (`{n}`), `tj()` when a value is an element. The translations are `locales/<code>.json`, one file per language, the same files for the app and the server.
+Every text a person reads goes through `src/shared/i18n/i18n.ts` (app) or `server/i18n.ts` (server), with the English as the key and `{name}` for what goes in: `t('Open {title}', { title })`, `tn('{n} chapters', count)` for texts that change with a number (`{n}`), `tj()` when a value is an element. The translations are `locales/<code>.json`, one file per language, the same files for the app and the server.
 
-- **The language**: the device's own (expo-localization) unless the reader chose one in Settings › Language; the choice is kept on the device and on the account (`language` on `/api/me`), so other devices take it too. Choosing one draws the screens again (`LanguageProvider`, `src/lib/language.tsx`) and opens the same page again; that is why `t()` can be a plain function. Since 1.25.1 only the screens are drawn again (the providers stay, so nothing is loaded again and a book keeps playing), under a cover in the page colour that fades in and out (`LanguageCover`), so the redraw isn't seen.
-- **Tables made when a file loads** must not call `t()` there (it would run once, in English): mark the text with `N_()` and translate where it is shown (`t(MAP[x])`), or use `translated()` / `translatedMap()`. Values from the server (statuses, kinds, genres) go through `t()` where they are shown; `src/lib/values.ts` lists them for the extractor.
+- **The language**: the device's own (expo-localization) unless the reader chose one in Settings › Language; the choice is kept on the device and on the account (`language` on `/api/me`), so other devices take it too. Choosing one draws the screens again (`LanguageProvider`, `src/shared/i18n/language.tsx`) and opens the same page again; that is why `t()` can be a plain function. Since 1.25.1 only the screens are drawn again (the providers stay, so nothing is loaded again and a book keeps playing), under a cover in the page colour that fades in and out (`LanguageCover`), so the redraw isn't seen.
+- **Tables made when a file loads** must not call `t()` there (it would run once, in English): mark the text with `N_()` and translate where it is shown (`t(MAP[x])`), or use `translated()` / `translatedMap()`. Values from the server (statuses, kinds, genres) go through `t()` where they are shown; `src/shared/i18n/values.ts` lists them for the extractor.
 - **Server**: `throw new HttpError(400, msg('Text {x}', { x }))` is said in the request's language when it is sent; `sayIn(lang)` / `tr(lang, ...)` elsewhere. Texts only developers see stay plain strings.
 - **`npm run i18n`** finds every text in `src/` and `server/` and rewrites `locales/en.json` (a new text with a number gets a guessed English "one" form: check it). `npm run i18n -- --check` lists what is missing or wrong; `server/test/i18n.test.ts` runs it, so a new English text without its line in en.json fails the tests. Other languages may lack texts: they show in English.
-- **Adding a language** is one file: copy `locales/en.json` to `locales/<code>.json` (two or three letters, like `nl`), set `"@name"` to the language's own name ("Nederlands"), translate the values and keep every `{name}`. Texts with a number have one entry per form the language needs (`one`, `few`, `many`, `other`); the app's rules are in `RULES` in `src/lib/i18n.ts` (Hermes has no `Intl.PluralRules`; the server asks Node's), so a language whose rules differ from English, German, French, Italian, Spanish, Portuguese and Russian needs its rule there too. It shows up in Settings › Language by itself.
-- **Genres and tags** (1.25.1) are shown as `t(name)` and kept in English for links and filters (a filter's search finds both words). `src/lib/values.ts` lists genres, `src/lib/tagNames.ts` AniList's 430 tags; Japanese terms (Tsundere, Isekai) have no translation and stay as they are. MangaUpdates' own tags (only shown when AniList has none) aren't translated.
+- **Adding a language** is one file: copy `locales/en.json` to `locales/<code>.json` (two or three letters, like `nl`), set `"@name"` to the language's own name ("Nederlands"), translate the values and keep every `{name}`. Texts with a number have one entry per form the language needs (`one`, `few`, `many`, `other`); the app's rules are in `RULES` in `src/shared/i18n/i18n.ts` (Hermes has no `Intl.PluralRules`; the server asks Node's), so a language whose rules differ from English, German, French, Italian, Spanish, Portuguese and Russian needs its rule there too. It shows up in Settings › Language by itself.
+- **Genres and tags** (1.25.1) are shown as `t(name)` and kept in English for links and filters (a filter's search finds both words). `src/shared/i18n/values.ts` lists genres, `src/shared/i18n/tagNames.ts` AniList's 430 tags; Japanese terms (Tsundere, Isekai) have no translation and stay as they are. MangaUpdates' own tags (only shown when AniList has none) aren't translated.
 - **Series descriptions** (1.25.1): the server keeps MangaDex's descriptions in the app's languages (`descriptions` in the metadata, META_VERSION 3, filled in again by the background look-ups) and `/api/series/{id}` answers the one of the request's language, else the English one. Nothing extra is kept on the phone.
 - Series titles, people's names and descriptions MangaDex has no translation for stay as the sites wrote them.
 
@@ -125,15 +122,16 @@ A test library to read: `npm run build:web && bash e2e/start-reader.sh` seeds a 
 
 ## Tests
 
+Test first: [testing.md](testing.md) has the loop and each kind of test.
+
 ```bash
 npm run typecheck
 npm run lint
-npm test                        # unit tests (Jest): API client, progress saving, reader geometry ...
+npm test                        # logic (Vitest, Node); npm run test:watch while you write the test first
+npm run test:components         # every Storybook story in Chromium, with its screenshot compared (npm run storybook to look)
 npm run test:server             # the server (node:test) on a generated library folder, with fake metadata sites
-npm run build:web && npm run e2e   # browser tests on desktop and phone sizes
+npm run build:web && npm run e2e   # the app in a browser on desktop and phone sizes (Playwright), one spec per feature
 ```
-
-The end-to-end tests seed a library folder and a 0.9 database and start the ManhuaReader server with the web build (`e2e/start-reader.sh`, metadata look-ups off) and a stand-in ManhuaScraper (`e2e/fake-scraper.mts`), then check that the upgrade kept the reading progress, sign in, Home, Library's two scopes and the Seal, read in both modes with the end of a chapter and the week, the exact place within a page, seamless reading into the next chapter, long pages in paged mode, swipes on a phone, progress sync, marking (with the confirm dialog), 18+ per account, users in Settings, the ManhuaScraper line on a series page, the requests page and sign-out.
 
 ## CI and releases
 

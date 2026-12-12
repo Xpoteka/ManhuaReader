@@ -60,7 +60,7 @@ With nothing on the shelf: Empty with the silence Symbol, "Nothing on your shelf
 
 ## Search (1.15.0)
 
-In the app: the Library itself (`src/app/(tabs)/library.tsx`, `src/components/LibrarySearch.tsx`, `src/lib/search.ts`). From 1.10.0 to 1.14.0 the search was a page of its own with its own list of results; now it narrows the Library's list, together with the filters and in the order of the sort. The old `/search` address opens the Library.
+In the app: the Library itself (`src/app/(tabs)/library.tsx`, `src/domains/library/components/LibrarySearch.tsx`, `src/domains/library/model/search.ts`). From 1.10.0 to 1.14.0 the search was a page of its own with its own list of results; now it narrows the Library's list, together with the filters and in the order of the sort. The old `/search` address opens the Library.
 
 - **Where the field is.** On phones the navigation's round search button opens the Library with a bar in the tab bar's place, above the keyboard: a rounded field and a round close button. The tab bar steps aside while the bar is out and comes back when the search is closed (the close button; Back on Android). On wide screens the field is always in the Library's header, 300px wide (220px on a narrow window), with a cross that empties it (Escape does too); the sidebar's Search row puts the cursor in it.
 - **What it finds.** Every word of the search has to be in the title (books: also authors, narrators and series), in any order, whatever the case or the accents. A moment after typing stops the server adds the series it finds by other titles, people and tags (`/api/search`), and the people and companies it found show as a row of pictures above the shelf, each opening their page.
@@ -69,7 +69,7 @@ In the app: the Library itself (`src/app/(tabs)/library.tsx`, `src/components/Li
 
 ## Calendar
 
-Design: [Updates](design/Updates.png), [UpdatesWide](design/UpdatesWide.png), [NightUpdates](design/NightUpdates.png) for the day list. In the app: `src/app/(tabs)/calendar.tsx`, `src/lib/calendar.ts`. Calendar took the place of Updates in 1.2.0 and became one agenda in 1.3.0; old `/updates` links open it.
+Design: [Updates](design/Updates.png), [UpdatesWide](design/UpdatesWide.png), [NightUpdates](design/NightUpdates.png) for the day list. In the app: `src/app/(tabs)/calendar.tsx`, `src/domains/calendar/model/calendar.ts`. Calendar took the place of Updates in 1.2.0 and became one agenda in 1.3.0; old `/updates` links open it.
 
 PageHeader "Calendar" with a **Today** Button that scrolls back to Today. No switches: one list of every release on the server, day by day, each day a CaptionBox ("Yesterday", "Today", "Tomorrow", then "Thursday 3 December").
 
@@ -98,7 +98,7 @@ Since 1.1.0 the page is split in two, so the chapters come right after the heade
 
 ## People (1.9.0)
 
-In the app: `src/app/people/[id].tsx` (one person or company), `src/app/people/index.tsx` (everyone), `src/components/People.tsx`.
+In the app: `src/app/people/[id].tsx` (one person or company), `src/app/people/index.tsx` (everyone), `src/domains/people/components/People.tsx`.
 
 - **A person's page**: the top bar (Back, their name once it scrolled away); their picture (4:5; a company's mark is square; initials on a stock in tone when no site has one), name in the display face, native name, Badges for what they do (Story, Art, other roles in wash), one line of facts (born, from, active since, occupation), the other names they go by, what the sites say about them (five lines, then "Show more"), and outline Buttons to AniList, MangaUpdates and their website. A publisher says how many series it has in all on MangaUpdates.
 - **Works** stays under the top bar while the page scrolls: how long and how many ("2012 – 2024, 9 works, 3 on this server"), the Segmented **All | On this server**, and Oldest first / Newest first.
@@ -111,7 +111,7 @@ Menus are Sheets. The series menu: mark all as read or unread (after a yes in th
 
 ## Audiobook player and mini player
 
-In the app: `src/app/book/listen/[id].tsx`, `src/components/books/MiniPlayer.tsx`, `src/components/books/BookText.tsx`.
+In the app: `src/app/book/listen/[id].tsx`, `src/domains/books/components/MiniPlayer.tsx`, `src/domains/books/components/BookText.tsx`.
 
 <img src="screenshots/phone-player-text.png" alt="The audiobook player with the book's text on a phone" width="300"> <img src="screenshots/phone-mini-player.png" alt="The mini player above the tab bar on a phone" width="300">
 
@@ -133,7 +133,7 @@ Design: [Reader](design/Reader.png), [ReaderMenu](design/ReaderMenu.png), [Reade
 
 ## Settings
 
-Design: [Settings](design/Settings.png), [SettingsWide](design/SettingsWide.png), [SettingsAdmin](design/SettingsAdmin.png). In the app: `src/app/(tabs)/settings/` (one file per page), `src/components/SettingsNav.tsx` (menu and page frame), `SettingsSections.tsx`, `AccountSettings.tsx`, `AdminSettings.tsx`, `ListsSettings.tsx`.
+Design: [Settings](design/Settings.png), [SettingsWide](design/SettingsWide.png), [SettingsAdmin](design/SettingsAdmin.png). In the app: `src/app/(tabs)/settings/` (one file per page), `src/domains/settings/components/SettingsNav.tsx` (menu and page frame), `SettingsSections.tsx`, `AccountSettings.tsx`, `AdminSettings.tsx`, `ListsSettings.tsx`.
 
 Since 1.2.0 Settings is a menu of pages. On phones the menu fills the screen and a page opens over it with Back; tapping Settings in the tab bar again goes back to the menu. On wide screens the menu stays in a 340px column and the page shows beside it (Account first).
 
@@ -149,7 +149,7 @@ The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then
 
 ## Saved on this device (apps)
 
-Design: [DeviceSheet](design/DeviceSheet.png), [DeviceSheetEmpty](design/DeviceSheetEmpty.png). In the app: `src/components/DeviceSheet.tsx`.
+Design: [DeviceSheet](design/DeviceSheet.png), [DeviceSheetEmpty](design/DeviceSheetEmpty.png). In the app: `src/domains/reader/components/DeviceSheet.tsx`.
 
 A Sheet, from the SavingBand, the On this device chip or **Settings › Manage**: what is saving now with its progress and **Cancel all**, then the saved chapters by series, each with its size and a button to remove the series. With nothing saved: the silence Symbol, "Nothing saved on this device".
 

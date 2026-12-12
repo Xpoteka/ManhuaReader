@@ -1,10 +1,10 @@
 import { Tabs } from 'expo-router/js-tabs';
 import { useWindowDimensions } from 'react-native';
 
-import { AppNav } from '@/components/AppNav';
-import { WIDE_SCREEN } from '@/lib/layout';
-import { useColors } from '@/lib/theme';
-import { t } from '@/lib/i18n';
+import { AppNav } from '@/domains/shell/components/AppNav';
+import { WIDE_SCREEN } from '@/shared/lib/screen';
+import { useColors } from '@/shared/lib/theme';
+import { t } from '@/shared/i18n/i18n';
 
 export default function TabsLayout() {
   const c = useColors();

@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Ink & Seal tokens (HSL without hsl()). See docs/design-system.md. Keep src/lib/theme.ts in step. */
+/* Ink & Seal tokens (HSL without hsl()). See docs/design-system.md. Keep src/shared/lib/theme.ts in step. */
 @layer base {
   :root {
     --background: 48.0 38.5% 97.5%;

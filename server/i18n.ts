@@ -1,7 +1,7 @@
 /**
  * The server's texts in the reader's language (1.24.0): its messages (errors the apps show), Discover's
  * reasons and chapter labels. The same files as the apps, `locales/<code>.json` (English text to
- * translated text; see src/lib/i18n.ts), read once at start. The apps send their language as
+ * translated text; see src/shared/i18n/i18n.ts), read once at start. The apps send their language as
  * `Accept-Language`; a text a language lacks stays English.
  */
 import { readdirSync, readFileSync } from 'node:fs';

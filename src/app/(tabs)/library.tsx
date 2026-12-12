@@ -17,24 +17,26 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, FlatList, KeyboardAvoidingView, type ListRenderItem, Platform, useWindowDimensions, View } from 'react-native';
 
-import { AdultChip } from '@/components/AdultSwitch';
-import { host, useTabBarSpace } from '@/components/AppNav';
-import { BookTile } from '@/components/books/BookTile';
-import { useDeviceSheet } from '@/components/DeviceSheet';
-import { ActiveFilters, FilterSheet, Group, SortSheet } from '@/components/LibraryFilters';
-import { SearchBar, SearchField, type SearchInput } from '@/components/LibrarySearch';
-import { PageHeader } from '@/components/PageHeader';
-import { PeopleStrip } from '@/components/People';
-import { PullToRefresh } from '@/components/PullToRefresh';
-import { SeriesTile } from '@/components/SeriesCard';
-import { Empty, ErrorView, Loading } from '@/components/states';
-import { Balloon, useToast } from '@/components/ui/balloon';
-import { Button } from '@/components/ui/button';
-import { SealMark } from '@/components/ui/seal';
-import { FilterChip } from '@/components/ui/segmented';
-import { Text } from '@/components/ui/text';
-import type { BookCard, SearchResult, SeriesCard } from '@/lib/api';
-import { useDownloads } from '@/lib/downloads';
+import { AdultChip } from '@/domains/account/components/AdultSwitch';
+import { host, useTabBarSpace } from '@/domains/shell/components/AppNav';
+import { BookTile } from '@/domains/books/components/BookTile';
+import { useDeviceSheet } from '@/domains/reader/components/DeviceSheet';
+import { ActiveFilters, FilterSheet, Group, SortSheet } from '@/domains/library/components/LibraryFilters';
+import { SearchBar, SearchField, type SearchInput } from '@/domains/library/components/LibrarySearch';
+import { PageHeader } from '@/shared/ui/organisms/PageHeader';
+import { PeopleStrip } from '@/domains/people/components/People';
+import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
+import { SeriesTile } from '@/domains/series/components/SeriesCard';
+import { Empty, ErrorView, Loading } from '@/shared/ui/organisms/states';
+import { Balloon, useToast } from '@/shared/ui/molecules/balloon';
+import { Button } from '@/shared/ui/molecules/button';
+import { SealMark } from '@/shared/ui/atoms/seal';
+import { FilterChip } from '@/shared/ui/molecules/segmented';
+import { Text } from '@/shared/ui/atoms/text';
+import type { BookCard } from '@/domains/books/model/types';
+import type { SearchResult } from '@/domains/library/model/types';
+import type { SeriesCard } from '@/domains/series/model/types';
+import { useDownloads } from '@/domains/reader/hooks/downloads';
 import {
   activeFilters,
   applyView,
@@ -47,17 +49,17 @@ import {
   NO_FILTERS,
   SORTS,
   withInLibrary,
-} from '@/lib/library';
-import { linkStamp } from '@/lib/links';
-import { useMe } from '@/lib/me';
-import { groupBySeries } from '@/lib/offline-types';
-import { usePrefs } from '@/lib/prefs';
-import { setSearchBarOpen } from '@/lib/searchBar';
-import { useSession } from '@/lib/session';
-import { useShelf } from '@/lib/shelf';
-import { useApi } from '@/lib/useApi';
-import { useShelfGrid } from '@/lib/useShelfGrid';
-import { t, tn } from '@/lib/i18n';
+} from '@/domains/library/model/library';
+import { linkStamp } from '@/domains/library/model/links';
+import { useMe } from '@/shared/session/me';
+import { groupBySeries } from '@/domains/reader/model/offline-types';
+import { usePrefs } from '@/domains/settings/hooks/prefs';
+import { setSearchBarOpen } from '@/domains/library/hooks/searchBar';
+import { useSession } from '@/shared/session/session';
+import { useShelf } from '@/domains/library/hooks/shelf';
+import { useApi } from '@/shared/api/useApi';
+import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
+import { t, tn } from '@/shared/i18n/i18n';
 
 type Scope = 'mine' | 'server';
 const KINDS: MediaKind[] = ['comics', 'ebook', 'audiobook'];

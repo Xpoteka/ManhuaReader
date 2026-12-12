@@ -3,12 +3,12 @@ import { Redirect } from 'expo-router';
 
 import { View } from 'react-native';
 
-import { adminItems, MenuGroup, SettingsPage, useWideSettings } from '@/components/SettingsNav';
-import { Icon } from '@/components/ui/icon';
-import { Text } from '@/components/ui/text';
-import { useMe } from '@/lib/me';
-import { useSession } from '@/lib/session';
-import { t } from '@/lib/i18n';
+import { adminItems, MenuGroup, SettingsPage, useWideSettings } from '@/domains/settings/components/SettingsNav';
+import { Icon } from '@/shared/ui/atoms/icon';
+import { Text } from '@/shared/ui/atoms/text';
+import { useMe } from '@/shared/session/me';
+import { useSession } from '@/shared/session/session';
+import { t } from '@/shared/i18n/i18n';
 
 export default function AdminPage() {
   const wide = useWideSettings();

@@ -1,6 +1,6 @@
 {
   "name": "manhuareader",
-  "version": "1.25.1",
+  "version": "1.26.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/dom-webview": "~58.0.2",
@@ -20,8 +20,8 @@
     "expo-image": "~58.0.19",
     "expo-keep-awake": "~58.0.4",
     "expo-linking": "~58.0.17",
-    "expo-network": "~58.0.6",
     "expo-localization": "~58.0.5",
+    "expo-network": "~58.0.6",
     "expo-router": "~58.0.34",
     "expo-secure-store": "~58.0.3",
     "expo-splash-screen": "~58.0.15",
@@ -44,18 +44,26 @@
     "wasm-vips": "0.0.20"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
-    "@testing-library/react-native": "^14.1.1",
-    "@types/jest": "^30.0.0",
+    "@playwright/test": "^1.66.0",
+    "@storybook/addon-a11y": "^11.0.5",
+    "@storybook/addon-docs": "^11.0.5",
+    "@storybook/addon-vitest": "^11.0.5",
+    "@storybook/react-native-web-vite": "^11.0.5",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.7",
     "@types/react": "~19.3.0",
+    "@vitest/browser-playwright": "^5.1.2",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
-    "jest": "^30.5.2",
-    "jest-expo": "^58.0.16",
+    "jsdom": "^31.2.0",
+    "playwright": "^1.66.0",
     "prettier-plugin-tailwindcss": "^0.8.1",
+    "storybook": "^11.0.5",
     "tailwindcss": "3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",
@@ -65,34 +73,21 @@
     "build:web": "expo export -p web",
     "typecheck": "tsc --noEmit && tsc -p server/tsconfig.json",
     "lint": "expo lint",
-    "test": "jest",
+    "test": "vitest run --project unit",
+    "test:watch": "vitest --project unit",
+    "test:coverage": "vitest run --project unit --coverage",
     "test:server": "node --disable-warning=ExperimentalWarning --test server/test/*.test.ts",
     "server": "node --disable-warning=ExperimentalWarning server/main.ts",
     "e2e": "playwright test",
-    "i18n": "node --disable-warning=ExperimentalWarning scripts/i18n.mts"
+    "i18n": "node --disable-warning=ExperimentalWarning scripts/i18n.mts",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
+    "test:components": "vitest run --project components",
+    "e2e:ui": "playwright test --ui",
+    "screenshots": "docker run --rm --ipc=host -v \"$PWD\":/work -v /work/node_modules -w /work -e VISUAL=1 mcr.microsoft.com/playwright:v1.66.0-noble sh -c 'npm ci && npm run test:components -- --update'"
   },
   "private": true,
   "engines": {
     "node": ">=22.18"
-  },
-  "jest": {
-    "preset": "jest-expo",
-    "testPathIgnorePatterns": [
-      "/node_modules/",
-      "/e2e/",
-      "/server/"
-    ],
-    "collectCoverageFrom": [
-      "src/lib/**/*.ts",
-      "!src/lib/**/*.web.ts",
-      "!src/lib/offline.ts",
-      "!src/lib/secure.ts"
-    ],
-    "setupFiles": [
-      "./jest.setup.js"
-    ],
-    "moduleNameMapper": {
-      "^\\./locales$": "<rootDir>/src/lib/locales.node.ts"
-    }
   }
 }

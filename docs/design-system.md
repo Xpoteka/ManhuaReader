@@ -30,16 +30,16 @@ The fonts are not copied twice: `tokens.css` points at `assets/fonts/` in the re
 | What | Where |
 | --- | --- |
 | Colour tokens, both themes | `src/global.css` (HSL without `hsl()`), used as Tailwind classes: `bg-background`, `text-seal-ink`, `border-keyline`, `bg-[hsl(var(--scrim)/0.45)]` ... |
-| The same colours as values (navigation, SVG, the reader) | `src/lib/theme.ts`: `useColors()`, `readerColors`, `stockFor(id)`, `lift()` |
+| The same colours as values (navigation, SVG, the reader) | `src/shared/lib/theme.ts`: `useColors()`, `readerColors`, `stockFor(id)`, `lift()` |
 | Radii, line weights, fonts as classes | `tailwind.config.js` |
-| Class merging | `cn()` in `src/lib/utils.ts`: tailwind-merge extended with our `border-hairline/rule/heavy` widths and `font-display/sans/body/strong/heading` families. Without that, `border-rule` and `border-keyline` look like the same group and one is dropped. |
-| Type styles | `<Text variant>` in `src/components/ui/text.tsx`, one variant per type style below |
+| Class merging | `cn()` in `src/shared/lib/utils.ts`: tailwind-merge extended with our `border-hairline/rule/heavy` widths and `font-display/sans/body/strong/heading` families. Without that, `border-rule` and `border-keyline` look like the same group and one is dropped. |
+| Type styles | `<Text variant>` in `src/shared/ui/atoms/text.tsx`, one variant per type style below |
 | Fonts | `assets/fonts/` (with `OFL.txt`), loaded in `src/app/_layout.tsx` before the splash screen hides |
-| Icons, logo, Symbols | `src/components/ui/icons.json`, `mark-paths.ts`, `symbol-paths.ts`, drawn with react-native-svg |
-| Screentone | `src/components/ui/tone.tsx`: `Tone` (the `mr-tone-1` to `mr-tone-3` patterns), `DotRow`, `ToneFade` (`mr-tonefade`) |
+| Icons, logo, Symbols | `src/shared/ui/atoms/icons.json`, `mark-paths.ts`, `symbol-paths.ts`, drawn with react-native-svg |
+| Screentone | `src/shared/ui/atoms/tone.tsx`: `Tone` (the `mr-tone-1` to `mr-tone-3` patterns), `DotRow`, `ToneFade` (`mr-tonefade`) |
 | App icons, splash | `assets/images/` (the same files as `assets/AppIcons`), `app.json` |
 | Browser tab icon, home screen icon, web manifest | `public/icon.svg` (the mark), `public/apple-touch-icon.png`, `public/icon-192.png`, `public/icon-512.png`, `public/manifest.webmanifest`, linked from `public/index.html` |
-| Components | `src/components/ui/` (primitives) and `src/components/` (pieces of screens) |
+| Components | `src/shared/ui/` (atoms, molecules, organisms) and `src/domains/*/components/` (pieces of screens) |
 
 ## Tokens
 
@@ -156,7 +156,7 @@ How the app uses them:
 - The type styles are `<Text variant="...">` with the same names. The app adds one more, `muted` (the `ui` style in `muted-foreground`), for the line under a title. `nombre` sets the reader's small page number.
 - Spacing is Tailwind's 4px scale: `space-2` is `gap-2` / `p-2`, `space-0-5` is `gap-0.5`.
 - Radii are `rounded-sm`, `rounded-md`, `rounded-lg`, `rounded-xl`, `rounded-full`. Line weights are `border-hairline` (1px), `border-rule` (1.5px) and `border-heavy` (3px).
-- The two shadows are `lift()` and `lift(true)` from `src/lib/theme.ts` (React Native has no box-shadow class that works on every platform).
+- The two shadows are `lift()` and `lift(true)` from `src/shared/lib/theme.ts` (React Native has no box-shadow class that works on every platform).
 - `scrim` is the dark layer behind sheets and dialogs, at 45% with tone dots over it (`Sheet.tsx`). `app-shell` is the splash screen and the app's own background colour in `app.json`, which shows behind the reader's status bar. On the web the browser's own bar takes the page colour instead, so it merges with the page.
 - Display-face styles keep their tall line height (1.43 times the size) or Android clips the tops of the letters. Titles in Chinese, Japanese or Korean fall back to the platform's own gothic.
 
@@ -173,7 +173,7 @@ Things move only in answer to an action. A press moves 1px down and right. Press
 
 ## Assets
 
-- **Icons** are the app's own set in `src/components/ui/icons.json`, drawn by `<Icon name>`: the 44 icons of `assets/Icons`, plus `home` and `sidebar`, which the app needs for its Home tab and the sidebar toggle. They are solid, one colour and round at every corner; one-stroke shapes (arrows, ticks, the cross) swell where the pen lands. Never mix in Lucide, Material or another set. Sizes: 18 by default, 16 in small Buttons, 19 in the phone tab bar, 20 in the sidebar and icon Buttons, 14 in chips and rows. An icon takes the colour of the text beside it.
+- **Icons** are the app's own set in `src/shared/ui/atoms/icons.json`, drawn by `<Icon name>`: the 44 icons of `assets/Icons`, plus `home` and `sidebar`, which the app needs for its Home tab and the sidebar toggle. They are solid, one colour and round at every corner; one-stroke shapes (arrows, ticks, the cross) swell where the pen lands. Never mix in Lucide, Material or another set. Sizes: 18 by default, 16 in small Buttons, 19 in the phone tab bar, 20 in the sidebar and icon Buttons, 14 in chips and rows. An icon takes the colour of the text beside it.
 - Names: `alert`, `back`, `calendar`, `check`, `check-all`, `chevron`, `clock`, `close`, `download`, `downloaded`, `drive`, `external`, `eye`, `eye-off`, `filter`, `forward`, `home`, `key`, `library`, `link`, `lock`, `monitor`, `moon`, `more`, `more-vertical`, `offline`, `pages`, `play`, `plug`, `plus`, `refresh`, `rows`, `search`, `server`, `settings`, `sidebar`, `sign-out`, `skip-back`, `skip-forward`, `sort-az`, `sort-down`, `sort-up`, `star`, `sun`, `swap`, `trash`, `updates`, `user`, `user-plus`.
 - `play` leads every reading action. `check` means read, `check-all` read up to here, `downloaded` saved on this device, `rows` all chapters of a series. `more` and `more-vertical` open every menu.
 - A new icon: a 24 unit grid with 2 units of margin, strokes at least 1.7 wide, a taper on one-stroke shapes, cut-outs at least 1.5 wide, nothing outline-only.
@@ -197,18 +197,18 @@ Every component of the design system, and where it is in the app. The previews i
 
 | Design system | In the app | Notes |
 | --- | --- | --- |
-| AppNav | `AppNav` in `src/components/AppNav.tsx` | Sidebar on wide screens (folds to a 70px rail); on phones and tablets in portrait, a floating tab bar (see below). Home, Library, Calendar, Settings. The Calendar Stamp counts chapters from the last 7 days. |
+| AppNav | `AppNav` in `src/domains/shell/components/AppNav.tsx` | Sidebar on wide screens (folds to a 70px rail); on phones and tablets in portrait, a floating tab bar (see below). Home, Library, Calendar, Settings. The Calendar Stamp counts chapters from the last 7 days. |
 | Badge | `ui/badge.tsx` | `outline`, `wash`, `solid`, `success`, `destructive`, `onart` (over a cover), `adult` (18+). |
-| Balloon | `ui/balloon.tsx`, `useToast()`, `useAppToast()` in `src/components/Toast.tsx` | The app's own voice: "You are offline" in Library, and the short note after an action, "Added to your library." with a stamped Seal, or "Removed from your library. Your place is kept." |
-| Bookmark | `Bookmark` in `src/components/SeriesCard.tsx` | The page the reader stopped on, with the Obi. The artwork opens the series page (all chapters, with an "All chapters" pill); the Obi opens the page itself. |
+| Balloon | `ui/balloon.tsx`, `useToast()`, `useAppToast()` in `src/domains/shell/components/Toast.tsx` | The app's own voice: "You are offline" in Library, and the short note after an action, "Added to your library." with a stamped Seal, or "Removed from your library. Your place is kept." |
+| Bookmark | `Bookmark` in `src/domains/series/components/SeriesCard.tsx` | The page the reader stopped on, with the Obi. The artwork opens the series page (all chapters, with an "All chapters" pill); the Obi opens the page itself. |
 | Button | `ui/button.tsx` (`Button`, `IconButton`) | Variants `default` (ink), `read` (seal, reading actions only), `destructive`, `outline`, `secondary`, `ghost`, `link`; sizes `sm`, `default`, `lg`, `icon`. `busy` shows the Loader. |
 | CaptionBox | `ui/caption-box.tsx` | Ink label boxes heading days and volumes, in place of uppercase labels. |
 | Card | `ui/card.tsx`, `SettingsCard` | A hairline panel; `ruled` gives it a keyline edge. |
-| Cast | `People` in `src/components/SeriesExtras.tsx` | 4:5 portrait panels for cast and staff. |
+| Cast | `People` in `src/domains/series/components/SeriesExtras.tsx` | 4:5 portrait panels for cast and staff. |
 | ChapterRow | the chapter list in `src/app/series/[id].tsx`, `DeviceSheet.tsx` | Unread rows carry the seal dot, read rows `check` in `muted-foreground`, the one in progress sits on `seal-wash`. |
-| ContinueCard | `ContinueCard` in `src/components/SeriesCard.tsx` | Artwork only: the cover opens the series, the title and progress open the chapter. |
-| Cover | `Cover`, `BlankCover` in `src/components/Cover.tsx` | 2:3, keyline, a blank stock cover with no artwork. |
-| Empty | `Empty` in `src/components/states.tsx` | A Symbol on a stock panel, a line and an action. |
+| ContinueCard | `ContinueCard` in `src/domains/series/components/SeriesCard.tsx` | Artwork only: the cover opens the series, the title and progress open the chapter. |
+| Cover | `Cover`, `BlankCover` in `src/domains/series/components/Cover.tsx` | 2:3, keyline, a blank stock cover with no artwork. |
+| Empty | `Empty` in `src/shared/ui/organisms/states.tsx` | A Symbol on a stock panel, a line and an action. |
 | EndCard | `EndCard` in `src/app/read/[id].tsx` | "To be continued" or "You're caught up", with the next chapter. |
 | FilterChip | `FilterChip` in `ui/segmented.tsx` | "Unread only", "Not in my library", "In my library". |
 | Icon | `ui/icon.tsx` | See Assets. |
@@ -216,22 +216,22 @@ Every component of the design system, and where it is in the app. The previews i
 | Issue | not used | The week as an issue (week number and chapters read per day). Removed at the owner's request: the app does not count how much you read. |
 | Loader | `ui/loader.tsx` | Three dots beating in turn on one shared clock. |
 | Obi | `ui/obi.tsx` | The seal band that opens a page; `quiet` is the ink "Read again" band. |
-| PageHeader | `PageHeader`, `SectionTitle` in `src/components/PageHeader.tsx` | A screen's title with one line under it; a section heading with an action on the right. |
+| PageHeader | `PageHeader`, `SectionTitle` in `src/shared/ui/organisms/PageHeader.tsx` | A screen's title with one line under it; a section heading with an action on the right. |
 | Progress | `Progress` in `ui/misc.tsx` | A seal fill on a dotted track. |
 | ReaderBar | the top and bottom bars in `src/app/read/[id].tsx` (`ChromeButton`) | On `reader-chrome`; hidden until a tap in the middle of the page. |
 | Seal, SealMark | `ui/seal.tsx` | On a tile, dashed and empty when the series isn't in My library, stamped when it is. |
 | Segmented | `ui/segmented.tsx` | One choice of a few; the chosen cell is solid ink. |
 | Separator | `Separator` in `ui/misc.tsx` | The hairline between rows. |
 | SeriesHeader | the header of `src/app/series/[id].tsx` | Banner fading into the page with `ToneFade`, the cover, the title. Back and the actions menu are in a top bar above the banner (1.1.0), not on it. |
-| SeriesTile | `SeriesTile` in `src/components/SeriesCard.tsx` | A cover on the shelf, with its Stamp or Seal. |
-| Sheet | `Sheet`, `SheetFrame`, `SheetScroll`, `useConfirm` in `src/components/Sheet.tsx` | Bottom sheets and the yes or no dialog, over the `scrim`. A sheet is a drawer at the bottom wherever the app shows its tab bar (below 900 wide: phones, also held sideways, small tablets, narrow windows) and a ruled panel in the middle only beside the sidebar (1.15.0; before, the panel came from 700 wide). On phones a sheet slides up over a fading scrim and closes with a swipe down (1.11.0, `SheetDrag.tsx` with Gesture Handler and Reanimated, `SheetDrag.web.tsx` on touch events). A sheet's long list goes in `SheetScroll`, never a plain ScrollView, so it scrolls inside the sheet and swiping down works from it. A page inside a sheet (the Library's Filter) goes in `SwipeBack` (1.20.0, `SwipeBack.tsx` / `SwipeBack.web.tsx`): a swipe right moves it with the finger and goes back. |
+| SeriesTile | `SeriesTile` in `src/domains/series/components/SeriesCard.tsx` | A cover on the shelf, with its Stamp or Seal. |
+| Sheet | `Sheet`, `SheetFrame`, `SheetScroll`, `useConfirm` in `src/shared/ui/organisms/sheet/Sheet.tsx` | Bottom sheets and the yes or no dialog, over the `scrim`. A sheet is a drawer at the bottom wherever the app shows its tab bar (below 900 wide: phones, also held sideways, small tablets, narrow windows) and a ruled panel in the middle only beside the sidebar (1.15.0; before, the panel came from 700 wide). On phones a sheet slides up over a fading scrim and closes with a swipe down (1.11.0, `SheetDrag.tsx` with Gesture Handler and Reanimated, `SheetDrag.web.tsx` on touch events). A sheet's long list goes in `SheetScroll`, never a plain ScrollView, so it scrolls inside the sheet and swiping down works from it. A page inside a sheet (the Library's Filter) goes in `SwipeBack` (1.20.0, `SwipeBack.tsx` / `SwipeBack.web.tsx`): a swipe right moves it with the finger and goes back. |
 | Skeleton | `Skeleton` in `ui/misc.tsx` | Tone dots, never a shimmer. |
 | Stamp | `Stamp`, `UnreadDot` in `ui/stamp.tsx` | The tilted seal-red count of unread chapters. |
 | Switch | `ui/switch.tsx` | One switch for every platform. |
 | Symbol | `ui/symbol.tsx` | See Assets. |
 | ScreenLibrary, ScreenLibraryWide | `src/app/(tabs)/library.tsx` | See [Screens](screens.md). |
 | ScreenSeries | `src/app/series/[id].tsx` | Split into Chapters and About tabs (1.1.0); see [Screens](screens.md). |
-| ScreenReader | `src/app/read/[id].tsx`, `src/components/reader/` | |
+| ScreenReader | `src/app/read/[id].tsx`, `src/domains/reader/components/` | |
 | ScreenUpdates | `src/app/(tabs)/calendar.tsx` | The days before Today in the Calendar's agenda, without the Issue. |
 
 Other pieces of screens that the design system does not name: `UpdateRow` (an updated chapter), `DeviceSheet` and `SavingBand` (what is saved on this device, and the band above the tab bar while chapters save), `Tags`, `Related` and `Links` on the series page, `Loading` and `ErrorView` in `states.tsx`, and the Home `Row` with its "See more" link in `src/app/(tabs)/index.tsx`.
@@ -250,6 +250,6 @@ These are changes the owner asked for after the design was made.
 - **Search grows out of the lens** (1.21.0). On phones the round search button beside the tab bar grows, from the right, into a capsule of the same paper over the whole bar, while the tab bar fades away under it; the place that was lit stays lit on the way (before, the Library's place lit up in ink first, then the bar was swapped for a ruled band with a thick-edged field). The field has the hairline edge of the bar, the lens where the button's was, and the cross that ends the search inside it. With reduced motion it is there at once.
 - **Balloons from anywhere** (1.2.0). `useAppToast()` shows a Balloon above the tab bar on whatever screen is open, so an answer that comes later (an ask for a series, the 18+ switch) is still said.
 - **Artwork only in Continue reading.** The Bookmark and ContinueCards show the series artwork, not the page you stopped on, and the artwork opens the series with all its chapters.
-- **Links land in the right place.** A link to Library or Updates says which scope to open (My library or Everything) and can carry a search; the search on Home opens Library on Everything with the field focused, the navigation's search the Library as it stands (1.15.0: the search is the Library's own field). Helpers are in `src/lib/links.ts`.
+- **Links land in the right place.** A link to Library or Updates says which scope to open (My library or Everything) and can carry a search; the search on Home opens Library on Everything with the field focused, the navigation's search the Library as it stands (1.15.0: the search is the Library's own field). Helpers are in `src/domains/library/model/links.ts`.
 - **The browser bar takes the page colour.** `app-shell` (black) stays for the splash and the reader; on the web the theme colour is `background`, so the browser's bar merges with the page in Paper.
 - **A roomier series page (1.1.0).** Back and the menu sit in a top bar above the banner instead of on it, so the artwork is never covered; the bar shows the title once it scrolls away. The page is split into the Segmented Chapters and About, which sticks under the bar; the chapters come first. The Obi no longer crosses the cover: it runs across the page under the title and library row. Phones get a taller banner (176px), 20px sides and chapter names on their own line.
