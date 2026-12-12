@@ -818,6 +818,9 @@ export class Library {
       this.db.prepare('UPDATE lib_series SET id = ? WHERE id = ?').run(want, seriesId);
       this.db.prepare('UPDATE lib_chapters SET series_id = ? WHERE series_id = ?').run(want, seriesId);
       this.db.prepare('UPDATE series_meta SET series_id = ? WHERE series_id = ?').run(want, seriesId);
+      // everything else keyed on the series goes along, or the foreign keys fail the whole folder's scan (1.23.1)
+      this.db.prepare('UPDATE series_people SET series_id = ? WHERE series_id = ?').run(want, seriesId);
+      this.db.prepare("UPDATE discover_signals SET item_id = ? WHERE item = 'series' AND item_id = ?").run(want, seriesId);
       id = want;
     }
     for (const c of sidecar?.chapters ?? []) {
