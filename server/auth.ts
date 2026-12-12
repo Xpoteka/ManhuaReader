@@ -12,6 +12,7 @@ import { promisify } from 'node:util';
 import { type Db, nowIso } from './db.ts';
 import { HttpError } from './http.ts';
 import { checkCode, hashRecovery, newRecoveryCodes, newSecret, otpauthUrl } from './totp.ts';
+import { msg } from './i18n.ts';
 
 const pbkdf2Async = promisify(pbkdf2);
 
@@ -51,6 +52,8 @@ export type User = {
   totp_pending: string | null;
   totp_step: number | null;
   recovery_codes: string | null;
+  /** The language chosen for the apps (1.24.0); null: each device's own. */
+  language: string | null;
 };
 
 type Row = Omit<User, 'allow_adult' | 'show_adult' | 'two_factor'> & { allow_adult: number; show_adult: number | null };
@@ -145,19 +148,19 @@ export class Accounts {
 
   static checkName(username: unknown): string {
     const name = typeof username === 'string' ? username.trim() : '';
-    if (!name) throw new HttpError(400, 'Choose a user name');
-    if (name.length > MAX_USERNAME) throw new HttpError(400, `User name: at most ${MAX_USERNAME} characters`);
+    if (!name) throw new HttpError(400, msg('Choose a user name'));
+    if (name.length > MAX_USERNAME) throw new HttpError(400, msg('User name: at most {MAX_USERNAME} characters', { MAX_USERNAME }));
     return name;
   }
 
   static checkPassword(password: unknown): string {
-    if (typeof password !== 'string' || password.length < MIN_PASSWORD) throw new HttpError(400, `Password: at least ${MIN_PASSWORD} characters`);
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD) throw new HttpError(400, msg('Password: at least {MIN_PASSWORD} characters', { MIN_PASSWORD }));
     return password;
   }
 
   private unique(username: string, exceptId?: number): void {
     const other = this.find(username);
-    if (other && other.id !== exceptId) throw new HttpError(400, `There is already a user called ${other.username}`);
+    if (other && other.id !== exceptId) throw new HttpError(400, msg('There is already a user called {username}', { username: other.username }));
   }
 
   async create(opts: { username: unknown; password: unknown; role?: Role; allow_adult?: boolean }): Promise<User> {
@@ -186,9 +189,9 @@ export class Accounts {
     return Number((this.db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND password_hash IS NOT NULL AND id != ?").get(exceptId) as { n: number }).n);
   }
 
-  async update(id: number, changes: { username?: unknown; password?: unknown; role?: unknown; allow_adult?: unknown; show_adult?: boolean | null }): Promise<User> {
+  async update(id: number, changes: { username?: unknown; password?: unknown; role?: unknown; allow_adult?: unknown; show_adult?: boolean | null; language?: string | null }): Promise<User> {
     const user = this.get(id);
-    if (!user) throw new HttpError(404, 'No such user');
+    if (!user) throw new HttpError(404, msg('No such user'));
     const sets: string[] = [];
     const values: (string | number | null)[] = [];
     if (changes.username !== undefined && changes.username !== null) {
@@ -204,7 +207,7 @@ export class Accounts {
     let role = user.role;
     if (changes.role !== undefined && changes.role !== null) {
       if (changes.role !== 'admin' && changes.role !== 'reader') throw new HttpError(400, `Unknown role: ${String(changes.role)}`);
-      if (changes.role === 'reader' && user.role === 'admin' && !this.admins(id)) throw new HttpError(400, 'Keep at least one admin');
+      if (changes.role === 'reader' && user.role === 'admin' && !this.admins(id)) throw new HttpError(400, msg('Keep at least one admin'));
       role = changes.role;
       sets.push('role = ?');
       values.push(role);
@@ -219,14 +222,18 @@ export class Accounts {
       sets.push('show_adult = ?');
       values.push(changes.show_adult === null ? null : changes.show_adult ? 1 : 0);
     }
+    if (changes.language !== undefined) {
+      sets.push('language = ?');
+      values.push(changes.language);
+    }
     if (sets.length) this.db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...values, id);
     return this.get(id)!;
   }
 
   remove(id: number): void {
     const user = this.get(id);
-    if (!user) throw new HttpError(404, 'No such user');
-    if (user.role === 'admin' && !this.admins(id)) throw new HttpError(400, 'Keep at least one admin');
+    if (!user) throw new HttpError(404, msg('No such user'));
+    if (user.role === 'admin' && !this.admins(id)) throw new HttpError(400, msg('Keep at least one admin'));
     this.db.prepare('DELETE FROM users WHERE id = ?').run(id);
   }
 
@@ -365,9 +372,9 @@ export class Accounts {
 
   /** Turns it on when the code matches the pending secret; returns the recovery codes (shown once). */
   confirmTwoFactor(user: User, code: string): string[] {
-    if (!user.totp_pending) throw new HttpError(400, 'Start again: there is no new secret to confirm');
+    if (!user.totp_pending) throw new HttpError(400, msg('Start again: there is no new secret to confirm'));
     const step = checkCode(user.totp_pending, code, null);
-    if (step === null) throw new HttpError(400, "That code doesn't match. Check the time on your phone and try the newest code.");
+    if (step === null) throw new HttpError(400, msg('That code doesn\'t match. Check the time on your phone and try the newest code.'));
     const codes = newRecoveryCodes();
     this.db
       .prepare('UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_step = ?, recovery_codes = ? WHERE id = ?')

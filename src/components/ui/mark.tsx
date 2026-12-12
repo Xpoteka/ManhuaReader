@@ -4,6 +4,7 @@ import Svg, { Path } from 'react-native-svg';
 import { cn } from '@/lib/utils';
 
 import { MARK_PATHS } from './mark-paths';
+import { t } from '@/lib/i18n';
 
 /** The glyph alone (three dots and the page), on a 100 by 100 box, in one colour. */
 export function Glyph({ size, color }: { size: number; color: string }) {
@@ -20,7 +21,7 @@ export function Glyph({ size, color }: { size: number; color: string }) {
 export function Mark({ size = 36, className }: { size?: number; className?: string }) {
   return (
     <View
-      accessibilityLabel="ManhuaReader"
+      accessibilityLabel={t('ManhuaReader')}
       className={cn('items-center justify-center bg-seal', className)}
       style={{ width: size, height: size, borderRadius: size * 0.22 }}>
       <Glyph size={size * 0.68} color="#ffffff" />

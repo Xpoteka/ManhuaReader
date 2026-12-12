@@ -24,6 +24,7 @@ import { clock, usePlayer } from '@/lib/player';
 import { usePrefs } from '@/lib/prefs';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
+import { t, tn } from '@/lib/i18n';
 
 const RATES = [0.8, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2];
 const SLEEP = [10, 15, 30, 45, 60, 90];
@@ -89,8 +90,8 @@ export default function Listen() {
     }
   }, [data, player]);
 
-  if (loading) return <Loading label="Opening the audiobook" />;
-  if (error && !data) return <ErrorView title="The audiobook did not load" message={error} onRetry={() => router.back()} />;
+  if (loading) return <Loading label={t('Opening the audiobook')} />;
+  if (error && !data) return <ErrorView title={t('The audiobook did not load')} message={error} onRetry={() => router.back()} />;
   if (!data) return null;
   const b = player.book?.id === data.id ? player.book : data;
   const back = () => (router.canGoBack() ? router.back() : router.replace(`/book/${b.id}`));
@@ -107,16 +108,16 @@ export default function Listen() {
   const barValue = barTo > barFrom ? (pos - barFrom) / (barTo - barFrom) : 0;
   const coverW = Math.min(width - 80, height * 0.38, 360);
   const sleepText = player.sleep.chapterEnd
-    ? 'End of chapter'
+    ? t('End of chapter')
     : player.sleep.until
-      ? `${Math.max(1, Math.round((player.sleep.until - now) / 60000))} min`
-      : 'Sleep';
+      ? t('{m} min', { m: Math.max(1, Math.round((player.sleep.until - now) / 60000)) })
+      : t('Sleep');
   const skip = prefs.skipSeconds || 30;
 
   const text = prefs.playerText;
   const wide = width >= WIDE_SCREEN;
   const seekTo = (time: number) => (here ? player.seek(time) : player.play(b, time));
-  const byline = [names(b.authors), b.narrators.length ? `read by ${names(b.narrators)}` : null].filter(Boolean).join(', ');
+  const byline = [names(b.authors), b.narrators.length ? t('read by {names}', { names: names(b.narrators) }) : null].filter(Boolean).join(', ');
 
   const controls = (
     <>
@@ -128,7 +129,7 @@ export default function Listen() {
           </Text>
           <Pressable onPress={() => setMode(mode === 'chapter' ? 'book' : 'chapter')} testID="player-mode" disabled={!chapter}>
             <Text variant="caption" className="text-muted-foreground">
-              {useChapter ? 'This chapter' : 'Whole book'}
+              {useChapter ? t('This chapter') : t('Whole book')}
             </Text>
           </Pressable>
           <Text variant="caption" className="tabular-nums text-muted-foreground" testID="player-left">
@@ -139,7 +140,7 @@ export default function Listen() {
       <View className="flex-row items-center gap-4">
         <IconButton
           icon="skip-back"
-          label="Previous chapter"
+          label={t('Previous chapter')}
           testID="player-prev"
           disabled={ch <= 0 && pos - chStart < 3}
           onPress={() => player.seek(pos - chStart > 3 || ch <= 0 ? chStart : b.chapters[ch - 1].start)}
@@ -147,27 +148,27 @@ export default function Listen() {
         <Pressable
           onPress={() => player.skip(-skip)}
           testID="player-back30"
-          accessibilityLabel={`Back ${skip} seconds`}
+          accessibilityLabel={tn('Back {n} seconds', skip)}
           className="h-12 w-12 items-center justify-center rounded-full active:bg-accent">
           <Text variant="ui-strong">-{skip}</Text>
         </Pressable>
         <Pressable
           testID="player-toggle"
           onPress={() => (here ? player.toggle() : player.play(b))}
-          accessibilityLabel={here && player.playing ? 'Pause' : 'Play'}
+          accessibilityLabel={here && player.playing ? t('Pause') : t('Play')}
           className="h-[72px] w-[72px] items-center justify-center rounded-full bg-seal active:opacity-85">
           <Icon name={here && player.playing ? 'pause' : 'play'} size={32} className="text-seal-foreground" />
         </Pressable>
         <Pressable
           onPress={() => player.skip(skip)}
           testID="player-fwd30"
-          accessibilityLabel={`Forward ${skip} seconds`}
+          accessibilityLabel={tn('Forward {n} seconds', skip)}
           className="h-12 w-12 items-center justify-center rounded-full active:bg-accent">
           <Text variant="ui-strong">+{skip}</Text>
         </Pressable>
         <IconButton
           icon="skip-forward"
-          label="Next chapter"
+          label={t('Next chapter')}
           testID="player-next"
           disabled={ch < 0 || ch >= b.chapters.length - 1}
           onPress={() => player.seek(b.chapters[ch + 1].start)}
@@ -191,10 +192,10 @@ export default function Listen() {
           size="sm"
           testID="player-text"
           aria-pressed={text}
-          accessibilityLabel={text ? 'Hide the text' : 'Show the text'}
+          accessibilityLabel={text ? t('Hide the text') : t('Show the text')}
           onPress={() => update({ playerText: !text })}>
           <Icon name="text" size={16} className={text ? 'text-primary-foreground' : undefined} />
-          <Text>Text</Text>
+          <Text>{t('Text')}</Text>
         </Button>
       </View>
       {player.error && here ? (
@@ -232,10 +233,10 @@ export default function Listen() {
     <View className="flex-1 bg-background" testID="player">
       <View style={{ paddingTop: insets.top }}>
         <View className="h-14 flex-row items-center gap-3 px-3">
-          <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="player-back" />
+          <IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="player-back" />
           <View className="flex-1" />
           {b.chapters.length > 1 ? (
-            <IconButton icon="rows" label="Chapters" onPress={() => setSheet('chapters')} variant="outline" testID="player-chapters" />
+            <IconButton icon="rows" label={t('Chapters')} onPress={() => setSheet('chapters')} variant="outline" testID="player-chapters" />
           ) : null}
         </View>
       </View>
@@ -272,9 +273,7 @@ export default function Listen() {
         </>
       )}
       <SheetFrame visible={sheet === 'chapters'} onClose={() => setSheet(null)} testID="chapters-sheet">
-        <Text variant="subheading" className="px-5 pb-2 pt-4">
-          Chapters
-        </Text>
+        <Text variant="subheading" className="px-5 pb-2 pt-4">{t('Chapters')}</Text>
         <SheetScroll style={{ maxHeight: 480 }} contentContainerStyle={{ paddingBottom: 16 }}>
           {b.chapters.map((c, i) => (
             <Pressable
@@ -298,7 +297,7 @@ export default function Listen() {
       </SheetFrame>
       <SheetFrame visible={sheet === 'speed'} onClose={() => setSheet(null)} testID="speed-sheet">
         <View className="gap-4 p-5">
-          <Text variant="subheading">Speed</Text>
+          <Text variant="subheading">{t('Speed')}</Text>
           <View className="flex-row flex-wrap gap-2">
             {RATES.map((r) => (
               <Button
@@ -314,17 +313,17 @@ export default function Listen() {
               />
             ))}
           </View>
-          <Text variant="subheading">Skip buttons</Text>
+          <Text variant="subheading">{t('Skip buttons')}</Text>
           <View className="flex-row flex-wrap gap-2">
             {[10, 15, 30, 60].map((s) => (
-              <Button key={s} variant={skip === s ? 'default' : 'outline'} size="sm" title={`${s} seconds`} onPress={() => update({ skipSeconds: s })} />
+              <Button key={s} variant={skip === s ? 'default' : 'outline'} size="sm" title={tn('{n} seconds', s)} onPress={() => update({ skipSeconds: s })} />
             ))}
           </View>
         </View>
       </SheetFrame>
       <SheetFrame visible={sheet === 'sleep'} onClose={() => setSheet(null)} testID="sleep-sheet">
         <View className="gap-4 p-5">
-          <Text variant="subheading">Sleep timer</Text>
+          <Text variant="subheading">{t('Sleep timer')}</Text>
           <View className="flex-row flex-wrap gap-2">
             {SLEEP.map((m) => (
               <Button
@@ -332,7 +331,7 @@ export default function Listen() {
                 testID={`sleep-${m}`}
                 variant="outline"
                 size="sm"
-                title={`${m} min`}
+                title={t('{m} min', { m })}
                 onPress={() => {
                   player.setSleep(m);
                   setSheet(null);
@@ -344,7 +343,7 @@ export default function Listen() {
                 testID="sleep-chapter"
                 variant="outline"
                 size="sm"
-                title="End of chapter"
+                title={t('End of chapter')}
                 onPress={() => {
                   player.setSleep('chapter');
                   setSheet(null);
@@ -356,7 +355,7 @@ export default function Listen() {
             <Button
               testID="sleep-off"
               variant="ghost"
-              title="Turn the timer off"
+              title={t('Turn the timer off')}
               onPress={() => {
                 player.setSleep(null);
                 setSheet(null);

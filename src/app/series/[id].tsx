@@ -32,7 +32,7 @@ import { DotRow, ToneFade } from '@/components/ui/tone';
 import type { ChapterItem, ListStatus, SeriesDetail } from '@/lib/api';
 import { useDownloads } from '@/lib/downloads';
 import { MY_STATUSES, myStatusLabel } from '@/lib/library';
-import { publishedRange, scoreLabel, volumeLabel } from '@/lib/metadata';
+import { chapterDisplay, publishedRange, scoreLabel, volumeLabel } from '@/lib/metadata';
 import { useMiniPlayerSpace } from '@/lib/playing';
 import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
@@ -41,13 +41,14 @@ import { useColors } from '@/lib/theme';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 import { useCountOpen } from '@/lib/opened';
+import { locale, t, tn } from '@/lib/i18n';
 
 /** "page 9 of 24" for a chapter being read, or null. */
 function placeText(ch: ChapterItem): string | null {
   const p = ch.progress;
   if (!p || p.completed || (p.page === 0 && !p.pages)) return null;
   const pages = p.pages ?? ch.pages;
-  return pages ? `page ${p.page + 1} of ${pages}` : `page ${p.page + 1}`;
+  return pages ? t('page {n} of {pages}', { n: p.page + 1, pages }) : t('page {n}', { n: p.page + 1 });
 }
 
 /** "2 Dec", or "2 Dec 2024" in another year. */
@@ -56,7 +57,7 @@ function shortDate(iso: string | null): string | null {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
   const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
-  return d.toLocaleDateString('en-GB', {
+  return d.toLocaleDateString(locale(), {
     day: 'numeric',
     month: 'short',
     year,
@@ -167,8 +168,8 @@ export default function SeriesScreen() {
     if (top && scrollY.current > top) requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: top, animated: false }));
   }, []);
 
-  if (loading) return <Loading label="Opening the series" />;
-  if (error && !data) return <ErrorView title="The series did not load" message={error} onRetry={() => reload()} />;
+  if (loading) return <Loading label={t('Opening the series')} />;
+  if (error && !data) return <ErrorView title={t('The series did not load')} message={error} onRetry={() => reload()} />;
   if (!data || !client) return null;
   const s: SeriesDetail = data;
 
@@ -191,15 +192,15 @@ export default function SeriesScreen() {
     setData((cur) => (cur ? { ...cur, in_library: want, my_status: want ? (cur.read > 0 ? 'reading' : 'planning') : null } : cur));
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) setData((cur) => (cur ? { ...cur, in_library: !want, my_status: was } : cur));
-    else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+    else say(want ? t('Added to your library.') : t('Removed from your library. Your place is kept.'));
   }
 
   /** The reader's own status, picked from the menu. */
   function pickStatus() {
     setMenu({
-      title: 'My status',
+      title: t('My status'),
       actions: MY_STATUSES.map((o) => ({
-        label: o.value === s.my_status ? `${o.label} (now)` : o.label,
+        label: o.value === s.my_status ? t('{label} (now)', { label: o.label }) : o.label,
         icon: o.value === s.my_status ? 'check' : o.icon,
         testID: `my-status-${o.value}`,
         onPress: () => void setStatus(o.value),
@@ -212,7 +213,7 @@ export default function SeriesScreen() {
     setData((cur) => (cur ? { ...cur, in_library: true, my_status: status } : cur));
     try {
       await client!.setMyStatus(s.id, status);
-      say(`Marked ${myStatusLabel(status)}.`);
+      say(t('Marked {myStatusLabel}.', { myStatusLabel: myStatusLabel(status) }));
     } catch (e) {
       setData((cur) => (cur ? { ...cur, ...was } : cur));
       setNotice(handleError(e));
@@ -237,19 +238,19 @@ export default function SeriesScreen() {
     const actions: SheetAction[] = [
       read
         ? {
-            label: 'Mark as unread',
+            label: t('Mark as unread'),
             icon: 'eye-off',
             onPress: () => void mark({ chapter_ids: [ch.id], read: false }),
             testID: 'mark-unread',
           }
         : {
-            label: 'Mark as read',
+            label: t('Mark as read'),
             icon: 'check',
             onPress: () => void mark({ chapter_ids: [ch.id], read: true }),
             testID: 'mark-read',
           },
       {
-        label: 'Mark this and earlier as read',
+        label: t('Mark this and earlier as read'),
         icon: 'check-all',
         onPress: () => void mark({ series_id: s.id, up_to: ch.number, read: true }),
         testID: 'mark-earlier',
@@ -259,14 +260,14 @@ export default function SeriesScreen() {
       const st = downloads.stateOf(ch.id);
       if (st === 'done')
         actions.push({
-          label: 'Remove from this device',
+          label: t('Remove from this device'),
           icon: 'trash',
           destructive: true,
           onPress: () => void downloads.remove([ch.id]),
         });
       else if (st === 'none')
         actions.push({
-          label: 'Save to this device',
+          label: t('Save to this device'),
           icon: 'download',
           onPress: () => save([ch]),
         });
@@ -279,31 +280,31 @@ export default function SeriesScreen() {
   function seriesMenu() {
     const actions: SheetAction[] = [
       {
-        label: 'Mark all as read',
+        label: t('Mark all as read'),
         icon: 'check-all',
         testID: 'mark-all-read',
         onPress: async () => {
-          const place = current ? ` Your place in ${current.label} is cleared.` : '';
+          const place = current ? t(' Your place in {label} is cleared.', { label: current.label }) : '';
           if (
             await ask({
-              title: 'Mark all as read?',
-              text: `Every chapter of ${s.title} on the server.${place}`,
-              ok: 'Mark read',
+              title: t('Mark all as read?'),
+              text: t('Every chapter of {title} on the server.{place}', { title: s.title, place }),
+              ok: t('Mark read'),
             })
           )
             void mark({ series_id: s.id, read: true });
         },
       },
       {
-        label: 'Mark all as unread',
+        label: t('Mark all as unread'),
         icon: 'eye-off',
         testID: 'mark-all-unread',
         onPress: async () => {
           if (
             await ask({
-              title: 'Mark all as unread?',
-              text: `Your progress in ${s.title} is cleared.`,
-              ok: 'Mark unread',
+              title: t('Mark all as unread?'),
+              text: t('Your progress in {title} is cleared.', { title: s.title }),
+              ok: t('Mark unread'),
             })
           )
             void mark({ series_id: s.id, read: false });
@@ -312,12 +313,12 @@ export default function SeriesScreen() {
     ];
     if (downloads.supported) {
       actions.push({
-        label: 'Save unread chapters to this device',
+        label: t('Save unread chapters to this device'),
         icon: 'download',
         onPress: () => save(s.chapter_list.filter((ch) => !ch.progress?.completed)),
       });
       actions.push({
-        label: 'Save all chapters to this device',
+        label: t('Save all chapters to this device'),
         icon: 'download',
         onPress: () => save(s.chapter_list),
       });
@@ -325,14 +326,14 @@ export default function SeriesScreen() {
     actions.push(
       s.in_library
         ? {
-            label: 'Remove from my library',
+            label: t('Remove from my library'),
             icon: 'close',
             destructive: true,
             testID: 'remove-from-library',
             onPress: () => void toggleLibrary(),
           }
         : {
-            label: 'Add to my library',
+            label: t('Add to my library'),
             icon: 'plus',
             testID: 'add-to-library',
             onPress: () => void toggleLibrary(),
@@ -340,7 +341,7 @@ export default function SeriesScreen() {
     );
     if (account?.role === 'admin') {
       actions.push({
-        label: 'Fix match and 18+',
+        label: t('Fix match and 18+'),
         icon: 'search',
         testID: 'fix-match',
         onPress: () => setMatching(true),
@@ -352,11 +353,11 @@ export default function SeriesScreen() {
   const next = s.next;
   const obi = next
     ? {
-        label: placeIn(current) ? `Continue ${next.label}` : s.read === 0 ? `Start reading ${next.label}` : `Read ${next.label}`,
-        meta: placeIn(current) ?? (s.read === 0 ? `${s.chapters} ${s.chapters === 1 ? 'chapter' : 'chapters'}` : undefined),
+        label: placeIn(current) ? t('Continue {label}', { label: next.label }) : s.read === 0 ? t('Start reading {label}', { label: next.label }) : t('Read {label}', { label: next.label }),
+        meta: placeIn(current) ?? (s.read === 0 ? tn('{n} chapters', s.chapters) : undefined),
       }
     : null;
-  const status = s.status && s.status !== 'unknown' ? s.status[0].toUpperCase() + s.status.slice(1) : null;
+  const status = s.status && s.status !== 'unknown' ? t(s.status[0].toUpperCase() + s.status.slice(1)) : null;
   const people = [...new Set([...s.authors, ...s.artists])];
   const score = scoreLabel({
     score: s.score ?? null,
@@ -392,7 +393,7 @@ export default function SeriesScreen() {
 
   const badges = (
     <View className="flex-row flex-wrap gap-1.5">
-      {s.type ? <Badge label={s.type} /> : null}
+      {s.type ? <Badge label={t(s.type)} /> : null}
       {status ? <Badge label={status} /> : null}
       {published ? <Badge label={published} /> : s.year ? <Badge label={s.year} /> : null}
       {score ? (
@@ -415,9 +416,9 @@ export default function SeriesScreen() {
             size="sm"
             busy={shelf.pending === s.id}
             onPress={() => void toggleLibrary()}
-            accessibilityLabel={s.in_library ? `${s.title} is in my library. Remove it` : `Add ${s.title} to my library`}>
+            accessibilityLabel={s.in_library ? t('{title} is in my library. Remove it', { title: s.title }) : t('Add {title} to my library', { title: s.title })}>
             {s.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
-            <Text>{s.in_library ? 'In my library' : 'Add to library'}</Text>
+            <Text>{s.in_library ? t('In my library') : t('Add to library')}</Text>
           </Button>
         ) : null}
         {s.in_library && s.my_status ? (
@@ -426,15 +427,14 @@ export default function SeriesScreen() {
             variant="outline"
             size="sm"
             onPress={pickStatus}
-            accessibilityLabel={`My status: ${myStatusLabel(s.my_status)}. Change it`}>
+            accessibilityLabel={t('My status: {myStatusLabel}. Change it', { myStatusLabel: myStatusLabel(s.my_status) })}>
             <Icon name={MY_STATUSES.find((o) => o.value === s.my_status)?.icon ?? 'clock'} size={16} />
             <Text>{myStatusLabel(s.my_status)}</Text>
             <Icon name="chevron" size={14} className="text-muted-foreground" style={{ transform: [{ rotate: '90deg' }] }} />
           </Button>
         ) : null}
         <Text variant="caption" className="text-muted-foreground" testID="series-facts">
-          {s.chapters} {s.chapters === 1 ? 'chapter' : 'chapters'}
-          {s.total_chapters > s.chapters ? ` of ${s.total_chapters}` : ''}, {s.unread} unread
+          {s.total_chapters > s.chapters ? tn('{n} of {total} chapters', s.chapters, { total: s.total_chapters }) : tn('{n} chapters', s.chapters)}, {tn('{n} unread', s.unread)}
         </Text>
       </View>
       {shelf.error ? (
@@ -504,7 +504,7 @@ export default function SeriesScreen() {
         />
       ) : s.chapters ? (
         <View className="mt-7" style={{ paddingHorizontal: pad }}>
-          <Obi testID="read-again" quiet label="All read. Read again" onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
+          <Obi testID="read-again" quiet label={t('All read. Read again')} onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
         </View>
       ) : null}
     </View>
@@ -517,10 +517,10 @@ export default function SeriesScreen() {
         <Segmented
           value={tab}
           onChange={switchTab}
-          label="Chapters or about the series"
+          label={t('Chapters or about the series')}
           options={[
-            { value: 'chapters', label: 'Chapters', testID: 'tab-chapters' },
-            { value: 'about', label: 'About', testID: 'tab-about' },
+            { value: 'chapters', label: t('Chapters'), testID: 'tab-chapters' },
+            { value: 'about', label: t('series::About'), testID: 'tab-about' },
           ]}
         />
         {busy ? <Loader /> : null}
@@ -530,7 +530,7 @@ export default function SeriesScreen() {
             testID="sort-chapters"
             variant="ghost"
             size="sm"
-            title={newestFirst ? 'Newest first' : 'Oldest first'}
+            title={newestFirst ? t('Newest first') : t('Oldest first')}
             icon={newestFirst ? 'sort-down' : 'sort-up'}
             onPress={() => setNewestFirst(!newestFirst)}
           />
@@ -552,7 +552,7 @@ export default function SeriesScreen() {
       {/* The top bar: on the page's own paper, above the banner, so it never covers the artwork. */}
       <View style={{ paddingTop: insets.top }} className={cn('z-10 bg-background', scrolled && 'border-b-hairline border-border')}>
         <View className="h-14 flex-row items-center gap-3" style={{ paddingHorizontal: wide ? 20 : 12 }}>
-          <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="series-back" />
+          <IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="series-back" />
           <View className="min-w-0 flex-1">
             {scrolled ? (
               <Text variant="subheading" numberOfLines={1} className={wide ? 'text-center' : ''} testID="series-bar-title">
@@ -560,7 +560,7 @@ export default function SeriesScreen() {
               </Text>
             ) : null}
           </View>
-          <IconButton icon="more-vertical" label="Series actions" onPress={seriesMenu} variant="outline" testID="series-menu" />
+          <IconButton icon="more-vertical" label={t('Series actions')} onPress={seriesMenu} variant="outline" testID="series-menu" />
         </View>
       </View>
       <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
@@ -607,9 +607,7 @@ export default function SeriesScreen() {
             if (item.kind === 'empty')
               return (
                 <View style={inner} className="py-10">
-                  <Text variant="muted" className="text-center">
-                    No chapters in the library yet.
-                  </Text>
+                  <Text variant="muted" className="text-center">{t('No chapters in the library yet.')}</Text>
                 </View>
               );
             if (item.kind === 'volume') {
@@ -637,7 +635,7 @@ export default function SeriesScreen() {
                   <Pressable
                     testID={`chapter-${ch.id}`}
                     role="link"
-                    accessibilityLabel={`${ch.label}${ch.title && ch.title !== ch.label ? `, ${ch.title}` : ''}${read ? ', read' : ''}`}
+                    accessibilityLabel={read ? t('{chapter}, read', { chapter: chapterDisplay(ch) }) : chapterDisplay(ch)}
                     onPress={() => router.push(`/read/${ch.id}`)}
                     onLongPress={() => chapterMenu(ch)}
                     className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}>
@@ -673,13 +671,13 @@ export default function SeriesScreen() {
                     ) : null}
                   </Pressable>
                   {dl === 'done' ? <Icon name="downloaded" size={16} className="text-success" /> : null}
-                  {dl === 'downloading' ? <Loader className="bg-muted-foreground" label="Saving" /> : null}
-                  {dl === 'queued' ? <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel="Waiting to save" /> : null}
+                  {dl === 'downloading' ? <Loader className="bg-muted-foreground" label={t('Saving')} /> : null}
+                  {dl === 'queued' ? <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel={t('Waiting to save')} /> : null}
                   <IconButton
                     icon="more"
                     size="sm"
                     className="h-9 w-9 px-0"
-                    label={`Actions for ${ch.label}`}
+                    label={t('Actions for {label}', { label: ch.label })}
                     onPress={() => chapterMenu(ch)}
                     testID={`chapter-menu-${ch.id}`}
                   />

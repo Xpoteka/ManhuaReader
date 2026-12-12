@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 import { HttpError } from './http.ts';
 import { Gate } from './pace.ts';
+import { msg } from './i18n.ts';
 
 /** A kept picture: its file and type. `key` names it for good (a new address is a new key): its ETag. */
 export type Kept = { path: string; type: string; key: string };
@@ -124,7 +125,7 @@ export class ArtStore {
     const had = this.find(folder, name, url);
     if (had) return Promise.resolve(had);
     const bad = this.failed.get(url);
-    if (bad && bad.until > Date.now()) return Promise.reject(new HttpError(bad.status === 404 ? 404 : 502, 'The picture is not available'));
+    if (bad && bad.until > Date.now()) return Promise.reject(new HttpError(bad.status === 404 ? 404 : 502, msg('The picture is not available')));
     const id = `${folder}/${name}-${artVersion(url)}`;
     let job = this.fetching.get(id);
     if (!job) {
@@ -159,11 +160,11 @@ export class ArtStore {
       res = await fetch(url, { headers: { Accept: 'image/avif,image/webp,image/*,*/*;q=0.8', 'User-Agent': 'ManhuaReader' }, signal: AbortSignal.timeout(30_000) });
     } catch {
       this.failed.set(url, { until: Date.now() + RETRY_MS, status: 502 });
-      throw new HttpError(502, "Can't fetch that picture right now");
+      throw new HttpError(502, msg('Can\'t fetch that picture right now'));
     }
     if (!res.ok) {
       this.failed.set(url, { until: Date.now() + (res.status === 404 || res.status === 410 ? GONE_MS : RETRY_MS), status: res.status });
-      throw new HttpError(res.status === 404 ? 404 : 502, 'The picture is not available');
+      throw new HttpError(res.status === 404 ? 404 : 502, msg('The picture is not available'));
     }
     const type = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0].trim().toLowerCase();
     const data = Buffer.from(await res.arrayBuffer());

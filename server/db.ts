@@ -347,6 +347,8 @@ const MIGRATIONS: string[] = [
      opened_at TEXT,
      PRIMARY KEY (user_id, item, item_id)
    );`,
+  // 14: 1.24.0. The language each reader chose for the apps (a locales/ code); null: each device's own.
+  `ALTER TABLE users ADD COLUMN language TEXT;`,
 ];
 
 export type Db = DatabaseSync;

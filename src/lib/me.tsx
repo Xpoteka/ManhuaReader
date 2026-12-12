@@ -7,6 +7,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 
 import type { Client, Me } from './api';
 import { useSession } from './session';
+import { t } from './i18n';
 
 type MeValue = {
   me: Me | null;
@@ -49,7 +50,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
 
   const setShowAdult = useCallback(
     async (show: boolean | null) => {
-      if (!client) throw new Error('Not signed in');
+      if (!client) throw new Error(t('Not signed in'));
       const next = await client.updateMe(show === null ? { reset_show_adult: true } : { show_adult: show });
       setHeld({ client, me: next });
       return next;

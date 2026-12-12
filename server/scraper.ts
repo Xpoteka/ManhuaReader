@@ -6,6 +6,7 @@
  * doesn't show these.
  */
 import { HttpError } from './http.ts';
+import { msg } from './i18n.ts';
 
 export type ScraperConfig = { url: string; apiKey: string };
 
@@ -14,7 +15,7 @@ export function normalizeUrl(input: string): string {
   if (!s) return '';
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `http://${s}`;
   const url = new URL(s);
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new HttpError(400, 'The address must start with http:// or https://');
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new HttpError(400, msg('The address must start with http:// or https://'));
   const path = url.pathname.replace(/\/+$/, '').replace(/\/api(\/.*)?$/, '');
   return `${url.protocol}//${url.host}${path}`;
 }
@@ -89,7 +90,7 @@ export class Scraper {
 
   private async fetch(path: string, init: { method?: string; body?: unknown; timeout?: number } = {}): Promise<Response> {
     const { url, apiKey } = this.config();
-    if (!url || !apiKey) throw new HttpError(503, 'ManhuaScraper is not connected. An admin can connect it in Settings.');
+    if (!url || !apiKey) throw new HttpError(503, msg('ManhuaScraper is not connected. An admin can connect it in Settings.'));
     try {
       return await fetch(`${url}${path}`, {
         method: init.method ?? 'GET',
@@ -99,13 +100,13 @@ export class Scraper {
         redirect: 'error',
       });
     } catch {
-      throw new HttpError(502, `Can't reach ManhuaScraper at ${url}`);
+      throw new HttpError(502, msg('Can\'t reach ManhuaScraper at {url}', { url }));
     }
   }
 
   private async json<T>(path: string, init: { method?: string; body?: unknown; timeout?: number } = {}): Promise<{ status: number; body: T }> {
     const res = await this.fetch(path, init);
-    if (res.status === 401 || res.status === 403) throw new HttpError(502, 'ManhuaScraper refused the API key. An admin pastes the current one in Settings.');
+    if (res.status === 401 || res.status === 403) throw new HttpError(502, msg('ManhuaScraper refused the API key. An admin pastes the current one in Settings.'));
     const body = (await res.json().catch(() => null)) as T;
     return { status: res.status, body };
   }
@@ -113,7 +114,7 @@ export class Scraper {
   /** Checks the address and key: ManhuaScraper's version. */
   async test(): Promise<{ app: string; version: string }> {
     const { status, body } = await this.json<{ version?: string }>('/api/status');
-    if (status !== 200 || !body?.version) throw new HttpError(502, `That address did not answer like ManhuaScraper (${status})`);
+    if (status !== 200 || !body?.version) throw new HttpError(502, msg('That address did not answer like ManhuaScraper ({status})', { status }));
     return { app: 'ManhuaScraper', version: body.version };
   }
 
@@ -127,14 +128,14 @@ export class Scraper {
     const value = (async () => {
       type One = { key?: unknown; name?: unknown };
       const { status, body } = await this.json<(One & { all?: One[] }) | null>('/api/indexer');
-      if (status !== 200 || !body || typeof body.key !== 'string') throw new HttpError(502, `ManhuaScraper answered ${status}`);
+      if (status !== 200 || !body || typeof body.key !== 'string') throw new HttpError(502, msg('ManhuaScraper answered {status}', { status }));
       const list = Array.isArray(body.all) && body.all.length ? body.all : [body];
       const out: ScraperIndexer[] = [];
       for (const x of list) {
         if (typeof x?.key !== 'string' || !INDEXER_KEY.test(x.key) || out.some((o) => o.key === x.key)) continue;
         out.push({ key: x.key, name: typeof x.name === 'string' && x.name.trim() ? x.name.trim() : x.key });
       }
-      if (!out.length) throw new HttpError(502, 'ManhuaScraper named no metadata site');
+      if (!out.length) throw new HttpError(502, msg('ManhuaScraper named no metadata site'));
       return out;
     })();
     const entry = { at: Date.now(), value };
@@ -152,7 +153,7 @@ export class Scraper {
     });
     if (status !== 200 || !Array.isArray(body)) {
       const detail = (body as { detail?: unknown } | null)?.detail;
-      throw new HttpError(502, typeof detail === 'string' && detail ? detail : `ManhuaScraper answered ${status}`);
+      throw new HttpError(502, typeof detail === 'string' && detail ? detail : msg('ManhuaScraper answered {status}', { status }));
     }
     const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
     const out: ScraperFound[] = [];
@@ -191,9 +192,9 @@ export class Scraper {
   async image(indexer: string, url: string): Promise<{ data: Buffer; type: string }> {
     const res = await this.fetch(`/api/indexer/image?indexer=${encodeURIComponent(indexer)}&url=${encodeURIComponent(url)}`, { timeout: 20_000 });
     const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-    if (res.status !== 200 || !type.startsWith('image/') || type === 'image/svg+xml') throw new HttpError(404, 'No such picture');
+    if (res.status !== 200 || !type.startsWith('image/') || type === 'image/svg+xml') throw new HttpError(404, msg('No such picture'));
     const data = Buffer.from(await res.arrayBuffer());
-    if (data.length > 8_000_000) throw new HttpError(404, 'No such picture');
+    if (data.length > 8_000_000) throw new HttpError(404, msg('No such picture'));
     return { data, type };
   }
 
@@ -219,7 +220,7 @@ export class Scraper {
     const value = (async () => {
       const { status, body } = await this.json<Record<string, any>>(`/api/series/${id}`);
       if (status === 404) return null;
-      if (status !== 200 || !body) throw new HttpError(502, `ManhuaScraper answered ${status}`);
+      if (status !== 200 || !body) throw new HttpError(502, msg('ManhuaScraper answered {status}', { status }));
       const f = body.forecast;
       return {
         id: body.id,
@@ -251,7 +252,7 @@ export class Scraper {
   /** ManhuaScraper's release calendar between two dates. */
   async calendar(start: string, end: string): Promise<unknown> {
     const { status, body } = await this.json(`/api/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
-    if (status !== 200) throw new HttpError(502, `ManhuaScraper answered ${status}`);
+    if (status !== 200) throw new HttpError(502, msg('ManhuaScraper answered {status}', { status }));
     return body;
   }
 }

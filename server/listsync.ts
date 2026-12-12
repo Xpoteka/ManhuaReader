@@ -35,6 +35,7 @@ import {
   STATUSES,
   Unauthorized,
 } from './trackers.ts';
+import { msg } from './i18n.ts';
 
 /** What a link syncs: everything, everything but 18+ series, or 18+ series only. */
 export type Content = 'all' | 'safe' | 'adult';
@@ -205,7 +206,7 @@ export class ListSync {
   }
 
   service(key: string): Service {
-    if (!(SERVICES as string[]).includes(key)) throw new HttpError(404, `No list site called ${key}`);
+    if (!(SERVICES as string[]).includes(key)) throw new HttpError(404, msg('No list site called {key}', { key }));
     return this.services[key as ServiceKey];
   }
 
@@ -258,7 +259,7 @@ export class ListSync {
   resolve(userId: number, ref: string): { key: ServiceKey; link: TrackerRow | null } {
     if (/^\d+$/.test(ref)) {
       const link = this.linkById(userId, Number(ref));
-      if (!link) throw new HttpError(404, 'No such linked account');
+      if (!link) throw new HttpError(404, msg('No such linked account'));
       return { key: link.service, link };
     }
     const key = this.service(ref).key;
@@ -336,7 +337,7 @@ export class ListSync {
    */
   start(userId: number, key: ServiceKey, callback: string, web: boolean, content?: Content): { url: string; paste: boolean; redirect: string } {
     const c = this.client(key);
-    if (!c) throw new HttpError(409, `${this.services[key].name} isn't set up on this server yet. An admin adds it in Settings, Admin, List sites.`);
+    if (!c) throw new HttpError(409, msg('{name} isn\'t set up on this server yet. An admin adds it in Settings, Admin, List sites.', { name: this.services[key].name }));
     const now = Date.now();
     for (const [k, v] of this.states) if (now - v.at > STATE_TTL) this.states.delete(k);
     const state = newState();
@@ -349,7 +350,7 @@ export class ListSync {
   /** The site sent the reader back with a code: trade it for a token and link the account. */
   async finish(key: ServiceKey, code: string, state: string): Promise<Linked & { userId: number; web: boolean }> {
     const p = this.states.get(state);
-    if (!p || p.key !== key || Date.now() - p.at > STATE_TTL) throw new HttpError(400, 'This link has expired. Start again from ManhuaReader.');
+    if (!p || p.key !== key || Date.now() - p.at > STATE_TTL) throw new HttpError(400, msg('This link has expired. Start again from ManhuaReader.'));
     this.states.delete(state);
     const linked = await this.store(p.userId, key, await this.trade(key, code, p), p.content);
     return { ...linked, userId: p.userId, web: p.web };
@@ -362,7 +363,7 @@ export class ListSync {
   async finishPasted(userId: number, key: ServiceKey, input: string, content?: Content): Promise<Linked> {
     const name = this.services[key].name;
     const text = input.trim().replace(/\s+/g, '');
-    if (!text) throw new HttpError(400, `Paste the address ${name} sent you to, or the code it shows.`);
+    if (!text) throw new HttpError(400, msg('Paste the address {name} sent you to, or the code it shows.', { name }));
     let code: string | null = null;
     let state: string | null = null;
     let token: string | null = null;
@@ -373,7 +374,7 @@ export class ListSync {
       if (error)
         throw new HttpError(
           400,
-          error === 'access_denied' ? `You didn't allow ManhuaReader on ${name}.` : `${name} said: ${q.get('error_description') ?? error}`,
+          error === 'access_denied' ? msg('You didn\'t allow ManhuaReader on {name}.', { name }) : msg('{name} said: {error}', { name, error: q.get('error_description') ?? error }),
         );
       code = q.get('code');
       state = q.get('state');
@@ -382,7 +383,7 @@ export class ListSync {
       token = text; // AniList's tokens are JWTs
     else code = text;
     if (!code && !token)
-      throw new HttpError(400, `There is no code in that address. Copy the address of the page ${name} sent you to after you allowed ManhuaReader.`);
+      throw new HttpError(400, msg('There is no code in that address. Copy the address of the page {name} sent you to after you allowed ManhuaReader.', { name }));
 
     // The sign-in this belongs to: the one in the address, else this reader's latest for the site.
     const now = Date.now();
@@ -401,29 +402,29 @@ export class ListSync {
         tokens = this.services[key].pasted(token);
       } catch (e) {
         if (e instanceof HttpError) throw e;
-        throw new HttpError(400, `That isn't a ${name} token.`);
+        throw new HttpError(400, msg('That isn\'t a {name} token.', { name }));
       }
       try {
         return await this.store(userId, key, tokens, found?.[1].content ?? content);
       } catch (e) {
-        if (e instanceof Unauthorized) throw new HttpError(400, `${name} didn't accept that token. Press Link again and copy the new one.`);
+        if (e instanceof Unauthorized) throw new HttpError(400, msg('{name} didn\'t accept that token. Press Link again and copy the new one.', { name }));
         throw e;
       }
     }
     if (!found)
-      throw new HttpError(400, `This sign-in has expired or was started elsewhere. Press Link again, allow ManhuaReader, then paste the new address.`);
+      throw new HttpError(400, msg('This sign-in has expired or was started elsewhere. Press Link again, allow ManhuaReader, then paste the new address.'));
     this.states.delete(found[0]);
     return this.store(userId, key, await this.trade(key, code!, found[1]), found[1].content ?? content);
   }
 
   private async trade(key: ServiceKey, code: string, p: Pending) {
     const c = this.client(key);
-    if (!c) throw new HttpError(409, `${this.services[key].name} isn't set up on this server any more.`);
+    if (!c) throw new HttpError(409, msg('{name} isn\'t set up on this server any more.', { name: this.services[key].name }));
     const svc = this.services[key];
     try {
       return await svc.exchange(c, code, p.redirect, p.verifier);
     } catch (e) {
-      if (e instanceof Unauthorized) throw new HttpError(400, `${svc.name} didn't accept the sign-in. Try again.`);
+      if (e instanceof Unauthorized) throw new HttpError(400, msg('{name} didn\'t accept the sign-in. Try again.', { name: svc.name }));
       throw e;
     }
   }
@@ -478,7 +479,7 @@ export class ListSync {
     o: { import_statuses?: Status[]; sync_progress?: boolean; sync_ratings?: boolean; add_to_list?: boolean; sync_adult?: boolean; content?: Content },
   ): TrackerRow {
     const row = this.row(linkId);
-    if (!row) throw new HttpError(404, 'No such linked account');
+    if (!row) throw new HttpError(404, msg('No such linked account'));
     if (o.import_statuses) {
       const bad = o.import_statuses.filter((s) => !(STATUSES as readonly string[]).includes(s));
       if (bad.length) throw new HttpError(400, `Unknown status: ${bad.join(', ')}`);
@@ -589,7 +590,7 @@ export class ListSync {
 
   private async syncNow(linkId: number): Promise<Summary> {
     const row = this.row(linkId);
-    if (!row) throw new HttpError(404, 'No such linked account');
+    if (!row) throw new HttpError(404, msg('No such linked account'));
     const [userId, key] = [row.user_id, row.service];
     const svc = this.services[key];
     const account = { id: row.remote_user_id ?? '', name: row.remote_name ?? '' };
@@ -1041,7 +1042,7 @@ export class ListSync {
 
   async search(linkId: number, query: string): Promise<Remote[]> {
     const row = this.row(linkId);
-    if (!row) throw new HttpError(404, 'No such linked account');
+    if (!row) throw new HttpError(404, msg('No such linked account'));
     const q = query.trim();
     if (!q) return [];
     return this.withToken(row, (t) => this.services[row.service].search(t, q));
@@ -1050,7 +1051,7 @@ export class ListSync {
   /** The reader picked the entry for a series (or said there is none: remoteId null). */
   async match(linkId: number, seriesId: number, remoteId: number | null): Promise<void> {
     const row = this.row(linkId);
-    if (!row) throw new HttpError(404, 'No such linked account');
+    if (!row) throw new HttpError(404, msg('No such linked account'));
     const svc = this.services[row.service];
     await this.serial(`link:${linkId}`, async () => {
       // Whatever pointed at this series before doesn't any more.
@@ -1066,7 +1067,7 @@ export class ListSync {
         return;
       }
       const r = await this.withToken(row, (t) => svc.get(t, remoteId));
-      if (!r) throw new HttpError(404, `No such series on ${svc.name}`);
+      if (!r) throw new HttpError(404, msg('No such series on {name}', { name: svc.name }));
       const before = this.db.prepare('SELECT * FROM tracker_entries WHERE tracker_id = ? AND remote_id = ?').get(linkId, remoteId) as EntryRow | undefined;
       // synced_at stays empty: the next push or sync treats it as first seen.
       this.saveEntry(row, r, seriesId, 'manual', before?.imported ?? 1, null);

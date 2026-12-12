@@ -9,6 +9,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 // pdf.js parses on this thread when it finds its worker code here (no separate worker file to serve)
 import * as worker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { useEffect, useRef, useState } from 'react';
+import { t } from '@/lib/i18n';
 
 (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
 
@@ -49,7 +50,7 @@ export default function PdfView({
     (async () => {
       try {
         const res = await fetch(url);
-        if (!res.ok) throw new Error(`The server answered ${res.status}`);
+        if (!res.ok) throw new Error(t('The server answered {status}', { status: res.status }));
         const data = new Uint8Array(await res.arrayBuffer());
         const d = await pdfjs.getDocument({ data }).promise;
         if (gone) return;
@@ -62,7 +63,7 @@ export default function PdfView({
         }
         if (!gone) setPages(sizes);
       } catch (e) {
-        if (!gone) void onError((e as Error).message || 'This PDF could not be opened');
+        if (!gone) void onError((e as Error).message || t('This PDF could not be opened'));
       }
     })();
     return () => {
@@ -155,7 +156,7 @@ export default function PdfView({
         } as React.CSSProperties
       }>
       {!pages.length ? (
-        <div style={{ color: '#f4f1ea', fontFamily: 'system-ui, sans-serif', fontSize: 14, textAlign: 'center', marginTop: '40vh' }}>Opening the PDF…</div>
+        <div style={{ color: '#f4f1ea', fontFamily: 'system-ui, sans-serif', fontSize: 14, textAlign: 'center', marginTop: '40vh' }}>{t('Opening the PDF…')}</div>
       ) : null}
       {pages.map((p, i) => (
         <div

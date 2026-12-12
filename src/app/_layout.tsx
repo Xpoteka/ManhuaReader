@@ -14,11 +14,13 @@ import { DeviceSheetProvider } from '@/components/DeviceSheet';
 import { ToastProvider } from '@/components/Toast';
 import { DownloadsProvider } from '@/lib/downloads';
 import { useKeepOnDevice } from '@/lib/keep';
+import { LanguageProvider, useAccountLanguage, useReturnAfterLanguage } from '@/lib/language';
 import { MeProvider } from '@/lib/me';
 import { PlayerProvider } from '@/lib/player';
 import { PrefsProvider, usePrefs } from '@/lib/prefs';
 import { SessionProvider, useSession } from '@/lib/session';
 import { useColors, useSyncColorScheme } from '@/lib/theme';
+import { t } from '@/lib/i18n';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 
@@ -38,12 +40,14 @@ function Navigation() {
   const c = useColors();
   const [fontsLoaded, fontError] = useFonts(FONTS);
   useKeepOnDevice();
+  useAccountLanguage();
   // keep the splash up until the fonts are in (a font that fails to load falls back to the platform's)
   const ready = status !== 'loading' && loaded && (fontsLoaded || !!fontError);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync().catch(() => {});
   }, [ready]);
+  useReturnAfterLanguage(ready && status === 'signedIn');
 
   if (!ready) return null;
   const base = dark ? DarkTheme : DefaultTheme;
@@ -67,13 +71,13 @@ function Navigation() {
             contentStyle: { backgroundColor: c.bg },
           }}>
           <Stack.Protected guard={status === 'signedIn'}>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Library' }} />
+            <Stack.Screen name="(tabs)" options={{ headerShown: false, title: t('Library') }} />
             <Stack.Screen name="series/[id]" options={{ title: '', headerShown: false }} />
             <Stack.Screen name="more/[kind]" options={{ title: '', headerShown: false }} />
-            <Stack.Screen name="people/index" options={{ title: 'People', headerShown: false }} />
+            <Stack.Screen name="people/index" options={{ title: t('People'), headerShown: false }} />
             <Stack.Screen name="people/[id]" options={{ title: '', headerShown: false }} />
-            <Stack.Screen name="requests" options={{ title: 'Ask for a series', headerShown: false }} />
-            <Stack.Screen name="search" options={{ title: 'Search', headerShown: false, animation: 'fade' }} />
+            <Stack.Screen name="requests" options={{ title: t('Ask for a series'), headerShown: false }} />
+            <Stack.Screen name="search" options={{ title: t('Search'), headerShown: false, animation: 'fade' }} />
             <Stack.Screen name="updates" options={{ headerShown: false }} />
             <Stack.Screen name="read/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'fade' }} />
             <Stack.Screen name="book/[id]" options={{ title: '', headerShown: false }} />
@@ -81,7 +85,7 @@ function Navigation() {
             <Stack.Screen name="book/listen/[id]" activityEnabled={false} options={{ headerShown: false, animation: 'slide_from_bottom' }} />
           </Stack.Protected>
           <Stack.Protected guard={status !== 'signedIn'}>
-            <Stack.Screen name="login" options={{ headerShown: false, title: 'Sign in' }} />
+            <Stack.Screen name="login" options={{ headerShown: false, title: t('Sign in') }} />
           </Stack.Protected>
         </Stack>
         {/* the audiobook that is playing, over every screen (1.16.0; it used to be on the tabs only) */}
@@ -95,21 +99,23 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <SessionProvider>
-          <MeProvider>
-            <PrefsProvider>
-              <PlayerProvider>
-                <DownloadsProvider>
-                  <DeviceSheetProvider>
-                    <ToastProvider>
-                      <Navigation />
-                    </ToastProvider>
-                  </DeviceSheetProvider>
-                </DownloadsProvider>
-              </PlayerProvider>
-            </PrefsProvider>
-          </MeProvider>
-        </SessionProvider>
+        <LanguageProvider>
+          <SessionProvider>
+            <MeProvider>
+              <PrefsProvider>
+                <PlayerProvider>
+                  <DownloadsProvider>
+                    <DeviceSheetProvider>
+                      <ToastProvider>
+                        <Navigation />
+                      </ToastProvider>
+                    </DeviceSheetProvider>
+                  </DownloadsProvider>
+                </PlayerProvider>
+              </PrefsProvider>
+            </MeProvider>
+          </SessionProvider>
+        </LanguageProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

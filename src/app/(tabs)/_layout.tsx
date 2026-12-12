@@ -4,6 +4,7 @@ import { useWindowDimensions } from 'react-native';
 import { AppNav } from '@/components/AppNav';
 import { WIDE_SCREEN } from '@/lib/layout';
 import { useColors } from '@/lib/theme';
+import { t } from '@/lib/i18n';
 
 export default function TabsLayout() {
   const c = useColors();
@@ -16,10 +17,10 @@ export default function TabsLayout() {
       activityEnabled
       tabBar={(props) => <AppNav {...props} wide={wide} />}
       screenOptions={{ headerShown: false, tabBarPosition: wide ? 'left' : 'bottom', sceneStyle: { backgroundColor: c.bg } }}>
-      <Tabs.Screen name="index" options={{ title: 'Home' }} />
-      <Tabs.Screen name="library" options={{ title: 'Library' }} />
-      <Tabs.Screen name="calendar" options={{ title: 'Calendar' }} />
-      <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
+      <Tabs.Screen name="index" options={{ title: t('Home') }} />
+      <Tabs.Screen name="library" options={{ title: t('Library') }} />
+      <Tabs.Screen name="calendar" options={{ title: t('Calendar') }} />
+      <Tabs.Screen name="settings" options={{ title: t('Settings') }} />
     </Tabs>
   );
 }

@@ -23,6 +23,7 @@ import { type BookTheme, usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
+import { t } from '@/lib/i18n';
 
 const CHROME: Record<BookTheme, { bg: string; fg: string }> = {
   paper: { bg: '#fbfaf6', fg: '#1a1817' },
@@ -95,13 +96,13 @@ export default function ReadBook() {
     };
   }, [client, bookId]);
 
-  if (loading || start === undefined) return <Loading label="Opening the book" />;
-  if (error && !data) return <ErrorView title="The book did not load" message={error} onRetry={() => router.back()} />;
+  if (loading || start === undefined) return <Loading label={t('Opening the book')} />;
+  if (error && !data) return <ErrorView title={t('The book did not load')} message={error} onRetry={() => router.back()} />;
   if (!data || !client) return null;
   const b = data;
   const fileIndex = b.files.findIndex((f) => f.format === b.format);
   if (fileIndex < 0 || (b.format !== 'epub' && b.format !== 'pdf')) {
-    return <ErrorView title="Can't open this book here" message="Download it from the book's page for another app." onRetry={() => router.back()} />;
+    return <ErrorView title={t('Can\'t open this book here')} message={t('Download it from the book\'s page for another app.')} onRetry={() => router.back()} />;
   }
   const url = client.bookFileUrl(b.id, fileIndex);
   const theme = prefs.bookTheme;
@@ -120,14 +121,14 @@ export default function ReadBook() {
   const turns = b.format === 'epub' && prefs.bookFlow === 'pages';
   const turnPage = (dir: number) => setTurn({ dir, n: Date.now() });
   const onPdfPlace = async (p: PdfPlace) => {
-    saveSoon({ fraction: p.fraction, label: `Page ${p.page + 1} of ${p.pages}`, position: { page: p.page }, done: p.fraction >= 1 });
+    saveSoon({ fraction: p.fraction, label: t('Page {n} of {pages}', { n: p.page + 1, pages: p.pages }), position: { page: p.page }, done: p.fraction >= 1 });
   };
 
   return (
     <View className="flex-1" style={{ backgroundColor: b.format === 'pdf' ? '#2a2927' : colours.bg }} testID="book-reader">
       <View className="flex-1" style={{ paddingTop: chrome ? 0 : insets.top, paddingBottom: chrome ? 0 : insets.bottom }}>
         {failed ? (
-          <ErrorView title="This book did not open" message={failed} onRetry={back} />
+          <ErrorView title={t('This book did not open')} message={failed} onRetry={back} />
         ) : b.format === 'epub' ? (
           <EpubView
             url={url}
@@ -161,7 +162,7 @@ export default function ReadBook() {
         <>
           <View className="absolute inset-x-0 top-0 border-b-hairline border-border bg-background" style={{ paddingTop: insets.top }}>
             <View className="h-14 flex-row items-center gap-2 px-3">
-              <IconButton icon="back" label="Back" onPress={back} testID="reader-back" />
+              <IconButton icon="back" label={t('Back')} onPress={back} testID="reader-back" />
               <View className="min-w-0 flex-1">
                 <Text variant="subheading" numberOfLines={1}>
                   {b.title}
@@ -172,8 +173,8 @@ export default function ReadBook() {
                   </Text>
                 ) : null}
               </View>
-              {b.format === 'epub' && toc.length ? <IconButton icon="rows" label="Contents" onPress={() => setSheet('toc')} testID="reader-toc" /> : null}
-              <IconButton icon="settings" label="Text and colours" onPress={() => setSheet('look')} testID="reader-look" />
+              {b.format === 'epub' && toc.length ? <IconButton icon="rows" label={t('Contents')} onPress={() => setSheet('toc')} testID="reader-toc" /> : null}
+              <IconButton icon="settings" label={t('Text and colours')} onPress={() => setSheet('look')} testID="reader-look" />
             </View>
           </View>
           <View
@@ -181,22 +182,18 @@ export default function ReadBook() {
             className="absolute inset-x-0 bottom-0 gap-2 border-t-hairline border-border bg-background px-5 pt-3"
             style={{ paddingBottom: insets.bottom + 12 }}>
             <View className="flex-row items-center gap-3">
-              {turns ? <IconButton icon="back" label="Previous page" onPress={() => turnPage(-1)} testID="page-prev" /> : null}
+              {turns ? <IconButton icon="back" label={t('Previous page')} onPress={() => turnPage(-1)} testID="page-prev" /> : null}
               <View className="flex-1 gap-2">
                 <Progress value={place?.fraction ?? b.progress?.fraction ?? 0} variant="thin" testID="reader-progress" />
-                <Text variant="caption" className="text-muted-foreground" testID="reader-percent">
-                  {Math.round((place?.fraction ?? b.progress?.fraction ?? 0) * 100)}% of the book
-                </Text>
+                <Text variant="caption" className="text-muted-foreground" testID="reader-percent">{t('{v}% of the book', { v: Math.round((place?.fraction ?? b.progress?.fraction ?? 0) * 100) })}</Text>
               </View>
-              {turns ? <IconButton icon="forward" label="Next page" onPress={() => turnPage(1)} testID="page-next" /> : null}
+              {turns ? <IconButton icon="forward" label={t('Next page')} onPress={() => turnPage(1)} testID="page-next" /> : null}
             </View>
           </View>
         </>
       ) : null}
       <SheetFrame visible={sheet === 'toc'} onClose={() => setSheet(null)} testID="toc-sheet">
-        <Text variant="subheading" className="px-5 pb-2 pt-4">
-          Contents
-        </Text>
+        <Text variant="subheading" className="px-5 pb-2 pt-4">{t('Contents')}</Text>
         <SheetScroll style={{ maxHeight: 460 }} contentContainerStyle={{ paddingBottom: 16 }}>
           {toc.map((t, i) => (
             <Pressable
@@ -218,15 +215,15 @@ export default function ReadBook() {
       </SheetFrame>
       <SheetFrame visible={sheet === 'look'} onClose={() => setSheet(null)} testID="look-sheet">
         <View className="gap-5 p-5">
-          <Text variant="subheading">Text and colours</Text>
+          <Text variant="subheading">{t('Text and colours')}</Text>
           {b.format === 'epub' ? (
             <Segmented
               value={prefs.bookFlow}
               onChange={(v) => update({ bookFlow: v })}
-              label="Reading"
+              label={t('Reading')}
               options={[
-                { value: 'pages', label: 'Pages', testID: 'flow-pages' },
-                { value: 'scroll', label: 'Scroll', testID: 'flow-scroll' },
+                { value: 'pages', label: t('Pages'), testID: 'flow-pages' },
+                { value: 'scroll', label: t('Scroll'), testID: 'flow-scroll' },
               ]}
             />
           ) : null}
@@ -242,17 +239,17 @@ export default function ReadBook() {
           <Segmented
             value={theme}
             onChange={(v) => update({ bookTheme: v })}
-            label="Page colours"
+            label={t('Page colours')}
             options={[
-              { value: 'paper', label: 'Paper', testID: 'theme-paper' },
-              { value: 'sepia', label: 'Sepia', testID: 'theme-sepia' },
-              { value: 'night', label: 'Night', testID: 'theme-night' },
+              { value: 'paper', label: t('Paper'), testID: 'theme-paper' },
+              { value: 'sepia', label: t('Sepia'), testID: 'theme-sepia' },
+              { value: 'night', label: t('Night'), testID: 'theme-night' },
             ]}
           />
           {b.format === 'pdf' && b.pages ? (
             <View className="flex-row flex-wrap gap-2">
-              <Button variant="outline" size="sm" title="First page" onPress={() => setPdfGoto({ page: 0, n: Date.now() })} />
-              <Button variant="outline" size="sm" title="Last page" onPress={() => setPdfGoto({ page: b.pages! - 1, n: Date.now() })} />
+              <Button variant="outline" size="sm" title={t('First page')} onPress={() => setPdfGoto({ page: 0, n: Date.now() })} />
+              <Button variant="outline" size="sm" title={t('Last page')} onPress={() => setPdfGoto({ page: b.pages! - 1, n: Date.now() })} />
             </View>
           ) : null}
         </View>

@@ -31,15 +31,16 @@ import { Icon } from './ui/icon';
 import { Mark } from './ui/mark';
 import { Stamp } from './ui/stamp';
 import { Text } from './ui/text';
+import { N_, t, tn, translated } from '@/lib/i18n';
 
 type Item = { name: string; label: string; icon: NavIconName };
 
-export const NAV_ITEMS: Item[] = [
-  { name: 'index', label: 'Home', icon: 'home' },
-  { name: 'library', label: 'Library', icon: 'library' },
-  { name: 'calendar', label: 'Calendar', icon: 'calendar' },
-];
-const SETTINGS: Item = { name: 'settings', label: 'Settings', icon: 'settings' };
+export const NAV_ITEMS: Item[] = translated([
+  { name: 'index', label: N_('Home'), icon: 'home' },
+  { name: 'library', label: N_('Library'), icon: 'library' },
+  { name: 'calendar', label: N_('Calendar'), icon: 'calendar' },
+]);
+const SETTINGS: Item = translated([{ name: 'settings', label: N_('Settings'), icon: 'settings' as NavIconName }])[0];
 
 export const BAR_HEIGHT = 56;
 export const BAR_INSET = 12;
@@ -173,7 +174,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
           ) : null}
           {count ? (
             <View className={folded ? 'absolute -right-2 -top-1.5' : ''}>
-              <Stamp size="sm" count={count} className="border-sidebar" label={`${count} new`} />
+              <Stamp size="sm" count={count} className="border-sidebar" label={tn('{n} new', count)} />
             </View>
           ) : null}
         </Pressable>
@@ -188,9 +189,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
           <Mark size={36} />
           {!folded ? (
             <View className="min-w-0 flex-1">
-              <Text numberOfLines={1} className="font-display text-base leading-[22px]">
-                ManhuaReader
-              </Text>
+              <Text numberOfLines={1} className="font-display text-base leading-[22px]">{t('ManhuaReader')}</Text>
               <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
                 {host(account?.server)}
               </Text>
@@ -199,7 +198,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
           <Pressable
             testID="nav-fold"
             role="button"
-            accessibilityLabel={folded ? 'Open the sidebar' : 'Fold the sidebar'}
+            accessibilityLabel={folded ? t('Open the sidebar') : t('Fold the sidebar')}
             onPress={() => update({ railFolded: !folded })}
             hitSlop={6}
             className={cn('h-8 w-8 items-center justify-center rounded-md', Platform.select({ web: 'hover:bg-accent' }))}>
@@ -209,7 +208,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
         <Pressable
           testID="nav-search"
           role="button"
-          accessibilityLabel="Search"
+          accessibilityLabel={t('Search')}
           onPress={openSearch}
           className={cn(
             'flex-row items-center rounded-md border-rule border-input bg-card',
@@ -218,9 +217,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
           )}>
           <Icon name="search" size={18} className="text-muted-foreground" />
           {!folded ? (
-            <Text variant="ui" className="flex-1 text-muted-foreground">
-              Search
-            </Text>
+            <Text variant="ui" className="flex-1 text-muted-foreground">{t('Search')}</Text>
           ) : null}
         </Pressable>
         <View className="gap-1">{NAV_ITEMS.map(item)}</View>
@@ -228,7 +225,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
         <SavingBand className={folded ? 'hidden' : 'overflow-hidden rounded-md border border-border'} />
         <View className="gap-1">{item(SETTINGS)}</View>
         {folded ? (
-          <View className="items-center" accessibilityLabel={`Signed in as ${account?.username ?? 'reader'}`}>
+          <View className="items-center" accessibilityLabel={t('Signed in as {name}', { name: account?.username ?? t('reader') })}>
             <Avatar name={account?.username} />
           </View>
         ) : (
@@ -237,11 +234,9 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
               <Avatar name={account?.username} />
               <View className="min-w-0 flex-1">
                 <Text numberOfLines={1} variant="ui-strong">
-                  {account?.username ?? 'Reader'}
+                  {account?.username ?? t('Reader')}
                 </Text>
-                <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
-                  Signed in
-                </Text>
+                <Text numberOfLines={1} variant="caption" className="text-muted-foreground">{t('Signed in')}</Text>
               </View>
             </View>
             <AdultRow compact />
@@ -296,7 +291,7 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
           <Pressable
             testID="nav-search"
             role="button"
-            accessibilityLabel="Search"
+            accessibilityLabel={t('Search')}
             onPress={openSearch}
             className={cn(
               'items-center justify-center rounded-full border-hairline border-border bg-background/90 active:bg-accent',

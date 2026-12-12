@@ -8,6 +8,7 @@
  * headers; servers before 1.5.0 take the sign-in token there.
  */
 import { type PictureSize, sizedPath } from './pictures';
+import { language, t } from './i18n';
 
 export type Progress = {
   page: number;
@@ -399,6 +400,8 @@ export type Me = Omit<User, 'show_adult'> & {
   admin_here?: boolean;
   /** This request came straight from the home network (1.5.0). */
   home_network?: boolean;
+  /** The language this account chose for the apps (1.24.0); null: each device's own. Missing on older servers. */
+  language?: string | null;
 };
 
 export type MeUpdate = {
@@ -406,6 +409,8 @@ export type MeUpdate = {
   reset_show_adult?: boolean;
   password?: string;
   current_password?: string;
+  /** A language code (`locales/<code>.json`), or null for each device's own (1.24.0). */
+  language?: string | null;
 };
 
 /** The answer to a change; `token` is set when the password changed (the old token stopped working). */
@@ -891,16 +896,16 @@ export class ApiError extends Error {
  */
 export function normalizeServer(input: string): string {
   let s = input.trim();
-  if (!s) throw new Error('Enter the address of your ManhuaReader server');
+  if (!s) throw new Error(t('Enter the address of your ManhuaReader server'));
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = `http://${s}`;
   let url: URL;
   try {
     url = new URL(s);
   } catch {
-    throw new Error(`“${input.trim()}” is not a web address`);
+    throw new Error(t('“{input}” is not a web address', { input: input.trim() }));
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error('The address must start with http:// or https://');
+    throw new Error(t('The address must start with http:// or https://'));
   }
   let path = url.pathname.replace(/\/+$/, '');
   path = path.replace(/\/api(\/.*)?$/, '');
@@ -931,9 +936,9 @@ async function errorOf(res: Response): Promise<ApiError> {
   } catch {
     // not JSON
   }
-  if (res.status === 401) return new ApiError('Signed out. Sign in again.', res.status, body);
-  if (res.status === 404) return new ApiError('Not found', res.status, body);
-  return new ApiError(`The server answered ${res.status}`, res.status, body);
+  if (res.status === 401) return new ApiError(t('Signed out. Sign in again.'), res.status, body);
+  if (res.status === 404) return new ApiError(t('Not found'), res.status, body);
+  return new ApiError(t('The server answered {status}', { status: res.status }), res.status, body);
 }
 
 export class Client {
@@ -978,7 +983,8 @@ export class Client {
   }
 
   headers(json = false): Record<string, string> {
-    const h: Record<string, string> = { Accept: 'application/json' };
+    // the server answers in the app's language (its messages, Discover's reasons, chapter names) (1.24.0)
+    const h: Record<string, string> = { Accept: 'application/json', 'Accept-Language': language() };
     if (json) h['Content-Type'] = 'application/json';
     if (this.token) h.Authorization = `Bearer ${this.token}`;
     return h;
@@ -995,7 +1001,7 @@ export class Client {
       });
     } catch (e) {
       if ((e as Error)?.name === 'AbortError') throw e;
-      throw new ApiError(`Can't reach ${this.server}. Check the address and your connection.`, 0);
+      throw new ApiError(t('Can\'t reach {server}. Check the address and your connection.', { server: this.server }), 0);
     }
     if (!res.ok) throw await errorOf(res);
     if (res.status === 204) return undefined as T;
@@ -1009,12 +1015,12 @@ export class Client {
       info = await this.request<ServerInfo>('/api/server');
     } catch (e) {
       if (e instanceof ApiError && (e.status === 404 || e.status === 401)) {
-        throw new ApiError('That address is not a ManhuaReader server. Use the ManhuaReader address (port 8788), not ManhuaScraper’s.', e.status);
+        throw new ApiError(t('That address is not a ManhuaReader server. Use the ManhuaReader address (port 8788), not ManhuaScraper’s.'), e.status);
       }
       throw e;
     }
     if (info?.app !== 'ManhuaReader') {
-      throw new ApiError('That address is not a ManhuaReader server. Use the ManhuaReader address (port 8788), not ManhuaScraper’s.', 0);
+      throw new ApiError(t('That address is not a ManhuaReader server. Use the ManhuaReader address (port 8788), not ManhuaScraper’s.'), 0);
     }
     return info;
   }

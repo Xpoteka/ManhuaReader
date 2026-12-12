@@ -10,6 +10,7 @@
  */
 import ePub, { type Book, type Location, type NavItem, type Rendition } from 'epubjs';
 import React, { useEffect, useRef, useState } from 'react';
+import { t } from '@/lib/i18n';
 
 export type EpubTheme = 'paper' | 'sepia' | 'night';
 export type EpubFlow = 'pages' | 'scroll';
@@ -130,7 +131,7 @@ export default function EpubView({
         let data = bytes.current?.url === url ? bytes.current.data : null;
         if (!data) {
           const res = await fetch(url);
-          if (!res.ok) throw new Error(`The server answered ${res.status}`);
+          if (!res.ok) throw new Error(t('The server answered {status}', { status: res.status }));
           data = await res.arrayBuffer();
           bytes.current = { url, data: data.slice(0) };
         } else data = data.slice(0);
@@ -314,7 +315,7 @@ export default function EpubView({
         }
         if (!gone && r.location) r.reportLocation();
       } catch (e) {
-        if (!gone) void onError((e as Error).message || 'This book could not be opened');
+        if (!gone) void onError((e as Error).message || t('This book could not be opened'));
       }
     })();
     return () => {
@@ -375,9 +376,7 @@ export default function EpubView({
             color: colours.fg,
             fontFamily: 'system-ui, sans-serif',
             fontSize: 14,
-          }}>
-          Opening the book…
-        </div>
+          }}>{t('Opening the book…')}</div>
       ) : null}
     </div>
   );

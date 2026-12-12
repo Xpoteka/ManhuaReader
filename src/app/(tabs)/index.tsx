@@ -49,8 +49,9 @@ import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cached, load as loadOnce } from '@/lib/cache';
 import { cn } from '@/lib/utils';
+import { t, tn } from '@/lib/i18n';
 
-const isToday = (iso: string | null) => !!iso && dayLabel(iso) === 'Today';
+const isToday = (iso: string | null) => !!iso && dayLabel(iso) === t('Today');
 
 function HomeSkeleton({ wide }: { wide: boolean }) {
   const insets = useSafeAreaInsets();
@@ -61,7 +62,7 @@ function HomeSkeleton({ wide }: { wide: boolean }) {
         <Text variant="title">{greeting()}</Text>
         <View className="flex-row items-center gap-2">
           <Loader />
-          <Text variant="muted">Opening your library</Text>
+          <Text variant="muted">{t('Opening your library')}</Text>
         </View>
       </View>
       <Skeleton className="h-5 w-40" />
@@ -184,9 +185,9 @@ export default function Home() {
           <Text variant="title">{greeting()}</Text>
         </View>
         <ErrorView
-          message={`The server at ${host(account?.server)} did not answer. Your library and your place in each series are saved.`}
+          message={t('The server at {host} did not answer. Your library and your place in each series are saved.', { host: host(account?.server) })}
           onRetry={() => reload()}>
-          {saved ? <Button variant="outline" title="Read what is on this device" onPress={() => router.navigate(libraryHref({ scope: 'mine' }))} /> : null}
+          {saved ? <Button variant="outline" title={t('Read what is on this device')} onPress={() => router.navigate(libraryHref({ scope: 'mine' }))} /> : null}
         </ErrorView>
       </View>
     );
@@ -204,10 +205,12 @@ export default function Home() {
     <View className="flex-row items-center gap-3" style={{ paddingTop: insets.top + 24 }}>
       <View className="min-w-0 flex-1">
         <Text variant="title" testID="page-title">
-          {firstDay ? 'Welcome' : greeting()}
+          {firstDay ? t('Welcome') : greeting()}
         </Text>
         <Text variant="muted" testID="home-line">
-          {firstDay ? `${data.all.length} series on ${host(account?.server) || 'your server'}` : homeLine(derived.newToday, derived.waiting)}
+          {firstDay
+            ? tn('{n} series on {server}', data.all.length, { server: host(account?.server) || t('your server') })
+            : homeLine(derived.newToday, derived.waiting)}
         </Text>
       </View>
       {wide ? (
@@ -215,7 +218,7 @@ export default function Home() {
           <Input
             testID="home-search"
             icon="search"
-            placeholder="Search everything"
+            placeholder={t('Search everything')}
             value={search}
             onChangeText={setSearch}
             onSubmitEditing={(e) => searchAll(e.nativeEvent.text ?? search)}
@@ -223,13 +226,13 @@ export default function Home() {
           />
         </View>
       ) : (
-        <IconButton variant="outline" icon="search" label="Search everything" testID="home-search" onPress={() => searchAll()} />
+        <IconButton variant="outline" icon="search" label={t('Search everything')} testID="home-search" onPress={() => searchAll()} />
       )}
     </View>
   );
 
   // Tiles: a manhua cover, or a book at the same height (a square audiobook is wider)
-  const chaptersLine = (s: SeriesCard) => `${s.chapters} ${s.chapters === 1 ? 'chapter' : 'chapters'}`;
+  const chaptersLine = (s: SeriesCard) => tn('{n} chapters', s.chapters);
   const seriesTile = (s: SeriesCard, subtitle: string, key = `s${s.id}`): Tile => ({
     key,
     width: tileW,
@@ -252,9 +255,9 @@ export default function Home() {
     const start = derived.arrived.find((c) => !c.book) ?? data.all[0];
     top = start ? (
       <View className="gap-2">
-        <SectionTitle title="Start here" />
+        <SectionTitle title={t('Start here')} />
         <View className="pt-2" style={wide ? { maxWidth: 520 } : undefined}>
-          <Bookmark testID="bookmark" s={start} label="Start Chapter 1" meta={chaptersLine(start)} href={`/series/${start.id}`} />
+          <Bookmark testID="bookmark" s={start} label={t('Start Chapter 1')} meta={chaptersLine(start)} href={`/series/${start.id}`} />
         </View>
       </View>
     ) : null;
@@ -263,8 +266,8 @@ export default function Home() {
       <View testID="all-read" className="flex-row items-center gap-4 rounded-lg border-rule border-keyline bg-card p-2.5">
         <SymbolPanel symbol="glint" stock="wakaba" className="h-24 w-24" />
         <View className="min-w-0 flex-1 gap-1">
-          <Text variant="heading">All read</Text>
-          <Text variant="muted">New chapters show up here as your server downloads them.</Text>
+          <Text variant="heading">{t('All read')}</Text>
+          <Text variant="muted">{t('New chapters show up here as your server downloads them.')}</Text>
         </View>
       </View>
     );
@@ -283,8 +286,8 @@ export default function Home() {
   const releasedRow = (
     <CoverRow
       {...row}
-      title="Just released"
-      note={hasBooks ? 'Chapters, books and audiobooks that came out last' : 'The chapters that came out last'}
+      title={t('Just released')}
+      note={hasBooks ? t('Chapters, books and audiobooks that came out last') : t('The chapters that came out last')}
       tiles={derived.released.map((c) => cardTile(c, releasedLine(c)))}
       onMore={() => router.navigate(moreHref('just-released'))}
       testID="just-released"
@@ -293,8 +296,8 @@ export default function Home() {
   const arrivedRow = (
     <CoverRow
       {...row}
-      title="New on the server"
-      note="What arrived on your server last"
+      title={t('New on the server')}
+      note={t('What arrived on your server last')}
       tiles={derived.arrived.map((c) => cardTile(c, arrivedLine(c)))}
       onMore={() => router.navigate(moreHref('new-on-server'))}
       testID="new-on-server"
@@ -303,8 +306,8 @@ export default function Home() {
   const discoverManhua = (
     <CoverRow
       {...row}
-      title={allRead ? 'Start something new' : 'Discover manhua'}
-      note={forYouNote(picks, 'On your server, close to what you read')}
+      title={allRead ? t('Start something new') : t('Discover manhua')}
+      note={forYouNote(picks, t('On your server, close to what you read'))}
       tiles={derived.discover.map(({ item: s, reason }) => seriesTile(s, reason || chaptersLine(s)))}
       onMore={() => router.navigate(moreHref('discover'))}
       testID="discover"
@@ -313,8 +316,8 @@ export default function Home() {
   const discoverEbooks = (
     <CoverRow
       {...row}
-      title="Discover books"
-      note={picks ? 'Picked for you from what you read' : 'Close to what you read'}
+      title={t('Discover books')}
+      note={picks ? t('Picked for you from what you read') : t('Close to what you read')}
       tiles={derived.ebooks.map(({ item: b, reason }) => bookTile(b, reason || undefined))}
       onMore={() => router.navigate(moreHref('discover-books'))}
       testID="discover-books"
@@ -323,8 +326,8 @@ export default function Home() {
   const discoverAudio = (
     <CoverRow
       {...row}
-      title="Discover audiobooks"
-      note={picks ? 'Picked for you from what you read and hear' : 'Close to what you read and hear'}
+      title={t('Discover audiobooks')}
+      note={picks ? t('Picked for you from what you read and hear') : t('Close to what you read and hear')}
       tiles={derived.audiobooks.map(({ item: b, reason }) => bookTile(b, reason || undefined))}
       onMore={() => router.navigate(moreHref('discover-audiobooks'))}
       testID="discover-audiobooks"
@@ -333,8 +336,8 @@ export default function Home() {
   const short = (
     <CoverRow
       {...row}
-      title="Short reads"
-      note="Under 10 chapters"
+      title={t('Short reads')}
+      note={t('Under 10 chapters')}
       tiles={derived.short.map((s) => seriesTile(s, chaptersLine(s)))}
       onMore={() => router.navigate(moreHref('short-reads'))}
       testID="short-reads"
@@ -343,8 +346,8 @@ export default function Home() {
   const again = (
     <CoverRow
       {...row}
-      title="Read again"
-      note="Finished on your shelf"
+      title={t('Read again')}
+      note={t('Finished on your shelf')}
       tiles={derived.again.map((s) => seriesTile(s, chaptersLine(s)))}
       onMore={() => router.navigate(moreHref('read-again'))}
       testID="read-again"

@@ -34,6 +34,7 @@ import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 import { completePerson, knownPerson, pageFromBrief, personKey, personLayout, WIDE } from '@/lib/warm';
+import { num, t, tn } from '@/lib/i18n';
 
 type Row =
   | { kind: 'controls'; key: string }
@@ -76,7 +77,7 @@ const YearRow = memo(function YearRow({ year, first, pad, rail }: { year: string
         node={<View className="mt-[15px] h-3 w-3 rotate-45 rounded-[2px] border-rule border-foreground bg-background" />}
       />
       <View className="pb-2 pt-3">
-        <CaptionBox>{year ?? 'Date not known'}</CaptionBox>
+        <CaptionBox>{year ?? t('Date not known')}</CaptionBox>
       </View>
     </View>
   );
@@ -106,7 +107,7 @@ const WorkRow = memo(function WorkRow({ w, last, pad, rail, thumb }: { w: Person
         testID={onServer ? `work-series-${w.series_id}` : 'work-elsewhere'}
         role="link"
         disabled={!onServer && !w.url}
-        accessibilityLabel={`${w.title}${onServer ? ', on this server' : ''}`}
+        accessibilityLabel={onServer ? t('{title}, on this server', { title: w.title }) : w.title}
         onPress={() => (onServer ? router.push(`/series/${w.series_id}`) : open(w.url))}
         className={cn(
           'my-1 min-w-0 flex-1 flex-row items-center gap-3 rounded-md p-2',
@@ -133,7 +134,7 @@ const WorkRow = memo(function WorkRow({ w, last, pad, rail, thumb }: { w: Person
             {w.type || w.format ? <Badge variant="wash" label={w.format && w.format !== 'Manga' ? w.format : (w.type ?? w.format)!} /> : null}
             {onServer ? (
               <Badge>
-                <Text>{w.unread ? `${w.unread} unread` : `${w.chapters ?? 0} ${w.chapters === 1 ? 'chapter' : 'chapters'}`}</Text>
+                <Text>{w.unread ? tn('{n} unread', w.unread) : tn('{n} chapters', w.chapters ?? 0)}</Text>
               </Badge>
             ) : null}
             {w.adult ? <Badge variant="adult" label="18+" /> : null}
@@ -216,15 +217,15 @@ export default function PersonScreen() {
     return out;
   }, [data, newestFirst, showHereOnly]);
 
-  if (!data && loading) return <Loading label="Opening their page" />;
-  if (!data && error) return <ErrorView title="This page did not load" message={error} onRetry={() => reload()} />;
+  if (!data && loading) return <Loading label={t('Opening their page')} />;
+  if (!data && error) return <ErrorView title={t('This page did not load')} message={error} onRetry={() => reload()} />;
   if (!data) return null;
   const p = data;
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
   const facts = personFacts(p);
   const long = (p.description?.length ?? 0) > (wide ? 520 : 260);
   const company = p.kind === 'company';
-  const mainRoles = company ? [] : [p.author ? 'Story' : null, p.artist ? 'Art' : null].filter((x): x is string => !!x);
+  const mainRoles = company ? [] : [p.author ? t('Story') : null, p.artist ? t('Art') : null].filter((x): x is string => !!x);
   const otherRoles = p.roles.filter((r) => !(company ? false : /^(story|art|story & art|original story|original creator)$/i.test(r))).slice(0, 4);
 
   const header = (
@@ -237,7 +238,7 @@ export default function PersonScreen() {
           </Text>
           {p.native && p.native !== p.name ? <Text variant="muted">{p.native}</Text> : null}
           <View className="flex-row flex-wrap gap-1.5">
-            {company ? <Badge label={p.company_type ? `${p.company_type} publisher` : 'Publisher'} /> : null}
+            {company ? <Badge label={p.company_type ? t('{kind} publisher', { kind: t(p.company_type) }) : t('Publisher')} /> : null}
             {mainRoles.map((r) => (
               <Badge key={r} label={r} />
             ))}
@@ -258,30 +259,24 @@ export default function PersonScreen() {
         </Text>
       ) : null}
       {p.alt_names.length ? (
-        <Text variant="caption" className="text-muted-foreground" numberOfLines={2}>
-          Also known as {p.alt_names.slice(0, 6).join(', ')}
-        </Text>
+        <Text variant="caption" className="text-muted-foreground" numberOfLines={2}>{t('Also known as {v}', { v: p.alt_names.slice(0, 6).join(', ') })}</Text>
       ) : null}
       {p.description ? (
         <View className="items-start gap-1">
           <Text numberOfLines={expanded || !long ? undefined : 5} className="leading-[26px]" testID="person-about">
             {p.description}
           </Text>
-          {long ? <Button variant="link" size="sm" title={expanded ? 'Show less' : 'Show more'} onPress={() => setExpanded(!expanded)} /> : null}
+          {long ? <Button variant="link" size="sm" title={expanded ? t('Show less') : t('Show more')} onPress={() => setExpanded(!expanded)} /> : null}
         </View>
       ) : null}
       {pending ? (
         <View className="flex-row items-center gap-2" testID="person-pending">
           <Loader />
-          <Text variant="caption" className="text-muted-foreground">
-            Looking up their picture and works
-          </Text>
+          <Text variant="caption" className="text-muted-foreground">{t('Looking up their picture and works')}</Text>
         </View>
       ) : null}
       {company && p.works_total ? (
-        <Text variant="ui" className="text-muted-foreground" testID="person-total">
-          {p.works_total.toLocaleString('en-GB')} series in all on MangaUpdates, {here} on this server.
-        </Text>
+        <Text variant="ui" className="text-muted-foreground" testID="person-total">{t('{v} series in all on MangaUpdates, {here} on this server.', { v: num(p.works_total), here })}</Text>
       ) : null}
       {p.links.length ? (
         <View className="flex-row flex-wrap gap-2">
@@ -300,7 +295,7 @@ export default function PersonScreen() {
     <View className="bg-background" style={{ paddingHorizontal: pad }}>
       <View className={cn('border-b-hairline border-border pb-3 pt-5', wide ? 'flex-row items-center gap-3' : 'gap-3')}>
         <View className={wide ? 'min-w-0 flex-1' : undefined}>
-          <Text variant="heading">{company ? 'Published' : 'Works'}</Text>
+          <Text variant="heading">{company ? t('Published') : t('Works')}</Text>
           {opening ? null : (
             <Text variant="caption" className="text-muted-foreground" testID="person-career">
               {careerLine(p.works)}
@@ -311,12 +306,12 @@ export default function PersonScreen() {
           {here > 0 && here < p.works.length ? (
             <Segmented
               size="sm"
-              label="Which works"
+              label={t('Which works')}
               value={showHereOnly ? 'here' : 'all'}
               onChange={(v) => setOnlyHere(v === 'here')}
               options={[
-                { value: 'all', label: 'All', testID: 'works-all' },
-                { value: 'here', label: 'On this server', testID: 'works-here' },
+                { value: 'all', label: t('All'), testID: 'works-all' },
+                { value: 'here', label: t('On this server'), testID: 'works-here' },
               ]}
             />
           ) : null}
@@ -325,7 +320,7 @@ export default function PersonScreen() {
               testID="works-order"
               variant="ghost"
               size="sm"
-              title={newestFirst ? 'Newest first' : 'Oldest first'}
+              title={newestFirst ? t('Newest first') : t('Oldest first')}
               icon={newestFirst ? 'sort-down' : 'sort-up'}
               onPress={() => setNewestFirst(!newestFirst)}
             />
@@ -339,7 +334,7 @@ export default function PersonScreen() {
     <View className="flex-1 bg-background">
       <View style={{ paddingTop: insets.top }} className={cn('z-10 bg-background', scrolled && 'border-b-hairline border-border')}>
         <View className="h-14 flex-row items-center gap-3" style={{ paddingHorizontal: wide ? 20 : 12 }}>
-          <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="person-back" />
+          <IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="person-back" />
           <View className="min-w-0 flex-1">
             {scrolled ? (
               <Text variant="subheading" numberOfLines={1} className={wide ? 'text-center' : ''}>
@@ -368,14 +363,12 @@ export default function PersonScreen() {
             opening ? (
               <View style={{ paddingHorizontal: pad }} className="flex-row items-center justify-center gap-2 py-10" testID="person-opening">
                 <Loader />
-                <Text variant="caption" className="text-muted-foreground">
-                  Opening their page
-                </Text>
+                <Text variant="caption" className="text-muted-foreground">{t('Opening their page')}</Text>
               </View>
             ) : p.works.length === 0 ? (
               <View style={{ paddingHorizontal: pad }} className="py-10">
                 <Text variant="muted" className="text-center">
-                  {pending ? 'Their works are on their way.' : 'No works found yet.'}
+                  {pending ? t('Their works are on their way.') : t('No works found yet.')}
                 </Text>
               </View>
             ) : undefined

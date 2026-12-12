@@ -8,6 +8,7 @@
  */
 import { type Dirent, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, resolve, sep } from 'node:path';
+import { type Say, sayIn } from './i18n.ts';
 
 /** File systems that are never someone's media: the kernel's own, memory, the image itself. */
 const SYSTEM_TYPES = new Set([
@@ -163,18 +164,18 @@ export function realPath(path: string): string {
  * What to tell an admin who typed a folder ManhuaReader can't see: it runs in a container and sees
  * only what is mounted. A NAS path (like /mnt/pool/manga) gets the YAML line that would mount it.
  */
-export function notMountedHelp(typed: string, places: string[]): string {
+export function notMountedHelp(typed: string, places: string[], say: Say = sayIn('en')): string {
   const p = resolve(typed.trim());
-  const seen = places.length && places[0] !== sep ? ` It sees ${places.join(', ')}.` : '';
-  return `ManhuaReader doesn't see a folder at ${p}: it runs in a container and only sees the folders mounted into it.${seen} ${mountHow(p)}`;
+  const seen = places.length && places[0] !== sep ? ' ' + say('It sees {places}.', { places: places.join(', ') }) : '';
+  return `${say("ManhuaReader doesn't see a folder at {path}: it runs in a container and only sees the folders mounted into it.", { path: p })}${seen} ${mountHow(p, say)}`;
 }
 
 /** How to make a folder pickable: the YAML line for a NAS path, or the general steps. */
-export function mountHow(typed: string): string {
+export function mountHow(typed: string, say: Say = sayIn('en')): string {
   const p = resolve(typed.trim());
   const name = basename(p) || 'library2';
   const nasLike = /^\/(mnt|volume\d*|share|srv|media|Volumes)\//.test(p) && dirname(p) !== sep;
   return nasLike
-    ? `If ${p} is a folder on the NAS, add "- ${p}:/${name}:ro" under volumes in ManhuaReader's YAML, restart the app, then pick /${name} here.`
-    : 'To add another folder, mount it into ManhuaReader (a volume in its YAML, read only is enough), restart the app, then pick it here.';
+    ? say('If {path} is a folder on the NAS, add {line} under volumes in ManhuaReader\'s YAML, restart the app, then pick {folder} here.', { path: p, line: `"- ${p}:/${name}:ro"`, folder: `/${name}` })
+    : say('To add another folder, mount it into ManhuaReader (a volume in its YAML, read only is enough), restart the app, then pick it here.');
 }

@@ -18,6 +18,7 @@
  * says why it is there ("Like X", "Winter pick"). The reader never has to set anything. Pure
  * functions; app.ts feeds them only the series and books this reader may see, so 18+ follows their setting.
  */
+import { N_, type Say, sayIn } from './i18n.ts';
 
 export type Domain = 'series' | 'book';
 
@@ -65,17 +66,17 @@ export type Signal = { domain: Domain; id: number; shown_days: number; opens: nu
 export type Mood = { key: string; label: string; words: string[]; adult?: boolean };
 
 export const MOODS: Mood[] = [
-  { key: 'light', label: 'Light', words: ['comedy', 'gag', 'parody', 'slice of life', 'school life', 'wholesome', 'romantic comedy'] },
-  { key: 'romantic', label: 'Romantic', words: ['romance', 'love', 'josei', 'shoujo', 'villainess', 'marriage', 'dating', 'couple'] },
-  { key: 'thrilling', label: 'Thrilling', words: ['action', 'thriller', 'mystery', 'suspense', 'survival', 'crime', 'sports', 'battle'] },
-  { key: 'dark', label: 'Dark', words: ['horror', 'psychological', 'tragedy', 'gore', 'revenge', 'dystopia', 'apocalypse', 'zombie', 'death game'] },
+  { key: 'light', label: N_('Light'), words: ['comedy', 'gag', 'parody', 'slice of life', 'school life', 'wholesome', 'romantic comedy'] },
+  { key: 'romantic', label: N_('Romantic'), words: ['romance', 'love', 'josei', 'shoujo', 'villainess', 'marriage', 'dating', 'couple'] },
+  { key: 'thrilling', label: N_('Thrilling'), words: ['action', 'thriller', 'mystery', 'suspense', 'survival', 'crime', 'sports', 'battle'] },
+  { key: 'dark', label: N_('Dark'), words: ['horror', 'psychological', 'tragedy', 'gore', 'revenge', 'dystopia', 'apocalypse', 'zombie', 'death game'] },
   {
     key: 'epic',
-    label: 'Epic',
+    label: N_('Epic'),
     words: ['fantasy', 'adventure', 'martial arts', 'wuxia', 'xianxia', 'cultivation', 'murim', 'isekai', 'reincarnation', 'regression', 'dungeon', 'magic'],
   },
-  { key: 'cozy', label: 'Cozy', words: ['slice of life', 'cooking', 'food', 'iyashikei', 'healing', 'family', 'animals', 'pets', 'farming', 'cozy'] },
-  { key: 'spicy', label: 'Spicy', words: ['smut', 'mature', 'ecchi', 'erotica', 'sexual', 'adult'], adult: true },
+  { key: 'cozy', label: N_('Cozy'), words: ['slice of life', 'cooking', 'food', 'iyashikei', 'healing', 'family', 'animals', 'pets', 'farming', 'cozy'] },
+  { key: 'spicy', label: N_('Spicy'), words: ['smut', 'mature', 'ecchi', 'erotica', 'sexual', 'adult'], adult: true },
 ];
 
 export type Season = { key: string; label: string; from: string; to: string; words: string[] };
@@ -84,24 +85,24 @@ export type Season = { key: string; label: string; from: string; to: string; wor
 export const SEASONS: Season[] = [
   {
     key: 'winter',
-    label: 'Winter pick',
+    label: N_('Winter pick'),
     from: '12-01',
     to: '01-06',
     words: ['christmas', 'winter', 'snow', 'holiday', 'new year', 'found family', 'family', 'ice'],
   },
   {
     key: 'lunar',
-    label: 'Lunar New Year',
+    label: N_('Lunar New Year'),
     from: '01-20',
     to: '02-20',
     words: ['wuxia', 'xianxia', 'martial arts', 'cultivation', 'murim', 'manhua', 'chinese'],
   },
-  { key: 'valentine', label: "Valentine's pick", from: '02-01', to: '02-14', words: ['romance', 'love', 'dating', 'marriage', 'couple'] },
-  { key: 'summer', label: 'Summer pick', from: '06-21', to: '08-31', words: ['summer', 'beach', 'vacation', 'island', 'sports', 'swimming', 'adventure'] },
-  { key: 'school', label: 'Back to school', from: '08-20', to: '09-20', words: ['school life', 'school', 'academy', 'college', 'teacher', 'student'] },
+  { key: 'valentine', label: N_("Valentine's pick"), from: '02-01', to: '02-14', words: ['romance', 'love', 'dating', 'marriage', 'couple'] },
+  { key: 'summer', label: N_('Summer pick'), from: '06-21', to: '08-31', words: ['summer', 'beach', 'vacation', 'island', 'sports', 'swimming', 'adventure'] },
+  { key: 'school', label: N_('Back to school'), from: '08-20', to: '09-20', words: ['school life', 'school', 'academy', 'college', 'teacher', 'student'] },
   {
     key: 'halloween',
-    label: 'Halloween pick',
+    label: N_('Halloween pick'),
     from: '10-01',
     to: '10-31',
     words: ['horror', 'supernatural', 'ghost', 'vampire', 'zombie', 'occult', 'monster', 'witch', 'demon'],
@@ -115,6 +116,9 @@ export function seasonsOn(day: string): Season[] {
 }
 
 export type Pick = { id: number; reason: string };
+
+// "New on your server" until the row decides whether it is "Something different"
+const NEW_HERE = '\u0000new';
 
 export type ForYou = {
   series: Pick[];
@@ -198,6 +202,8 @@ export type ForYouInput = {
   /** The reader's own day, "2026-12-11". */
   today: string;
   limit: number;
+  /** The reader's language for the reasons (1.24.0); English when missing. */
+  say?: Say;
 };
 
 type Scored = { item: Item; score: number; reason: string; anchor: string | null; taste: number; broad: number };
@@ -210,6 +216,7 @@ function hash(s: string): number {
 }
 
 export function forYou(input: ForYouInput): ForYou {
+  const tr: Say = input.say ?? sayIn('en');
   const today = new Date(`${input.today}T12:00:00Z`);
   const year = Number(input.today.slice(0, 4));
   const key = (d: Domain, id: number) => `${d}:${id}`;
@@ -309,16 +316,16 @@ export function forYou(input: ForYouInput): ForYou {
     }
     let reason: string;
     const person = bestTrait && (bestTrait.kind === 'person' || bestTrait.kind === 'author') && bestTraitScore > 0.35 ? bestTrait : null;
-    if (next) reason = `Next in ${item.series}`;
-    else if (seasonScore && season && seasonScore >= tasteScore && seasonScore >= moodScore) reason = season.label;
-    else if (person) reason = `By ${person.label}`;
-    else if (anchor?.lastYear && tasteScore > 0.05) reason = `Like ${anchor.item.title}, a year ago`;
-    else if (anchor) reason = `Like ${anchor.item.title}`;
-    else if (moodScore && mood) reason = `Fits your ${lower(mood.label)} mood`;
-    else if (seasonScore && season) reason = season.label;
-    else if (anniversary) reason = `${age} years old this year`;
-    else if (bestTrait && bestTraitScore > 0) reason = `${bestTrait.label} for you`;
-    else if (fresh) reason = 'New on your server';
+    if (next) reason = tr('Next in {series}', { series: item.series });
+    else if (seasonScore && season && seasonScore >= tasteScore && seasonScore >= moodScore) reason = tr(season.label);
+    else if (person) reason = tr('By {name}', { name: person.label });
+    else if (anchor?.lastYear && tasteScore > 0.05) reason = tr('Like {title}, a year ago', { title: anchor.item.title });
+    else if (anchor) reason = tr('Like {title}', { title: anchor.item.title });
+    else if (moodScore && mood) reason = tr('Fits your {mood} mood', { mood: lower(tr(mood.label)) });
+    else if (seasonScore && season) reason = tr(season.label);
+    else if (anniversary) reason = tr('{n} years old this year', { n: age });
+    else if (bestTrait && bestTraitScore > 0) reason = tr('{name} for you', { name: tr(bestTrait.label) });
+    else if (fresh) reason = NEW_HERE;
     else reason = '';
     return {
       item,
@@ -331,7 +338,7 @@ export function forYou(input: ForYouInput): ForYou {
   }
 
   /** Why, for the row: what shares nothing with the reader's taste and has no other reason is "Something different". */
-  const say = (s: Scored) => (anchorsKnown && s.taste <= 0.05 && (!s.reason || s.reason === 'New on your server') ? 'Something different' : s.reason);
+  const say = (s: Scored) => (anchorsKnown && s.taste <= 0.05 && (!s.reason || s.reason === NEW_HERE) ? tr('Something different') : s.reason === NEW_HERE ? tr('New on your server') : s.reason);
 
   /** Best first, but no more than two picks in a row for the same "Like" when something else is in sight. */
   function rank(list: Item[]): Pick[] {
@@ -379,7 +386,7 @@ export function forYou(input: ForYouInput): ForYou {
     series: rank(fresh.filter((i) => i.domain === 'series')),
     ebooks: rank(fresh.filter((i) => i.domain === 'book' && i.kind === 'ebook')),
     audiobooks: rank(fresh.filter((i) => i.domain === 'book' && i.kind === 'audiobook')),
-    mood: mood ? { key: mood.key, label: mood.label } : null,
-    season: activeSeason ? { key: activeSeason.key, label: activeSeason.label } : null,
+    mood: mood ? { key: mood.key, label: tr(mood.label) } : null,
+    season: activeSeason ? { key: activeSeason.key, label: tr(activeSeason.label) } : null,
   };
 }

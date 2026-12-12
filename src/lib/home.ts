@@ -4,12 +4,13 @@ import { formatLabel } from './books';
 import { dayLabel, monthLabel } from './dates';
 import { applyView, arrivedOf, cardOfBook, mixCards, NO_FILTERS, releasedOf, type LibraryCard } from './library';
 import type { MoreKind } from './links';
+import { t, tn } from './i18n';
 
 export function greeting(now = new Date()): string {
   const h = now.getHours();
-  if (h >= 5 && h < 12) return 'Good morning';
-  if (h >= 12 && h < 18) return 'Good afternoon';
-  return 'Good evening';
+  if (h >= 5 && h < 12) return t('Good morning');
+  if (h >= 12 && h < 18) return t('Good afternoon');
+  return t('Good evening');
 }
 
 /**
@@ -45,7 +46,9 @@ export function fromPicks<T extends { id: number }>(picks: ForYouPick[], list: T
 /** The short line beside a Discover row's title: picked for the reader, and the mood they seem to be in. */
 export function forYouNote(answer: ForYouAnswer | null | undefined, fallback: string): string {
   if (!answer) return fallback;
-  return answer.mood ? `Picked for you, leaning ${answer.mood.label.toLowerCase()} like your last reads` : 'Picked for you from what you read';
+  return answer.mood
+    ? t('Picked for you, leaning {mood} like your last reads', { mood: answer.mood.label.toLowerCase() })
+    : t('Picked for you from what you read');
 }
 
 /** Short reads: series under 10 chapters that the reader has not started, fewest first. */
@@ -67,9 +70,9 @@ export function readAgain(shelf: SeriesCard[], limit = 20): SeriesCard[] {
 /** Home's line under the greeting: "2 new chapters today, 14 waiting on your shelf". */
 export function homeLine(newToday: number, waiting: number): string {
   const parts: string[] = [];
-  if (newToday) parts.push(`${newToday} new ${newToday === 1 ? 'chapter' : 'chapters'} today`);
-  if (waiting) parts.push(`${waiting} waiting on your shelf`);
-  if (!parts.length) return 'Everything on your shelf is read';
+  if (newToday) parts.push(tn('{n} new chapters today', newToday));
+  if (waiting) parts.push(tn('{n} waiting on your shelf', waiting));
+  if (!parts.length) return t('Everything on your shelf is read');
   return parts.join(', ');
 }
 
@@ -158,7 +161,7 @@ export function whenLine(v: string | null, now = new Date()): string {
   const d = new Date(iso);
   if (d.getFullYear() !== now.getFullYear() && now.getTime() - d.getTime() > 7 * 86_400_000) return monthLabel(d);
   const day = dayLabel(iso, now);
-  return day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day;
+  return day === t('Today') || day === t('Yesterday') ? day.toLowerCase() : day;
 }
 
 const line = (what: string | null | undefined, when: string) => [what, when].filter(Boolean).join(', ');
