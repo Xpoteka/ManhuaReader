@@ -1120,6 +1120,40 @@ export class Library {
   }
 
   /** One page's bytes and its file name (for the content type). */
+  /** A page's file name (its type), without reading it; null when there is no such page. */
+  pageName(id: number, index: number): string | null {
+    const row = this.chapterRow(id);
+    if (!row) return null;
+    return (JSON.parse(row.pages) as [string][])[index]?.[0] ?? null;
+  }
+
+  /**
+   * What names the cover without reading it (1.24.0): its file, or the first chapter's first page and that
+   * chapter's file stamp. `key` changes when the cover does.
+   */
+  coverStamp(seriesId: number): { key: string; name: string } | null {
+    const f = this.seriesFiles(seriesId);
+    if (!f) return null;
+    if (f.cover) {
+      try {
+        const st = statSync(join(f.path, f.cover));
+        return { key: `cover:${join(f.path, f.cover)}:${st.size}:${Math.floor(st.mtimeMs)}`, name: f.cover };
+      } catch {
+        return null;
+      }
+    }
+    const first = this.seriesById(seriesId)?.chapter_list[0];
+    const row = first ? this.chapterRow(first.id) : null;
+    const name = row ? (JSON.parse(row.pages) as [string][])[0]?.[0] : undefined;
+    return row && name ? { key: `cover:p${row.id}:${row.size}:${row.mtime}:${row.fingerprint}:${name}`, name } : null;
+  }
+
+  /** How many pages a chapter has (0: no such chapter). */
+  pageCount(id: number): number {
+    const row = this.chapterRow(id);
+    return row ? (JSON.parse(row.pages) as unknown[]).length : 0;
+  }
+
   page(id: number, index: number): { name: string; data: Buffer } | null {
     const row = this.chapterRow(id);
     if (!row) return null;

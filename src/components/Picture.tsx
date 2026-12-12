@@ -17,6 +17,7 @@ import { memo, useEffect, useRef, useState } from 'react';
 import { PixelRatio, StyleSheet } from 'react-native';
 
 import type { Client } from '@/lib/api';
+import { lite } from '@/lib/connection';
 import { pickSize } from '@/lib/pictures';
 import { useSession } from '@/lib/session';
 
@@ -61,7 +62,9 @@ export const Picture = memo(function Picture({
   onGone?: () => void;
 }) {
   const { client } = useSession();
-  const pick = local ? { size: null, first: null } : pickSize(path, width, PixelRatio.get());
+  // on mobile data or a slow connection (1.24.0) a copy sharp at two pixels a point is enough
+  const scale = lite() ? Math.min(PixelRatio.get(), 2) : PixelRatio.get();
+  const pick = local ? { size: null, first: null } : pickSize(path, width, scale);
   const source = local ? { uri: local, cacheKey: local } : client ? client.picture(path, pick.size) : null;
   const first = preview && !local && client && pick.first ? client.picture(path, pick.first) : null;
   const uri = source?.uri ?? '';

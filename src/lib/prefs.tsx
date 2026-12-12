@@ -1,6 +1,7 @@
 /** Reader settings, kept on this device. The reading mode can also be set per series. */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
+import type { PictureQuality } from './connection';
 import { DEFAULT_VIEW, type LibraryView, savedView } from './library';
 import { load, save } from './store';
 
@@ -46,6 +47,8 @@ export type Prefs = {
   skipSeconds: number;
   /** The audiobook player shows the book's text to read along (1.16.0). */
   playerText: boolean;
+  /** Pages and covers: lighter on mobile data and slow connections (auto), always lighter, or always as they are (1.24.0). */
+  pictureQuality: PictureQuality;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -67,6 +70,7 @@ export const DEFAULT_PREFS: Prefs = {
   audioRate: 1,
   skipSeconds: 30,
   playerText: false,
+  pictureQuality: 'auto',
 };
 
 const KEY = 'manhuareader.prefs';

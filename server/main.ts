@@ -46,6 +46,9 @@ const app = createApp({
   // Every library: a quick look every 15 minutes (only changed folders are read again).
   scanEveryMs: 15 * 60_000,
   metadataBackground: true,
+  // smaller copies of covers made ahead of time (pages: when a phone asks); MANHUAREADER_SHRINK=off: pictures as they are
+  shrink: !/^(off|0|false|no)$/i.test(process.env.MANHUAREADER_SHRINK ?? ''),
+  shrinkAhead: true,
   scraperUrl: process.env.MANHUASCRAPER_URL ?? '',
   scraperApiKey: process.env.MANHUASCRAPER_API_KEY ?? '',
   // Every linked AniList and MyAnimeList, every 15 minutes (and a minute after starting). What is read,

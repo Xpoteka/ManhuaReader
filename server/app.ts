@@ -7,7 +7,7 @@
  * Everything the apps call is under /api (see docs/server.md). Anything else is the web app.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -18,6 +18,7 @@ import { type Db, nowIso, Settings, tx } from './db.ts';
 import { forYou, type Item, MOODS, type Signal, type Touch, type Trait } from './foryou.ts';
 import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
 import { imageType } from './images.ts';
+import { AHEAD_PAGES, COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, PAGE_QUALITY, pageWidth, Shrinker } from './shrink.ts';
 import { bookRoutes } from './bookroutes.ts';
 import { Books } from './books.ts';
 import { Chaptarr } from './chaptarr.ts';
@@ -91,6 +92,10 @@ export type AppOptions = {
   mountInfo?: string;
   /** No console messages (the tests). */
   quiet?: boolean;
+  /** Smaller copies of covers and pages (1.24.0, shrink.ts); off: every picture as it is. Default on. */
+  shrink?: boolean;
+  /** Make the covers' smaller copies ahead of time, after a start and a scan (off in the tests). */
+  shrinkAhead?: boolean;
 };
 
 const CORS = {
@@ -191,6 +196,7 @@ export function createApp(opts: AppOptions) {
     defaultPaths: opts.libraryPaths,
     onChange: (ids) => {
       metadata.schedule(2_000);
+      if (opts.shrinkAhead) void coversAhead(ids);
       // new series get their credits; changed ones without metadata read their ComicInfo.xml again
       people.backfill();
       people.index(ids.filter((id) => !metadata.data(id)));
@@ -217,6 +223,34 @@ export function createApp(opts: AppOptions) {
   });
   const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir, background: opts.metadataBackground });
   people.backfill();
+  const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet });
+
+  /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
+  function coverSource(id: number): { key: string; type: string; read: () => Buffer | null } | null {
+    const stamp = library.coverStamp(id);
+    if (!stamp) return null;
+    const read = () => {
+      const c = library.cover(id);
+      return !c ? null : 'path' in c ? readFileSync(c.path) : c.data;
+    };
+    return { key: stamp.key, type: imageType(stamp.name), read };
+  }
+
+  /** The smaller copies of these series' covers, made ahead of time so lists never wait for one. */
+  async function coversAhead(ids: number[]): Promise<void> {
+    for (let i = 0; i < ids.length; i++) {
+      // a few at a time: a big library is looked at without holding the server up
+      if (i % 50 === 49) await new Promise((r) => setImmediate(r));
+      const src = coverSource(ids[i]);
+      if (!src) continue;
+      for (const size of COVER_SIZES.split('') as CoverSize[]) shrinker.ahead(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read);
+    }
+  }
+  if (opts.shrinkAhead) {
+    // every cover once after a start (those made before are only looked at), behind what anybody asks for
+    const t = setTimeout(() => void coversAhead(library.allSeries().map((s) => s.id)), 20_000);
+    t.unref?.();
+  }
   const lists = new ListSync({ db, settings, library, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
   const timers: ReturnType<typeof setInterval>[] = [];
   if (opts.listSyncEveryMs) timers.push(setInterval(() => void lists.syncAll(), opts.listSyncEveryMs));
@@ -949,6 +983,19 @@ export function createApp(opts: AppOptions) {
     return HANDLED;
   }
 
+  /** Sends a picture file from the disk (a smaller copy, shrink.ts). */
+  function sendFile(ctx: Ctx, path: string, type: string, size: number, cache: string, etag: string): typeof HANDLED {
+    if (ctx.req.headers['if-none-match'] === etag) {
+      ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
+      ctx.res.end();
+      return HANDLED;
+    }
+    ctx.res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Cache-Control': cache, ETag: etag });
+    if (ctx.req.method === 'HEAD') ctx.res.end();
+    else createReadStream(path).pipe(ctx.res);
+    return HANDLED;
+  }
+
   /** `?size=m` or `?size=s` on a picture: the smaller copy its site keeps (artwork.ts), for lists and rows. */
   function sizeOf(ctx: Ctx): PictureSize | null {
     const size = ctx.url.searchParams.get('size');
@@ -1362,9 +1409,17 @@ export function createApp(opts: AppOptions) {
   router.get('/api/series/:id/cover', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     seriesOr404(ctx.user, id);
+    const cache = 'private, max-age=3600';
+    // a smaller copy (1.24.0): `?size=s|m|l`, 100, 230 or 480 pixels wide
+    const size = ctx.url.searchParams.get('size');
+    if (size === 's' || size === 'm' || size === 'l') {
+      const src = coverSource(id);
+      if (!src) throw new HttpError(404, 'No cover yet');
+      const got = await shrinker.get(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read, 'cover');
+      if (got !== 'original') return sendFile(ctx, got.path, got.type, got.size, cache, `"c${id}-${size}-${got.key}"`);
+    }
     const c = library.cover(id);
     if (!c) throw new HttpError(404, 'No cover yet');
-    const cache = 'private, max-age=3600';
     if ('path' in c) {
       const st = statSync(c.path);
       const etag = `"c${id}-${st.size}-${Math.floor(st.mtimeMs)}"`;
@@ -2242,8 +2297,31 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     const index = int(ctx.params.index, 'index', { min: 0 });
     const s = library.seriesOfChapter(id);
     if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, 'Chapter not found');
-    const etag = `"p${id}-${index}-${ctx.url.searchParams.get('v') ?? ''}"`;
-    if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), 'image/jpeg', 'private, max-age=2592000, immutable', etag);
+    const v = ctx.url.searchParams.get('v') ?? '';
+    const cache = 'private, max-age=2592000, immutable';
+    // a narrower or lighter copy (1.24.0): `?w=` the pixels the phone shows it at, `&lite=1` on slow connections
+    const w = Number(ctx.url.searchParams.get('w')) || 0;
+    const lite = ctx.url.searchParams.get('lite') === '1';
+    if (w > 0 || lite) {
+      const want = { width: pageWidth(w || 1080), quality: lite ? PAGE_QUALITY.lite : PAGE_QUALITY.normal };
+      const shrunkTag = `"p${id}-${index}-${v}-${want.width}-${want.quality}"`;
+      if (ctx.req.headers['if-none-match'] === shrunkTag) return sendBytes(ctx, Buffer.alloc(0), 'image/webp', cache, shrunkTag);
+      const name = library.pageName(id, index);
+      if (!name) throw new HttpError(404, 'No such page');
+      const source = (i: number) => () => library.page(id, i)?.data ?? null;
+      // a phone loading it ahead says so (Purpose: prefetch): the pages being looked at go first
+      const ahead = /prefetch/i.test(String(ctx.req.headers['purpose'] ?? ctx.req.headers['sec-purpose'] ?? ''));
+      const got = await shrinker.get(`page:${id}:${v}:${index}`, imageType(name), want, source(index), 'page', ahead);
+      // the next pages too (in order, behind what anybody waits for), so the phone finds them made
+      const count = library.pageCount(id);
+      for (let i = index + 1; i < Math.min(count, index + 1 + AHEAD_PAGES); i++) {
+        const next = library.pageName(id, i);
+        if (next) shrinker.ahead(`page:${id}:${v}:${i}`, imageType(next), want, source(i));
+      }
+      if (got !== 'original') return sendFile(ctx, got.path, got.type, got.size, cache, shrunkTag);
+    }
+    const etag = `"p${id}-${index}-${v}"`;
+    if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), 'image/jpeg', cache, etag);
     let page;
     try {
       page = library.page(id, index);
@@ -2252,7 +2330,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       throw new HttpError(500, "Can't read this chapter's file. The server log has the details.");
     }
     if (!page) throw new HttpError(404, 'No such page');
-    return sendBytes(ctx, page.data, imageType(page.name), 'private, max-age=2592000, immutable', etag);
+    return sendBytes(ctx, page.data, imageType(page.name), cache, etag);
   });
 
   router.get('/api/chapters/:id/file', 'media', async (ctx) => {
@@ -2436,7 +2514,8 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     lists.stop();
     metadata.stop();
     people.stop();
+    void shrinker.close();
   }
 
-  return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, people, db, lists, close, setupCode: () => setupCode };
+  return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, people, db, lists, shrinker, close, setupCode: () => setupCode };
 }

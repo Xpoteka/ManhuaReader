@@ -126,7 +126,7 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
       key: 'device',
       href: '/settings/device',
       label: 'On this device',
-      line: saved ? `${saved} ${saved === 1 ? 'chapter' : 'chapters'} saved` : 'Nothing saved yet',
+      line: saved ? `Storage, ${saved} ${saved === 1 ? 'chapter' : 'chapters'} saved` : 'Storage, nothing saved yet',
       icon: 'downloaded',
     });
   const server: MenuItem[] = [];

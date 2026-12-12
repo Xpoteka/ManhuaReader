@@ -9,6 +9,7 @@ import { Image } from 'expo-image';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { FlatList, NativeScrollEvent, NativeSyntheticEvent, Pressable, View } from 'react-native';
 
+import { meter } from '@/lib/connection';
 import { offsets, pageHeight, Place, placeIn, scrollFor, StripItem } from '@/lib/layout';
 
 export type ReaderHandle = {
@@ -20,7 +21,7 @@ export type ReaderHandle = {
 
 type Props = {
   items: StripItem[];
-  source: (item: StripItem & { kind: 'page' }) => { uri: string; cacheKey?: string };
+  source: (item: StripItem & { kind: 'page' }) => { uri: string; cacheKey?: string; headers?: Record<string, string> };
   width: number;
   height: number;
   maxWidth: number;
@@ -215,7 +216,10 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
               recyclingKey={item.key}
               cachePolicy="disk"
               transition={0}
+              onLoadStart={() => meter.start(item.key)}
+              onProgress={(e) => meter.progress(item.key, e.total)}
               onLoad={(e) => {
+                meter.end(item.key, e.cacheType);
                 if (!item.data.width || !item.data.height) {
                   const { width: w, height: h } = e.source;
                   if (w && h) setLoadedSizes((s) => (s[item.key] ? s : { ...s, [item.key]: { w, h } }));
