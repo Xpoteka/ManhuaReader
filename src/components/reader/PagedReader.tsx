@@ -25,6 +25,7 @@ import {
   type ViewInstance,
 } from 'react-native';
 
+import { meter } from '@/lib/connection';
 import { isTall, pageHeight, Place, StripItem, tapZone } from '@/lib/layout';
 
 import type { ReaderHandle } from './VerticalReader';
@@ -35,7 +36,7 @@ type EndItem = StripItem & { kind: 'end' };
 
 type Props = {
   items: StripItem[];
-  source: (item: PageItem) => { uri: string; cacheKey?: string };
+  source: (item: PageItem) => { uri: string; cacheKey?: string; headers?: Record<string, string> };
   width: number;
   height: number;
   /** Long pages are at most this wide (0 = the screen width). */
@@ -122,6 +123,9 @@ const SlotPage = memo(function SlotPage({
       cachePolicy="disk"
       recyclingKey={item.key}
       transition={0}
+      onLoadStart={() => meter.start(item.key)}
+      onProgress={(e) => meter.progress(item.key, e.total)}
+      onLoad={(e) => meter.end(item.key, e.cacheType)}
       accessibilityLabel={t('Page {n}', { n: item.page + 1 })}
     />
   );

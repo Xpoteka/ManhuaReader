@@ -12,10 +12,12 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { MiniPlayer } from '@/components/books/MiniPlayer';
 import { DeviceSheetProvider } from '@/components/DeviceSheet';
 import { ToastProvider } from '@/components/Toast';
+import { setPictureQuality, startConnection } from '@/lib/connection';
 import { DownloadsProvider } from '@/lib/downloads';
 import { useKeepOnDevice } from '@/lib/keep';
 import { LanguageProvider, useAccountLanguage, useReturnAfterLanguage } from '@/lib/language';
 import { MeProvider } from '@/lib/me';
+import { startPictureCache } from '@/lib/pictureCache';
 import { PlayerProvider } from '@/lib/player';
 import { PrefsProvider, usePrefs } from '@/lib/prefs';
 import { SessionProvider, useSession } from '@/lib/session';
@@ -23,6 +25,9 @@ import { useColors, useSyncColorScheme } from '@/lib/theme';
 import { t } from '@/lib/i18n';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+// pictures kept on the phone have a ceiling, and the connection decides how heavy they are (1.25.0)
+startPictureCache();
+startConnection();
 
 /** The faces of Ink & Seal: each weight is its own family (see tailwind.config.js). */
 const FONTS = {
@@ -35,11 +40,12 @@ const FONTS = {
 
 function Navigation() {
   const { status } = useSession();
-  const { loaded } = usePrefs();
+  const { prefs, loaded } = usePrefs();
   const dark = useSyncColorScheme();
   const c = useColors();
   const [fontsLoaded, fontError] = useFonts(FONTS);
   useKeepOnDevice();
+  useEffect(() => setPictureQuality(prefs.pictureQuality), [prefs.pictureQuality]);
   useAccountLanguage();
   // keep the splash up until the fonts are in (a font that fails to load falls back to the platform's)
   const ready = status !== 'loading' && loaded && (fontsLoaded || !!fontError);

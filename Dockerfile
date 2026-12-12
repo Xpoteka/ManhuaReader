@@ -1,8 +1,9 @@
 # ManhuaReader: its own server (library scanner, metadata, accounts, reading progress) and the web app, in one image.
 # docker run -p 8788:8080 -v ./data:/data -v /path/to/manga:/library:ro ghcr.io/xpoteka/manhuareader
 #
-# The server is plain TypeScript run by Node (type stripping, node:sqlite): no dependencies and no
-# native modules, so the final stage only copies files (no RUN: it builds for arm64 without QEMU).
+# The server is plain TypeScript run by Node (type stripping, node:sqlite) with one library, wasm-vips
+# (pictures made smaller, 1.25.0), which is WebAssembly: no native modules, the same files on every
+# machine, so the final stage only copies files (no RUN: it builds for arm64 without QEMU).
 
 # Node 24 LTS: security fixes until April 2028 (Node 22: April 2027).
 FROM --platform=$BUILDPLATFORM node:24-alpine AS build
@@ -25,6 +26,7 @@ ENV NODE_ENV=production \
     MANHUASCRAPER_API_KEY=""
 COPY package.json ./
 COPY server/*.ts server/package.json ./server/
+COPY --from=build /app/node_modules/wasm-vips ./node_modules/wasm-vips
 # every language's texts (1.24.0), shared with the apps
 COPY locales/*.json ./locales/
 COPY --from=build /app/dist ./dist

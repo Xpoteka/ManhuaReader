@@ -3,7 +3,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { AppState, PixelRatio, Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PagedReader } from '@/components/reader/PagedReader';
@@ -15,9 +15,12 @@ import { Button } from '@/components/ui/button';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import type { ChapterDetail, SeriesDetail } from '@/lib/api';
+import { pageQuality, pagesAhead } from '@/lib/connection';
 import { useDownloads } from '@/lib/downloads';
 import { endOf, itemOf, Place, startPlace, StripItem, stripItems } from '@/lib/layout';
 import { offlineChapter } from '@/lib/offline';
+import { pageSource, pageVariant, withVariant } from '@/lib/pageSource';
+import { forgetOldPages, notePage } from '@/lib/pictureCache';
 import { useReportReaderBars } from '@/lib/playing';
 import { usePrefs } from '@/lib/prefs';
 import { ProgressSaver } from '@/lib/progress';
@@ -332,21 +335,52 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     return () => void deactivateKeepAwake('reader').catch(() => {});
   }, [prefs.keepAwake]);
 
-  const source = useCallback(
-    (it: StripItem & { kind: 'page' }) =>
-      segs[it.seg]?.offline ? { uri: it.data.url } : { uri: client!.imageUrl(it.data.url), cacheKey: client!.url(it.data.url) },
-    [segs, client],
+  // which copy of each page (1.25.0, pageSource.ts): chosen once, so a change of connection doesn't load a shown page again
+  const variants = useRef(new Map<string, string>());
+  const shownPoints = prefs.maxWidth ? Math.min(width, prefs.maxWidth) : width;
+  const pageUrl = useCallback(
+    (it: StripItem & { kind: 'page' }) => {
+      let v = variants.current.get(it.key);
+      if (v === undefined) {
+        v = pageVariant(it.data.width, shownPoints, PixelRatio.get(), pageQuality());
+        variants.current.set(it.key, v);
+      }
+      return withVariant(it.data.url, v);
+    },
+    [shownPoints],
   );
+  const source = useCallback(
+    (it: StripItem & { kind: 'page' }) => {
+      const seg = segs[it.seg];
+      if (!seg || seg.offline) return { uri: it.data.url };
+      const src = pageSource(client!, pageUrl(it));
+      // kept on the phone for the last few chapters only (pictureCache.ts)
+      notePage(seg.chapter.id, src.cacheKey ?? src.uri);
+      return src;
+    },
+    [segs, client, pageUrl],
+  );
+
+  // pages of older chapters read online leave the phone when the reader closes
+  useEffect(() => () => void forgetOldPages().catch(() => 0), []);
 
   const readingItem = segs.length ? itemOf(items, cur.seg, cur.page) : 0;
   useEffect(() => {
     if (!client) return;
+    // fewer pages ahead on mobile data and slow connections (connection.ts)
     const ahead = items
-      .slice(readingItem + 1, readingItem + 5)
+      .slice(readingItem + 1, readingItem + 1 + pagesAhead())
       .filter((it): it is StripItem & { kind: 'page' } => it.kind === 'page' && !segs[it.seg]?.offline)
-      .map((it) => client.imageUrl(it.data.url));
-    if (ahead.length) void Image.prefetch(ahead, 'disk').catch(() => {});
-  }, [items, readingItem, segs, client]);
+      .map((it) => {
+        const src = pageSource(client, pageUrl(it));
+        notePage(segs[it.seg].chapter.id, src.cacheKey ?? src.uri);
+        return src;
+      });
+    if (!ahead.length) return;
+    if (Platform.OS === 'web') void Image.prefetch(ahead.map((a) => a.uri), 'disk').catch(() => {});
+    // "Purpose: prefetch": the server makes the pages being looked at first (1.25.0)
+    else void Image.prefetch(ahead.map((a) => a.uri), { cachePolicy: 'disk', headers: { ...ahead[0].headers, Purpose: 'prefetch' } }).catch(() => {});
+  }, [items, readingItem, segs, client, pageUrl]);
 
   // ---------------------------------------------------------------- navigation
 

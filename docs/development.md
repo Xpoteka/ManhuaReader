@@ -49,6 +49,9 @@ src/lib/
   player.tsx, playing.ts the audiobook player (one for the whole app); which book is loaded and where its mini player goes
   useApi.ts, cache.ts    loading a screen's data: shared by key between screens, an equal answer keeps the same objects
   pictures.ts            which copy of a picture to load for the width it is shown at
+  pageSource.ts          which copy of a chapter's page to load, signed in by a header (one key per page on the phone)
+  connection.ts          mobile data or slow: lighter pages and covers, fewer pages ahead; the Picture quality setting
+  pictureCache.ts        what the apps keep of pictures: a ceiling, pages of the last few chapters only, Storage numbers
   warm.ts                people's pages fetched before they are opened (a finger on a name, the names of a series' About tab)
   theme.ts               colours as values, stocks, the one shadow
   i18n.ts, language.tsx  texts in the reader's language (t, tn, N_), which language and choosing one (1.24.0); locales.ts loads locales/
@@ -60,6 +63,7 @@ server/                  the ManhuaReader server (see server.md): library, metad
   i18n.ts                messages in the request's language (Accept-Language), from locales/
   library.ts             scans the library folders (series, chapters, pages, manhua.json, ComicInfo.xml, ids)
   zip.ts, images.ts      reading CBZ/ZIP files and picture sizes, without dependencies
+  shrink.ts              smaller copies of covers and pages (wasm-vips), kept in <data>/shrunk
   metadata.ts            AniList, MangaUpdates and MangaDex look-ups
   people.ts              people and companies: credits, their details and pictures looked up ahead of time
   pace.ts                how often the metadata sites are asked, and who goes first (now, soon, idle)
@@ -90,7 +94,8 @@ Every text a person reads goes through `src/lib/i18n.ts` (app) or `server/i18n.t
 - **Adding a language** is one file: copy `locales/en.json` to `locales/<code>.json` (two or three letters, like `nl`), set `"@name"` to the language's own name ("Nederlands"), translate the values and keep every `{name}`. Texts with a number have one entry per form the language needs (`one`, `few`, `many`, `other`); the app's rules are in `RULES` in `src/lib/i18n.ts` (Hermes has no `Intl.PluralRules`; the server asks Node's), so a language whose rules differ from English, German, French, Italian, Spanish, Portuguese and Russian needs its rule there too. It shows up in Settings › Language by itself.
 - Series titles, descriptions, tags and people's names stay as the sites wrote them.
 
-## Keeping it fast (1.12.0, 1.13.0)
+
+## Keeping it fast (1.12.0, 1.13.0, 1.25.0)
 
 Libraries run to thousands of series, and phones are slow. What made every tap stutter before 1.12.0, and the rules that keep it away:
 
@@ -101,7 +106,8 @@ Libraries run to thousands of series, and phones are slow. What made every tap s
 - **No drawings that nobody sees**: the screentone under a cover only where it shows; on the web Tone and DotRow are CSS backgrounds.
 - **Nothing a reader opens waits for another site** (1.13.0). The server looks things up ahead of time (people's details and pictures: `people.ts` warm-up, the people of a series when it is opened) and answers with what it has; a second request (`?wait=`) waits for the rest. A page somebody opened goes before everything else at the sites (`pace.ts`).
 - **A page is fetched before it is opened** where a tap is likely: `usePersonLink` fetches a person's page when a finger lands on the name (`warm.ts`), and the page opens on what the list already knew (name, picture, roles) when the rest is still on its way. Never a full-screen spinner for something a list has already shown.
-- **Pictures go through `Picture`** (and `Cover`, which uses it): it loads the copy that fits the width it is shown at (`pictures.ts`: the server's `&sizes=` hint, `&size=m|s`), tries a failed picture once more, and forgets a failure when the address changes. Say how wide a picture is shown (`width`, or a `style` with a width). The server has no image library, so the smaller copies are the ones the sites keep (AniList, MangaDex, MangaUpdates); a cover from a chapter file has none.
+- **Pictures go through `Picture`** (and `Cover`, which uses it): it loads the copy that fits the width it is shown at (`pictures.ts`: the server's `&sizes=` hint, `&size=m|s`), tries a failed picture once more, and forgets a failure when the address changes. Say how wide a picture is shown (`width`, or a `style` with a width). The smaller copies of metadata pictures are the ones the sites keep (AniList, MangaDex, MangaUpdates); a series' own cover (`/api/series/{id}/cover`) comes in three sizes the server makes itself (1.25.0, `shrink.ts`).
+- **The phone's storage is not a cache without end** (1.25.0). Server storage is cheap, the phone's is not: what the server can keep, it keeps (`<data>/shrunk`), and the apps keep pictures under a ceiling (`pictureCache.ts`: 200 MB on iOS, whose picture library has no limit of its own; Android's is 250 MB). Pages of chapters read online stay for the last three chapters only. Never put a token in a cached picture's address without a `cacheKey` (or send it in a header, as `pageSource.ts` does): a picture loaded ahead under another key is downloaded and kept twice. Before 1.25.0 a week of reading took 2 GB on an iPhone.
 - To measure: seed a big library (a thousand series), build the web app, and record long tasks with Playwright on a phone viewport with `Emulation.setCPUThrottlingRate` 4, one tap at a time.
 
 ## Running

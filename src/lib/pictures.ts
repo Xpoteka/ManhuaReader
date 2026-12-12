@@ -8,13 +8,17 @@
  * one loads. Servers before 1.13.0 send no hint, and everything loads as before.
  */
 
-export type PictureSize = 'm' | 's';
+export type PictureSize = 'l' | 'm' | 's';
 
-/** How wide each smaller copy is, in pixels (AniList: 230 and 100; MangaDex: 256). */
-const WIDTH: Record<PictureSize, number> = { m: 230, s: 100 };
+/** How wide each smaller copy is, in pixels (AniList: 230 and 100; MangaDex: 256; covers made by the server, 1.25.0: 480 too). */
+const WIDTH: Record<PictureSize, number> = { l: 480, m: 230, s: 100 };
+
+/** A series' own cover (from its folder or first chapter): since 1.25.0 the server makes it in three sizes. */
+const OWN_COVER = /^\/api\/series\/\d+\/cover$/;
 
 /** The smaller copies a picture's path offers: the letters of its `sizes=` hint, or "" when there are none. */
 export function sizesOf(path: string): string {
+  if (OWN_COVER.test(path)) return 'lms';
   const m = /[?&]sizes=([a-z]+)/.exec(path);
   return m ? m[1] : '';
 }
@@ -38,6 +42,7 @@ export function pickSize(path: string, points: number | undefined, scale: number
   let size: PictureSize | null = null;
   if (sizes.includes('s') && WIDTH.s * (points <= THUMB ? 1.6 : 1.12) >= need) size = 's';
   else if (sizes.includes('m') && WIDTH.m * 1.12 >= need) size = 'm';
+  else if (sizes.includes('l') && WIDTH.l * 1.12 >= need) size = 'l';
   return { size, first: sizes.includes('s') && size !== 's' ? 's' : null };
 }
 
