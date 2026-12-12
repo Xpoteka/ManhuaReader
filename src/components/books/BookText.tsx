@@ -24,6 +24,7 @@ import { Empty } from '../states';
 import { Button } from '../ui/button';
 import { Loader } from '../ui/loader';
 import { Text } from '../ui/text';
+import { t } from '@/lib/i18n';
 
 /** How far down the panel the line being read is kept (a share of its height). */
 const KEEP_AT = 0.3;
@@ -45,7 +46,7 @@ const Line = memo(function Line({
     <Pressable
       testID={`text-line-${index}`}
       aria-current={active ? 'true' : undefined}
-      accessibilityHint="Plays from here"
+      accessibilityHint={t('Plays from here')}
       onLayout={(e) => onPlace(index, e.nativeEvent.layout.y)}
       onPress={() => onPress(index)}
       className={cn('rounded-md py-1.5 pl-4 pr-2', active && 'bg-accent', Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }))}>
@@ -137,9 +138,7 @@ const SectionText = memo(function SectionText({ section, active, onSeek }: { sec
         onScrollBeginDrag={() => setFollow(false)}
         scrollEventThrottle={64}
         contentContainerStyle={{ paddingHorizontal: 8, paddingTop: 12, paddingBottom: 140 }}>
-        <Text variant="caption" className="px-4 pb-3 text-muted-foreground" testID="text-note">
-          From the ebook. The marked line is an estimate.
-        </Text>
+        <Text variant="caption" className="px-4 pb-3 text-muted-foreground" testID="text-note">{t('From the ebook. The marked line is an estimate.')}</Text>
         {title ? (
           <Text className="px-4 pb-2 font-heading text-xl leading-7" testID="text-title">
             {title}
@@ -155,7 +154,7 @@ const SectionText = memo(function SectionText({ section, active, onSeek }: { sec
             testID="text-follow"
             size="sm"
             icon="play"
-            title="Back to the line being read"
+            title={t('Back to the line being read')}
             onPress={() => {
               setFollow(true);
               go(now.current, true);
@@ -174,28 +173,28 @@ export function BookText({ book, position, onSeek }: { book: BookDetail; positio
   if (loading)
     return (
       <View className="flex-1 items-center justify-center gap-3 p-6" testID="text-loading">
-        <Loader label="Looking for the text" />
-        <Text variant="muted">Looking for the text</Text>
+        <Loader label={t('Looking for the text')} />
+        <Text variant="muted">{t('Looking for the text')}</Text>
       </View>
     );
   if (error && !data)
     return (
       <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }} testID="text-error">
-        <Empty symbol="vein" stock="sakura" title="The text did not load" text={error}>
-          <Button title="Try again" icon="refresh" onPress={() => void reload()} />
+        <Empty symbol="vein" stock="sakura" title={t('The text did not load')} text={error}>
+          <Button title={t('Try again')} icon="refresh" onPress={() => void reload()} />
         </Empty>
       </ScrollView>
     );
   if (!data?.sections.length)
     return (
       <ScrollView contentContainerStyle={{ flexGrow: 1, justifyContent: 'center' }} testID="text-none">
-        <Empty title="No text for this audiobook yet" text="The text comes from the same book as an ebook. It shows here once its EPUB is in the library.">
+        <Empty title={t('No text for this audiobook yet')} text={t('The text comes from the same book as an ebook. It shows here once its EPUB is in the library.')}>
           {me?.chaptarr ? (
             <Button
               testID="text-ask"
               variant="outline"
               icon="plus"
-              title="Ask for the ebook"
+              title={t('Ask for the ebook')}
               onPress={() => router.push({ pathname: '/requests', params: { q: book.title, kind: 'ebook' } })}
             />
           ) : null}
@@ -206,12 +205,8 @@ export function BookText({ book, position, onSeek }: { book: BookDetail; positio
   if (at < 0)
     return (
       <View className="flex-1 items-center justify-center gap-1 p-6" testID="text-gap">
-        <Text variant="subheading" className="text-center">
-          No text for this part
-        </Text>
-        <Text variant="muted" className="text-center">
-          It is not in the ebook. The text goes on when the book does.
-        </Text>
+        <Text variant="subheading" className="text-center">{t('No text for this part')}</Text>
+        <Text variant="muted" className="text-center">{t('It is not in the ebook. The text goes on when the book does.')}</Text>
       </View>
     );
   const section = data.sections[at];

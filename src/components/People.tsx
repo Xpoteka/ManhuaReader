@@ -17,6 +17,7 @@ import { Button } from './ui/button';
 import { Icon } from './ui/icon';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
+import { t, tn } from '@/lib/i18n';
 
 export const personHref = (id: number) => ({ pathname: '/people/[id]' as const, params: { id: String(id) } });
 
@@ -115,9 +116,7 @@ export function PersonRow({ p, testID }: { p: PersonBrief; testID?: string }) {
           {rolesLine(p)}
         </Text>
       </View>
-      <Text variant="caption" className="text-muted-foreground">
-        {p.works} series
-      </Text>
+      <Text variant="caption" className="text-muted-foreground">{tn('{n} series', p.works)}</Text>
       <Icon name="chevron" size={14} className="text-muted-foreground" />
     </Pressable>
   );
@@ -130,13 +129,13 @@ export function PeopleStrip({ people, total, query }: { people: PersonBrief[]; t
     <View className="gap-2" testID="search-people">
       <View className="flex-row items-center justify-between">
         <Text variant="caption-strong" className="text-muted-foreground">
-          {total === 1 ? 'One person or company' : `${total} people and companies`}
+          {total === 1 ? t('One person or company') : tn('{n} people and companies', total)}
         </Text>
         <Button
           testID="search-people-all"
           variant="link"
           size="sm"
-          title={total > people.length ? `See all ${total}` : 'Open the list'}
+          title={total > people.length ? t('See all {total}', { total }) : t('Open the list')}
           onPress={() => router.push({ pathname: '/people', params: { q: query } })}
         />
       </View>
@@ -159,7 +158,7 @@ function StripPerson({ p }: { p: PersonBrief }) {
           {p.name}
         </Text>
         <Text variant="caption" numberOfLines={1} className="text-center text-muted-foreground">
-          {p.kind === 'company' ? 'Publisher' : p.author && p.artist ? 'Story, art' : p.author ? 'Story' : p.artist ? 'Art' : (p.roles[0] ?? '')}
+          {p.kind === 'company' ? t('Publisher') : p.author && p.artist ? t('Story, art') : p.author ? t('Story') : p.artist ? t('Art') : (p.roles[0] ?? '')}
         </Text>
       </View>
     </Pressable>

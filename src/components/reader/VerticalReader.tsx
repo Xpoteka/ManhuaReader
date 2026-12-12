@@ -11,6 +11,7 @@ import { FlatList, NativeScrollEvent, NativeSyntheticEvent, Pressable, View } fr
 
 import { meter } from '@/lib/connection';
 import { offsets, pageHeight, Place, placeIn, scrollFor, StripItem } from '@/lib/layout';
+import { t } from '@/lib/i18n';
 
 export type ReaderHandle = {
   /** Paged mode: turn a page (a long page scrolls first). Vertical mode: scroll most of a screen. */
@@ -225,7 +226,7 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
                   if (w && h) setLoadedSizes((s) => (s[item.key] ? s : { ...s, [item.key]: { w, h } }));
                 }
               }}
-              accessibilityLabel={`Page ${item.page + 1}`}
+              accessibilityLabel={t('Page {n}', { n: item.page + 1 })}
             />
           </Pressable>
         )

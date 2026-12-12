@@ -10,10 +10,10 @@
 
 export type PictureSize = 'l' | 'm' | 's';
 
-/** How wide each smaller copy is, in pixels (AniList: 230 and 100; MangaDex: 256; covers made by the server, 1.24.0: 480 too). */
+/** How wide each smaller copy is, in pixels (AniList: 230 and 100; MangaDex: 256; covers made by the server, 1.25.0: 480 too). */
 const WIDTH: Record<PictureSize, number> = { l: 480, m: 230, s: 100 };
 
-/** A series' own cover (from its folder or first chapter): since 1.24.0 the server makes it in three sizes. */
+/** A series' own cover (from its folder or first chapter): since 1.25.0 the server makes it in three sizes. */
 const OWN_COVER = /^\/api\/series\/\d+\/cover$/;
 
 /** The smaller copies a picture's path offers: the letters of its `sizes=` hint, or "" when there are none. */

@@ -10,6 +10,7 @@ import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'reac
 
 import { useDownloads } from '@/lib/downloads';
 import { WIDE_SCREEN } from '@/lib/layout';
+import { AUTO, useLanguage } from '@/lib/language';
 import { useMe } from '@/lib/me';
 import { usePrefs } from '@/lib/prefs';
 import { useSession } from '@/lib/session';
@@ -21,8 +22,11 @@ import { PageHeader } from './PageHeader';
 import { IconButton } from './ui/button';
 import { Icon, type IconName } from './ui/icon';
 import { Text } from './ui/text';
+import { LANGUAGES, N_, t, tn } from '@/lib/i18n';
 
 export type MenuItem = { key: string; href: Href; label: string; line?: string; icon: IconName; lead?: ReactNode };
+
+const nameOf = (code: string) => LANGUAGES.find((l) => l.code === code)?.name ?? code;
 
 export function useWideSettings(): boolean {
   return useWindowDimensions().width >= WIDE_SCREEN;
@@ -87,13 +91,14 @@ export function MenuGroup({ title, items, active, wide, testID }: { title?: stri
   );
 }
 
-const THEME: Record<string, string> = { system: 'Follows this device', light: 'Paper', dark: 'Night' };
+const THEME: Record<string, string> = { system: N_('Follows this device'), light: N_('Paper'), dark: N_('Night') };
 
 /** The main Settings menu. */
 export function SettingsMenu({ wide }: { wide: boolean }) {
   const { account } = useSession();
   const { me } = useMe();
   const { prefs } = usePrefs();
+  const { choice, language } = useLanguage();
   const downloads = useDownloads();
   const path = usePathname();
   const barSpace = useTabBarSpace();
@@ -106,36 +111,39 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
     {
       key: 'account',
       href: '/settings/account',
-      label: account?.username ?? 'Account',
-      line: `${admin ? 'Admin' : 'Reader'}, password, two-step sign-in, devices`,
+      label: account?.username ?? t('Account'),
+      line: admin ? t('Admin, password, two-step sign-in, devices') : t('Reader, password, two-step sign-in, devices'),
       icon: 'user',
       lead: <Avatar name={account?.username} />,
     },
     {
       key: 'reading',
       href: '/settings/reading',
-      label: 'Reading',
-      line: prefs.mode === 'paged' ? `Paged, ${prefs.direction === 'rtl' ? 'right to left' : 'left to right'}` : 'Vertical, one long strip',
+      label: t('Reading'),
+      line: prefs.mode === 'paged' ? prefs.direction === 'rtl'
+            ? t('Paged, right to left')
+            : t('Paged, left to right') : t('Vertical, one long strip'),
       icon: 'rows',
     },
-    { key: 'appearance', href: '/settings/appearance', label: 'Appearance', line: THEME[prefs.theme], icon: prefs.theme === 'dark' ? 'moon' : 'sun' },
-    { key: 'lists', href: '/settings/lists', label: 'Lists', line: 'AniList and MyAnimeList', icon: 'link' },
+    { key: 'appearance', href: '/settings/appearance', label: t('Appearance'), line: t(THEME[prefs.theme]), icon: prefs.theme === 'dark' ? 'moon' : 'sun' },
+    { key: 'language', href: '/settings/language', label: t('Language'), line: choice === AUTO ? t('Same as this device ({language})', { language: nameOf(language) }) : nameOf(language), icon: 'text' },
+    { key: 'lists', href: '/settings/lists', label: t('Lists'), line: t('AniList and MyAnimeList'), icon: 'link' },
   ];
   if (downloads.supported)
     you.push({
       key: 'device',
       href: '/settings/device',
-      label: 'On this device',
-      line: saved ? `Storage, ${saved} ${saved === 1 ? 'chapter' : 'chapters'} saved` : 'Storage, nothing saved yet',
+      label: t('On this device'),
+      line: saved ? tn('{n} chapters saved', saved) : t('Nothing saved yet'),
       icon: 'downloaded',
     });
   const server: MenuItem[] = [];
-  if (admin) server.push({ key: 'admin', href: '/settings/admin', label: 'Admin', line: 'Library folders, ManhuaScraper, list sites, users', icon: 'server' });
+  if (admin) server.push({ key: 'admin', href: '/settings/admin', label: t('Admin'), line: t('Library folders, ManhuaScraper, list sites, users'), icon: 'server' });
   server.push({
     key: 'about',
     href: '/settings/about',
-    label: 'About',
-    line: `ManhuaReader ${Constants.expoConfig?.version ?? ''}, ${host(account?.server) || 'this server'}`,
+    label: t('About'),
+    line: `ManhuaReader ${Constants.expoConfig?.version ?? ''}, ${host(account?.server) || t('this server')}`,
     icon: 'monitor',
   });
 
@@ -152,14 +160,14 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
         width: '100%',
         alignSelf: 'center',
       }}>
-      <PageHeader title="Settings" testID="page-title" description="Pick a subject." className="pb-0" />
+      <PageHeader title={t('Settings')} testID="page-title" description={t('Pick a subject.')} className="pb-0" />
       {me?.allow_adult ? (
         <View className="rounded-lg border border-border bg-card px-3 py-3">
           <AdultRow />
         </View>
       ) : null}
-      <MenuGroup title="You" items={you} active={active} wide={wide} testID="settings-you" />
-      <MenuGroup title="Server" items={server} active={active} wide={wide} testID="settings-server" />
+      <MenuGroup title={t('You')} items={you} active={active} wide={wide} testID="settings-you" />
+      <MenuGroup title={t('Server')} items={server} active={active} wide={wide} testID="settings-server" />
     </ScrollView>
   );
 }
@@ -170,23 +178,23 @@ export function adminItems(scraper: boolean, chaptarr = false): MenuItem[] {
     {
       key: 'library',
       href: '/settings/admin/library',
-      label: 'Library folders',
-      line: 'Manhua and book folders, reading them again, details',
+      label: t('Library folders'),
+      line: t('Manhua and book folders, reading them again, details'),
       icon: 'drive',
     },
     {
       key: 'chaptarr',
       href: '/settings/admin/chaptarr',
       label: 'Chaptarr',
-      line: chaptarr ? 'Connected' : 'Optional: asking for books, book details and upcoming books',
+      line: chaptarr ? t('Connected') : t('Optional: asking for books, book details and upcoming books'),
       icon: 'book',
     },
-    { key: 'scraper', href: '/settings/admin/scraper', label: 'ManhuaScraper', line: scraper ? 'Connected' : 'Optional, not connected', icon: 'plug' },
-    { key: 'list-sites', href: '/settings/admin/list-sites', label: 'List sites', line: 'Let readers link AniList and MyAnimeList', icon: 'link' },
-    { key: 'users', href: '/settings/admin/users', label: 'Users', line: 'Accounts, roles and who may see 18+', icon: 'user-plus' },
-    { key: 'security', href: '/settings/admin/security', label: 'Security', line: 'Public address, admin pages from the internet, security log', icon: 'lock' },
+    { key: 'scraper', href: '/settings/admin/scraper', label: 'ManhuaScraper', line: scraper ? t('Connected') : t('Optional, not connected'), icon: 'plug' },
+    { key: 'list-sites', href: '/settings/admin/list-sites', label: t('List sites'), line: t('Let readers link AniList and MyAnimeList'), icon: 'link' },
+    { key: 'users', href: '/settings/admin/users', label: t('Users'), line: t('Accounts, roles and who may see 18+'), icon: 'user-plus' },
+    { key: 'security', href: '/settings/admin/security', label: t('Security'), line: t('Public address, admin pages from the internet, security log'), icon: 'lock' },
     ...(scraper || chaptarr
-      ? [{ key: 'requests', href: '/requests' as Href, label: 'Requests', line: 'Asks for new series and books to say yes or no to', icon: 'plus' as IconName }]
+      ? [{ key: 'requests', href: '/requests' as Href, label: t('Requests'), line: t('Asks for new series and books to say yes or no to'), icon: 'plus' as IconName }]
       : []),
   ];
 }
@@ -226,7 +234,7 @@ export function SettingsPage({
           parent ? (
             <IconButton
               icon="back"
-              label="Back"
+              label={t('Back')}
               variant="outline"
               testID="settings-back"
               onPress={() => (wide ? router.replace(parent) : router.canGoBack() ? router.back() : router.replace(parent))}

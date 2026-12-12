@@ -46,6 +46,7 @@ import { Icon, type IconName } from './ui/icon';
 import { Input } from './ui/input';
 import { FilterChip, Segmented } from './ui/segmented';
 import { Text } from './ui/text';
+import { N_, t, translated } from '@/lib/i18n';
 
 const SORT_ICONS: Record<LibrarySort, IconName> = {
   title: 'sort-az',
@@ -55,12 +56,12 @@ const SORT_ICONS: Record<LibrarySort, IconName> = {
   chapters: 'pages',
 };
 
-export const RELEASED: { value: ReleasedWithin; label: string }[] = [
-  { value: 'any', label: 'Any time' },
-  { value: 'day', label: 'Last 24 hours' },
-  { value: 'week', label: 'This week' },
-  { value: 'month', label: 'This month' },
-];
+export const RELEASED: { value: ReleasedWithin; label: string }[] = translated([
+  { value: 'any', label: N_('Any time') },
+  { value: 'day', label: N_('Last 24 hours') },
+  { value: 'week', label: N_('This week') },
+  { value: 'month', label: N_('This month') },
+]);
 
 export function SortSheet({
   visible,
@@ -75,9 +76,7 @@ export function SortSheet({
 }) {
   return (
     <SheetFrame visible={visible} onClose={onClose} testID="sort-sheet">
-      <Text variant="caption-strong" className="px-3 py-2 text-muted-foreground">
-        Sort by
-      </Text>
+      <Text variant="caption-strong" className="px-3 py-2 text-muted-foreground">{t('Sort by')}</Text>
       {SORTS.map((o) => {
         const on = view.sort === o.value;
         return (
@@ -95,7 +94,7 @@ export function SortSheet({
             <View className="min-w-0 flex-1">
               <Text variant={on ? 'ui-strong' : 'ui'}>{o.label}</Text>
               <Text variant="caption" className="text-muted-foreground">
-                {on && view.reverse ? 'The other way round' : o.line}
+                {on && view.reverse ? t('The other way round') : o.line}
               </Text>
             </View>
             {on ? <Icon name={isAscending(view) ? 'sort-up' : 'sort-down'} size={18} /> : null}
@@ -103,11 +102,9 @@ export function SortSheet({
         );
       })}
       <View className="flex-row items-center justify-between gap-3 px-3 pb-1 pt-3">
-        <Text variant="caption-strong" className="text-muted-foreground">
-          Order
-        </Text>
+        <Text variant="caption-strong" className="text-muted-foreground">{t('Order')}</Text>
         <Segmented
-          label="Order"
+          label={t('Order')}
           size="sm"
           value={isAscending(view) ? 'up' : 'down'}
           onChange={(v) => {
@@ -115,8 +112,8 @@ export function SortSheet({
             onClose();
           }}
           options={[
-            { value: 'up', label: 'Ascending', icon: 'sort-up', testID: 'order-ascending' },
-            { value: 'down', label: 'Descending', icon: 'sort-down', testID: 'order-descending' },
+            { value: 'up', label: t('Ascending'), icon: 'sort-up', testID: 'order-ascending' },
+            { value: 'down', label: t('Descending'), icon: 'sort-down', testID: 'order-descending' },
           ]}
         />
       </View>
@@ -142,17 +139,17 @@ const UNDER = { position: 'absolute', top: 0, left: 0, right: 0, pointerEvents: 
 
 /** The pages of the Filter sheet, in the order of their rows. */
 type Page = 'mine' | 'media' | 'released' | 'status' | 'types' | 'genres' | 'tags' | 'staff' | 'studios';
-const PAGES: { page: Page; title: string; hint?: string }[] = [
-  { page: 'mine', title: 'My status', hint: 'Your status in My library. For the rest: what you have read of it so far.' },
-  { page: 'media', title: 'Media' },
-  { page: 'released', title: 'Released', hint: 'When the newest chapter came out.' },
-  { page: 'status', title: 'Series status' },
-  { page: 'types', title: 'Type' },
-  { page: 'genres', title: 'Genres' },
-  { page: 'tags', title: 'Tags' },
-  { page: 'staff', title: 'Staff', hint: 'Authors, artists and everyone else credited.' },
-  { page: 'studios', title: 'Studios and publishers' },
-];
+const PAGES: { page: Page; title: string; hint?: string }[] = translated([
+  { page: 'mine', title: N_('My status'), hint: N_('Your status in My library. For the rest: what you have read of it so far.') },
+  { page: 'media', title: N_('Media') },
+  { page: 'released', title: N_('Released'), hint: N_('When the newest chapter came out.') },
+  { page: 'status', title: N_('Series status') },
+  { page: 'types', title: N_('Type') },
+  { page: 'genres', title: N_('Genres') },
+  { page: 'tags', title: N_('Tags') },
+  { page: 'staff', title: N_('Staff'), hint: N_('Authors, artists and everyone else credited.') },
+  { page: 'studios', title: N_('Studios and publishers') },
+], ['title', 'hint']);
 
 /** Every card has exactly one of these, so a single value is no choice (My status too, but that row is always there: readers look for it). */
 const ONE_EACH: Page[] = ['media', 'status', 'types'];
@@ -209,7 +206,7 @@ function Row({ title, value, onPress, testID }: { title: string; value: string |
         {title}
       </Text>
       <Text variant={value ? 'ui-strong' : 'ui'} numberOfLines={1} className={cn('min-w-0 flex-1 text-right', !value && 'text-muted-foreground')}>
-        {value ?? 'Any'}
+        {value ?? t('Any')}
       </Text>
       <Icon name="chevron" size={16} className="text-muted-foreground" />
     </Pressable>
@@ -432,17 +429,17 @@ export function FilterSheet({
     first = (
       <>
         <View className="h-11 flex-row items-center justify-between px-3">
-          <Text variant="subheading">Filters</Text>
-          <Button testID="filters-clear" title="Clear all" variant="link" size="sm" disabled={!n} onPress={() => change(NO_FILTERS)} />
+          <Text variant="subheading">{t('Filters')}</Text>
+          <Button testID="filters-clear" title={t('Clear all')} variant="link" size="sm" disabled={!n} onPress={() => change(NO_FILTERS)} />
         </View>
         <SheetScroll style={{ maxHeight: cap }} contentContainerStyle={{ paddingBottom: 8 }}>
           <View onLayout={(e) => setFirstHeight(Math.min(cap, e.nativeEvent.layout.height + 8))}>
             {top}
-            <Group title="Show">
+            <Group title={t('Show')}>
               <FilterChip
                 testID="filter-unread"
                 icon="eye"
-                label={`Unread ${unreadCount}`}
+                label={t('Unread {unreadCount}', { unreadCount })}
                 active={!!filters.unread}
                 onPress={() => change({ ...filters, unread: !filters.unread })}
               />
@@ -467,13 +464,13 @@ export function FilterSheet({
     body = (
       <>
         <View className="h-11 flex-row items-center gap-1 pr-3">
-          <IconButton testID="filter-back" icon="back" label="Back to all filters" size="sm" className="w-10" onPress={back} />
+          <IconButton testID="filter-back" icon="back" label={t('Back to all filters')} size="sm" className="w-10" onPress={back} />
           <Text variant="subheading" testID="filter-page-title" numberOfLines={1} className="min-w-0 flex-1">
             {info.title}
           </Text>
           <Button
             testID="filter-page-clear"
-            title="Clear"
+            title={t('Clear')}
             variant="link"
             size="sm"
             disabled={!pages[page].picked.length}
@@ -491,8 +488,8 @@ export function FilterSheet({
               <Input
                 testID="filter-search"
                 icon="search"
-                placeholder={`Search ${all.length} ${info.title.toLowerCase()}`}
-                accessibilityLabel={`Search ${info.title.toLowerCase()}`}
+                placeholder={t('Search {n} {title}', { n: all.length, title: info.title.toLowerCase() })}
+                accessibilityLabel={t('Search {title}', { title: info.title.toLowerCase() })}
                 value={query}
                 onChangeText={(t) => {
                   setQuery(t);
@@ -521,14 +518,14 @@ export function FilterSheet({
                   testID="filter-more"
                   variant="link"
                   size="sm"
-                  title={`Show more, ${found.length - list.length} left`}
+                  title={t('Show more, {n} left', { n: found.length - list.length })}
                   onPress={() => setLimit(limit + 100)}
                 />
               ) : null}
             </View>
             {!found.length ? (
               <Text variant="muted" testID="filter-none" className="px-3 py-2">
-                {q ? `Nothing here matches “${query.trim()}”.` : 'Nothing to choose from here.'}
+                {q ? t('Nothing here matches “{query}”.', { query: query.trim() }) : t('Nothing to choose from here.')}
               </Text>
             ) : null}
           </SheetScroll>
@@ -561,7 +558,7 @@ export function FilterSheet({
         ) : null}
       </View>
       <View className="px-3 pt-2">
-        <Button testID="filters-done" title={shown === 1 ? 'Show 1' : `Show ${shown}`} onPress={onClose} />
+        <Button testID="filters-done" title={shown === 1 ? t('Show 1') : t('Show {shown}', { shown })} onPress={onClose} />
       </View>
     </SheetFrame>
   );
@@ -580,8 +577,8 @@ export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; 
       label: MEDIA.find((m) => m.value === v)?.label ?? v,
       off: { ...filters, media: (filters.media ?? []).filter((x) => x !== v) },
     });
-  if (filters.onDevice) chips.push({ key: 'device', label: 'On this device', off: { ...filters, onDevice: false } });
-  if (filters.unread) chips.push({ key: 'unread', label: 'Unread', off: { ...filters, unread: false } });
+  if (filters.onDevice) chips.push({ key: 'device', label: t('On this device'), off: { ...filters, onDevice: false } });
+  if (filters.unread) chips.push({ key: 'unread', label: t('Unread'), off: { ...filters, unread: false } });
   if (filters.released !== 'any')
     chips.push({
       key: 'released',
@@ -594,7 +591,7 @@ export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; 
   for (const v of filters.types) chips.push({ key: `t-${v}`, label: labelOf(v), off: { ...filters, types: filters.types.filter((x) => x !== v) } });
   for (const v of filters.genres) chips.push({ key: `g-${v}`, label: v, off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });
   for (const v of filters.tags ?? [])
-    chips.push({ key: `tag-${v}`, label: `Tag: ${v}`, off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
+    chips.push({ key: `tag-${v}`, label: t('Tag: {v}', { v }), off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
   for (const c of filters.staff ?? [])
     chips.push({ key: `staff-${c.name}`, label: c.name, off: { ...filters, staff: (filters.staff ?? []).filter((x) => !sameCredit(x, c)) } });
   for (const c of filters.studios ?? [])

@@ -1131,7 +1131,7 @@ export class Library {
   }
 
   /**
-   * What names the cover without reading it (1.24.0): its file, or the first chapter's first page and that
+   * What names the cover without reading it (1.25.0): its file, or the first chapter's first page and that
    * chapter's file stamp. `key` changes when the cover does.
    */
   coverStamp(seriesId: number): { key: string; name: string } | null {

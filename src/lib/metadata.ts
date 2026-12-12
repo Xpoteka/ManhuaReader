@@ -3,6 +3,7 @@
  * Pure functions, unit tested; the screens decide how to show the results.
  */
 import type { ChapterBrief, Person, Relation, SeriesCard, SeriesDetail, Tag } from './api';
+import { locale, t } from './i18n';
 
 /** The best cover to show: the sharp poster when the server has one, else the regular cover. */
 export function coverPath(s: Pick<SeriesCard, 'id' | 'cover' | 'poster'>): string {
@@ -11,12 +12,12 @@ export function coverPath(s: Pick<SeriesCard, 'id' | 'cover' | 'poster'>): strin
 
 /** "Chapter 12, The Return", or just "Chapter 12" when it has no name. */
 export function chapterDisplay(ch: Pick<ChapterBrief, 'label' | 'title'>): string {
-  return ch.title && ch.title !== ch.label ? `${ch.label}, ${ch.title}` : ch.label;
+  return ch.title && ch.title !== ch.label ? t('{chapter}, {title}', { chapter: ch.label, title: ch.title }) : ch.label;
 }
 
 /** "Volume 3", or null. */
 export function volumeLabel(ch: Pick<ChapterBrief, 'volume'>): string | null {
-  return ch.volume ? `Volume ${ch.volume}` : null;
+  return ch.volume ? t('Volume {n}', { n: ch.volume }) : null;
 }
 
 /**
@@ -51,7 +52,13 @@ export function mainCastFirst(characters: Person[] | undefined): Person[] {
   return [...(characters ?? [])].sort((a, b) => rank(a) - rank(b));
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+function formatIn(d: Date, options: Intl.DateTimeFormatOptions): string {
+  const key = `${locale()} ${JSON.stringify(options)}`;
+  let f = dateFormats.get(key);
+  if (!f) dateFormats.set(key, (f = new Intl.DateTimeFormat(locale() === 'en-GB' ? 'en-US' : locale(), options)));
+  return f.format(d);
+}
 
 /** "2018-03-04" -> "Mar 4, 2018"; "2018-03" -> "Mar 2018"; "2018" -> "2018". */
 export function formatPartialDate(value: string | null | undefined): string | null {
@@ -59,8 +66,8 @@ export function formatPartialDate(value: string | null | undefined): string | nu
   const [y, m, d] = value.split('-').map((x) => parseInt(x, 10));
   if (!y) return null;
   if (!m) return String(y);
-  if (!d) return `${MONTHS[m - 1]} ${y}`;
-  return `${MONTHS[m - 1]} ${d}, ${y}`;
+  if (!d) return formatIn(new Date(y, m - 1, 1), { month: 'short', year: 'numeric' });
+  return formatIn(new Date(y, m - 1, d), { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /** "Mar 2018 – May 2023", "Since Mar 2018", or null. Months only: days are noise here. */
@@ -69,22 +76,22 @@ export function publishedRange(s: Pick<SeriesDetail, 'start_date' | 'end_date' |
   const start = short(s.start_date);
   const end = short(s.end_date);
   if (start && end) return start === end ? start : `${start} – ${end}`;
-  if (start) return s.status === 'completed' || s.status === 'cancelled' ? start : `Since ${start}`;
+  if (start) return s.status === 'completed' || s.status === 'cancelled' ? start : t('Since {date}', { date: start });
   return end;
 }
 
 /** "84%" (AniList) or "8.5 / 10" (MangaUpdates), or null. */
 export function scoreLabel(s: Pick<SeriesDetail, 'score' | 'rating'>): string | null {
   if (s.score != null) return `${s.score}%`;
-  if (s.rating != null) return `${Number(s.rating.toFixed(1))} / 10`;
+  if (s.rating != null) return t('{score} / 10', { score: Number(s.rating.toFixed(1)) });
   return null;
 }
 
 /** "Sequel", "Side story", "Anime adaptation" ... for a related entry. */
 export function relationLabel(r: Pick<Relation, 'relation' | 'type'>): string {
-  const rel = r.relation ?? 'Related';
-  if (rel === 'Adaptation' && r.type && r.type !== 'Manga') return `${r.type} adaptation`;
-  return rel;
+  const rel = r.relation ?? t('Related');
+  if (rel === 'Adaptation' && r.type && r.type !== 'Manga') return t('{type} adaptation', { type: t(r.type) });
+  return t(rel);
 }
 
 /** Staff grouped by name: "Chugong — Original Story, Story". */

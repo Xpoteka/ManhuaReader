@@ -1,5 +1,5 @@
 /**
- * Smaller copies of pictures, made by the server and kept on its disk (1.24.0).
+ * Smaller copies of pictures, made by the server and kept on its disk (1.25.0).
  *
  * The apps keep what they load on the phone, so every byte a picture doesn't need costs twice: once on
  * the connection, once in the phone's storage. A cover in a list is shown 100 to 170 points wide, yet a

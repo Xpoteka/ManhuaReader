@@ -1,41 +1,41 @@
 /** Books and audiobooks (1.6.0): the words and sorts the screens share. */
 import type { AudioChapter, BookCard, TextLine, TextSection } from './api';
+import { andList, N_, t, translated } from './i18n';
 
 export type BookSort = 'title' | 'author' | 'added' | 'read' | 'series';
 
-export const BOOK_SORTS: { value: BookSort; label: string }[] = [
-  { value: 'added', label: 'Newest' },
-  { value: 'read', label: 'Last read' },
-  { value: 'title', label: 'Title' },
-  { value: 'author', label: 'Author' },
-  { value: 'series', label: 'Series' },
-];
+export const BOOK_SORTS: { value: BookSort; label: string }[] = translated([
+  { value: 'added', label: N_('Newest') },
+  { value: 'read', label: N_('Last read') },
+  { value: 'title', label: N_('Title') },
+  { value: 'author', label: N_('Author') },
+  { value: 'series', label: N_('Series') },
+]);
 
 /** "Matt Dinniman", "A and B", "A, B and C". */
 export function names(list: string[]): string {
-  if (list.length <= 1) return list[0] ?? '';
-  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+  return andList(list);
 }
 
 /** "Dungeon Crawler Carl, book 8". */
 export function seriesLine(b: Pick<BookCard, 'series' | 'series_index'>): string | null {
   if (!b.series) return null;
-  return b.series_index !== null && b.series_index !== undefined ? `${b.series}, book ${b.series_index}` : b.series;
+  return b.series_index !== null && b.series_index !== undefined ? t('{series}, book {n}', { series: b.series, n: b.series_index }) : b.series;
 }
 
 /** What a book is in a word: Audiobook, EPUB, PDF, or its files' format. */
 export function formatLabel(b: Pick<BookCard, 'kind' | 'format'>): string {
-  if (b.kind === 'audiobook') return 'Audiobook';
-  return b.format ? b.format.toUpperCase() : 'Download only';
+  if (b.kind === 'audiobook') return t('Audiobook');
+  return b.format ? b.format.toUpperCase() : t('Download only');
 }
 
 /** The second line under a cover: the author, or how far the reader is. */
 export function bookSubtitle(b: BookCard): string {
   const p = b.progress;
-  if (p?.completed) return 'Finished';
+  if (p?.completed) return t('Finished');
   if (p && p.fraction > 0) {
-    if (b.kind === 'audiobook' && b.duration) return `${lengthText(b.duration * (1 - p.fraction))} left`;
-    return `${Math.round(p.fraction * 100)}% read`;
+    if (b.kind === 'audiobook' && b.duration) return t('{time} left', { time: lengthText(b.duration * (1 - p.fraction)) });
+    return t('{percent}% read', { percent: Math.round(p.fraction * 100) });
   }
   return names(b.authors) || formatLabel(b);
 }
@@ -107,7 +107,7 @@ export function lengthText(seconds: number | null | undefined): string | null {
   if (!seconds) return null;
   const h = Math.floor(seconds / 3600);
   const m = Math.round((seconds % 3600) / 60);
-  return h ? `${h} h${m ? ` ${m} min` : ''}` : `${Math.max(1, m)} min`;
+  return h ? (m ? t('{h} h {m} min', { h, m }) : t('{h} h', { h })) : t('{m} min', { m: Math.max(1, m) });
 }
 
 // ---------------------------------------------------------------- an audiobook's text (1.16.0)

@@ -32,7 +32,7 @@ function noisy(width: number, height: number): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
 }
 
-describe('smaller copies of covers and pages (1.24.0)', () => {
+describe('smaller copies of covers and pages (1.25.0)', () => {
   let r: Reader;
   let token: string;
   before(async () => {

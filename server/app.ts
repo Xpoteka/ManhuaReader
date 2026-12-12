@@ -46,6 +46,7 @@ import {
 } from './reading.ts';
 import { INDEXER_KEY, normalizeUrl, Scraper, type ScraperFound } from './scraper.ts';
 import { DEFAULT_URLS, services, SERVICES, STATUSES, type ServiceKey, type Status, type TrackerUrls } from './trackers.ts';
+import { isLanguage, languages, msg, requestLanguage, sayIn, tr } from './i18n.ts';
 
 export type AppOptions = {
   db: Db;
@@ -92,7 +93,7 @@ export type AppOptions = {
   mountInfo?: string;
   /** No console messages (the tests). */
   quiet?: boolean;
-  /** Smaller copies of covers and pages (1.24.0, shrink.ts); off: every picture as it is. Default on. */
+  /** Smaller copies of covers and pages (1.25.0, shrink.ts); off: every picture as it is. Default on. */
   shrink?: boolean;
   /** Make the covers' smaller copies ahead of time, after a start and a scan (off in the tests). */
   shrinkAhead?: boolean;
@@ -272,9 +273,9 @@ export function createApp(opts: AppOptions) {
       v = normalizeUrl(input);
       url = new URL(v);
     } catch {
-      throw new HttpError(400, `"${input.trim()}" isn't a web address. Use the address people open, like https://read.example.com.`);
+      throw new HttpError(400, msg('"{input}" isn\'t a web address. Use the address people open, like https://read.example.com.', { input: input.trim() }));
     }
-    if (!/^https?:$/.test(url.protocol)) throw new HttpError(400, 'The public address starts with https://');
+    if (!/^https?:$/.test(url.protocol)) throw new HttpError(400, msg('The public address starts with https://'));
     return v;
   }
 
@@ -333,7 +334,7 @@ export function createApp(opts: AppOptions) {
 
   router.post('/api/setup', 'open', async (ctx) => {
     const body = await readJson(ctx.req);
-    if (accounts.count()) throw new HttpError(409, 'There are accounts already. Sign in instead.');
+    if (accounts.count()) throw new HttpError(409, msg('There are accounts already. Sign in instead.'));
     if (!ctx.origin.home) {
       ensureSetupCode();
       const given = typeof body.setup_code === 'string' ? body.setup_code.trim().toLowerCase() : '';
@@ -342,8 +343,8 @@ export function createApp(opts: AppOptions) {
         throw new HttpError(
           403,
           given
-            ? 'Wrong setup code. It is in the ManhuaReader server log.'
-            : "Create the first account from your home network, or enter the setup code from the ManhuaReader server's log.",
+            ? msg('Wrong setup code. It is in the ManhuaReader server log.')
+            : msg('Create the first account from your home network, or enter the setup code from the ManhuaReader server\'s log.'),
           {},
           { setup_code_required: true },
         );
@@ -352,7 +353,7 @@ export function createApp(opts: AppOptions) {
     const user = await accounts.create({ username: body.username, password: body.password, role: 'admin', allow_adult: true });
     if (accounts.count() > 1) {
       accounts.remove(user.id); // two first admins at once: keep the other
-      throw new HttpError(409, 'There are accounts already. Sign in instead.');
+      throw new HttpError(409, msg('There are accounts already. Sign in instead.'));
     }
     setupCode = null;
     accounts.log('setup', { user, ip: ctx.ip, detail: ctx.origin.home ? 'home network' : 'setup code' });
@@ -368,27 +369,27 @@ export function createApp(opts: AppOptions) {
       throw new HttpError(
         429,
         s >= 60
-          ? `Too many wrong passwords. Try again in ${Math.max(1, Math.round(s / 60))} minute(s).`
-          : `Too many wrong passwords. Try again in ${s} second(s).`,
+          ? msg('Too many wrong passwords. Try again in {n} minutes.', { n: Math.max(1, Math.round(s / 60)) })
+          : msg('Too many wrong passwords. Try again in {n} seconds.', { n: s }),
         { 'Retry-After': String(s) },
       );
     }
-    if (!accounts.count()) throw new HttpError(409, 'Create the first account first.');
+    if (!accounts.count()) throw new HttpError(409, msg('Create the first account first.'));
     const user = await accounts.verify(name, String(body.password ?? ''));
     if (!user) {
       accounts.failed(ctx.ip, name);
       accounts.log('login_failed', { username: name.slice(0, 64), ip: ctx.ip, user: accounts.find(name) });
-      throw new HttpError(401, 'Wrong user name or password');
+      throw new HttpError(401, msg('Wrong user name or password'));
     }
     let twoFactor = false;
     if (user.two_factor) {
       const code = typeof body.code === 'string' ? body.code.trim() : '';
-      if (!code) throw new HttpError(401, 'Enter the code from your authenticator app', {}, { two_factor_required: true });
+      if (!code) throw new HttpError(401, msg('Enter the code from your authenticator app'), {}, { two_factor_required: true });
       const how = accounts.checkSecondFactor(user, code);
       if (!how) {
         accounts.failed(ctx.ip, name);
         accounts.log('login_failed', { user, ip: ctx.ip, detail: 'wrong two-step code' });
-        throw new HttpError(401, "That code doesn't match. Use the newest code, or a recovery code.", {}, { two_factor_required: true });
+        throw new HttpError(401, msg('That code doesn\'t match. Use the newest code, or a recovery code.'), {}, { two_factor_required: true });
       }
       twoFactor = true;
       if (how === 'recovery') accounts.log('recovery_code_used', { user, ip: ctx.ip, detail: `${accounts.recoveryCodesLeft(accounts.get(user.id)!)} left` });
@@ -424,6 +425,8 @@ export function createApp(opts: AppOptions) {
     /** Admin pages work from where this request came from (home network, or two-step sign-in). */
     admin_here: u.role === 'admin' && !!session && adminHere(session, home),
     home_network: home,
+    /** The language this reader chose for the apps (1.24.0); null: each device's own. */
+    language: u.language ?? null,
   });
   function bookCounts(u: User) {
     const list = books.all().filter((b) => !(b.adult && hides(u)));
@@ -438,8 +441,12 @@ export function createApp(opts: AppOptions) {
     const out: Record<string, unknown> = {};
     const show = bool(body.show_adult, 'show_adult');
     if (body.reset_show_adult === true || show !== undefined) {
-      if (show && !maySeeAdult(u)) throw new HttpError(403, 'An admin has not allowed 18+ series for this account');
+      if (show && !maySeeAdult(u)) throw new HttpError(403, msg('An admin has not allowed 18+ series for this account'));
       u = await accounts.update(u.id, { show_adult: body.reset_show_adult === true ? null : show });
+    }
+    if (body.language !== undefined) {
+      if (body.language !== null && !isLanguage(body.language)) throw new HttpError(400, `language is null or one of ${languages().join(', ')}`);
+      u = await accounts.update(u.id, { language: body.language });
     }
     const username = str(body.username, 'username', { optional: true });
     const password = str(body.password, 'password', { optional: true });
@@ -447,7 +454,7 @@ export function createApp(opts: AppOptions) {
       const ok = await accounts.verify(u.username, String(body.current_password ?? ''));
       if (!ok) {
         accounts.log('password_check_failed', { user: u, ip: ctx.ip });
-        throw new HttpError(400, 'The current password is wrong');
+        throw new HttpError(400, msg('The current password is wrong'));
       }
       const before = u.username;
       u = await accounts.update(u.id, { username: username || undefined, password: password || undefined });
@@ -466,7 +473,7 @@ export function createApp(opts: AppOptions) {
   router.get('/api/me/sessions', 'user', (ctx) => accounts.sessions(ctx.user.id).map((s) => ({ ...s, current: s.id === ctx.session.id })));
 
   router.delete('/api/me/sessions/:id', 'user', (ctx) => {
-    if (!accounts.endSessionById(ctx.user.id, ctx.params.id)) throw new HttpError(404, 'No such device');
+    if (!accounts.endSessionById(ctx.user.id, ctx.params.id)) throw new HttpError(404, msg('No such device'));
     accounts.log('signed_out_device', { user: ctx.user, ip: ctx.ip, detail: ctx.params.id === ctx.session.id ? 'this device' : null });
     return { ok: true };
   });
@@ -483,14 +490,14 @@ export function createApp(opts: AppOptions) {
     if (!ok) {
       accounts.failed(ctx.ip, ctx.user.username);
       accounts.log('password_check_failed', { user: ctx.user, ip: ctx.ip });
-      throw new HttpError(400, 'The current password is wrong');
+      throw new HttpError(400, msg('The current password is wrong'));
     }
   }
 
   /** Step 1: a new secret for the authenticator app (asks for the password again). */
   router.post('/api/me/two-factor', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
-    if (ctx.user.two_factor) throw new HttpError(409, 'Two-step sign-in is on already. Turn it off first to move it to another app.');
+    if (ctx.user.two_factor) throw new HttpError(409, msg('Two-step sign-in is on already. Turn it off first to move it to another app.'));
     await checkCurrentPassword(ctx, body.current_password);
     return accounts.startTwoFactor(ctx.user);
   });
@@ -507,9 +514,9 @@ export function createApp(opts: AppOptions) {
   /** Turns it off: needs the password and a code (or a recovery code). */
   router.post('/api/me/two-factor/disable', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
-    if (!ctx.user.two_factor) throw new HttpError(409, 'Two-step sign-in is off');
+    if (!ctx.user.two_factor) throw new HttpError(409, msg('Two-step sign-in is off'));
     await checkCurrentPassword(ctx, body.current_password);
-    if (!accounts.checkSecondFactor(ctx.user, String(body.code ?? ''))) throw new HttpError(400, "That code doesn't match");
+    if (!accounts.checkSecondFactor(ctx.user, String(body.code ?? ''))) throw new HttpError(400, msg('That code doesn\'t match'));
     accounts.disableTwoFactor(ctx.user.id);
     accounts.log('two_factor_off', { user: ctx.user, ip: ctx.ip });
     return meJson(accounts.get(ctx.user.id)!, { ...ctx.session, two_factor: false }, ctx.origin.home);
@@ -518,7 +525,7 @@ export function createApp(opts: AppOptions) {
   /** New recovery codes (the old ones stop working). */
   router.post('/api/me/two-factor/recovery-codes', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
-    if (!ctx.user.two_factor) throw new HttpError(409, 'Two-step sign-in is off');
+    if (!ctx.user.two_factor) throw new HttpError(409, msg('Two-step sign-in is off'));
     await checkCurrentPassword(ctx, body.current_password);
     const codes = accounts.newRecoveryCodes(ctx.user.id);
     accounts.log('recovery_codes_renewed', { user: ctx.user, ip: ctx.ip });
@@ -569,7 +576,7 @@ export function createApp(opts: AppOptions) {
   router.post('/api/users/:id/logout', 'admin', (ctx) => {
     const id = int(ctx.params.id, 'id');
     const u = accounts.get(id);
-    if (!u) throw new HttpError(404, 'No such user');
+    if (!u) throw new HttpError(404, msg('No such user'));
     accounts.endSessions(id, id === ctx.user.id ? ctx.token : null);
     accounts.log('user_signed_out', { user: ctx.user, ip: ctx.ip, detail: u.username });
     return { ok: true };
@@ -577,7 +584,7 @@ export function createApp(opts: AppOptions) {
 
   router.delete('/api/users/:id', 'admin', (ctx) => {
     const id = int(ctx.params.id, 'id');
-    if (id === ctx.user.id) throw new HttpError(400, "You can't remove yourself");
+    if (id === ctx.user.id) throw new HttpError(400, msg('You can\'t remove yourself'));
     const gone = accounts.get(id);
     accounts.remove(id); // their progress, library and sign-ins go with them
     accounts.log('user_removed', { user: ctx.user, ip: ctx.ip, detail: gone?.username ?? String(id) });
@@ -605,7 +612,7 @@ export function createApp(opts: AppOptions) {
       // checked below
     }
     if (!url || !/^https?:$/.test(url.protocol) || !url.host || !/^https?:\/\//i.test(v))
-      throw new HttpError(400, `"${v}" isn't a whole web address. Copy it from the site, like http://10.10.10.47:8788/api/lists/mal/callback.`);
+      throw new HttpError(400, msg('"{v}" isn\'t a whole web address. Copy it from the site, like http://10.10.10.47:8788/api/lists/mal/callback.', { v }));
     return v;
   }
 
@@ -679,7 +686,7 @@ export function createApp(opts: AppOptions) {
     const remote = str(body.admin_remote, 'admin_remote', { optional: true });
     if (remote !== undefined) {
       if (remote !== 'two_factor' && remote !== 'never') throw new HttpError(400, 'admin_remote: two_factor or never');
-      if (remote === 'two_factor' && !ctx.origin.home && !adminHere(ctx.session, false)) throw new HttpError(403, 'Change this from your home network');
+      if (remote === 'two_factor' && !ctx.origin.home && !adminHere(ctx.session, false)) throw new HttpError(403, msg('Change this from your home network'));
       settings.set('admin_remote', remote === 'never' ? 'never' : null);
     }
     for (const k of SERVICES) {
@@ -741,10 +748,10 @@ export function createApp(opts: AppOptions) {
     const asked = (ctx.url.searchParams.get('path') ?? '').trim();
     if (!asked) return { places: placeList, path: null, parent: null, folders: [], more: false };
     const path = resolve(asked);
-    if (!existsSync(path)) throw new HttpError(404, notMountedHelp(path, places));
+    if (!existsSync(path)) throw new HttpError(404, notMountedHelp(path, places, sayIn(requestLanguage(ctx.req))));
     if (!allowedPath(path, o) || !allowedPath(realPath(path), o))
-      throw new HttpError(400, `Only folders in ${places.join(' or ')} can be libraries: the folders mounted into ManhuaReader.`);
-    if (!statSync(path).isDirectory()) throw new HttpError(400, `${path} is a file, not a folder`);
+      throw new HttpError(400, msg('Only folders in {places} can be libraries: the folders mounted into ManhuaReader.', { places: places.join(', ') }));
+    if (!statSync(path).isDirectory()) throw new HttpError(400, msg('{path} is a file, not a folder', { path }));
     let listed: ReturnType<typeof listFolders>;
     try {
       listed = listFolders(path);
@@ -771,13 +778,14 @@ export function createApp(opts: AppOptions) {
     const path = str(body.path, 'path') ?? '';
     const kind = (str(body.kind, 'kind', { optional: true }) ?? 'comics') as LibraryKind;
     if (!LIBRARY_KINDS.includes(kind)) throw new HttpError(400, 'kind is comics or books');
-    if (!path.trim()) throw new HttpError(400, 'Choose a folder, or type it as ManhuaReader sees it, like /library.');
+    if (!path.trim()) throw new HttpError(400, msg('Choose a folder, or type it as ManhuaReader sees it, like /library.'));
     const resolved = resolve(path.trim());
     const o = folderOptions();
-    if (!existsSync(resolved)) throw new HttpError(400, notMountedHelp(resolved, folderPlaces(o)));
+    if (!existsSync(resolved)) throw new HttpError(400, notMountedHelp(resolved, folderPlaces(o), sayIn(requestLanguage(ctx.req))));
     if (!allowedPath(resolved, o) || !allowedPath(realPath(resolved), o)) {
       const places = folderPlaces(o);
-      throw new HttpError(400, `Libraries must be in ${places.join(' or ')}: the folders mounted into ManhuaReader. ${mountHow(resolved)}`);
+      const say = sayIn(requestLanguage(ctx.req));
+      throw new HttpError(400, `${say('Libraries must be in {places}: the folders mounted into ManhuaReader.', { places: places.join(', ') })} ${mountHow(resolved, say)}`);
     }
     accounts.log('library_added', { user: ctx.user, ip: ctx.ip, detail: resolved });
     try {
@@ -808,13 +816,13 @@ export function createApp(opts: AppOptions) {
 
   /** ManhuaScraper's download webhook (or anything else): scan the named folder now. */
   router.post('/api/library/changed', 'open', async (ctx) => {
-    if (!ctx.origin.home) throw new HttpError(403, 'Only from the home network');
+    if (!ctx.origin.home) throw new HttpError(403, msg('Only from the home network'));
     // Bearer <secret>, or HTTP Basic with the secret as the password (what Chaptarr's and Readarr's webhooks send)
     const auth = String(ctx.req.headers.authorization ?? '');
     const basic = /^basic\s+(.+)$/i.exec(auth);
     const basicPass = basic ? Buffer.from(basic[1], 'base64').toString('utf8').split(':').slice(1).join(':') : null;
     const given = ctx.token ?? basicPass ?? ctx.url.searchParams.get('secret');
-    if (!given || !sameSecret(given, hookSecret())) throw new HttpError(401, 'Wrong or missing secret (Settings › Library shows it)');
+    if (!given || !sameSecret(given, hookSecret())) throw new HttpError(401, msg('Wrong or missing secret (Settings › Library shows it)'));
     const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
     // Chaptarr / Readarr send {eventType, book, author, bookFiles…}: their books are in book libraries
     if (typeof body.eventType === 'string' || basicPass !== null || !library.comicLibraries().length) {
@@ -886,7 +894,7 @@ export function createApp(opts: AppOptions) {
   router.get('/api/series/:id/match', 'admin', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const s = library.seriesById(id);
-    if (!s) throw new HttpError(404, 'Series not found');
+    if (!s) throw new HttpError(404, msg('Series not found'));
     const row = metadata.row(id);
     const q = (ctx.url.searchParams.get('q') ?? '').trim() || s.title;
     let candidates: Awaited<ReturnType<typeof metadata.search>> = [];
@@ -910,7 +918,7 @@ export function createApp(opts: AppOptions) {
 
   router.put('/api/series/:id/match', 'admin', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    if (!library.seriesById(id)) throw new HttpError(404, 'Series not found');
+    if (!library.seriesById(id)) throw new HttpError(404, msg('Series not found'));
     const body = await readJson(ctx.req);
     if (body.auto === true) await metadata.setMatch(id, 'auto');
     else if (body.none === true) await metadata.setMatch(id, 'none');
@@ -930,7 +938,7 @@ export function createApp(opts: AppOptions) {
 
   router.put('/api/series/:id/adult', 'admin', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    if (!library.seriesById(id)) throw new HttpError(404, 'Series not found');
+    if (!library.seriesById(id)) throw new HttpError(404, msg('Series not found'));
     const body = await readJson(ctx.req);
     const v = body.adult === null ? null : bool(body.adult, 'adult');
     metadata.setAdult(id, v ?? null);
@@ -969,7 +977,7 @@ export function createApp(opts: AppOptions) {
 
   function seriesOr404(user: User, id: number): Series {
     const s = library.seriesById(id);
-    if (!s || (s.adult && hides(user))) throw new HttpError(404, 'Series not found');
+    if (!s || (s.adult && hides(user))) throw new HttpError(404, msg('Series not found'));
     return s;
   }
 
@@ -1020,7 +1028,7 @@ export function createApp(opts: AppOptions) {
       size = (await stat(kept.path)).size;
     } catch {
       metadata.art.forget(kept); // the file was taken away: fetched again the next time
-      throw new HttpError(404, 'No such picture');
+      throw new HttpError(404, msg('No such picture'));
     }
     ctx.res.writeHead(200, { 'Content-Type': kept.type, 'Content-Length': size, 'Cache-Control': cache, ETag: etag });
     if (ctx.req.method === 'HEAD') ctx.res.end();
@@ -1117,7 +1125,7 @@ export function createApp(opts: AppOptions) {
   function personOr404(user: User, id: number) {
     const r = people.row(id);
     const sees = seesSeries(user);
-    if (!r || !people.credits(id).some((c) => sees(c.series_id))) throw new HttpError(404, 'Nobody by that id');
+    if (!r || !people.credits(id).some((c) => sees(c.series_id))) throw new HttpError(404, msg('Nobody by that id'));
     return r;
   }
 
@@ -1237,16 +1245,16 @@ export function createApp(opts: AppOptions) {
     const id = int(ctx.params.id, 'id');
     personOr404(ctx.user, id);
     const img = await people.image(id, 'picture', sizeOf(ctx));
-    if (!img) throw new HttpError(404, 'No picture');
+    if (!img) throw new HttpError(404, msg('No picture'));
     return sendKept(ctx, img);
   });
 
   router.get('/api/people/:id/art/:name', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    if (!/^work-\d{1,3}$/.test(ctx.params.name)) throw new HttpError(404, 'No such picture');
+    if (!/^work-\d{1,3}$/.test(ctx.params.name)) throw new HttpError(404, msg('No such picture'));
     personOr404(ctx.user, id);
     const img = await people.image(id, ctx.params.name, sizeOf(ctx));
-    if (!img) throw new HttpError(404, 'No such picture');
+    if (!img) throw new HttpError(404, msg('No such picture'));
     return sendKept(ctx, img);
   });
 
@@ -1411,16 +1419,16 @@ export function createApp(opts: AppOptions) {
     const id = int(ctx.params.id, 'id');
     seriesOr404(ctx.user, id);
     const cache = 'private, max-age=3600';
-    // a smaller copy (1.24.0): `?size=s|m|l`, 100, 230 or 480 pixels wide
+    // a smaller copy (1.25.0): `?size=s|m|l`, 100, 230 or 480 pixels wide
     const size = ctx.url.searchParams.get('size');
     if (size === 's' || size === 'm' || size === 'l') {
       const src = coverSource(id);
-      if (!src) throw new HttpError(404, 'No cover yet');
+      if (!src) throw new HttpError(404, msg('No cover yet'));
       const got = await shrinker.get(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read, 'cover');
       if (got !== 'original') return sendFile(ctx, got.path, got.type, got.size, cache, `"c${id}-${size}-${got.key}"`);
     }
     const c = library.cover(id);
-    if (!c) throw new HttpError(404, 'No cover yet');
+    if (!c) throw new HttpError(404, msg('No cover yet'));
     if ('path' in c) {
       const st = statSync(c.path);
       const etag = `"c${id}-${st.size}-${Math.floor(st.mtimeMs)}"`;
@@ -1435,10 +1443,10 @@ export function createApp(opts: AppOptions) {
 
   router.get('/api/series/:id/art/:name', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
-    if (!/^(banner|poster|(character|staff|relation)-\d{1,3})$/.test(ctx.params.name)) throw new HttpError(404, 'No such picture');
+    if (!/^(banner|poster|(character|staff|relation)-\d{1,3})$/.test(ctx.params.name)) throw new HttpError(404, msg('No such picture'));
     seriesOr404(ctx.user, id);
     const img = await metadata.image(id, ctx.params.name, sizeOf(ctx));
-    if (!img) throw new HttpError(404, 'No such picture');
+    if (!img) throw new HttpError(404, msg('No such picture'));
     return sendKept(ctx, img);
   });
 
@@ -1670,7 +1678,7 @@ export function createApp(opts: AppOptions) {
    */
   router.get('/api/discover', 'user', async (ctx) => {
     const q = (ctx.url.searchParams.get('q') ?? '').trim();
-    if (q.length < 2) throw new HttpError(400, 'Type at least two letters');
+    if (q.length < 2) throw new HttpError(400, msg('Type at least two letters'));
     const hide = hides(ctx.user);
     const all = ctx.url.searchParams.get('sources') === 'all';
     if (!all) {
@@ -1679,7 +1687,7 @@ export function createApp(opts: AppOptions) {
       const asked = seriesAsks();
       return found.filter((f) => !(hide && f.adult)).map((f) => foundJson(f, ctx.user, look, asked));
     }
-    if (!scraper.configured) throw new HttpError(503, 'Asking for series needs ManhuaScraper. An admin can connect it in Settings.');
+    if (!scraper.configured) throw new HttpError(503, msg('Asking for series needs ManhuaScraper. An admin can connect it in Settings.'));
     let sites: { key: string; name: string }[] | null = null;
     try {
       sites = await scraper.indexers();
@@ -1718,16 +1726,16 @@ export function createApp(opts: AppOptions) {
   router.get('/api/discover/cover', 'media', async (ctx) => {
     const indexer = ctx.url.searchParams.get('indexer') ?? '';
     const url = ctx.url.searchParams.get('url') ?? '';
-    if (!INDEXER_KEY.test(indexer) || !/^https:\/\/[^\s]{1,900}$/i.test(url) || !scraper.configured) throw new HttpError(404, 'No such picture');
+    if (!INDEXER_KEY.test(indexer) || !/^https:\/\/[^\s]{1,900}$/i.test(url) || !scraper.configured) throw new HttpError(404, msg('No such picture'));
     const pic = await scraper.image(indexer, url);
     return sendBytes(ctx, pic.data, pic.type, 'private, max-age=604800');
   });
 
   /** Search Chaptarr for a book or audiobook to ask for (1.8.0); says what is here or asked for already. */
   router.get('/api/discover/books', 'user', async (ctx) => {
-    if (!chaptarr.configured) throw new HttpError(503, 'Asking for books needs Chaptarr. An admin can connect it in Settings.');
+    if (!chaptarr.configured) throw new HttpError(503, msg('Asking for books needs Chaptarr. An admin can connect it in Settings.'));
     const q = (ctx.url.searchParams.get('q') ?? '').trim();
-    if (q.length < 2) throw new HttpError(400, 'Type at least two letters');
+    if (q.length < 2) throw new HttpError(400, msg('Type at least two letters'));
     const kind = ctx.url.searchParams.get('kind') === 'audiobook' ? 'audiobook' : 'ebook';
     const found = await chaptarr.lookup(q);
     const asked = new Map((db.prepare('SELECT * FROM requests WHERE indexer = ?').all(`chaptarr-${kind}`) as RequestRow[]).map((r) => [r.indexer_id, r]));
@@ -1775,19 +1783,21 @@ export function createApp(opts: AppOptions) {
     // a series: any metadata site ManhuaScraper uses (it says no itself to one it doesn't know)
     if (!forBooks && (!INDEXER_KEY.test(indexer) || indexer.startsWith('chaptarr')))
       throw new HttpError(400, 'indexer is a metadata site of ManhuaScraper (mangaupdates, mangadex, …), chaptarr-ebook or chaptarr-audiobook');
-    if (forBooks && !chaptarr.configured) throw new HttpError(503, 'Asking for books needs Chaptarr. An admin can connect it in Settings.');
-    if (!forBooks && !scraper.configured) throw new HttpError(503, 'Requests need ManhuaScraper. An admin can connect it in Settings.');
+    if (forBooks && !chaptarr.configured) throw new HttpError(503, msg('Asking for books needs Chaptarr. An admin can connect it in Settings.'));
+    if (!forBooks && !scraper.configured) throw new HttpError(503, msg('Requests need ManhuaScraper. An admin can connect it in Settings.'));
     const indexerId = String(body.indexer_id ?? '').trim();
     if (!(forBooks ? /^[\w:.-]{1,100}$/ : /^[\w-]{1,64}$/).test(indexerId)) throw new HttpError(400, 'indexer_id is missing');
     const title = (str(body.title, 'title') ?? '').trim().slice(0, 300);
     if (!title) throw new HttpError(400, 'title is missing');
     const adult = bool(body.adult, 'adult') ?? false;
-    if (adult && !maySeeAdult(ctx.user)) throw new HttpError(403, 'This account can not ask for 18+ series');
+    if (adult && !maySeeAdult(ctx.user)) throw new HttpError(403, msg('This account can not ask for 18+ series'));
     const text = (v: unknown, n: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
     const old = db.prepare('SELECT * FROM requests WHERE indexer = ? AND indexer_id = ?').get(indexer, indexerId) as RequestRow | undefined;
     if (old && old.status !== 'denied') {
       const what = forBooks ? (indexer === 'chaptarr-audiobook' ? 'audiobook' : 'book') : 'series';
-      throw new HttpError(409, old.status === 'approved' ? `This ${what} was added already` : `Someone asked for this ${what} already`);
+      throw new HttpError(409, old.status === 'approved'
+            ? msg(what === 'series' ? 'This series was added already' : what === 'book' ? 'This book was added already' : 'This audiobook was added already')
+            : msg(what === 'series' ? 'Someone asked for this series already' : what === 'book' ? 'Someone asked for this book already' : 'Someone asked for this audiobook already'));
     }
     if (old) db.prepare('DELETE FROM requests WHERE id = ?').run(old.id); // asked again after a no
     const res = db
@@ -1824,7 +1834,7 @@ export function createApp(opts: AppOptions) {
   router.put('/api/requests/:id', 'admin', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(id) as RequestRow | undefined;
-    if (!r) throw new HttpError(404, 'Request not found');
+    if (!r) throw new HttpError(404, msg('Request not found'));
     const body = await readJson(ctx.req);
     const note = typeof body.note === 'string' ? body.note.trim().slice(0, 500) || null : undefined;
     if (body.status === 'approved') {
@@ -1839,8 +1849,8 @@ export function createApp(opts: AppOptions) {
   router.delete('/api/requests/:id', 'user', (ctx) => {
     const id = int(ctx.params.id, 'id');
     const r = db.prepare('SELECT * FROM requests WHERE id = ?').get(id) as RequestRow | undefined;
-    if (!r || (r.user_id !== ctx.user.id && ctx.user.role !== 'admin')) throw new HttpError(404, 'Request not found');
-    if (r.status === 'approved' && ctx.user.role !== 'admin') throw new HttpError(400, 'It was added already');
+    if (!r || (r.user_id !== ctx.user.id && ctx.user.role !== 'admin')) throw new HttpError(404, msg('Request not found'));
+    if (r.status === 'approved' && ctx.user.role !== 'admin') throw new HttpError(400, msg('It was added already'));
     db.prepare('DELETE FROM requests WHERE id = ?').run(id);
     return { ok: true };
   });
@@ -1998,7 +2008,7 @@ export function createApp(opts: AppOptions) {
     const raw = ctx.url.searchParams.get('today') ?? '';
     const today = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : new Date().toISOString().slice(0, 10);
     const { touches, signals } = forYouTouches(ctx.user);
-    return forYou({ items: forYouItems(ctx.user), touches, signals, moods: moodsFor(ctx.user), today, limit });
+    return forYou({ items: forYouItems(ctx.user), touches, signals, moods: moodsFor(ctx.user), today, limit, say: sayIn(requestLanguage(ctx.req)) });
   });
 
   /**
@@ -2042,7 +2052,7 @@ export function createApp(opts: AppOptions) {
   /** The linked account an address means; 404 when the site isn't linked. */
   const linkOf = (ctx: Ctx): TrackerRow => {
     const { key, link } = lists.resolve(ctx.user.id, ctx.params.service);
-    if (!link) throw new HttpError(404, `${lists.services[key].name} isn't linked`);
+    if (!link) throw new HttpError(404, msg('{name} isn\'t linked', { name: lists.services[key].name }));
     return link;
   };
   /** `?accounts=1`: every linked account (1.19.0 apps); without it, one row per site as before. */
@@ -2117,7 +2127,7 @@ export function createApp(opts: AppOptions) {
     const k = lists.resolve(ctx.user.id, ctx.params.service).key;
     const body = await readJson(ctx.req);
     if (!publicBase(ctx.req) && !lists.registered(k))
-      throw new HttpError(400, 'An admin has to save the public address first (Settings › Admin › Security), or the redirect URL registered on the site.');
+      throw new HttpError(400, msg('An admin has to save the public address first (Settings › Admin › Security), or the redirect URL registered on the site.'));
     return lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true, contentIn(body.content));
   });
 
@@ -2140,25 +2150,31 @@ export function createApp(opts: AppOptions) {
     let web = false;
     let back = '';
     const pending = q.get('state') ?? '';
+    // the browser's language: the reader's choice in the app isn't known here
+    const lang = requestLanguage(ctx.req);
+    const say = sayIn(lang);
     try {
       if (q.get('error'))
         throw new HttpError(
           400,
-          q.get('error') === 'access_denied' ? `You didn't allow ManhuaReader on ${name}.` : `${name} said: ${q.get('error_description') ?? q.get('error')}`,
+          q.get('error') === 'access_denied' ? msg("You didn't allow ManhuaReader on {name}.", { name }) : msg('{name} said: {error}', { name, error: q.get('error_description') ?? q.get('error') }),
         );
       const code = q.get('code');
-      if (!code) throw new HttpError(400, `${name} sent no code back.`);
+      if (!code) throw new HttpError(400, msg('{name} sent no code back.', { name }));
       const done = await lists.finish(k, code, pending);
       web = done.web;
       ok = true;
       back = `&account=${encodeURIComponent(done.account.name)}${done.again ? '&again=1' : ''}`;
-      title = done.again ? `${done.account.name} was linked already` : `${name} is linked`;
+      title = done.again ? say('{account} was linked already', { account: done.account.name }) : say('{name} is linked', { name });
       text = done.again
-        ? `You are signed in to ${name} as ${done.account.name}, which ManhuaReader already has. To link another account, sign out on ${name}, sign in as the other one, then link again from ManhuaReader.`
-        : `Signed in as ${done.account.name}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.`;
+        ? say(
+            'You are signed in to {name} as {account}, which ManhuaReader already has. To link another account, sign out on {name}, sign in as the other one, then link again from ManhuaReader.',
+            { name, account: done.account.name },
+          )
+        : say('Signed in as {account}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.', { account: done.account.name });
     } catch (e) {
-      title = `${name} isn't linked`;
-      text = e instanceof HttpError ? e.message : 'Something went wrong. Try again from ManhuaReader.';
+      title = say("{name} isn't linked", { name });
+      text = e instanceof HttpError ? e.text(ctx.req) : say('Something went wrong. Try again from ManhuaReader.');
       if (!(e instanceof HttpError)) console.error(e);
     }
     if (web) {
@@ -2167,10 +2183,10 @@ export function createApp(opts: AppOptions) {
       return HANDLED;
     }
     const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+    const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <style>body{font:16px/1.5 system-ui,sans-serif;background:#f4efe6;color:#1d1b18;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
 main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381c' : '#6b6359'};font-size:28px}a{color:#d3381c}</style></head>
-<body><main><div class="mark">${ok ? '●' : '○'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="manhuareader://settings">Open ManhuaReader</a> · <a href="/settings">Open it here</a></p></main></body></html>`;
+<body><main><div class="mark">${ok ? '●' : '○'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="manhuareader://settings">${esc(say('Open ManhuaReader'))}</a> · <a href="/settings">${esc(say('Open it here'))}</a></p></main></body></html>`;
     ctx.res.writeHead(ok ? 200 : 400, {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -2270,7 +2286,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
 
   function chapterOr404(user: User, id: number) {
     const c = library.chapter(id);
-    if (!c || (c.adult && hides(user))) throw new HttpError(404, 'Chapter not found');
+    if (!c || (c.adult && hides(user))) throw new HttpError(404, msg('Chapter not found'));
     return c;
   }
 
@@ -2297,10 +2313,10 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     const id = int(ctx.params.id, 'id');
     const index = int(ctx.params.index, 'index', { min: 0 });
     const s = library.seriesOfChapter(id);
-    if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, 'Chapter not found');
+    if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
     const v = ctx.url.searchParams.get('v') ?? '';
     const cache = 'private, max-age=2592000, immutable';
-    // a narrower or lighter copy (1.24.0): `?w=` the pixels the phone shows it at, `&lite=1` on slow connections
+    // a narrower or lighter copy (1.25.0): `?w=` the pixels the phone shows it at, `&lite=1` on slow connections
     const w = Number(ctx.url.searchParams.get('w')) || 0;
     const lite = ctx.url.searchParams.get('lite') === '1';
     if (w > 0 || lite) {
@@ -2308,7 +2324,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       const shrunkTag = `"p${id}-${index}-${v}-${want.width}-${want.quality}"`;
       if (ctx.req.headers['if-none-match'] === shrunkTag) return sendBytes(ctx, Buffer.alloc(0), 'image/webp', cache, shrunkTag);
       const name = library.pageName(id, index);
-      if (!name) throw new HttpError(404, 'No such page');
+      if (!name) throw new HttpError(404, msg('No such page'));
       const source = (i: number) => () => library.page(id, i)?.data ?? null;
       // a phone loading it ahead says so (Purpose: prefetch): the pages being looked at go first
       const ahead = /prefetch/i.test(String(ctx.req.headers['purpose'] ?? ctx.req.headers['sec-purpose'] ?? ''));
@@ -2328,9 +2344,9 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
       page = library.page(id, index);
     } catch (e) {
       console.error(`Chapter ${id}, page ${index}:`, (e as Error).message);
-      throw new HttpError(500, "Can't read this chapter's file. The server log has the details.");
+      throw new HttpError(500, msg('Can\'t read this chapter\'s file. The server log has the details.'));
     }
-    if (!page) throw new HttpError(404, 'No such page');
+    if (!page) throw new HttpError(404, msg('No such page'));
     return sendBytes(ctx, page.data, imageType(page.name), cache, etag);
   });
 
@@ -2338,7 +2354,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     const id = int(ctx.params.id, 'id');
     chapterOr404(ctx.user, id);
     const path = library.chapterFile(id);
-    if (!path) throw new HttpError(404, 'This chapter is a folder of images, not one file');
+    if (!path) throw new HttpError(404, msg('This chapter is a folder of images, not one file'));
     const st = statSync(path);
     ctx.res.writeHead(200, {
       'Content-Type': 'application/vnd.comicbook+zip',
@@ -2354,7 +2370,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     const id = int(ctx.params.id, 'id');
     const body = await readJson(ctx.req);
     const series = library.seriesOfChapter(id);
-    if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, 'Chapter not found');
+    if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
     const chapter = series.chapter_list.find((c) => c.id === id)!;
     const page = int(body.page as number, 'page', { min: 0, fallback: 0 });
     const pages = body.pages === null || body.pages === undefined ? chapter.pages : int(body.pages as number, 'pages', { min: 1 });
@@ -2383,7 +2399,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     if (body.series_id !== undefined && body.series_id !== null) {
       const sid = int(body.series_id as number, 'series_id');
       const s = series.find((x) => x.id === sid);
-      if (!s) throw new HttpError(404, 'Series not found');
+      if (!s) throw new HttpError(404, msg('Series not found'));
       const upTo = typeof body.up_to === 'number' ? body.up_to : null;
       for (const c of s.chapter_list) if (upTo === null || c.number <= upTo) ids.add(c.id);
     }
@@ -2466,7 +2482,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     }
     try {
       const found = router.match(req.method ?? 'GET', url.pathname);
-      if (!found) throw new HttpError(404, 'Not found');
+      if (!found) throw new HttpError(404, msg('Not found'));
       if ('allowed' in found) throw new HttpError(405, 'Method not allowed', { Allow: found.allowed.join(', ') });
       const access = found.route.access;
       const { bearer, query } = requestTokens(req, url);
@@ -2480,15 +2496,15 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
           if (Accounts.isMediaToken(query)) session = accounts.mediaSession(query);
           else if (origin.home) session = accounts.session(query, origin.ip);
         }
-        if (!session) throw new HttpError(401, accounts.count() ? 'Sign in first' : 'Create the first account first');
+        if (!session) throw new HttpError(401, accounts.count() ? msg('Sign in first') : msg('Create the first account first'));
         if (access === 'admin') {
-          if (session.user.role !== 'admin') throw new HttpError(403, 'Only admins can do that');
+          if (session.user.role !== 'admin') throw new HttpError(403, msg('Only admins can do that'));
           if (!adminHere(session, origin.home))
             throw new HttpError(
               403,
               adminRemote() === 'never'
-                ? 'Admin pages only work from your home network.'
-                : 'Admin pages from outside your home network need two-step sign-in: turn it on in Settings › Account on this device, or sign in again with a code.',
+                ? msg('Admin pages only work from your home network.')
+                : msg('Admin pages from outside your home network need two-step sign-in: turn it on in Settings › Account on this device, or sign in again with a code.'),
               {},
               { admin_needs: adminRemote() === 'never' ? 'home' : 'two_factor' },
             );
@@ -2504,9 +2520,9 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
         res.destroy();
         return;
       }
-      if (e instanceof HttpError) return sendJson(res, e.status, { detail: e.message, ...e.extra }, e.headers);
+      if (e instanceof HttpError) return sendJson(res, e.status, { detail: e.text(req), ...e.extra }, e.headers);
       console.error(e);
-      sendJson(res, 500, { detail: 'Something went wrong on the ManhuaReader server' });
+      sendJson(res, 500, { detail: tr(requestLanguage(req), 'Something went wrong on the ManhuaReader server') });
     }
   }
 

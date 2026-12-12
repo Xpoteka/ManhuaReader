@@ -10,7 +10,7 @@ describe('which copy of a picture to load', () => {
   it('reads the sizes a path offers', () => {
     expect(sizesOf(poster)).toBe('ms');
     expect(sizesOf(face)).toBe('s');
-    expect(sizesOf(plain)).toBe('lms'); // a series' own cover: the server makes three sizes (1.24.0)
+    expect(sizesOf(plain)).toBe('lms'); // a series' own cover: the server makes three sizes (1.25.0)
     expect(sizesOf(other)).toBe('');
     expect(sizesOf('/api/series/3/cover?size=s')).toBe('');
     expect(sizesOf('/api/x?sizes=m')).toBe('m');
@@ -42,7 +42,7 @@ describe('which copy of a picture to load', () => {
     expect(pickSize(poster, 60, 8)).toEqual({ size: 'm', first: 's' }); // and no screen counts as more than three
   });
 
-  it("picks a size of a series' own cover, also the large one for a tile (1.24.0)", () => {
+  it("picks a size of a series' own cover, also the large one for a tile (1.25.0)", () => {
     expect(pickSize(plain, 52, 3)).toEqual({ size: 's', first: null });
     expect(pickSize(plain, 70, 3)).toEqual({ size: 'm', first: 's' });
     expect(pickSize(plain, 110, 3)).toEqual({ size: 'l', first: 's' });

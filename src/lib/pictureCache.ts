@@ -1,7 +1,7 @@
 /**
- * What the app keeps of the pictures it loads, on Android and iOS (1.24.0).
+ * What the app keeps of the pictures it loads, on Android and iOS (1.25.0).
  *
- * The apps keep covers and pages on the phone so they show at once the next time. Before 1.24.0 that
+ * The apps keep covers and pages on the phone so they show at once the next time. Before 1.25.0 that
  * had no end on iPhones (the picture library's cache there has no size limit, only an age of a week), and
  * every page of every chapter read stayed: a week of reading was gigabytes. Now:
  *
@@ -50,7 +50,7 @@ const VERSION_KEY = 'manhuareader.pictureCacheVersion';
 
 let started = false;
 /**
- * Sets the ceiling (once, when the app starts). The first start of 1.24.0 also empties what earlier
+ * Sets the ceiling (once, when the app starts). The first start of 1.25.0 also empties what earlier
  * versions kept without end (every page read, pages loaded ahead kept twice): that is most of the space,
  * and the covers come back on their own, smaller.
  */

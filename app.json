@@ -2,7 +2,7 @@
   "expo": {
     "name": "ManhuaReader",
     "slug": "manhuareader",
-    "version": "1.24.0",
+    "version": "1.25.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "manhuareader",
@@ -55,7 +55,8 @@
           "android": { "usesCleartextTraffic": true }
         }
       ],
-      ["expo-audio", { "enableBackgroundPlayback": true, "microphonePermission": false, "recordAudioAndroid": false }]
+      ["expo-audio", { "enableBackgroundPlayback": true, "microphonePermission": false, "recordAudioAndroid": false }],
+      "expo-localization"
     ],
     "experiments": {
       "typedRoutes": true,

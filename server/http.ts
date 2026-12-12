@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { gzipSync } from 'node:zlib';
 
 import type { Session, User } from './auth.ts';
+import { chapterWords, type Msg, requestLanguage, tr } from './i18n.ts';
 import type { Origin } from './net.ts';
 
 export class HttpError extends Error {
@@ -10,11 +11,19 @@ export class HttpError extends Error {
   headers: Record<string, string>;
   /** More fields for the JSON answer, next to `detail`. */
   extra: Record<string, unknown>;
-  constructor(status: number, message: string, headers: Record<string, string> = {}, extra: Record<string, unknown> = {}) {
-    super(message);
+  /** A message to say in the reader's language (`msg()`); `message` is its English. */
+  said: Msg | null;
+  constructor(status: number, message: string | Msg, headers: Record<string, string> = {}, extra: Record<string, unknown> = {}) {
+    super(typeof message === 'string' ? message : tr('en', message.key, message.vars));
+    this.said = typeof message === 'string' ? null : message;
     this.status = status;
     this.headers = headers;
     this.extra = extra;
+  }
+
+  /** The message in the language of the request (1.24.0). */
+  text(req: IncomingMessage | undefined): string {
+    return this.said ? tr(requestLanguage(req), this.said.key, this.said.vars) : this.message;
   }
 }
 
@@ -111,7 +120,9 @@ export async function readJson(req: IncomingMessage, limit = 4 * 1024 * 1024): P
 }
 
 export function sendJson(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}): void {
-  let body: string | Buffer = data === undefined ? '' : JSON.stringify(data);
+  // chapter labels ("Chapter 12") in the reader's language (1.24.0)
+  const words = data === undefined ? undefined : chapterWords(requestLanguage(res.req));
+  let body: string | Buffer = data === undefined ? '' : JSON.stringify(data, words as Parameters<typeof JSON.stringify>[1]);
   const extra: Record<string, string> = {};
   // big answers (the library with tags, a person's works) go gzipped to apps that take it
   if (body.length > 2048 && /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] ?? ''))) {

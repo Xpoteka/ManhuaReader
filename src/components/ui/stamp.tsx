@@ -3,6 +3,7 @@ import { View } from 'react-native';
 import { cn } from '@/lib/utils';
 
 import { Text } from './text';
+import { tn } from '@/lib/i18n';
 
 const SIZES = {
   sm: { box: 'h-5 min-w-5 px-[5px]', text: 'text-[10px] leading-[14px]' },
@@ -29,7 +30,7 @@ export function Stamp({
   return (
     <View
       testID={testID}
-      accessibilityLabel={label ?? `${count} unread`}
+      accessibilityLabel={label ?? tn('{n} unread', count)}
       className={cn('-rotate-6 items-center justify-center rounded-full border-2 border-background bg-seal', s.box, className)}>
       <Text variant="stamp" className={cn('text-seal-foreground', s.text)}>
         {count > 999 ? '999+' : count}

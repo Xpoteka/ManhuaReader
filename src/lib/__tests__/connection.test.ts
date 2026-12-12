@@ -3,7 +3,7 @@ import { pageVariant, withVariant } from '../pageSource';
 
 jest.mock('expo-network', () => ({ getNetworkStateAsync: jest.fn(() => Promise.resolve({})), addNetworkStateListener: jest.fn(), NetworkStateType: { CELLULAR: 'CELLULAR' } }));
 
-describe('picture quality follows the connection (1.24.0)', () => {
+describe('picture quality follows the connection (1.25.0)', () => {
   beforeEach(resetConnection);
 
   it('stays full on a fast connection and loads more ahead', () => {

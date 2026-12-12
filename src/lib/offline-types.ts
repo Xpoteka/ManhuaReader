@@ -1,3 +1,4 @@
+import { t } from './i18n';
 export type OfflineEntry = {
   chapterId: number;
   seriesId: number;
@@ -29,10 +30,10 @@ export function groupBySeries(index: OfflineIndex): { seriesId: number; seriesTi
 }
 
 export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(0)} KB`;
-  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
-  return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  if (n < 1024) return t('{n} B', { n });
+  if (n < 1024 ** 2) return t('{n} KB', { n: (n / 1024).toFixed(0) });
+  if (n < 1024 ** 3) return t('{n} MB', { n: (n / 1024 ** 2).toFixed(1) });
+  return t('{n} GB', { n: (n / 1024 ** 3).toFixed(2) });
 }
 
 /** Runs `work` on every item, at most `limit` at a time. Stops at the first error or abort. */
@@ -41,7 +42,7 @@ export async function pool<T>(items: T[], limit: number, work: (item: T, i: numb
   let failed: unknown = null;
   async function worker() {
     while (next < items.length && failed === null) {
-      if (signal?.aborted) throw new Error('Cancelled');
+      if (signal?.aborted) throw new Error(t('Cancelled'));
       const i = next++;
       try {
         await work(items[i], i);

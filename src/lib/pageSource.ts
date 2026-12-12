@@ -1,5 +1,5 @@
 /**
- * Which copy of a chapter's page to load, and how (1.24.0).
+ * Which copy of a chapter's page to load, and how (1.25.0).
  *
  * - 'normal' (a good connection): the server's WebP copy as wide as the screen shows it. It looks the
  *   same as the scan at a fifth of its bytes or less (an 800 x 9,000 webtoon page: 1.7 MB as a JPEG,
@@ -10,7 +10,7 @@
  * Widths come in the server's few steps (shrink.ts), so phones share its copies.
  *
  * The apps send the sign-in in a header, so a page is kept on the phone under its plain address: the
- * page the reader loads ahead and the page it shows are one and the same (before 1.24.0 the one loaded
+ * page the reader loads ahead and the page it shows are one and the same (before 1.25.0 the one loaded
  * ahead carried the picture token in its address and was kept a second time, and again the next day).
  */
 import { Platform } from 'react-native';

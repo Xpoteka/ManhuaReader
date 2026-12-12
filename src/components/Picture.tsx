@@ -62,7 +62,7 @@ export const Picture = memo(function Picture({
   onGone?: () => void;
 }) {
   const { client } = useSession();
-  // on mobile data or a slow connection (1.24.0) a copy sharp at two pixels a point is enough
+  // on mobile data or a slow connection (1.25.0) a copy sharp at two pixels a point is enough
   const scale = lite() ? Math.min(PixelRatio.get(), 2) : PixelRatio.get();
   const pick = local ? { size: null, first: null } : pickSize(path, width, scale);
   const source = local ? { uri: local, cacheKey: local } : client ? client.picture(path, pick.size) : null;

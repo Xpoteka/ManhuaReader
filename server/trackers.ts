@@ -10,6 +10,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 
 import { HttpError } from './http.ts';
+import { msg } from './i18n.ts';
 
 export type ServiceKey = 'anilist' | 'mal';
 export const SERVICES: ServiceKey[] = ['anilist', 'mal'];
@@ -97,7 +98,7 @@ async function call(url: string, init: RequestInit & { what: string; keep401?: b
     try {
       res = await fetch(url, { ...init, signal: AbortSignal.timeout(30_000), redirect: 'error' });
     } catch {
-      throw new HttpError(502, `Can't reach ${init.what}`);
+      throw new HttpError(502, msg('Can\'t reach {what}', { what: init.what }));
     }
     if (res.status === 401 && !init.keep401) throw new Unauthorized(`${init.what} refused the sign-in`);
     // AniList allows 30 to 90 calls a minute: wait as long as it says, once or twice.
@@ -194,8 +195,8 @@ export function anilist(urls: TrackerUrls): Service {
     if (body?.errors?.some((e) => e.status === 401 || /invalid token|unauthorized/i.test(e.message ?? '')))
       throw new Unauthorized('AniList refused the sign-in');
     if (!res.ok || !body?.data) {
-      const msg = body?.errors?.[0]?.message;
-      if (msg) throw new HttpError(502, `AniList: ${msg}`);
+      const said = body?.errors?.[0]?.message;
+      if (said) throw new HttpError(502, msg('AniList: {said}', { said }));
       throw await failure(res, 'AniList');
     }
     return body.data;
@@ -360,7 +361,7 @@ export function myanimelist(urls: TrackerUrls): Service {
       body,
       signal: AbortSignal.timeout(30_000),
     }).catch(() => {
-      throw new HttpError(502, "Can't reach MyAnimeList");
+      throw new HttpError(502, msg('Can\'t reach MyAnimeList'));
     });
     if (!res.ok && linking) throw await exchangeFailure(res, 'MyAnimeList');
     if (res.status === 400 || res.status === 401) throw new Unauthorized('MyAnimeList refused the sign-in');
@@ -405,7 +406,7 @@ export function myanimelist(urls: TrackerUrls): Service {
       return token(c, { grant_type: 'authorization_code', code, redirect_uri: redirect, code_verifier: verifier }, true);
     },
     pasted() {
-      throw new HttpError(400, 'Paste the whole address MyAnimeList sent you to, or the code in it.');
+      throw new HttpError(400, msg('Paste the whole address MyAnimeList sent you to, or the code in it.'));
     },
     refresh(c, refreshToken) {
       return token(c, { grant_type: 'refresh_token', refresh_token: refreshToken });

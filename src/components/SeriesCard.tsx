@@ -18,6 +18,7 @@ import { Obi } from './ui/obi';
 import { Seal } from './ui/seal';
 import { Stamp, UnreadDot } from './ui/stamp';
 import { Text } from './ui/text';
+import { t, tn } from '@/lib/i18n';
 
 const HOVER_LIFT = Platform.select({
   web: 'transition-transform duration-100 group-hover:-translate-x-[3px] group-hover:-translate-y-[3px] group-hover:shadow-[3px_3px_0_0_hsl(var(--keyline))] group-active:-translate-x-px group-active:-translate-y-px',
@@ -75,7 +76,7 @@ export const SeriesTile = memo(function SeriesTile({
       </Link>
       {stamp && s.unread > 0 && (inLibrary || !onToggleLibrary) ? (
         <View pointerEvents="none" className="absolute -right-1.5 -top-1.5">
-          <Stamp count={s.unread} label={`${s.unread} unread`} />
+          <Stamp count={s.unread} label={tn('{n} unread', s.unread)} />
         </View>
       ) : null}
       {onToggleLibrary ? (
@@ -86,7 +87,7 @@ export const SeriesTile = memo(function SeriesTile({
             pending={pending}
             hoverOnly={!showEmptySeal}
             onToggle={() => onToggleLibrary(s)}
-            label={inLibrary ? `Remove ${s.title} from my library` : `Add ${s.title} to my library`}
+            label={inLibrary ? t('Remove {title} from my library', { title: s.title }) : t('Add {title} to my library', { title: s.title })}
           />
         </View>
       ) : null}
@@ -98,7 +99,7 @@ export const SeriesTile = memo(function SeriesTile({
 export function placeIn(next: Card['next']): string | null {
   const p = next?.progress;
   if (!p || p.completed || (!p.page && !p.pages)) return null;
-  return p.pages ? `page ${p.page + 1} of ${p.pages}` : `page ${p.page + 1}`;
+  return p.pages ? t('page {n} of {pages}', { n: p.page + 1, pages: p.pages }) : t('page {n}', { n: p.page + 1 });
 }
 
 /**
@@ -115,22 +116,22 @@ export function ContinueCard({ s, width, coverWidth = 56, style }: { s: Card; wi
       style={[width ? { width } : undefined, style]}
       className="flex-row items-center gap-3 rounded-lg border-rule border-keyline bg-card p-2.5">
       <Link href={`/series/${s.id}`} asChild>
-        <Pressable testID={`continue-${s.id}-series`} accessibilityLabel={`Open ${s.title}, all chapters`} className={cn('rounded-sm', HOVER_LIFT)}>
+        <Pressable testID={`continue-${s.id}-series`} accessibilityLabel={t('Open {title}, all chapters', { title: s.title })} className={cn('rounded-sm', HOVER_LIFT)}>
           <Cover seriesId={s.id} poster={s.poster} style={{ width: coverWidth }} small />
         </Pressable>
       </Link>
       <Link href={next ? `/read/${next.id}` : `/series/${s.id}`} asChild>
         <Pressable
           testID={`continue-${s.id}-read`}
-          accessibilityLabel={`Continue ${s.title}`}
+          accessibilityLabel={t('Continue {title}', { title: s.title })}
           className={cn('min-w-0 flex-1 justify-between gap-2 self-stretch rounded-md py-0.5', Platform.select({ web: 'hover:opacity-80' }))}>
           <View className="gap-0.5">
             <Text numberOfLines={1} variant="ui-strong">
               {s.title}
             </Text>
             <Text numberOfLines={2} variant="caption" className="text-muted-foreground">
-              {next ? `${next.label}, ` : 'All read'}
-              {next ? <Text variant="caption-strong" className={place ? 'text-seal-ink' : 'text-muted-foreground'}>{place ?? 'not started'}</Text> : null}
+              {next ? `${next.label}, ` : t('All read')}
+              {next ? <Text variant="caption-strong" className={place ? 'text-seal-ink' : 'text-muted-foreground'}>{place ?? t('not started')}</Text> : null}
             </Text>
           </View>
           <Progress variant="thin" value={inChapter} />
@@ -166,7 +167,7 @@ export function Bookmark({
   return (
     <View testID={testID} className="overflow-hidden rounded-lg border-rule border-keyline bg-card">
       <Link href={`/series/${s.id}`} asChild>
-        <Pressable testID={testID ? `${testID}-series` : undefined} accessibilityLabel={`Open ${s.title}, all chapters`} className="aspect-video overflow-hidden bg-muted">
+        <Pressable testID={testID ? `${testID}-series` : undefined} accessibilityLabel={t('Open {title}, all chapters', { title: s.title })} className="aspect-video overflow-hidden bg-muted">
           <BlankCover seriesId={s.id} />
           {src ? (
             <Image
@@ -182,7 +183,7 @@ export function Bookmark({
             <CaptionBox onart>{s.title}</CaptionBox>
             <View className="flex-row items-center gap-1.5 rounded-md border-rule border-keyline bg-background px-2.5 py-1.5">
               <Icon name="rows" size={14} />
-              <Text variant="caption-strong">All chapters</Text>
+              <Text variant="caption-strong">{t('All chapters')}</Text>
             </View>
           </View>
         </Pressable>
@@ -214,7 +215,7 @@ export const UpdateRow = memo(function UpdateRow({ u, showDay, testID }: { u: Up
     <Link href={`/read/${u.id}`} asChild>
       <Pressable
         testID={testID}
-        accessibilityLabel={`${u.series_title}, ${u.label}${read ? ', read' : ''}`}
+        accessibilityLabel={read ? t('{series}, {chapter}, read', { series: u.series_title, chapter: u.label }) : `${u.series_title}, ${u.label}`}
         className={cn(
           'min-h-[52px] flex-row items-center gap-3 border-b-hairline border-border py-2 pl-2 pr-1',
           Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }),

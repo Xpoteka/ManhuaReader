@@ -12,6 +12,7 @@ import { ApiError, Client, LoginResult, normalizeServer, Role } from './api';
 import { switchPendingOwner } from './progress';
 import { getSecret, setSecret } from './secure';
 import { loadRaw, save } from './store';
+import { t } from './i18n';
 
 const TOKEN_KEY = 'manhuareader.token';
 const ACCOUNT_KEY = 'manhuareader.account';
@@ -233,7 +234,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (e: unknown) => {
       if (e instanceof ApiError && e.status === 401) {
         void signOut();
-        return 'Signed out. Sign in again.';
+        return t('Signed out. Sign in again.');
       }
       return e instanceof Error ? e.message : String(e);
     },

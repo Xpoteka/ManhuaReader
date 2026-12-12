@@ -19,6 +19,7 @@ import { Button } from './ui/button';
 import { Icon, type IconName } from './ui/icon';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
+import { t } from '@/lib/i18n';
 
 export { SheetScroll } from './SheetDrag';
 
@@ -31,7 +32,7 @@ export function Scrim({ onPress, style }: { onPress: () => void; style?: SheetSt
       <Pressable
         className="flex-1 bg-[hsl(var(--scrim)/0.45)]"
         onPress={onPress}
-        accessibilityLabel="Close"
+        accessibilityLabel={t('Close')}
         // the page behind doesn't scroll from here (web)
         style={Platform.OS === 'web' ? ({ touchAction: 'none' } as ViewStyle) : undefined}>
         <Tone level={3} color="rgba(0,0,0,0.35)" />
@@ -288,7 +289,7 @@ export function useConfirm(): [(q: Question) => Promise<boolean>, ReactNode] {
           <Text variant="subheading">{q?.title}</Text>
           <Text variant="muted">{q?.text}</Text>
           <View className="mt-3 flex-row justify-end gap-2">
-            <Button testID="confirm-cancel" variant="ghost" title="Cancel" onPress={() => answer(false)} />
+            <Button testID="confirm-cancel" variant="ghost" title={t('Cancel')} onPress={() => answer(false)} />
             <Button testID="confirm-ok" variant={q?.destructive ? 'destructive' : 'default'} title={q?.ok ?? 'OK'} onPress={() => answer(true)} />
           </View>
         </View>

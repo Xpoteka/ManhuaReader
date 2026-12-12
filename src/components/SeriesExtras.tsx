@@ -18,6 +18,7 @@ import { Button } from './ui/button';
 import { Icon } from './ui/icon';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
+import { t, tn } from '@/lib/i18n';
 
 export function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
   return (
@@ -61,7 +62,7 @@ function TagLink({ name, children, label }: { name: string; children: ReactNode;
     <Pressable
       testID={`tag-${name}`}
       role="link"
-      accessibilityLabel={label ?? `Everything tagged ${name}`}
+      accessibilityLabel={label ?? t('Everything tagged {name}', { name })}
       onPress={() => openTag(name)}
       className={cn('rounded-sm active:opacity-60', Platform.select({ web: 'cursor-pointer hover:opacity-70' }))}>
       {children}
@@ -94,7 +95,7 @@ export function Tags({ tags, genres }: { tags?: Tag[]; genres: string[] }) {
           testID="toggle-spoilers"
           variant="link"
           size="sm"
-          title={spoilers ? 'Hide spoilers' : `${hidden} spoiler ${hidden === 1 ? 'tag' : 'tags'}`}
+          title={spoilers ? t('Hide spoilers') : tn('{n} spoiler tags', hidden)}
           onPress={() => setSpoilers(!spoilers)}
           className="ml-1 h-[22px]"
         />
@@ -139,7 +140,7 @@ export function Credits({ title, people, testID }: { title: string; people: Seri
   return (
     <Section
       title={title}
-      right={<Button testID="all-people" variant="link" size="sm" title="All people" onPress={() => router.push('/people')} className="h-[26px]" />}>
+      right={<Button testID="all-people" variant="link" size="sm" title={t('All people')} onPress={() => router.push('/people')} className="h-[26px]" />}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 pr-4" testID={testID}>
         {people.slice(0, 30).map((p) => (
           <Credit key={p.id} p={p} />
@@ -175,7 +176,7 @@ function Credit({ p }: { p: SeriesCredit }) {
 export function Related({ relations }: { relations?: Relation[] }) {
   if (!relations?.length) return null;
   return (
-    <Section title="Related">
+    <Section title={t('Related')}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 pr-4" testID="relations">
         {relations.map((r, i) => (
           <Pressable
@@ -192,7 +193,7 @@ export function Related({ relations }: { relations?: Relation[] }) {
               </Text>
               <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
                 {relationLabel(r)}
-                {r.series_id ? ', on this server' : ''}
+                {r.series_id ? t(', on this server') : ''}
               </Text>
             </View>
           </Pressable>
@@ -211,7 +212,7 @@ function RelImage({ path }: { path: string }) {
 export function Links({ links }: { links?: ExternalLink[] }) {
   if (!links?.length) return null;
   return (
-    <Section title="Links">
+    <Section title={t('Links')}>
       <View className="flex-row flex-wrap gap-2">
         {links.map((l) => (
           <Button key={l.url} variant="outline" size="sm" role="link" onPress={() => open(l.url)}>

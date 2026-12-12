@@ -10,8 +10,9 @@ import { Loader } from './ui/loader';
 import { MrSymbol, type SymbolName } from './ui/symbol';
 import { Text } from './ui/text';
 import { Tone } from './ui/tone';
+import { t } from '@/lib/i18n';
 
-export function Loading({ label = 'Opening your library' }: { label?: string }) {
+export function Loading({ label = t('Opening your library') }: { label?: string }) {
   return (
     <View className="flex-1 items-center justify-center gap-4 bg-background p-6">
       <Loader size="lg" label={label} />
@@ -73,7 +74,7 @@ export function Empty({
 
 /** Something failed: the vein on sakura, what happened, and what is safe. */
 export function ErrorView({
-  title = 'The library did not load',
+  title = t('The library did not load'),
   message,
   onRetry,
   children,
@@ -86,7 +87,7 @@ export function ErrorView({
   return (
     <View className="flex-1 items-center justify-center bg-background">
       <Empty symbol="vein" stock="sakura" title={title} text={message}>
-        {onRetry ? <Button title="Try again" icon="refresh" onPress={onRetry} /> : null}
+        {onRetry ? <Button title={t('Try again')} icon="refresh" onPress={onRetry} /> : null}
         {children}
       </Empty>
     </View>

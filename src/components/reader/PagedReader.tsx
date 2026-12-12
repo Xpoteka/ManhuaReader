@@ -29,6 +29,7 @@ import { meter } from '@/lib/connection';
 import { isTall, pageHeight, Place, StripItem, tapZone } from '@/lib/layout';
 
 import type { ReaderHandle } from './VerticalReader';
+import { t } from '@/lib/i18n';
 
 type PageItem = StripItem & { kind: 'page' };
 type EndItem = StripItem & { kind: 'end' };
@@ -125,7 +126,7 @@ const SlotPage = memo(function SlotPage({
       onLoadStart={() => meter.start(item.key)}
       onProgress={(e) => meter.progress(item.key, e.total)}
       onLoad={(e) => meter.end(item.key, e.cacheType)}
-      accessibilityLabel={`Page ${item.page + 1}`}
+      accessibilityLabel={t('Page {n}', { n: item.page + 1 })}
     />
   );
   const testID = item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`;

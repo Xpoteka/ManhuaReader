@@ -2,6 +2,7 @@ import type { BookCard, ListStatus, SeriesCard } from './api';
 import type { IconName } from '@/components/ui/icon';
 
 import { holdsWords, searchWords } from './search';
+import { N_, t, tn, translated } from './i18n';
 
 /**
  * How the Library is sorted (1.14.0). Each has its natural order; `reverse` flips it.
@@ -43,11 +44,11 @@ export type LibraryFilters = {
 
 /** What a card in the Library is. */
 export type MediaKind = 'comics' | 'ebook' | 'audiobook';
-export const MEDIA: { value: MediaKind; label: string; icon: IconName }[] = [
-  { value: 'comics', label: 'Manhua', icon: 'library' },
-  { value: 'ebook', label: 'Books', icon: 'book' },
-  { value: 'audiobook', label: 'Audiobooks', icon: 'headphones' },
-];
+export const MEDIA: { value: MediaKind; label: string; icon: IconName }[] = translated([
+  { value: 'comics', label: N_('Manhua'), icon: 'library' },
+  { value: 'ebook', label: N_('Books'), icon: 'book' },
+  { value: 'audiobook', label: N_('Audiobooks'), icon: 'headphones' },
+]);
 
 /**
  * A card in the mixed Library (1.10.0): a series, or a book dressed as one so the same filters and sorts
@@ -90,18 +91,26 @@ export function bookAsCard(b: BookCard): LibraryCard {
 }
 
 /** The reader's own status for a series in My library, in the order the apps show them. */
-export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[] = [
-  { value: 'reading', label: 'Reading', icon: 'play' },
-  { value: 'planning', label: 'Plan to read', icon: 'clock' },
-  { value: 'completed', label: 'Completed', icon: 'check-all' },
-  { value: 'paused', label: 'Paused', icon: 'pause' },
-  { value: 'dropped', label: 'Dropped', icon: 'close' },
-];
+export const MY_STATUSES: { value: ListStatus; label: string; icon: IconName }[] = translated([
+  { value: 'reading', label: N_('Reading'), icon: 'play' },
+  { value: 'planning', label: N_('Plan to read'), icon: 'clock' },
+  { value: 'completed', label: N_('Completed'), icon: 'check-all' },
+  { value: 'paused', label: N_('Paused'), icon: 'pause' },
+  { value: 'dropped', label: N_('Dropped'), icon: 'close' },
+]);
 
 export const myStatusLabel = (s: ListStatus | null | undefined) => MY_STATUSES.find((x) => x.value === s)?.label ?? null;
 
 /** The Library's My status filter: the reader's statuses, then what they never touched. */
-export const MY_STATES: { value: MyState; label: string }[] = [...MY_STATUSES, { value: 'new', label: 'Not started' }];
+export const MY_STATES: { value: MyState; label: string }[] = [
+  ...MY_STATUSES,
+  {
+    value: 'new',
+    get label() {
+      return t('Not started');
+    },
+  },
+];
 export const myStateLabel = (s: MyState) => MY_STATES.find((x) => x.value === s)?.label ?? s;
 
 /**
@@ -133,13 +142,16 @@ export const NO_FILTERS: LibraryFilters = {
 };
 export const DEFAULT_VIEW: LibraryView = { sort: 'title', reverse: false, filters: NO_FILTERS };
 
-export const SORTS: { value: LibrarySort; label: string; line: string }[] = [
-  { value: 'title', label: 'A to Z', line: 'Title' },
-  { value: 'released', label: 'Just released', line: 'By the date the newest chapter came out' },
-  { value: 'added', label: 'New on the server', line: 'What arrived on the server last, first' },
-  { value: 'recent', label: 'Last read', line: 'Only what you have read, the latest first' },
-  { value: 'chapters', label: 'Most chapters', line: 'Longest first' },
-];
+export const SORTS: { value: LibrarySort; label: string; line: string }[] = translated(
+  [
+    { value: 'title', label: N_('A to Z'), line: N_('Title') },
+    { value: 'released', label: N_('Just released'), line: N_('By the date the newest chapter came out') },
+    { value: 'added', label: N_('New on the server'), line: N_('What arrived on the server last, first') },
+    { value: 'recent', label: N_('Last read'), line: N_('Only what you have read, the latest first') },
+    { value: 'chapters', label: N_('Most chapters'), line: N_('Longest first') },
+  ],
+  ['label', 'line'],
+);
 
 /**
  * The Library's view as any version saved it. Before 1.14.0 there were two filters for where the reader
@@ -218,7 +230,7 @@ export function matches(s: LibraryCard, f: LibraryFilters, now = Date.now()): bo
 const normal = (v: string | null | undefined) => (v ?? '').trim().toLowerCase() || 'unknown';
 
 /** "ongoing" -> "Ongoing", "manhwa" -> "Manhwa". */
-export const labelOf = (v: string) => (v === 'unknown' ? 'Not known' : v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' '));
+export const labelOf = (v: string) => (v === 'unknown' ? t('Not known') : t(v.charAt(0).toUpperCase() + v.slice(1).replace(/_/g, ' ')));
 
 /** The values a list of series has for status, type and genre, most common first, with their counts. */
 export function filterChoices(all: LibraryCard[]): {
@@ -338,9 +350,9 @@ export function withInLibrary<T extends { id: number; in_library?: boolean }>(li
 
 /** "12 unread", "Chapter 40 next", "5 chapters": the line under a cover. */
 export function cardSubtitle(s: SeriesCard): string {
-  if (s.chapters === 0) return 'No chapters yet';
-  if (s.unread > 0) return `${s.unread} unread`;
-  return `${s.chapters} ${s.chapters === 1 ? 'chapter' : 'chapters'}`;
+  if (s.chapters === 0) return t('No chapters yet');
+  if (s.unread > 0) return tn('{n} unread', s.unread);
+  return tn('{n} chapters', s.chapters);
 }
 
 /** Reading progress through the downloaded chapters, 0 to 1. */

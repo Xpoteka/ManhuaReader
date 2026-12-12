@@ -20,95 +20,96 @@ import { formatBytes } from '@/lib/offline-types';
 import { DEFAULT_PREFS, usePrefs } from '@/lib/prefs';
 import { clearPictures, LIMIT_MB, storageUse } from '@/lib/pictureCache';
 import { useSession } from '@/lib/session';
+import { t, tn } from '@/lib/i18n';
 
 export function ReadingSettings() {
   const { prefs, update } = usePrefs();
   const own = Object.keys(prefs.seriesMode).length;
   return (
-    <SettingsCard title="Reading" description="The reading mode can also be set for one series, from the reader.">
-      <SettingRow title="Reading mode" below>
+    <SettingsCard title={t('Reading')} description={t('The reading mode can also be set for one series, from the reader.')}>
+      <SettingRow title={t('Reading mode')} below>
         <Segmented
-          label="Reading mode"
+          label={t('Reading mode')}
           value={prefs.mode}
           onChange={(mode) => update({ mode })}
           options={[
-            { value: 'vertical', label: 'Vertical', icon: 'rows', testID: 'pref-vertical' },
-            { value: 'paged', label: 'Paged', icon: 'pages', testID: 'pref-paged' },
+            { value: 'vertical', label: t('Vertical'), icon: 'rows', testID: 'pref-vertical' },
+            { value: 'paged', label: t('Paged'), icon: 'pages', testID: 'pref-paged' },
           ]}
         />
       </SettingRow>
-      <SettingRow title="Page direction" description="Paged mode" below>
+      <SettingRow title={t('Page direction')} description={t('Paged mode')} below>
         <Segmented
-          label="Page direction"
+          label={t('Page direction')}
           value={prefs.direction}
           onChange={(direction) => update({ direction })}
           options={[
-            { value: 'ltr', label: 'Left to right' },
-            { value: 'rtl', label: 'Right to left' },
+            { value: 'ltr', label: t('Left to right') },
+            { value: 'rtl', label: t('Right to left') },
           ]}
         />
       </SettingRow>
-      <SettingRow title="Space between pages" description="Vertical mode" below>
+      <SettingRow title={t('Space between pages')} description={t('Vertical mode')} below>
         <Segmented
-          label="Space between pages"
+          label={t('Space between pages')}
           value={prefs.gap}
           onChange={(gap) => update({ gap })}
           options={[
-            { value: 0, label: 'None' },
-            { value: 8, label: 'Small' },
-            { value: 24, label: 'Large' },
+            { value: 0, label: t('None') },
+            { value: 8, label: t('Small') },
+            { value: 24, label: t('Large') },
           ]}
         />
       </SettingRow>
-      <SettingRow title="Page width on large screens" description="Vertical mode" below>
+      <SettingRow title={t('Page width on large screens')} description={t('Vertical mode')} below>
         <Segmented
-          label="Page width on large screens"
+          label={t('Page width on large screens')}
           value={prefs.maxWidth}
           onChange={(maxWidth) => update({ maxWidth })}
-          options={[600, 800, 1100, 0].map((w) => ({ value: w, label: w === 0 ? 'Full' : String(w) }))}
+          options={[600, 800, 1100, 0].map((w) => ({ value: w, label: w === 0 ? t('Full') : String(w) }))}
         />
       </SettingRow>
       <PictureQualityRow />
-      <SettingRow title="Tap the edges to turn pages" description="The middle of the screen still opens the menu.">
-        <Switch testID="pref-tap" label="Tap the edges to turn pages" value={prefs.tapToTurn} onValueChange={(v) => update({ tapToTurn: v })} />
+      <SettingRow title={t('Tap the edges to turn pages')} description={t('The middle of the screen still opens the menu.')}>
+        <Switch testID="pref-tap" label={t('Tap the edges to turn pages')} value={prefs.tapToTurn} onValueChange={(v) => update({ tapToTurn: v })} />
       </SettingRow>
       {Platform.OS !== 'web' ? (
-        <SettingRow title="Keep the screen on while reading">
-          <Switch label="Keep the screen on while reading" value={prefs.keepAwake} onValueChange={(v) => update({ keepAwake: v })} />
+        <SettingRow title={t('Keep the screen on while reading')}>
+          <Switch label={t('Keep the screen on while reading')} value={prefs.keepAwake} onValueChange={(v) => update({ keepAwake: v })} />
         </SettingRow>
       ) : null}
-      <SettingRow title="Reset per-series modes" description={`${own} ${own === 1 ? 'series has its' : 'series have their'} own mode`} last>
-        <Button title="Reset" variant="outline" size="sm" disabled={!own} onPress={() => update({ seriesMode: DEFAULT_PREFS.seriesMode })} />
+      <SettingRow title={t('Reset per-series modes')} description={tn('{n} series have their own mode', own)} last>
+        <Button title={t('Reset')} variant="outline" size="sm" disabled={!own} onPress={() => update({ seriesMode: DEFAULT_PREFS.seriesMode })} />
       </SettingRow>
     </SettingsCard>
   );
 }
 
-/** Lighter pages on mobile data and slow connections, always, or never (1.24.0, connection.ts). */
+/** Lighter pages on mobile data and slow connections, always, or never (1.25.0, connection.ts). */
 function PictureQualityRow() {
   const { prefs, update } = usePrefs();
   const lite = useLite();
   const note = connectionNote();
   const description =
     prefs.pictureQuality === 'saver'
-      ? 'Lighter pages and covers everywhere: about half the data.'
+      ? t('Lighter pages and covers everywhere: about half the data.')
       : prefs.pictureQuality === 'best'
-        ? 'The scans as they are, also on mobile data: up to five times the data and space.'
+        ? t('The scans as they are, also on mobile data: up to five times the data and space.')
         : lite
           ? note === 'cellular'
-            ? 'On mobile data now: lighter pages, fewer loaded ahead.'
-            : 'The connection is slow now: lighter pages, fewer loaded ahead.'
-          : 'Sharp pages at a fraction of the scans’ size, lighter on mobile data or a slow connection.';
+            ? t('On mobile data now: lighter pages, fewer loaded ahead.')
+            : t('The connection is slow now: lighter pages, fewer loaded ahead.')
+          : t('Sharp pages at a fraction of the scans’ size, lighter on mobile data or a slow connection.');
   return (
-    <SettingRow title="Picture quality" description={description} below>
+    <SettingRow title={t('Picture quality')} description={description} below>
       <Segmented
-        label="Picture quality"
+        label={t('Picture quality')}
         value={prefs.pictureQuality}
         onChange={(pictureQuality) => update({ pictureQuality })}
         options={[
-          { value: 'auto', label: 'Automatic', testID: 'quality-auto' },
-          { value: 'saver', label: 'Data saver', testID: 'quality-saver' },
-          { value: 'best', label: 'Best', testID: 'quality-best' },
+          { value: 'auto', label: t('Automatic'), testID: 'quality-auto' },
+          { value: 'saver', label: t('Data saver'), testID: 'quality-saver' },
+          { value: 'best', label: t('Best'), testID: 'quality-best' },
         ]}
       />
     </SettingRow>
@@ -118,16 +119,16 @@ function PictureQualityRow() {
 export function AppearanceSettings() {
   const { prefs, update } = usePrefs();
   return (
-    <SettingsCard title="Appearance">
-      <SettingRow title="Theme" description="Paper is light, Night is black. The reader is always black." below last>
+    <SettingsCard title={t('Appearance')}>
+      <SettingRow title={t('Theme')} description={t('Paper is light, Night is black. The reader is always black.')} below last>
         <Segmented
-          label="Theme"
+          label={t('Theme')}
           value={prefs.theme}
           onChange={(theme) => update({ theme })}
           options={[
-            { value: 'system', label: 'System', icon: 'monitor', testID: 'theme-system' },
-            { value: 'light', label: 'Paper', icon: 'sun', testID: 'theme-paper' },
-            { value: 'dark', label: 'Night', icon: 'moon', testID: 'theme-night' },
+            { value: 'system', label: t('System'), icon: 'monitor', testID: 'theme-system' },
+            { value: 'light', label: t('Paper'), icon: 'sun', testID: 'theme-paper' },
+            { value: 'dark', label: t('Night'), icon: 'moon', testID: 'theme-night' },
           ]}
         />
       </SettingRow>
@@ -157,19 +158,24 @@ export function DeviceSettings() {
   };
   return (
     <View className="gap-6">
-      <SettingsCard title="Storage" description="What ManhuaReader keeps on this device.">
+      <SettingsCard title={t('Storage')} description={t('What ManhuaReader keeps on this device.')}>
         <SettingRow
-          title="Pictures kept for speed"
-          description={`${use ? formatBytes(use.kept) : '…'} of at most ${LIMIT_MB} MB. Covers and the pages of the last few chapters you read, so they show at once. The oldest make room on their own.`}>
-          <Button title={clearing ? 'Clearing…' : 'Clear'} variant="outline" size="sm" disabled={clearing} onPress={clear} testID="clear-pictures" />
+          title={t('Pictures kept for speed')}
+          description={t('{used} of at most {limit} MB. Covers and the pages of the last few chapters you read, so they show at once. The oldest make room on their own.', {
+            used: use ? formatBytes(use.kept) : '…',
+            limit: LIMIT_MB,
+          })}>
+          <Button title={clearing ? t('Clearing…') : t('Clear')} variant="outline" size="sm" disabled={clearing} onPress={clear} testID="clear-pictures" />
         </SettingRow>
         <SettingRow
-          title="Saved chapters"
-          description={saved.length ? `${saved.length} ${saved.length === 1 ? 'chapter' : 'chapters'}, ${formatBytes(savedBytes)}. Only these are kept for good.` : 'Nothing saved yet'}>
-          <Button title="Manage" variant="outline" size="sm" onPress={device.open} testID="manage-saved" />
+          title={t('Saved chapters')}
+          description={
+            saved.length ? t('{chapters}, {size}. Only these are kept for good.', { chapters: tn('{n} chapters', saved.length), size: formatBytes(savedBytes) }) : t('Nothing saved yet')
+          }>
+          <Button title={t('Manage')} variant="outline" size="sm" onPress={device.open} testID="manage-saved" />
         </SettingRow>
-        <SettingRow title="Tidy up after reading" description="A chapter leaves this device a week after you finish it." last>
-          <Switch label="Tidy up after reading" value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
+        <SettingRow title={t('Tidy up after reading')} description={t('A chapter leaves this device a week after you finish it.')} last>
+          <Switch label={t('Tidy up after reading')} value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
         </SettingRow>
       </SettingsCard>
     </View>
@@ -182,8 +188,8 @@ export function AboutSettings() {
   const serverVersion = me?.version ?? null;
   return (
     <View className="gap-6">
-      <SettingsCard title="Server">
-        <SettingRow title="ManhuaReader server" description={host(account?.server)} last>
+      <SettingsCard title={t('Server')}>
+        <SettingRow title={t('ManhuaReader server')} description={host(account?.server)} last>
           <Text variant="caption" className="text-muted-foreground">
             {serverVersion ? `v${serverVersion}` : ''}
           </Text>

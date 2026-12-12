@@ -21,6 +21,7 @@ import { creditFacts, staffCredits } from '@/lib/people';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
 import { rememberPerson, warmPeople } from '@/lib/warm';
+import { t, tn } from '@/lib/i18n';
 
 export type Keep = {
   supported: boolean;
@@ -41,7 +42,7 @@ const ALT_SHOWN = 6;
 function FactPerson({ p }: { p: SeriesCredit }) {
   const link = usePersonLink(p);
   return (
-    <Pressable testID={`fact-person-${p.id}`} role="link" accessibilityLabel={`${p.name}, open their page`} {...link} className={Platform.select({ web: 'cursor-pointer' })}>
+    <Pressable testID={`fact-person-${p.id}`} role="link" accessibilityLabel={t('{name}, open their page', { name: p.name })} {...link} className={Platform.select({ web: 'cursor-pointer' })}>
       <Text variant="ui" className="underline">
         {p.name}
       </Text>
@@ -105,17 +106,17 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
   const facts: { label: string; value?: string; people?: SeriesCredit[] }[] = [];
   // some series have 40 other titles: the first few, all of them on request
   const [allAlt, setAllAlt] = useState(false);
-  if (alt.length) facts.push({ label: 'Also known as', value: (allAlt ? alt : alt.slice(0, ALT_SHOWN)).join('\n') });
+  if (alt.length) facts.push({ label: t('Also known as'), value: (allAlt ? alt : alt.slice(0, ALT_SHOWN)).join('\n') });
   if (credits) {
     for (const f of creditFacts(credits)) facts.push(f);
   } else {
-    if (s.authors.length) facts.push({ label: s.authors.length === 1 ? 'Author' : 'Authors', value: s.authors.join(', ') });
-    if (s.artists.length) facts.push({ label: s.artists.length === 1 ? 'Artist' : 'Artists', value: s.artists.join(', ') });
+    if (s.authors.length) facts.push({ label: s.authors.length === 1 ? t('Author') : t('Authors'), value: s.authors.join(', ') });
+    if (s.artists.length) facts.push({ label: s.artists.length === 1 ? t('Artist') : t('Artists'), value: s.artists.join(', ') });
     const publishers = (s.publishers ?? []).map((p) => p.name).filter(Boolean);
-    if (publishers.length) facts.push({ label: publishers.length === 1 ? 'Publisher' : 'Publishers', value: publishers.join(', ') });
+    if (publishers.length) facts.push({ label: publishers.length === 1 ? t('Publisher') : t('Publishers'), value: publishers.join(', ') });
   }
-  if (s.volumes) facts.push({ label: 'Volumes', value: String(s.volumes) });
-  const staffRow = credits ? <Credits title="Staff" people={staffPeople} testID="staff" /> : <People title="Staff" people={staff} testID="staff" />;
+  if (s.volumes) facts.push({ label: t('Volumes'), value: String(s.volumes) });
+  const staffRow = credits ? <Credits title={t('Staff')} people={staffPeople} testID="staff" /> : <People title={t('Staff')} people={staff} testID="staff" />;
   const hasStaff = credits ? staffPeople.length > 0 : staff.length > 0;
   const long = (s.description?.length ?? 0) > (wide ? 640 : 280); // about six lines
 
@@ -128,20 +129,18 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
               <Text numberOfLines={expanded || !long ? undefined : 6} testID="series-description" className="leading-[26px]">
                 {s.description}
               </Text>
-              {long ? <Button variant="link" size="sm" title={expanded ? 'Show less' : 'Show more'} onPress={() => setExpanded(!expanded)} /> : null}
+              {long ? <Button variant="link" size="sm" title={expanded ? t('Show less') : t('Show more')} onPress={() => setExpanded(!expanded)} /> : null}
             </View>
           ) : null}
           <Tags tags={s.tags} genres={s.genres} />
         </View>
       ) : (
-        <Text variant="muted">No description yet.</Text>
+        <Text variant="muted">{t('No description yet.')}</Text>
       )}
       {pending ? (
         <View className="flex-row items-center gap-2">
           <Loader />
-          <Text variant="caption" className="text-muted-foreground">
-            Looking up artwork, cast and tags
-          </Text>
+          <Text variant="caption" className="text-muted-foreground">{t('Looking up artwork, cast and tags')}</Text>
         </View>
       ) : null}
 
@@ -150,33 +149,33 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
       {keep.supported ? (
         <View className="flex-row items-center gap-4 rounded-lg border border-border bg-card px-4 py-3">
           <View className="min-w-0 flex-1 gap-0.5">
-            <Text variant="ui-strong">Keep on this device</Text>
+            <Text variant="ui-strong">{t('Keep on this device')}</Text>
             <Text variant="caption" className="text-muted-foreground">
-              {keep.kept ? 'New chapters are saved as they arrive.' : 'Save new chapters as they arrive.'}
-              {keep.saved ? ` ${keep.saved} saved, ${formatBytes(keep.bytes)}.` : ''}
+              {keep.kept ? t('New chapters are saved as they arrive.') : t('Save new chapters as they arrive.')}
+              {keep.saved ? t(' {saved} saved, {formatBytes}.', { saved: keep.saved, formatBytes: formatBytes(keep.bytes) }) : ''}
             </Text>
           </View>
-          <Switch testID="keep-on-device" label="Keep on this device" value={keep.kept} onValueChange={keep.onChange} />
+          <Switch testID="keep-on-device" label={t('Keep on this device')} value={keep.kept} onValueChange={keep.onChange} />
         </View>
       ) : null}
 
       {wide && cast.length && hasStaff ? (
         <View className="flex-row gap-10">
           <View className="min-w-0 flex-[3]">
-            <People title="Cast" people={cast} testID="characters" />
+            <People title={t('Cast')} people={cast} testID="characters" />
           </View>
           <View className="min-w-0 flex-[2]">{staffRow}</View>
         </View>
       ) : (
         <>
-          <People title="Cast" people={cast} testID="characters" />
+          <People title={t('Cast')} people={cast} testID="characters" />
           {staffRow}
         </>
       )}
       <Related relations={s.relations} />
       <Links links={s.links} />
       {facts.length ? (
-        <Section title="Details">
+        <Section title={t('Details')}>
           <View testID="series-details">
             {facts.map((f) => (
               <Fact key={f.label} label={f.label} value={f.value} people={f.people} wide={wide}>
@@ -185,7 +184,7 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
                     testID="more-titles"
                     variant="link"
                     size="sm"
-                    title={allAlt ? 'Fewer titles' : `${alt.length - ALT_SHOWN} more titles`}
+                    title={allAlt ? t('Fewer titles') : tn('{n} more titles', alt.length - ALT_SHOWN)}
                     onPress={() => setAllAlt(!allAlt)}
                     className="h-7 self-start px-0"
                   />

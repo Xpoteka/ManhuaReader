@@ -27,6 +27,7 @@ import { ProgressSaver } from '@/lib/progress';
 import { useSession } from '@/lib/session';
 import { readerColors } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import { t } from '@/lib/i18n';
 
 /** The reader is black in both themes: its chrome uses the reader tokens. */
 function ChromeButton({
@@ -106,14 +107,14 @@ function EndCard({
       <View className="w-full max-w-[420px] flex-row items-center gap-4">
         <SealMark size={56} className="border-reader" />
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text className="font-strong text-[15px] leading-5 text-reader-foreground">{chapter.label}, read</Text>
+          <Text className="font-strong text-[15px] leading-5 text-reader-foreground">{t('{label}, read', { label: chapter.label })}</Text>
           {st ? (
             <Text variant="ui" className="text-reader-muted">
-              {st.read === st.total ? `All ${st.total} chapters of ${st.title}` : `${st.read} of ${st.total} chapters in ${st.title}`}
+              {st.read === st.total ? t('All {total} chapters of {title}', { total: st.total, title: st.title }) : t('{read} of {total} chapters in {title}', { read: st.read, total: st.total, title: st.title })}
             </Text>
           ) : null}
           {st ? (
-            <View className="mt-1 flex-row gap-1.5" accessibilityLabel={`${st.read} of ${st.total} read`}>
+            <View className="mt-1 flex-row gap-1.5" accessibilityLabel={t('{read} of {total} read', { read: st.read, total: st.total })}>
               {st.dots.map((read, i) => (
                 <View key={i} className={cn('h-2.5 w-2.5 rounded-full', read ? 'bg-seal' : 'border border-dashed border-reader-muted')} />
               ))}
@@ -122,7 +123,7 @@ function EndCard({
         </View>
       </View>
       <Text className="font-display text-[40px] leading-[48px] text-reader-foreground" role="heading">
-        {caughtUp ? 'You’re caught up' : 'To be continued'}
+        {caughtUp ? t('You’re caught up') : t('To be continued')}
       </Text>
       <View className="w-full max-w-[420px] gap-3">
         {caughtUp ? (
@@ -133,17 +134,17 @@ function EndCard({
               variant="outline"
               className="border-reader-foreground bg-transparent"
               onPress={() => router.navigate('/library')}>
-              <Text className="text-reader-foreground">Find something new</Text>
+              <Text className="text-reader-foreground">{t('Find something new')}</Text>
             </Button>
             <Button variant="link" className="self-start" onPress={onClose} testID="back-to-series">
-              <Text className="text-reader-foreground">Back to the series</Text>
+              <Text className="text-reader-foreground">{t('Back to the series')}</Text>
             </Button>
           </>
         ) : (
           <>
-            <Button testID="next-chapter" size="lg" variant="read" title={`Next: ${chapter.next!.label}`} icon="play" onPress={onNext} />
+            <Button testID="next-chapter" size="lg" variant="read" title={t('Next: {label}', { label: chapter.next!.label })} icon="play" onPress={onNext} />
             <Text variant="ui" className="text-reader-muted">
-              {mode === 'vertical' ? 'Or keep scrolling, it follows right here' : 'Or keep turning, it follows right here'}
+              {mode === 'vertical' ? t('Or keep scrolling, it follows right here') : t('Or keep turning, it follows right here')}
             </Text>
           </>
         )}
@@ -334,7 +335,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     return () => void deactivateKeepAwake('reader').catch(() => {});
   }, [prefs.keepAwake]);
 
-  // which copy of each page (1.24.0, pageSource.ts): chosen once, so a change of connection doesn't load a shown page again
+  // which copy of each page (1.25.0, pageSource.ts): chosen once, so a change of connection doesn't load a shown page again
   const variants = useRef(new Map<string, string>());
   const shownPoints = prefs.maxWidth ? Math.min(width, prefs.maxWidth) : width;
   const pageUrl = useCallback(
@@ -377,7 +378,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       });
     if (!ahead.length) return;
     if (Platform.OS === 'web') void Image.prefetch(ahead.map((a) => a.uri), 'disk').catch(() => {});
-    // "Purpose: prefetch": the server makes the pages being looked at first (1.24.0)
+    // "Purpose: prefetch": the server makes the pages being looked at first (1.25.0)
     else void Image.prefetch(ahead.map((a) => a.uri), { cachePolicy: 'disk', headers: { ...ahead[0].headers, Purpose: 'prefetch' } }).catch(() => {});
   }, [items, readingItem, segs, client, pageUrl]);
 
@@ -458,9 +459,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             onClose={() => void close()}
           />
           {!last && it.seg === segs.length - 1 && nextState === 'failed' ? (
-            <Text variant="ui" className="px-6 text-reader-muted" testID="next-failed">
-              The next chapter did not load here. Next opens it on its own.
-            </Text>
+            <Text variant="ui" className="px-6 text-reader-muted" testID="next-failed">{t('The next chapter did not load here. Next opens it on its own.')}</Text>
           ) : null}
         </View>
       );
@@ -475,18 +474,18 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     return (
       <View className="flex-1 bg-background">
         <ErrorView
-          title="The chapter did not open"
+          title={t('The chapter did not open')}
           message={error}
           onRetry={() => {
             setError(null);
             void load();
           }}>
-          <Button title="Back" variant="outline" onPress={() => void close()} />
+          <Button title={t('Back')} variant="outline" onPress={() => void close()} />
         </ErrorView>
       </View>
     );
   }
-  if (!chapter || !start) return <Loading label="Opening chapter" />;
+  if (!chapter || !start) return <Loading label={t('Opening chapter')} />;
 
   const n = chapter.pages.length;
   const page = Math.min(cur.page, Math.max(0, n - 1));
@@ -496,7 +495,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     <View style={{ flex: 1, backgroundColor: readerColors.bg }} testID="reader">
       <StatusBar hidden={!chrome} style="light" />
       {segs[0].chapter.pages.length === 0 ? (
-        <ErrorView message="This chapter has no pages." />
+        <ErrorView message={t('This chapter has no pages.')} />
       ) : mode === 'vertical' ? (
         <VerticalReader
           key={`v-${start.index}-${start.offset}`}
@@ -548,14 +547,14 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
           <View
             className="absolute left-0 right-0 top-0 flex-row items-center gap-2 border-b-hairline border-white/10 bg-reader-chrome px-2 pb-2"
             style={{ paddingTop: insets.top + 8 }}>
-            <ChromeButton icon="back" label="Close the reader" onPress={() => void close()} testID="reader-close" />
+            <ChromeButton icon="back" label={t('Close the reader')} onPress={() => void close()} testID="reader-close" />
             <Pressable className="min-w-0 flex-1" onPress={() => void close()}>
               <Text numberOfLines={1} className="font-strong text-[15px] leading-5 text-reader-foreground">
                 {chapter.series_title}
               </Text>
               <Text numberOfLines={1} variant="caption" className="text-reader-muted">
                 {chapter.title && chapter.title !== chapter.label ? `${chapter.label}, ${chapter.title}` : chapter.label}
-                {segs[cur.seg]?.offline ? ', on this device' : ''}
+                {segs[cur.seg]?.offline ? t(', on this device') : ''}
               </Text>
             </Pressable>
           </View>
@@ -565,7 +564,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             style={{ paddingBottom: insets.bottom + 8 }}>
             <ChromeButton
               icon="skip-back"
-              label="Previous chapter"
+              label={t('Previous chapter')}
               disabled={!chapter.prev}
               onPress={() => chapter.prev && void openChapter(chapter.prev.id)}
               testID="prev-chapter"
@@ -581,7 +580,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             </View>
             <ChromeButton
               icon="skip-forward"
-              label="Next chapter"
+              label={t('Next chapter')}
               disabled={!chapter.next}
               onPress={() => chapter.next && void openChapter(chapter.next.id)}
               testID="next-chapter-bar"
@@ -590,8 +589,8 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             <ChromeButton
               testID="toggle-mode"
               icon={mode === 'vertical' ? 'rows' : 'pages'}
-              label={mode === 'vertical' ? 'Vertical, switch to paged' : 'Paged, switch to vertical'}
-              text={wideBar ? (mode === 'vertical' ? 'Vertical' : 'Paged') : undefined}
+              label={mode === 'vertical' ? t('Vertical, switch to paged') : t('Paged, switch to vertical')}
+              text={wideBar ? (mode === 'vertical' ? t('Vertical') : t('Paged')) : undefined}
               onPress={() => {
                 reopenHere();
                 setSeriesMode(chapter.series_id, mode === 'vertical' ? 'paged' : 'vertical');
@@ -601,8 +600,8 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
               <ChromeButton
                 testID="toggle-direction"
                 icon="swap"
-                label={prefs.direction === 'ltr' ? 'Left to right, change direction' : 'Right to left, change direction'}
-                text={wideBar ? (prefs.direction === 'ltr' ? 'Left to right' : 'Right to left') : undefined}
+                label={prefs.direction === 'ltr' ? t('Left to right, change direction') : t('Right to left, change direction')}
+                text={wideBar ? (prefs.direction === 'ltr' ? t('Left to right') : t('Right to left')) : undefined}
                 onPress={() => {
                   reopenHere();
                   update({ direction: prefs.direction === 'ltr' ? 'rtl' : 'ltr' });

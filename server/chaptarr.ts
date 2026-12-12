@@ -23,6 +23,7 @@ import { join } from 'node:path';
 
 import type { Books, Extra } from './books.ts';
 import { HttpError } from './http.ts';
+import { msg } from './i18n.ts';
 
 export type ChaptarrConfig = { url: string; apiKey: string };
 
@@ -148,7 +149,7 @@ export class Chaptarr {
 
   private async call<T>(method: string, path: string, body?: unknown, timeoutMs = 20_000): Promise<T> {
     const c = this.config();
-    if (!c.url || !c.apiKey) throw new HttpError(400, 'Chaptarr is not connected');
+    if (!c.url || !c.apiKey) throw new HttpError(400, msg('Chaptarr is not connected'));
     let res: Response;
     try {
       res = await this.fetchImpl(`${c.url}${path}`, {
@@ -158,9 +159,9 @@ export class Chaptarr {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch {
-      throw new HttpError(502, `Can't reach Chaptarr at ${c.url}`);
+      throw new HttpError(502, msg('Can\'t reach Chaptarr at {url}', { url: c.url }));
     }
-    if (res.status === 401 || res.status === 403) throw new HttpError(502, 'Chaptarr refused the API key (Settings › General in Chaptarr shows it)');
+    if (res.status === 401 || res.status === 403) throw new HttpError(502, msg('Chaptarr refused the API key (Settings › General in Chaptarr shows it)'));
     if (!res.ok) {
       let why = '';
       try {
@@ -345,7 +346,7 @@ export class Chaptarr {
       authorId = author.id;
       await this.enableFormat(authorId, ask.kind);
     } else {
-      if (!ask.author) throw new HttpError(502, 'Chaptarr needs the author of a book to add it');
+      if (!ask.author) throw new HttpError(502, msg('Chaptarr needs the author of a book to add it'));
       authorId = await this.addAuthorWithBook(ask);
     }
     const row = await this.pickRow(authorId, ask);
@@ -369,7 +370,7 @@ export class Chaptarr {
       this.get<CProfile[]>('/api/v1/qualityprofile'),
       this.get<CProfile[]>('/api/v1/metadataprofile'),
     ]);
-    if (!roots.length) throw new HttpError(502, 'Chaptarr has no root folder yet (Settings › Media Management in Chaptarr)');
+    if (!roots.length) throw new HttpError(502, msg('Chaptarr has no root folder yet (Settings › Media Management in Chaptarr)'));
     const isAudio = (r: CRoot) => /audio/i.test(`${r.mediaType ?? r.defaultMediaType ?? ''} ${r.name ?? ''} ${r.path}`);
     const audioRoot = (roots.find(isAudio) ?? roots[0]).path;
     const ebookRoot = (roots.find((r) => !isAudio(r)) ?? roots[0]).path;
@@ -383,7 +384,7 @@ export class Chaptarr {
     const aq = pick(quality, 'audiobook');
     const em = pick(meta, 'ebook');
     const am = pick(meta, 'audiobook');
-    if ([eq, aq, em, am].some((x) => typeof x !== 'number')) throw new HttpError(502, 'Chaptarr has no quality or metadata profile yet');
+    if ([eq, aq, em, am].some((x) => typeof x !== 'number')) throw new HttpError(502, msg('Chaptarr has no quality or metadata profile yet'));
     return { ebookRoot, audioRoot, eq: eq!, aq: aq!, em: em!, am: am! };
   }
 
@@ -425,7 +426,7 @@ export class Chaptarr {
     // some versions answer without the author: find it now
     const again = await this.get<CAuthor[]>('/api/v1/author');
     const a = again.find((x) => (ask.foreignAuthorId && x.foreignAuthorId === ask.foreignAuthorId) || fold(x.authorName) === fold(ask.author));
-    if (!a) throw new HttpError(502, 'Chaptarr did not add the author');
+    if (!a) throw new HttpError(502, msg('Chaptarr did not add the author'));
     return a.id;
   }
 

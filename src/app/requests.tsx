@@ -11,7 +11,7 @@
  * how it went when the server answers, on whatever screen is open by then. If it failed, the ask is undone.
  */
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -29,32 +29,33 @@ import type { BookKind, Discovered, DiscoveredBook, DiscoverSource, RequestStatu
 import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
+import { andList, N_, t, tn, translatedMap } from '@/lib/i18n';
 
 type AskKind = 'comics' | BookKind;
-const KIND_WORDS: Record<AskKind, { label: string; placeholder: string; none: string }> = {
-  comics: { label: 'Manhua', placeholder: 'Title, or a link to its page', none: 'Nothing found. Try another title, or paste a link to its page.' },
-  ebook: { label: 'Book', placeholder: 'Book title or author', none: 'Chaptarr found nothing. Try another title or the author.' },
-  audiobook: { label: 'Audiobook', placeholder: 'Audiobook title or author', none: 'Chaptarr found nothing. Try another title or the author.' },
-};
+const KIND_WORDS: Record<AskKind, { label: string; placeholder: string; none: string }> = translatedMap({
+  comics: { label: N_('Manhua'), placeholder: N_('Title, or a link to its page'), none: N_('Nothing found. Try another title, or paste a link to its page.') },
+  ebook: { label: N_('Book'), placeholder: N_('Book title or author'), none: N_('Chaptarr found nothing. Try another title or the author.') },
+  audiobook: { label: N_('Audiobook'), placeholder: N_('Audiobook title or author'), none: N_('Chaptarr found nothing. Try another title or the author.') },
+}, ['label', 'placeholder', 'none']);
 
 /** What an admin reads on a kind that is not connected yet, and where it is connected. */
-const CONNECT = {
+const CONNECT = translatedMap({
   scraper: {
-    title: 'ManhuaScraper is not connected',
-    text: 'Series are asked for through ManhuaScraper: it looks them up and downloads them into the library.',
-    button: 'Connect ManhuaScraper',
-    href: '/settings/admin/scraper',
+    title: N_('ManhuaScraper is not connected'),
+    text: N_('Series are asked for through ManhuaScraper: it looks them up and downloads them into the library.'),
+    button: N_('Connect ManhuaScraper'),
+    href: '/settings/admin/scraper' as Href,
   },
   chaptarr: {
-    title: 'Chaptarr is not connected',
-    text: 'Books and audiobooks are asked for through Chaptarr: it searches for them and downloads them.',
-    button: 'Connect Chaptarr',
-    href: '/settings/admin/chaptarr',
+    title: N_('Chaptarr is not connected'),
+    text: N_('Books and audiobooks are asked for through Chaptarr: it searches for them and downloads them.'),
+    button: N_('Connect Chaptarr'),
+    href: '/settings/admin/chaptarr' as Href,
   },
-} as const;
+}, ['title', 'text', 'button']);
 
 /** "A", "A and B", "A, B and C". */
-const listWords = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+const listWords = andList;
 
 /** A search result of either source, in one shape. */
 type Found = { d: Discovered | DiscoveredBook; book: boolean };
@@ -69,12 +70,12 @@ const openHref = (f: Found) =>
       ? `/series/${(f.d as Discovered).series_id}`
       : null;
 
-const STATUS: Record<RequestStatus, { label: string; variant: 'outline' | 'success' | 'destructive' | 'wash' }> = {
-  pending: { label: 'Waiting for a yes', variant: 'wash' },
-  approved: { label: 'Downloading', variant: 'outline' },
-  denied: { label: 'Not this time', variant: 'destructive' },
-  available: { label: 'In the library', variant: 'success' },
-};
+const STATUS: Record<RequestStatus, { label: string; variant: 'outline' | 'success' | 'destructive' | 'wash' }> = translatedMap({
+  pending: { label: N_('Waiting for a yes'), variant: 'wash' },
+  approved: { label: N_('Downloading'), variant: 'outline' },
+  denied: { label: N_('Not this time'), variant: 'destructive' },
+  available: { label: N_('In the library'), variant: 'success' },
+});
 
 export default function Requests() {
   const insets = useSafeAreaInsets();
@@ -124,7 +125,7 @@ export default function Requests() {
   const search = (k: AskKind = kind) =>
     run('search', async () => {
       if (!ready(k)) return;
-      if (q.trim().length < 2) throw new Error('Type at least two letters.');
+      if (q.trim().length < 2) throw new Error(t('Type at least two letters.'));
       const mine = ++latest.current;
       if (k === 'comics') {
         const answer = await client!.discover(q.trim());
@@ -161,7 +162,7 @@ export default function Requests() {
   /** Shows the ask as made at once; the Balloon says later whether it worked, and a failed ask is undone. */
   function ask(f: Found) {
     const d = f.d;
-    const what = f.book ? `${d.title}${(d as DiscoveredBook).author ? ` by ${(d as DiscoveredBook).author}` : ''}` : d.title;
+    const what = f.book && (d as DiscoveredBook).author ? t('{title} by {author}', { title: d.title, author: (d as DiscoveredBook).author }) : d.title;
     const key = keyOf(d);
     setNote(null);
     setAsk(key, true);
@@ -181,8 +182,8 @@ export default function Requests() {
       .requestSeries(body)
       .then((r) => {
         mark(key, { id: r.id, status: r.status, mine: true });
-        const done = f.book ? `${what} is sent to Chaptarr. It shows up once it is downloaded.` : `${d.title} is added. Chapters show up as they download.`;
-        say(r.status === 'approved' ? done : `Asked for ${what}. An admin says yes or no.`, {
+        const done = f.book ? t('{what} is sent to Chaptarr. It shows up once it is downloaded.', { what }) : t('{title} is added. Chapters show up as they download.', { title: d.title });
+        say(r.status === 'approved' ? done : t('Asked for {what}. An admin says yes or no.', { what }), {
           seal: true,
           testID: 'request-toast',
         });
@@ -190,13 +191,13 @@ export default function Requests() {
       })
       .catch((e) => {
         mark(key, d.request);
-        say(`${d.title} was not ${admin ? 'added' : 'asked for'}. ${handleError(e)}`, { symbol: 'sweat', testID: 'request-toast', ms: 5000 });
+        say(`${admin ? t('{title} was not added.', { title: d.title }) : t('{title} was not asked for.', { title: d.title })} ${handleError(e)}`, { symbol: 'sweat', testID: 'request-toast', ms: 5000 });
       })
       .finally(() => setAsk(key, false));
   }
 
-  if (loading) return <Loading label="Opening requests" />;
-  if (error && !data) return <ErrorView title="Requests did not load" message={error} onRetry={() => reload()} />;
+  if (loading) return <Loading label={t('Opening requests')} />;
+  if (error && !data) return <ErrorView title={t('Requests did not load')} message={error} onRetry={() => reload()} />;
   const connected = kinds.length > 0;
   const list = data?.requests ?? [];
   const isReady = ready(kind);
@@ -206,13 +207,13 @@ export default function Requests() {
   const silent = (outcome?.sources ?? []).filter((x) => !x.ok).map((x) => x.name);
   const looks =
     kind !== 'comics'
-      ? 'Looks in Chaptarr.'
+      ? t('Looks in Chaptarr.')
       : outcome?.own
-        ? 'ManhuaScraper did not answer, so only MangaUpdates was searched.'
+        ? t('ManhuaScraper did not answer, so only MangaUpdates was searched.')
         : silent.length
-          ? `${listWords(silent)} did not answer. The rest is below.`
+          ? t('{listWords} did not answer. The rest is below.', { listWords: listWords(silent) })
           : siteNames.length
-            ? `Looks on ${listWords(siteNames)}.`
+            ? t('Looks on {listWords}.', { listWords: listWords(siteNames) })
             : null;
   const waiting = list.filter((r) => r.status === 'pending');
   const rest = list.filter((r) => r.status !== 'pending');
@@ -222,20 +223,20 @@ export default function Requests() {
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 + miniSpace }} className="flex-1 bg-background">
         <View className="mx-auto w-full max-w-[760px] gap-5 px-4">
           <PageHeader
-            title={kinds.length > 1 ? 'Ask for something' : booksOn ? 'Ask for a book' : 'Ask for a series'}
+            title={kinds.length > 1 ? t('Ask for something') : booksOn ? t('Ask for a book') : t('Ask for a series')}
             testID="requests-title"
-            description={admin ? 'Your own asks are added at once. Readers wait for a yes from you.' : 'An admin says yes, then it downloads into the library.'}
-            right={<IconButton icon="back" label="Back" onPress={back} variant="outline" testID="requests-back" />}
+            description={admin ? t('Your own asks are added at once. Readers wait for a yes from you.') : t('An admin says yes, then it downloads into the library.')}
+            right={<IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="requests-back" />}
             className="pb-0"
           />
           {!connected ? (
-            <Empty title="Not available here" text="Asking for series needs ManhuaScraper, and for books Chaptarr. An admin can connect them in Settings." />
+            <Empty title={t('Not available here')} text={t('Asking for series needs ManhuaScraper, and for books Chaptarr. An admin can connect them in Settings.')} />
           ) : (
             <>
               <View className="gap-2">
                 {kinds.length > 1 ? (
                   <Segmented
-                    label="What to ask for"
+                    label={t('What to ask for')}
                     value={kind}
                     onChange={(k) => {
                       setPicked(k);
@@ -267,7 +268,7 @@ export default function Requests() {
                         placeholder={KIND_WORDS[kind].placeholder}
                         autoCorrect={false}
                       />
-                      <Button testID="discover-go" title="Search" size="sm" busy={busy === 'search'} onPress={() => void search()} />
+                      <Button testID="discover-go" title={t('Search')} size="sm" busy={busy === 'search'} onPress={() => void search()} />
                     </View>
                     {looks ? (
                       <Text testID="discover-sources" variant="caption" className="text-muted-foreground">
@@ -296,10 +297,10 @@ export default function Requests() {
                     const chapters = s?.latest_chapter ? Math.floor(s.latest_chapter) : 0;
                     const line = f.book
                       ? [(d as DiscoveredBook).author, d.year].filter(Boolean).join(', ')
-                      : [d.type, d.year, chapters ? `${chapters} ${chapters === 1 ? 'chapter' : 'chapters'}` : null, d.adult ? '18+' : null]
+                      : [d.type, d.year, chapters ? tn('{n} chapters', chapters) : null, d.adult ? '18+' : null]
                           .filter(Boolean)
                           .join(', ');
-                    const from = s?.source ? `On ${listWords([s.source, ...(s.also ?? [])])}` : null;
+                    const from = s?.source ? t('On {listWords}', { listWords: listWords([s.source, ...(s.also ?? [])]) }) : null;
                     const key = keyOf(d);
                     return (
                       <View key={key} testID={`found-${d.indexer_id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-2">
@@ -318,17 +319,17 @@ export default function Requests() {
                           ) : null}
                         </View>
                         {here ? (
-                          <Button title="Open" variant="outline" size="sm" onPress={() => router.push(here)} />
+                          <Button title={t('Open')} variant="outline" size="sm" onPress={() => router.push(here)} />
                         ) : d.request ? (
                           <Badge
                             testID={`asked-${d.indexer_id}`}
                             variant={asking.has(key) ? 'wash' : STATUS[d.request.status].variant}
-                            label={asking.has(key) ? (admin ? 'Adding' : 'Asked') : STATUS[d.request.status].label}
+                            label={asking.has(key) ? (admin ? t('Adding') : t('Asked')) : STATUS[d.request.status].label}
                           />
                         ) : s?.in_scraper ? (
-                          <Badge testID={`coming-${d.indexer_id}`} variant="outline" label="Downloading" />
+                          <Badge testID={`coming-${d.indexer_id}`} variant="outline" label={t('Downloading')} />
                         ) : (
-                          <Button testID={`ask-${d.indexer_id}`} title={admin ? 'Add' : 'Ask'} icon="plus" size="sm" onPress={() => ask(f)} />
+                          <Button testID={`ask-${d.indexer_id}`} title={admin ? t('Add') : t('Ask')} icon="plus" size="sm" onPress={() => ask(f)} />
                         )}
                       </View>
                     );
@@ -337,7 +338,7 @@ export default function Requests() {
               ) : null}
               {waiting.length ? (
                 <View className="gap-1">
-                  <SectionTitle title={admin ? 'Waiting for you' : 'Waiting'} right={String(waiting.length)} />
+                  <SectionTitle title={admin ? t('Waiting for you') : t('Waiting')} right={String(waiting.length)} />
                   {waiting.map((r) => (
                     <RequestRow key={r.id} r={r} admin={admin} busy={busy} run={run} />
                   ))}
@@ -345,13 +346,13 @@ export default function Requests() {
               ) : null}
               {rest.length ? (
                 <View className="gap-1">
-                  <SectionTitle title="Earlier" />
+                  <SectionTitle title={t('Earlier')} />
                   {rest.map((r) => (
                     <RequestRow key={r.id} r={r} admin={admin} busy={busy} run={run} />
                   ))}
                 </View>
               ) : null}
-              {!list.length && !found && isReady ? <Text variant="muted">Nothing asked yet. Search for a title above.</Text> : null}
+              {!list.length && !found && isReady ? <Text variant="muted">{t('Nothing asked yet. Search for a title above.')}</Text> : null}
             </>
           )}
         </View>
@@ -387,7 +388,7 @@ function RequestRow({
 }) {
   const { client } = useSession();
   const st = STATUS[r.status];
-  const who = admin && !r.mine && r.requested_by ? `asked by ${r.requested_by}` : null;
+  const who = admin && !r.mine && r.requested_by ? t('asked by {requested_by}', { requested_by: r.requested_by }) : null;
   const book = r.kind === 'ebook' || r.kind === 'audiobook';
   return (
     <View testID={`request-${r.id}`} className="gap-2 border-b-hairline border-border py-2">
@@ -404,13 +405,13 @@ function RequestRow({
         <Badge variant={st.variant} label={st.label} />
       </View>
       <View className="flex-row flex-wrap gap-2 pl-14">
-        {r.series_id ? <Button title="Open" variant="outline" size="sm" onPress={() => router.push(`/series/${r.series_id}`)} /> : null}
-        {r.book_id ? <Button title="Open" variant="outline" size="sm" onPress={() => router.push(`/book/${r.book_id}`)} /> : null}
+        {r.series_id ? <Button title={t('Open')} variant="outline" size="sm" onPress={() => router.push(`/series/${r.series_id}`)} /> : null}
+        {r.book_id ? <Button title={t('Open')} variant="outline" size="sm" onPress={() => router.push(`/book/${r.book_id}`)} /> : null}
         {admin && r.status === 'pending' ? (
           <>
             <Button
               testID={`approve-${r.id}`}
-              title="Yes, add it"
+              title={t('Yes, add it')}
               icon="check"
               size="sm"
               busy={busy === `yes-${r.id}`}
@@ -418,7 +419,7 @@ function RequestRow({
             />
             <Button
               testID={`deny-${r.id}`}
-              title="No"
+              title={t('No')}
               variant="outline"
               size="sm"
               busy={busy === `no-${r.id}`}
@@ -429,7 +430,7 @@ function RequestRow({
         {(r.mine && r.status !== 'approved' && r.status !== 'available') || (admin && r.status !== 'pending') ? (
           <Button
             testID={`cancel-${r.id}`}
-            title={r.mine && r.status === 'pending' ? 'Take back' : 'Remove'}
+            title={r.mine && r.status === 'pending' ? t('Take back') : t('Remove')}
             variant="link"
             size="sm"
             busy={busy === `cancel-${r.id}`}

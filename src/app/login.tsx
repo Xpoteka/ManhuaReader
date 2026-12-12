@@ -9,6 +9,7 @@ import { Mark } from '@/components/ui/mark';
 import { Text } from '@/components/ui/text';
 import { ApiError, Client, normalizeServer } from '@/lib/api';
 import { useSession } from '@/lib/session';
+import { t } from '@/lib/i18n';
 
 export default function Login() {
   const { signIn, setup, suggestedServer, sameOrigin } = useSession();
@@ -64,7 +65,7 @@ export default function Login() {
         const info = await new Client(normalizeServer(server), null).serverInfo();
         if (info.setup_required) {
           setFirstAccount(true);
-          throw new Error('This server has no account yet. Create the first one: it can manage the others.');
+          throw new Error(t('This server has no account yet. Create the first one: it can manage the others.'));
         }
         await signIn(server, username, password, needCode ? code : undefined);
       }
@@ -93,28 +94,18 @@ export default function Login() {
               <View className="gap-4">
                 <View className="flex-row items-center gap-3">
                   <Mark size={56} />
-                  <Text variant="title" className="leading-[56px]">
-                    ManhuaReader
-                  </Text>
+                  <Text variant="title" className="leading-[56px]">{t('ManhuaReader')}</Text>
                 </View>
                 <View className="gap-1">
-                  <Text variant="heading" testID="setup-title">
-                    Create the first account
-                  </Text>
-                  <Text variant="muted">
-                    This ManhuaReader has no accounts yet. The first one is an admin: it adds the others and connects ManhuaScraper.
-                  </Text>
+                  <Text variant="heading" testID="setup-title">{t('Create the first account')}</Text>
+                  <Text variant="muted">{t('This ManhuaReader has no accounts yet. The first one is an admin: it adds the others and connects ManhuaScraper.')}</Text>
                 </View>
               </View>
             ) : (
               <View className="items-center gap-2">
                 <Mark size={56} />
-                <Text variant="title-xl" className="text-center">
-                  ManhuaReader
-                </Text>
-                <Text variant="muted" className="text-center">
-                  Read your library anywhere.
-                </Text>
+                <Text variant="title-xl" className="text-center">{t('ManhuaReader')}</Text>
+                <Text variant="muted" className="text-center">{t('Read your library anywhere.')}</Text>
               </View>
             )}
 
@@ -122,7 +113,7 @@ export default function Login() {
               {!sameOrigin ? (
                 <Input
                   testID="server"
-                  label="ManhuaReader server"
+                  label={t('ManhuaReader server')}
                   icon="server"
                   value={server}
                   onChangeText={setServer}
@@ -136,7 +127,7 @@ export default function Login() {
               ) : null}
               <Input
                 testID="username"
-                label="User name"
+                label={t('User name')}
                 icon="user"
                 value={username}
                 onChangeText={(t) => {
@@ -150,7 +141,7 @@ export default function Login() {
               />
               <Input
                 testID="password"
-                label="Password"
+                label={t('Password')}
                 icon="lock"
                 value={password}
                 onChangeText={setPassword}
@@ -163,7 +154,7 @@ export default function Login() {
                 <View className="gap-1.5">
                   <Input
                     testID="two-factor-code"
-                    label="Code from your authenticator app"
+                    label={t('Code from your authenticator app')}
                     icon="lock"
                     value={code}
                     onChangeText={setCode}
@@ -176,15 +167,13 @@ export default function Login() {
                     autoFocus
                     onSubmitEditing={submit}
                   />
-                  <Text variant="caption" className="text-muted-foreground">
-                    Lost your phone? Type one of your recovery codes instead, like k7mq-x2pd.
-                  </Text>
+                  <Text variant="caption" className="text-muted-foreground">{t('Lost your phone? Type one of your recovery codes instead, like k7mq-x2pd.')}</Text>
                 </View>
               ) : null}
               {firstAccount ? (
                 <Input
                   testID="confirm"
-                  label="Repeat the password"
+                  label={t('Repeat the password')}
                   icon="lock"
                   value={confirm}
                   onChangeText={(t) => {
@@ -195,14 +184,14 @@ export default function Login() {
                   autoComplete="new-password"
                   textContentType="newPassword"
                   onSubmitEditing={submit}
-                  error={mismatch ? 'The two passwords are not the same.' : undefined}
+                  error={mismatch ? t('The two passwords are not the same.') : undefined}
                 />
               ) : null}
               {firstAccount && needSetupCode ? (
                 <View className="gap-1.5">
                   <Input
                     testID="setup-code"
-                    label="Setup code"
+                    label={t('Setup code')}
                     icon="key"
                     value={setupCode}
                     onChangeText={setSetupCode}
@@ -210,9 +199,7 @@ export default function Login() {
                     autoCorrect={false}
                     onSubmitEditing={submit}
                   />
-                  <Text variant="caption" className="text-muted-foreground">
-                    You are not on the server’s home network. The setup code is in the ManhuaReader server’s log (TrueNAS: Apps › manhuareader › Logs).
-                  </Text>
+                  <Text variant="caption" className="text-muted-foreground">{t('You are not on the server’s home network. The setup code is in the ManhuaReader server’s log (TrueNAS: Apps › manhuareader › Logs).')}</Text>
                 </View>
               ) : null}
 
@@ -225,13 +212,11 @@ export default function Login() {
                 </View>
               ) : null}
 
-              <Button testID="sign-in" title={firstAccount ? 'Create account' : 'Sign in'} size="lg" onPress={submit} busy={busy} className="mt-1" />
+              <Button testID="sign-in" title={firstAccount ? t('Create account') : t('Sign in')} size="lg" onPress={submit} busy={busy} className="mt-1" />
             </View>
 
             {!firstAccount ? (
-              <Text variant="caption" className="px-4 text-center text-muted-foreground">
-                This device stays signed in while you use it (up to a year; 90 days unused ends it). Changing your password, or signing it out in Settings, ends it.
-              </Text>
+              <Text variant="caption" className="px-4 text-center text-muted-foreground">{t('This device stays signed in while you use it (up to a year; 90 days unused ends it). Changing your password, or signing it out in Settings, ends it.')}</Text>
             ) : null}
           </View>
         </ScrollView>

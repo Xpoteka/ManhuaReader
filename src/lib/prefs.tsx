@@ -47,7 +47,7 @@ export type Prefs = {
   skipSeconds: number;
   /** The audiobook player shows the book's text to read along (1.16.0). */
   playerText: boolean;
-  /** Pages and covers: lighter on mobile data and slow connections (auto), always lighter, or always as they are (1.24.0). */
+  /** Pages and covers: lighter on mobile data and slow connections (auto), always lighter, or always as they are (1.25.0). */
   pictureQuality: PictureQuality;
 };
 

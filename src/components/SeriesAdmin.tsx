@@ -16,25 +16,33 @@ import { Text } from '@/components/ui/text';
 import type { MatchCandidate, ScraperSeries, SeriesMatch } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
+import { locale, t, tn } from '@/lib/i18n';
 
 /** "2 chapters missing, 1 downloading. Next: chapter 6 around 10 Dec." */
 export function scraperText(x: ScraperSeries): string | null {
   const parts: string[] = [];
-  if (x.downloading) parts.push(`${x.downloading} downloading`);
-  if (x.queued) parts.push(`${x.queued} waiting to download`);
-  if (x.missing) parts.push(`${x.missing} ${x.missing === 1 ? 'chapter' : 'chapters'} not found on any site yet`);
+  if (x.downloading) parts.push(tn('{n} downloading', x.downloading));
+  if (x.queued) parts.push(tn('{n} waiting to download', x.queued));
+  if (x.missing) parts.push(tn('{n} chapters not found on any site yet', x.missing));
   const f = x.forecast;
   let next: string | null = null;
   if (f?.next_at) {
     const d = new Date(f.next_at);
-    const when = Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-    if (when) next = `Next${f.next_chapter ? `: chapter ${f.next_chapter}` : ''} ${f.next_kind === 'known' ? 'on' : 'around'} ${when}`;
+    const when = Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
+    if (when)
+      next = f.next_chapter
+        ? f.next_kind === 'known'
+          ? t('Next: chapter {n} on {when}', { n: f.next_chapter, when })
+          : t('Next: chapter {n} around {when}', { n: f.next_chapter, when })
+        : f.next_kind === 'known'
+          ? t('Next on {when}', { when })
+          : t('Next around {when}', { when });
   }
-  if (f?.overdue_days) next = `The next chapter is ${f.overdue_days} ${f.overdue_days === 1 ? 'day' : 'days'} late`;
-  if (f?.status === 'hiatus') next = 'On hiatus';
-  if (f?.status === 'completed') next = 'Finished';
+  if (f?.overdue_days) next = tn('The next chapter is {n} days late', f.overdue_days);
+  if (f?.status === 'hiatus') next = t('On hiatus');
+  if (f?.status === 'completed') next = t('Finished');
   const out = [parts.length ? capitalize(parts.join(', ')) : null, next].filter(Boolean).join('. ');
-  return out ? `${out}.` : null;
+  return out ? (out.endsWith(".") ? out : `${out}.`) : null;
 }
 
 function capitalize(s: string): string {
@@ -76,9 +84,9 @@ function matchedText(m: SeriesMatch): string {
     m.ids.mal ? 'MyAnimeList' : null,
     m.ids.mangadex ? 'MangaDex' : null,
   ].filter(Boolean);
-  if (m.matched_by === 'none' || !ids.length) return m.manual ? 'Set to no match.' : 'No site was sure about this one.';
-  const how = m.manual ? 'chosen by an admin' : m.matched_by === 'sidecar' ? 'from manhua.json' : m.matched_by === 'search' ? 'found by its title' : 'found';
-  return `Details from ${ids.join(', ')}, ${how}.`;
+  if (m.matched_by === 'none' || !ids.length) return m.manual ? t('Set to no match.') : t('No site was sure about this one.');
+  const how = m.manual ? 'chosen by an admin' : m.matched_by === 'sidecar' ? t('from manhua.json') : m.matched_by === 'search' ? 'found by its title' : 'found';
+  return t('Details from {ids}, {how}.', { ids: ids.join(', '), how });
 }
 
 /** Admins: pick the entry this series' details come from, or none; and 18+ by hand. */
@@ -139,13 +147,11 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
   return (
     <SheetFrame visible onClose={onClose} testID="match-sheet">
       <View className="gap-2 px-2 pb-2">
-        <Text variant="caption-strong" className="pt-1 text-muted-foreground">
-          Where do the details of {title} come from?
-        </Text>
+        <Text variant="caption-strong" className="pt-1 text-muted-foreground">{t('Where do the details of {title} come from?', { title })}</Text>
         {m ? (
           <Text variant="caption" className="text-muted-foreground" testID="match-now">
             {matchedText(m)}
-            {m.folder ? ` Folder: ${m.folder}` : ''}
+            {m.folder ? t(' Folder: {folder}', { folder: m.folder }) : ''}
           </Text>
         ) : null}
         <Input
@@ -165,9 +171,7 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
           </View>
         ) : null}
         {m && !m.candidates.length ? (
-          <Text variant="muted" className="px-3 py-4">
-            Nothing found. Try another title.
-          </Text>
+          <Text variant="muted" className="px-3 py-4">{t('Nothing found. Try another title.')}</Text>
         ) : null}
         {(m?.candidates ?? []).map((c) => (
           <Pressable
@@ -187,7 +191,7 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
                 {c.title}
               </Text>
               <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
-                {[SITE[c.site], c.type, c.year, c.adult ? '18+' : null, `${Math.round(Math.max(0, c.score) * 100)}% alike`].filter(Boolean).join(', ')}
+                {[SITE[c.site], c.type, c.year, c.adult ? '18+' : null, t('{round}% alike', { round: Math.round(Math.max(0, c.score) * 100) })].filter(Boolean).join(', ')}
               </Text>
             </View>
             {busy === `${c.site}-${c.id}` ? <Loader /> : picked(c) ? <Icon name="check" size={16} /> : null}
@@ -198,7 +202,7 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
         <View className="flex-row flex-wrap items-center gap-2">
           <Button
             testID="match-none"
-            title="No match"
+            title={t('No match')}
             variant="ghost"
             size="sm"
             busy={busy === 'none'}
@@ -207,7 +211,7 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
           {m?.manual ? (
             <Button
               testID="match-auto"
-              title="Find it again by itself"
+              title={t('Find it again by itself')}
               variant="ghost"
               size="sm"
               busy={busy === 'auto'}
@@ -222,9 +226,9 @@ export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: 
             value={adult}
             onChange={(v) => void act('adult', () => client!.setSeriesAdult(seriesId, v === 'auto' ? null : v === 'yes'))}
             options={[
-              { value: 'auto', label: 'As the files say', testID: 'adult-auto' },
+              { value: 'auto', label: t('As the files say'), testID: 'adult-auto' },
               { value: 'yes', label: '18+', testID: 'adult-yes' },
-              { value: 'no', label: 'Not 18+', testID: 'adult-no' },
+              { value: 'no', label: t('Not 18+'), testID: 'adult-no' },
             ]}
           />
         </View>

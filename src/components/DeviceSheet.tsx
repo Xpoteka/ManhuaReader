@@ -20,6 +20,7 @@ import { Loader } from './ui/loader';
 import { Text } from './ui/text';
 import { DotRow } from './ui/tone';
 import { Switch } from './ui/switch';
+import { t, tn } from '@/lib/i18n';
 
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
 
@@ -29,8 +30,8 @@ export function useDeviceSheet() {
 
 /** The line under an active save: "12 of 31 pages, 2 more waiting". */
 export function savingLine(done: number, total: number, waiting: number): string {
-  const pages = total ? `${done} of ${total} pages` : 'Starting';
-  return waiting ? `${pages}, ${waiting} more waiting` : pages;
+  const pages = total ? t('{done} of {total} pages', { done, total }) : t('Starting');
+  return waiting ? t('{pages}, {waiting} more waiting', { pages, waiting }) : pages;
 }
 
 /** The progress line of a save: seal on dots. */
@@ -55,12 +56,12 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
     <View className="gap-2 px-2 pb-1" testID="device-sheet">
       <View className="flex-row items-center gap-3 py-1">
         <View className="flex-1">
-          <Text variant="subheading">On this device</Text>
+          <Text variant="subheading">{t('On this device')}</Text>
           <Text variant="caption" className="text-muted-foreground">
-            {chapters ? `${chapters} ${chapters === 1 ? 'chapter' : 'chapters'}, ${formatBytes(bytes)}` : 'Nothing saved yet'}
+            {chapters ? `${tn('{n} chapters', chapters)}, ${formatBytes(bytes)}` : t('Nothing saved yet')}
           </Text>
         </View>
-        <IconButton icon="close" label="Close" onPress={onClose} />
+        <IconButton icon="close" label={t('Close')} onPress={onClose} />
       </View>
       {active ? (
         <View className="gap-2 rounded-lg border border-border bg-card p-4">
@@ -69,7 +70,7 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
             <Text variant="ui-strong" numberOfLines={2} className="flex-1">
               {active.seriesTitle}, {active.label}
             </Text>
-            <Button variant="outline" size="sm" title="Cancel all" onPress={cancelAll} testID="cancel-all" />
+            <Button variant="outline" size="sm" title={t('Cancel all')} onPress={cancelAll} testID="cancel-all" />
           </View>
           <SaveProgress value={active.total ? active.done / active.total : 0} />
           <Text variant="caption" className="text-muted-foreground">
@@ -78,10 +79,10 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
         </View>
       ) : null}
       {groups.length === 0 && !active ? (
-        <Empty title="Nothing saved on this device" text="Save chapters from a series to read them without a connection." className="py-6">
+        <Empty title={t('Nothing saved on this device')} text={t('Save chapters from a series to read them without a connection.')} className="py-6">
           <Button
             variant="outline"
-            title="Open the library"
+            title={t('Open the library')}
             onPress={() => {
               onClose();
               router.navigate('/library');
@@ -104,19 +105,17 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
                   {g.seriesTitle}
                 </Text>
                 <Text variant="caption" className="text-muted-foreground">
-                  {g.chapters.length} {g.chapters.length === 1 ? 'chapter' : 'chapters'}, {formatBytes(g.bytes)}
+                  {tn('{n} chapters', g.chapters.length)}, {formatBytes(g.bytes)}
                 </Text>
               </View>
               <Pressable
                 role="button"
                 testID={`remove-series-${g.seriesId}`}
-                accessibilityLabel={`Remove ${g.seriesTitle} from this device`}
+                accessibilityLabel={t('Remove {seriesTitle} from this device', { seriesTitle: g.seriesTitle })}
                 onPress={() => void remove(g.chapters.map((c) => c.chapterId))}
                 className="h-8 flex-row items-center gap-1.5 rounded-md px-3 active:bg-accent">
                 <Icon name="trash" size={16} className="text-destructive" />
-                <Text variant="ui-strong" className="text-destructive">
-                  Remove
-                </Text>
+                <Text variant="ui-strong" className="text-destructive">{t('Remove')}</Text>
               </Pressable>
             </Pressable>
           ))}
@@ -124,12 +123,10 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
       )}
       <View className="flex-row items-center gap-4 pt-2">
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text variant="ui-strong">Tidy up after reading</Text>
-          <Text variant="caption" className="text-muted-foreground">
-            A chapter leaves this device a week after you finish it.
-          </Text>
+          <Text variant="ui-strong">{t('Tidy up after reading')}</Text>
+          <Text variant="caption" className="text-muted-foreground">{t('A chapter leaves this device a week after you finish it.')}</Text>
         </View>
-        <Switch label="Tidy up after reading" value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
+        <Switch label={t('Tidy up after reading')} value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
       </View>
     </View>
   );
@@ -156,15 +153,15 @@ export function SavingBand({ className }: { className?: string }) {
   if (!active && !queue.length) return null;
   const waiting = Math.max(0, queue.length - (active ? 1 : 0));
   return (
-    <Pressable testID="saving-band" onPress={open} accessibilityLabel="Saving chapters, open On this device" className={className}>
+    <Pressable testID="saving-band" onPress={open} accessibilityLabel={t('Saving chapters, open On this device')} className={className}>
       <SaveProgress value={active?.total ? active.done / active.total : 0} />
       <View className="flex-row items-center gap-3 bg-background px-4 py-2.5">
         <Loader />
         <Text variant="ui-strong" numberOfLines={1} className="flex-1">
-          {active ? `Saving ${active.seriesTitle}, ${active.label}` : 'Waiting to save'}
+          {active ? t('Saving {seriesTitle}, {label}', { seriesTitle: active.seriesTitle, label: active.label }) : t('Waiting to save')}
         </Text>
         <Text variant="caption" className="text-muted-foreground">
-          {waiting ? `${waiting} more waiting` : active?.total ? `${active.done} of ${active.total} pages` : ''}
+          {waiting ? tn('{n} more waiting', waiting) : active?.total ? t('{done} of {total} pages', { done: active.done, total: active.total }) : ''}
         </Text>
       </View>
     </Pressable>

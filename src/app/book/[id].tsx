@@ -30,27 +30,28 @@ import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
 import { useCountOpen } from '@/lib/opened';
+import { t, tn } from '@/lib/i18n';
 
 function size(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1e3))} kB`;
+  if (bytes >= 1e9) return t('{n} GB', { n: (bytes / 1e9).toFixed(1) });
+  if (bytes >= 1e6) return t('{round} MB', { round: Math.round(bytes / 1e6) });
+  return t('{max} kB', { max: Math.max(1, Math.round(bytes / 1e3)) });
 }
 
 /** What the Obi says: where to pick up, or how to start. */
 function obiFor(b: BookDetail, playingHere: boolean): { label: string; meta?: string; quiet?: boolean } | null {
   const p = b.progress;
   if (b.kind === 'audiobook') {
-    if (playingHere) return { label: 'Playing now', meta: 'Open the player' };
-    if (p?.completed) return { label: 'Finished. Listen again', quiet: true };
+    if (playingHere) return { label: t('Playing now'), meta: t('Open the player') };
+    if (p?.completed) return { label: t('Finished. Listen again'), quiet: true };
     if (p && p.fraction > 0)
-      return { label: 'Continue listening', meta: b.duration ? `${lengthText(b.duration * (1 - p.fraction))} left` : `${Math.round(p.fraction * 100)}%` };
-    return { label: 'Start listening', meta: lengthText(b.duration) ?? undefined };
+      return { label: t('Continue listening'), meta: b.duration ? t('{time} left', { time: lengthText(b.duration * (1 - p.fraction)) }) : `${Math.round(p.fraction * 100)}%` };
+    return { label: t('Start listening'), meta: lengthText(b.duration) ?? undefined };
   }
   if (!b.format) return null;
-  if (p?.completed) return { label: 'Finished. Read again', quiet: true };
-  if (p && p.fraction > 0) return { label: 'Continue reading', meta: `${Math.round(p.fraction * 100)}% read` };
-  return { label: 'Start reading', meta: b.pages ? `${b.pages} pages` : formatLabel(b) };
+  if (p?.completed) return { label: t('Finished. Read again'), quiet: true };
+  if (p && p.fraction > 0) return { label: t('Continue reading'), meta: t('{round}% read', { round: Math.round(p.fraction * 100) }) };
+  return { label: t('Start reading'), meta: b.pages ? tn('{n} pages', b.pages) : formatLabel(b) };
 }
 
 export default function BookScreen() {
@@ -68,8 +69,8 @@ export default function BookScreen() {
   const [more, setMore] = useState(false);
   const { data, error, loading, refreshing, reload, setData } = useApi(`book-${bookId}`, (cl) => cl.book(bookId));
 
-  if (loading) return <Loading label="Opening the book" />;
-  if (error && !data) return <ErrorView title="The book did not load" message={error} onRetry={() => reload()} />;
+  if (loading) return <Loading label={t('Opening the book')} />;
+  if (error && !data) return <ErrorView title={t('The book did not load')} message={error} onRetry={() => reload()} />;
   if (!data || !client) return null;
   const b = data;
   const wide = width >= 760;
@@ -91,7 +92,7 @@ export default function BookScreen() {
     setData((cur) => (cur ? { ...cur, in_library: want } : cur));
     try {
       await client!.setBookInLibrary(b.id, want);
-      say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+      say(want ? t('Added to your library.') : t('Removed from your library. Your place is kept.'));
     } catch (e) {
       setData((cur) => (cur ? { ...cur, in_library: !want } : cur));
       say(handleError(e));
@@ -103,7 +104,7 @@ export default function BookScreen() {
       if (done) await client!.saveBookProgress(b.id, { position: b.progress?.position ?? null, fraction: 1, completed: true });
       else await client!.resetBookProgress(b.id);
       await reload();
-      say(done ? 'Marked as finished.' : 'Your place is cleared.');
+      say(done ? t('Marked as finished.') : t('Your place is cleared.'));
     } catch (e) {
       say(handleError(e));
     }
@@ -112,17 +113,17 @@ export default function BookScreen() {
   function bookMenu() {
     const actions: SheetAction[] = [
       b.in_library
-        ? { label: 'Remove from my library', icon: 'close', destructive: true, testID: 'book-remove-library', onPress: () => void toggleLibrary() }
-        : { label: 'Add to my library', icon: 'plus', testID: 'book-add-library', onPress: () => void toggleLibrary() },
+        ? { label: t('Remove from my library'), icon: 'close', destructive: true, testID: 'book-remove-library', onPress: () => void toggleLibrary() }
+        : { label: t('Add to my library'), icon: 'plus', testID: 'book-add-library', onPress: () => void toggleLibrary() },
     ];
-    if (!b.progress?.completed) actions.push({ label: 'Mark as finished', icon: 'check', testID: 'book-finished', onPress: () => void setDone(true) });
+    if (!b.progress?.completed) actions.push({ label: t('Mark as finished'), icon: 'check', testID: 'book-finished', onPress: () => void setDone(true) });
     if (b.progress)
       actions.push({
-        label: 'Start over',
+        label: t('Start over'),
         icon: 'refresh',
         testID: 'book-start-over',
         onPress: async () => {
-          if (await ask({ title: 'Start over?', text: `Your place in ${b.title} is cleared.`, ok: 'Start over' })) void setDone(false);
+          if (await ask({ title: t('Start over?'), text: t('Your place in {title} is cleared.', { title: b.title }), ok: t('Start over') })) void setDone(false);
         },
       });
     setMenu(actions);
@@ -135,7 +136,7 @@ export default function BookScreen() {
   };
 
   const series = seriesLine(b);
-  const facts = [b.year, b.kind === 'audiobook' ? lengthText(b.duration) : b.pages ? `${b.pages} pages` : null].filter(Boolean) as string[];
+  const facts = [b.year, b.kind === 'audiobook' ? lengthText(b.duration) : b.pages ? tn('{n} pages', b.pages) : null].filter(Boolean) as string[];
   const chapterNow = playingHere ? player.chapter : b.progress?.position?.time !== undefined ? chapterAt(b.chapters, b.progress.position.time ?? 0) : -1;
   const longText = (b.description ?? '').length > 420;
 
@@ -147,9 +148,7 @@ export default function BookScreen() {
       {b.subtitle ? <Text variant="muted">{b.subtitle}</Text> : null}
       {b.authors.length ? <Text className="font-strong text-base leading-[22px]">{names(b.authors)}</Text> : null}
       {b.narrators.length ? (
-        <Text variant="muted" testID="book-narrators">
-          Read by {names(b.narrators)}
-        </Text>
+        <Text variant="muted" testID="book-narrators">{t('Read by {names}', { names: names(b.narrators) })}</Text>
       ) : null}
       {series ? <Text variant="muted">{series}</Text> : null}
     </View>
@@ -169,7 +168,7 @@ export default function BookScreen() {
     <View className="flex-row flex-wrap items-center gap-x-3 gap-y-2">
       <Button testID="book-toggle-library" variant="outline" size="sm" onPress={() => void toggleLibrary()}>
         {b.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
-        <Text>{b.in_library ? 'In my library' : 'Add to library'}</Text>
+        <Text>{b.in_library ? t('In my library') : t('Add to library')}</Text>
       </Button>
       {b.progress && !b.progress.completed && b.progress.fraction > 0 ? (
         <View className="w-32">
@@ -183,9 +182,9 @@ export default function BookScreen() {
     <View className="flex-1 bg-background">
       <View style={{ paddingTop: insets.top }} className="z-10 bg-background">
         <View className="h-14 flex-row items-center gap-3" style={{ paddingHorizontal: wide ? 20 : 12 }}>
-          <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="book-back" />
+          <IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="book-back" />
           <View className="flex-1" />
-          <IconButton icon="more-vertical" label="Book actions" onPress={bookMenu} variant="outline" testID="book-menu" />
+          <IconButton icon="more-vertical" label={t('Book actions')} onPress={bookMenu} variant="outline" testID="book-menu" />
         </View>
       </View>
       <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
@@ -211,24 +210,22 @@ export default function BookScreen() {
               onPress={open}
             />
           ) : (
-            <Text variant="muted" className="mt-6" style={{ paddingHorizontal: pad }}>
-              ManhuaReader can&apos;t open this format. Download it below for another app.
-            </Text>
+            <Text variant="muted" className="mt-6" style={{ paddingHorizontal: pad }}>{t("ManhuaReader can't open this format. Download it below for another app.")}</Text>
           )}
           <View style={{ paddingHorizontal: pad }} className="gap-8 pt-8">
             {b.description ? (
               <View className="gap-2">
-                <CaptionBox>About</CaptionBox>
+                <CaptionBox>{t('series::About')}</CaptionBox>
                 <Text testID="book-description" numberOfLines={more || !longText ? undefined : 7}>
                   {b.description}
                 </Text>
-                {longText ? <Button variant="link" title={more ? 'Less' : 'More'} onPress={() => setMore(!more)} /> : null}
+                {longText ? <Button variant="link" title={more ? t('Less') : t('More')} onPress={() => setMore(!more)} /> : null}
               </View>
             ) : null}
 
             {b.kind === 'audiobook' && b.chapters.length > 1 ? (
               <View className="gap-1" testID="book-chapters">
-                <CaptionBox>{`${b.chapters.length} chapters`}</CaptionBox>
+                <CaptionBox>{tn('{n} chapters', b.chapters.length)}</CaptionBox>
                 {b.chapters.map((ch, i) => (
                   <Pressable
                     key={`${i}-${ch.start}`}
@@ -254,7 +251,7 @@ export default function BookScreen() {
 
             {b.other_formats.length ? (
               <View className="gap-3">
-                <CaptionBox>{b.kind === 'audiobook' ? 'Also as a book' : 'Also as an audiobook'}</CaptionBox>
+                <CaptionBox>{b.kind === 'audiobook' ? t('Also as a book') : t('Also as an audiobook')}</CaptionBox>
                 <Strip>
                   {b.other_formats.map((o) => (
                     <BookTile key={o.id} b={o} width={120} />
@@ -265,7 +262,7 @@ export default function BookScreen() {
 
             {b.series_books.length ? (
               <View className="gap-3">
-                <CaptionBox>{`More of ${b.series}`}</CaptionBox>
+                <CaptionBox>{t('More of {series}', { series: b.series })}</CaptionBox>
                 <Strip>
                   {b.series_books.map((o) => (
                     <BookTile key={o.id} b={o} width={120} />
@@ -275,7 +272,7 @@ export default function BookScreen() {
             ) : null}
 
             <View className="gap-1">
-              <CaptionBox>Files</CaptionBox>
+              <CaptionBox>{t('Files')}</CaptionBox>
               {b.files.slice(0, 40).map((f) => (
                 <Pressable
                   key={f.index}
@@ -291,17 +288,17 @@ export default function BookScreen() {
                   </Text>
                 </Pressable>
               ))}
-              {b.files.length > 40 ? <Text variant="muted">{`and ${b.files.length - 40} more`}</Text> : null}
+              {b.files.length > 40 ? <Text variant="muted">{t('and {n} more', { n: b.files.length - 40 })}</Text> : null}
             </View>
 
             {[b.publisher, b.language, b.isbn, b.published].some(Boolean) || (account?.role === 'admin' && b.folder) ? (
               <View className="gap-1.5">
-                <CaptionBox>Details</CaptionBox>
-                {b.publisher ? <Text variant="ui">Publisher: {b.publisher}</Text> : null}
-                {b.published ? <Text variant="ui">Published: {b.published}</Text> : null}
-                {b.language ? <Text variant="ui">Language: {b.language}</Text> : null}
-                {b.isbn ? <Text variant="ui">ISBN: {b.isbn}</Text> : null}
-                {account?.role === 'admin' && b.folder ? <Text variant="muted">Folder: {b.folder}</Text> : null}
+                <CaptionBox>{t('Details')}</CaptionBox>
+                {b.publisher ? <Text variant="ui">{t('Publisher: {publisher}', { publisher: b.publisher })}</Text> : null}
+                {b.published ? <Text variant="ui">{t('Published: {published}', { published: b.published })}</Text> : null}
+                {b.language ? <Text variant="ui">{t('Language: {language}', { language: b.language })}</Text> : null}
+                {b.isbn ? <Text variant="ui">{t('ISBN: {isbn}', { isbn: b.isbn })}</Text> : null}
+                {account?.role === 'admin' && b.folder ? <Text variant="muted">{t('Folder: {folder}', { folder: b.folder })}</Text> : null}
               </View>
             ) : null}
           </View>

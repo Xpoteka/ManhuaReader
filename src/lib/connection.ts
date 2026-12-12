@@ -1,5 +1,5 @@
 /**
- * How good the connection is, and so how heavy the pictures may be (1.24.0).
+ * How good the connection is, and so how heavy the pictures may be (1.25.0).
  *
  * Like a video app that drops to a lower quality when the network is poor, the reader asks for lighter
  * pages on mobile data and when pages come in slowly, and looks fewer pages ahead there. On a good

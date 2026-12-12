@@ -13,6 +13,7 @@ import { useAppToast } from './Toast';
 import { FilterChip } from './ui/segmented';
 import { Switch } from './ui/switch';
 import { Text } from './ui/text';
+import { t } from '@/lib/i18n';
 
 function useAdultSwitch() {
   const { me, setShowAdult } = useMe();
@@ -27,9 +28,9 @@ function useAdultSwitch() {
     setShown(next); // at once; the lists follow when the server answers
     try {
       await setShowAdult(next);
-      say(next ? '18+ series are shown.' : '18+ series are hidden.', { testID: 'adult-toast' });
+      say(next ? t('18+ series are shown.') : t('18+ series are hidden.'), { testID: 'adult-toast' });
     } catch (e) {
-      say(`18+ did not change. ${handleError(e)}`, { symbol: 'sweat', testID: 'adult-toast' });
+      say(t('18+ did not change. {handleError}', { handleError: handleError(e) }), { symbol: 'sweat', testID: 'adult-toast' });
     } finally {
       setShown(null);
       setBusy(false);
@@ -42,7 +43,7 @@ function useAdultSwitch() {
 export function AdultChip() {
   const a = useAdultSwitch();
   if (!a.allowed) return null;
-  return <FilterChip testID="adult-chip" icon={a.value ? 'eye' : 'eye-off'} label="18+ series" active={a.value} onPress={() => void a.toggle(!a.value)} />;
+  return <FilterChip testID="adult-chip" icon={a.value ? 'eye' : 'eye-off'} label={t('18+ series')} active={a.value} onPress={() => void a.toggle(!a.value)} />;
 }
 
 /** A row with a Switch, for the sidebar and Settings. */
@@ -52,9 +53,9 @@ export function AdultRow({ compact }: { compact?: boolean }) {
   return (
     <View className="flex-row items-center gap-3">
       <View className="min-w-0 flex-1">
-        <Text variant={compact ? 'caption-strong' : 'ui-strong'}>Show 18+ series</Text>
+        <Text variant={compact ? 'caption-strong' : 'ui-strong'}>{t('Show 18+ series')}</Text>
       </View>
-      <Switch testID={compact ? 'adult-switch-nav' : 'adult-switch'} label="Show 18+ series" value={a.value} onValueChange={(v) => void a.toggle(v)} />
+      <Switch testID={compact ? 'adult-switch-nav' : 'adult-switch'} label={t('Show 18+ series')} value={a.value} onValueChange={(v) => void a.toggle(v)} />
     </View>
   );
 }

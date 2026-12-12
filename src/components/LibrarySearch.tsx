@@ -20,6 +20,7 @@ import { BAR_HEIGHT, BAR_INSET } from './AppNav';
 import { IconButton } from './ui/button';
 import { Icon } from './ui/icon';
 import { Input } from './ui/input';
+import { t } from '@/lib/i18n';
 
 /** The search button's lens, the same size as in the tab bar. */
 const LENS = 21;
@@ -88,11 +89,11 @@ export function SearchBar({
                 returnKeyType="search"
                 autoCorrect={false}
                 autoCapitalize="none"
-                accessibilityLabel="Search the library"
+                accessibilityLabel={t('Search the library')}
                 className={cn('h-full min-w-0 flex-1 font-sans text-base text-foreground', Platform.select({ web: 'outline-none' }))}
                 style={{ paddingLeft: BAR_HEIGHT - 6 }}
               />
-              <IconButton testID="search-close" icon="close" label="Close the search" className="mr-1.5 rounded-full" onPress={onClose} />
+              <IconButton testID="search-close" icon="close" label={t('Close the search')} className="mr-1.5 rounded-full" onPress={onClose} />
             </Animated.View>
           </View>
         </Animated.View>
@@ -111,19 +112,19 @@ export function SearchField({ ref, value, onChangeText, width }: { ref?: FieldRe
         icon="search"
         value={value}
         onChangeText={onChangeText}
-        placeholder="Search the library"
+        placeholder={t('Search the library')}
         returnKeyType="search"
         autoCorrect={false}
         autoCapitalize="none"
         className={value ? 'pr-11' : undefined}
-        accessibilityLabel="Search the library"
+        accessibilityLabel={t('Search the library')}
         onKeyPress={(e) => {
           if (e.nativeEvent.key === 'Escape') onChangeText('');
         }}
       />
       {value ? (
         <View className="absolute right-0.5 top-0.5">
-          <IconButton testID="search-clear" icon="close" label="Clear the search" iconSize={16} onPress={() => onChangeText('')} />
+          <IconButton testID="search-clear" icon="close" label={t('Clear the search')} iconSize={16} onPress={() => onChangeText('')} />
         </View>
       ) : null}
     </View>

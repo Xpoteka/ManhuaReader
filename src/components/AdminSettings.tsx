@@ -19,6 +19,7 @@ import { Text } from '@/components/ui/text';
 import type { LibraryKind, LibraryStatus, ListService, Role, ServerSettings, Unmatched, UserRow } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
+import { andList, locale, N_, t, tn, translated } from '@/lib/i18n';
 
 const MIN_PASSWORD = 8;
 
@@ -47,26 +48,24 @@ export function AdminSettings() {
 
 function countText(st: LibraryStatus): string {
   const c = st.counts;
-  const parts = [`${c.series} series`, `${c.chapters} chapters`];
-  if (st.metadata && c.pending) parts.push(`${c.pending} still to look up`);
-  if (st.metadata && c.unmatched) parts.push(`${c.unmatched} without a match`);
-  if (c.orphan_progress) parts.push(`progress for ${c.orphan_progress} chapter(s) not in the folders`);
+  const parts = [tn('{n} series', c.series), tn('{n} chapters', c.chapters)];
+  if (st.metadata && c.pending) parts.push(tn('{n} still to look up', c.pending));
+  if (st.metadata && c.unmatched) parts.push(tn('{n} without a match', c.unmatched));
+  if (c.orphan_progress) parts.push(tn('progress for {n} chapters not in the folders', c.orphan_progress));
   return parts.join(', ');
 }
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** "12 books and 3 audiobooks, last read 07/12/2026, 10:20:00" (1.6.0). */
 function booksLine(st: LibraryStatus): string | null {
   if (!st.libraries.some((l) => l.kind === 'books')) return null;
   const b = st.books_scan;
-  if (b?.running) return 'Reading the books folders…';
+  if (b?.running) return t('Reading the books folders…');
   if (b?.error) return b.error;
-  const what = `${plural(st.counts.ebooks ?? 0, 'book', 'books')} and ${plural(st.counts.audiobooks ?? 0, 'audiobook', 'audiobooks')}`;
-  return b?.finished_at ? `Books: ${what}, last read ${new Date(b.finished_at).toLocaleString()}.` : `Books: ${what}.`;
+  const what = andList([tn('{n} books', st.counts.ebooks ?? 0), tn('{n} audiobooks', st.counts.audiobooks ?? 0)]);
+  return b?.finished_at ? t('Books: {what}, last read {date}.', { what, date: new Date(b.finished_at).toLocaleString(locale()) }) : t('Books: {what}.', { what });
 }
 
-const KIND_WORDS: Record<LibraryKind, string> = { comics: 'Manhua', books: 'Books and audiobooks' };
+const KIND_WORDS: Record<LibraryKind, string> = { comics: N_('Manhua'), books: N_('Books and audiobooks') };
 
 /**
  * The library folders ManhuaReader reads itself, the scan, metadata, and the series it could not
@@ -120,16 +119,16 @@ export function LibrarySettings() {
   const add = (folder = path) =>
     run('add', async () => {
       if (!folder.trim())
-        throw new Error(kind === 'books' ? 'Type the folder as the server sees it, like /books.' : 'Type the folder as the server sees it, like /library.');
+        throw new Error(kind === 'books' ? t('Type the folder as the server sees it, like /books.') : t('Type the folder as the server sees it, like /library.'));
       setSt(await client!.addLibrary(folder.trim(), kind));
       setPath('');
       setPicking(false);
-      return `Added ${folder.trim()}. Reading it now.`;
+      return t('Added {folder}. Reading it now.', { folder: folder.trim() });
     });
   const scan = () =>
     run('scan', async () => {
       setSt(await client!.scanLibrary());
-      return 'Reading the folders again. New and changed series show up as they are found.';
+      return t('Reading the folders again. New and changed series show up as they are found.');
     });
 
   async function setFlag(body: { metadata?: boolean; show_adult_default?: boolean }) {
@@ -143,19 +142,19 @@ export function LibrarySettings() {
 
   const scanLine = st
     ? st.scan.running
-      ? `Reading the folders… ${st.scan.folders} so far`
+      ? t('Reading the folders… {folders} so far', { folders: st.scan.folders })
       : st.scan.error
         ? st.scan.error
         : st.scan.finished_at
-          ? `Last read ${new Date(st.scan.finished_at).toLocaleString()}: ${countText(st)}.`
+          ? t('Last read {date}: {countText}.', { date: new Date(st.scan.finished_at).toLocaleString(locale()), countText: countText(st) })
           : countText(st)
     : '';
 
   return (
     <SettingsCard
-      title="Library"
+      title={t('Library')}
       testID="library-settings"
-      description="The folders this server reads from. Manhua: a folder per series, with CBZ or ZIP files or folders of pictures. Books and audiobooks: a folder per book, with EPUB, PDF, M4B or MP3 files (the way Chaptarr, Readarr and Audiobookshelf keep them). Any tool can write into them.">
+      description={t('The folders this server reads from. Manhua: a folder per series, with CBZ or ZIP files or folders of pictures. Books and audiobooks: a folder per book, with EPUB, PDF, M4B or MP3 files (the way Chaptarr, Readarr and Audiobookshelf keep them). Any tool can write into them.')}>
       {dialog}
       {(st?.libraries ?? []).map((l) => (
         <View key={l.id} testID={`library-${l.id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-3">
@@ -165,21 +164,21 @@ export function LibrarySettings() {
               {l.path}
             </Text>
             <Text variant="caption" className="text-muted-foreground">
-              {KIND_WORDS[l.kind ?? 'comics']}
+              {t(KIND_WORDS[l.kind ?? 'comics'])}
             </Text>
           </View>
           <Button
-            title="Remove"
+            title={t('Remove')}
             variant="link"
             size="sm"
             onPress={async () => {
               const ok = await ask({
-                title: `Stop reading ${l.path}?`,
+                title: t('Stop reading {path}?', { path: l.path }),
                 text:
                   l.kind === 'books'
-                    ? 'Its books disappear from the app; the files stay where they are. Added back within 30 days, everyone picks up where they were.'
-                    : 'Its series disappear from the app; the files stay where they are. Added back within 30 days, everything picks up where it was.',
-                ok: 'Remove',
+                    ? t('Its books disappear from the app; the files stay where they are. Added back within 30 days, everyone picks up where they were.')
+                    : t('Its series disappear from the app; the files stay where they are. Added back within 30 days, everything picks up where it was.'),
+                ok: t('Remove'),
                 destructive: true,
               });
               if (ok) void run('remove', async () => setSt(await client!.removeLibrary(l.id)));
@@ -191,26 +190,21 @@ export function LibrarySettings() {
         {picking ? (
           <>
             <View className="flex-row items-center gap-2">
-              <Text variant="ui-strong" className="min-w-0 flex-1">
-                Add a library
-              </Text>
-              <Button testID="library-pick-close" title="Cancel" variant="link" size="sm" onPress={() => setPicking(false)} />
+              <Text variant="ui-strong" className="min-w-0 flex-1">{t('Add a library')}</Text>
+              <Button testID="library-pick-close" title={t('Cancel')} variant="link" size="sm" onPress={() => setPicking(false)} />
             </View>
             <Segmented
               size="sm"
-              label="What the folder holds"
+              label={t('What the folder holds')}
               value={kind}
               onChange={setKind}
               options={[
-                { value: 'comics', label: 'Manhua', testID: 'library-kind-comics' },
-                { value: 'books', label: 'Books and audiobooks', testID: 'library-kind-books' },
+                { value: 'comics', label: t('Manhua'), testID: 'library-kind-comics' },
+                { value: 'books', label: t('Books and audiobooks'), testID: 'library-kind-books' },
               ]}
             />
             <FolderPicker kind={kind} busy={busy === 'add'} onAdd={(p) => void add(p)} />
-            <Text variant="caption" className="text-muted-foreground">
-              Not listed? ManhuaReader runs in a container and only sees the folders mounted into it. Add the folder as a volume in its YAML (on TrueNAS: Apps,
-              ManhuaReader, Edit), like {'"- /mnt/pool/manga2:/manga2:ro"'}, restart the app, and it shows up here. Or type a folder it sees:
-            </Text>
+            <Text variant="caption" className="text-muted-foreground">{t('Not listed? ManhuaReader runs in a container and only sees the folders mounted into it. Add the folder as a volume in its YAML (on TrueNAS: Apps, ManhuaReader, Edit), like {v}, restart the app, and it shows up here. Or type a folder it sees:', { v: '"- /mnt/pool/manga2:/manga2:ro"' })}</Text>
             <View className="flex-row flex-wrap items-center gap-2">
               <Input
                 testID="library-path"
@@ -220,15 +214,15 @@ export function LibrarySettings() {
                 onChangeText={setPath}
                 placeholder={
                   kind === 'books'
-                    ? 'The books folder on the server, like /books'
+                    ? t('The books folder on the server, like /books')
                     : st?.libraries.length
-                      ? 'Another folder, like /library2'
-                      : 'The folder on the server, like /library'
+                      ? t('Another folder, like /library2')
+                      : t('The folder on the server, like /library')
                 }
                 autoCapitalize="none"
                 autoCorrect={false}
               />
-              <Button testID="library-add" title="Add folder" icon="plus" variant="outline" size="sm" busy={busy === 'add'} onPress={() => void add()} />
+              <Button testID="library-add" title={t('Add folder')} icon="plus" variant="outline" size="sm" busy={busy === 'add'} onPress={() => void add()} />
             </View>
           </>
         ) : null}
@@ -236,7 +230,7 @@ export function LibrarySettings() {
           {picking ? null : (
             <Button
               testID="library-new"
-              title="Add a library"
+              title={t('Add a library')}
               icon="plus"
               variant="outline"
               size="sm"
@@ -248,7 +242,7 @@ export function LibrarySettings() {
           )}
           <Button
             testID="library-scan"
-            title="Read the folders now"
+            title={t('Read the folders now')}
             icon="refresh"
             size="sm"
             busy={busy === 'scan' || !!st?.scan.running || !!st?.books_scan?.running}
@@ -265,24 +259,21 @@ export function LibrarySettings() {
         ) : null}
         <NoteText note={note} testID="library-message" />
       </View>
-      <SettingRow title="Look up details" description="Covers, descriptions, tags and cast from AniList, MangaUpdates and MangaDex, a few series a minute.">
-        <Switch testID="metadata-switch" label="Look up details" value={s?.metadata !== false} onValueChange={(v) => void setFlag({ metadata: v })} />
+      <SettingRow title={t('Look up details')} description={t('Covers, descriptions, tags and cast from AniList, MangaUpdates and MangaDex, a few series a minute.')}>
+        <Switch testID="metadata-switch" label={t('Look up details')} value={s?.metadata !== false} onValueChange={(v) => void setFlag({ metadata: v })} />
       </SettingRow>
-      <SettingRow title="Show 18+ series by default" description="For accounts allowed 18+ that did not choose themselves.">
+      <SettingRow title={t('Show 18+ series by default')} description={t('For accounts allowed 18+ that did not choose themselves.')}>
         <Switch
           testID="adult-default"
-          label="Show 18+ series by default"
+          label={t('Show 18+ series by default')}
           value={!!s?.show_adult_default}
           onValueChange={(v) => void setFlag({ show_adult_default: v })}
         />
       </SettingRow>
       {s?.library_hook ? (
         <View className="gap-2 border-b-hairline border-border py-3">
-          <Text variant="ui-strong">New chapters at once</Text>
-          <Text variant="caption" className="text-muted-foreground">
-            Optional. Paste these into ManhuaScraper, Settings, Reader apps, so each download shows up right away. For Chaptarr: Settings, Connect, add a
-            Webhook with this address, any user name, and the secret as the password. Without them the folders are read every 15 minutes.
-          </Text>
+          <Text variant="ui-strong">{t('New chapters at once')}</Text>
+          <Text variant="caption" className="text-muted-foreground">{t('Optional. Paste these into ManhuaScraper, Settings, Reader apps, so each download shows up right away. For Chaptarr: Settings, Connect, add a Webhook with this address, any user name, and the secret as the password. Without them the folders are read every 15 minutes.')}</Text>
           <Text testID="library-hook-url" variant="caption-strong" selectable className="rounded-sm bg-muted px-2 py-1.5">
             {s.library_hook.url}
           </Text>
@@ -290,23 +281,23 @@ export function LibrarySettings() {
             <Text testID="library-hook-secret" variant="caption-strong" selectable className="min-w-0 flex-1 rounded-sm bg-muted px-2 py-1.5">
               {showSecret ? s.library_hook.secret : '••••••••••••••••'}
             </Text>
-            <Button title={showSecret ? 'Hide' : 'Show secret'} variant="link" size="sm" onPress={() => setShowSecret(!showSecret)} />
+            <Button title={showSecret ? t('Hide') : t('Show secret')} variant="link" size="sm" onPress={() => setShowSecret(!showSecret)} />
           </View>
         </View>
       ) : null}
       <View className="gap-1 pt-3" testID="needs-match">
-        <Text variant="ui-strong">Needs a match{todo.length ? ` (${todo.length})` : ''}</Text>
+        <Text variant="ui-strong">{todo.length ? t('Needs a match ({n})', { n: todo.length }) : t('Needs a match')}</Text>
         <Text variant="caption" className="text-muted-foreground">
           {todo.length
-            ? 'Series no site was sure about. Open one and choose Fix match from its menu.'
-            : 'Every series found its details, or is still waiting for its turn.'}
+            ? t('Series no site was sure about. Open one and choose Fix match from its menu.')
+            : t('Every series found its details, or is still waiting for its turn.')}
         </Text>
         {todo.slice(0, 20).map((u) => (
           <Button key={u.series_id} title={u.title} variant="link" size="sm" className="self-start" onPress={() => router.push(`/series/${u.series_id}`)} />
         ))}
         {todo.length > 20 ? (
           <Text variant="caption" className="text-muted-foreground">
-            and {todo.length - 20} more
+            {tn('and {n} more', todo.length - 20)}
           </Text>
         ) : null}
       </View>
@@ -353,23 +344,23 @@ export function ScraperSettings() {
       setS(next);
       setUrl(next.scraper_url);
       setKey('');
-      if (!next.scraper_url) return 'Saved. Requests and the calendar are off.';
-      const t = await client!.testScraper();
-      setConnected(`ManhuaScraper ${t.version}`);
-      return 'Saved.';
+      if (!next.scraper_url) return t('Saved. Requests and the calendar are off.');
+      const answer = await client!.testScraper();
+      setConnected(t('ManhuaScraper {version}', { version: answer.version }));
+      return t('Saved.');
     });
   const test = () =>
     run('test', async () => {
-      const t = await client!.testScraper();
-      setConnected(`ManhuaScraper ${t.version}`);
-      return `Connected to ManhuaScraper ${t.version}.`;
+      const answer = await client!.testScraper();
+      setConnected(t('ManhuaScraper {version}', { version: answer.version }));
+      return t('Connected to ManhuaScraper {version}.', { version: answer.version });
     });
 
   return (
     <SettingsCard
-      title="ManhuaScraper (optional)"
+      title={t('ManhuaScraper (optional)')}
       testID="scraper-settings"
-      description="Not needed to read. Connected, readers can ask for new series, and series pages show what is still downloading and when the next chapter is expected.">
+      description={t('Not needed to read. Connected, readers can ask for new series, and series pages show what is still downloading and when the next chapter is expected.')}>
       <View className="gap-2.5 pb-1">
         <Input
           testID="scraper-url"
@@ -386,20 +377,20 @@ export function ScraperSettings() {
           icon="key"
           value={key}
           onChangeText={setKey}
-          placeholder={s?.scraper_api_key_set ? `API key set, ending ${s.scraper_api_key_hint}` : 'API key, from ManhuaScraper Settings, Security'}
+          placeholder={s?.scraper_api_key_set ? t('API key set, ending {scraper_api_key_hint}', { scraper_api_key_hint: s.scraper_api_key_hint }) : t('API key, from ManhuaScraper Settings, Security')}
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry
         />
         <View className="flex-row flex-wrap gap-2">
-          <Button testID="scraper-save" title="Save" size="sm" busy={busy === 'save'} onPress={() => void save()} />
-          <Button testID="scraper-test" title="Test" icon="plug" variant="outline" size="sm" busy={busy === 'test'} onPress={() => void test()} />
+          <Button testID="scraper-save" title={t('Save')} size="sm" busy={busy === 'save'} onPress={() => void save()} />
+          <Button testID="scraper-test" title={t('Test')} icon="plug" variant="outline" size="sm" busy={busy === 'test'} onPress={() => void test()} />
         </View>
         {connected ? (
           <View className="flex-row flex-wrap items-center gap-2" testID="scraper-connected">
             <Badge variant="success">
               <Icon name="check" size={12} className="text-success" />
-              <Text>Connected</Text>
+              <Text>{t('Connected')}</Text>
             </Badge>
             <Text variant="caption" className="text-muted-foreground">
               {connected}
@@ -452,11 +443,11 @@ export function ChaptarrSettings() {
   }
 
   const check = async () => {
-    const t = await client!.testChaptarr();
-    setConnected(`${t.app || 'Chaptarr'} ${t.version}`);
+    const answer = await client!.testChaptarr();
+    setConnected(`${answer.app || 'Chaptarr'} ${answer.version}`);
     // the books are matched in the background: look again in a moment
     setTimeout(load, 4000);
-    return `Connected to ${t.app || 'Chaptarr'} ${t.version}. Matching your books with it now.`;
+    return t('Connected to {app} {version}. Matching your books with it now.', { app: answer.app || 'Chaptarr', version: answer.version });
   };
   const save = () =>
     run('save', async () => {
@@ -464,23 +455,23 @@ export function ChaptarrSettings() {
       setS(next);
       setUrl(next.chaptarr_url ?? '');
       setKey('');
-      if (!next.chaptarr_url) return 'Saved. Chaptarr is off; the books folders are still read.';
+      if (!next.chaptarr_url) return t('Saved. Chaptarr is off; the books folders are still read.');
       return check();
     });
   const test = () => run('test', check);
 
   const sync = st?.chaptarr;
   const syncLine = sync?.error
-    ? `Last try: ${sync.error}`
+    ? t('Last try: {error}', { error: sync.error })
     : sync?.at
-      ? `Last matched ${new Date(sync.at).toLocaleString()}: ${plural(sync.matched, 'book', 'books')} found in Chaptarr.`
+      ? tn('Last matched {date}: {n} books found in Chaptarr.', sync.matched, { date: new Date(sync.at).toLocaleString(locale()) })
       : null;
 
   return (
     <SettingsCard
-      title="Chaptarr (optional)"
+      title={t('Chaptarr (optional)')}
       testID="chaptarr-settings"
-      description="Not needed to read: the books folders are read without it. Connected, books and audiobooks can be asked for (it searches for them and downloads them), books it downloaded get its titles, series and covers, and the Calendar shows the books it expects.">
+      description={t('Not needed to read: the books folders are read without it. Connected, books and audiobooks can be asked for (it searches for them and downloads them), books it downloaded get its titles, series and covers, and the Calendar shows the books it expects.')}>
       <View className="gap-2.5 pb-1">
         <Input
           testID="chaptarr-url"
@@ -497,16 +488,16 @@ export function ChaptarrSettings() {
           icon="key"
           value={key}
           onChangeText={setKey}
-          placeholder={s?.chaptarr_api_key_set ? `API key set, ending ${s.chaptarr_api_key_hint ?? ''}` : 'API key, from Chaptarr Settings, General'}
+          placeholder={s?.chaptarr_api_key_set ? t('API key set, ending {chaptarr_api_key_hint}', { chaptarr_api_key_hint: s.chaptarr_api_key_hint ?? '' }) : t('API key, from Chaptarr Settings, General')}
           autoCapitalize="none"
           autoCorrect={false}
           secureTextEntry
         />
         <View className="flex-row flex-wrap gap-2">
-          <Button testID="chaptarr-save" title="Save" size="sm" busy={busy === 'save'} onPress={() => void save()} />
+          <Button testID="chaptarr-save" title={t('Save')} size="sm" busy={busy === 'save'} onPress={() => void save()} />
           <Button
             testID="chaptarr-test"
-            title="Test"
+            title={t('Test')}
             icon="plug"
             variant="outline"
             size="sm"
@@ -519,7 +510,7 @@ export function ChaptarrSettings() {
           <View className="flex-row flex-wrap items-center gap-2" testID="chaptarr-connected">
             <Badge variant="success">
               <Icon name="check" size={12} className="text-success" />
-              <Text>Connected</Text>
+              <Text>{t('Connected')}</Text>
             </Badge>
             <Text variant="caption" className="text-muted-foreground">
               {connected}
@@ -537,13 +528,13 @@ export function ChaptarrSettings() {
   );
 }
 
-const SITES: { service: ListService; name: string; where: string; steps: string; secret: 'required' | 'optional' }[] = [
+const SITES: { service: ListService; name: string; where: string; steps: string; secret: 'required' | 'optional' }[] = translated([
   {
     service: 'anilist',
     name: 'AniList',
     where: 'https://anilist.co/settings/developer',
     steps:
-      'On AniList, Settings, Developer, create a client. Its redirect URL must be exactly the one shown here. Paste its ID and secret. If you open this server only at home, the address here still works: the site only sends your browser to it.',
+      N_('On AniList, Settings, Developer, create a client. Its redirect URL must be exactly the one shown here. Paste its ID and secret. If you open this server only at home, the address here still works: the site only sends your browser to it.'),
     secret: 'required',
   },
   {
@@ -551,10 +542,10 @@ const SITES: { service: ListService; name: string; where: string; steps: string;
     name: 'MyAnimeList',
     where: 'https://myanimelist.net/apiconfig',
     steps:
-      'On MyAnimeList, Account settings, API, create an ID (app type "web"). Its App Redirect URL must be exactly the one shown here. Paste its Client ID, and its secret if it shows one. Signing in with Google on MyAnimeList works too.',
+      N_('On MyAnimeList, Account settings, API, create an ID (app type "web"). Its App Redirect URL must be exactly the one shown here. Paste its Client ID, and its secret if it shows one. Signing in with Google on MyAnimeList works too.'),
     secret: 'optional',
   },
-];
+], ['steps']);
 
 /**
  * Admins register ManhuaReader once on AniList and MyAnimeList; then every reader can link their own
@@ -601,7 +592,7 @@ export function ListSitesSettings() {
         ...(secrets.mal.trim() ? { mal_client_secret: secrets.mal.trim() } : {}),
       });
       take(next);
-      setNote({ text: 'Saved. Readers link their accounts in Settings, Lists.', error: false });
+      setNote({ text: t('Saved. Readers link their accounts in Settings, Lists.'), error: false });
     } catch (e) {
       setNote({ text: handleError(e), error: true });
     } finally {
@@ -611,9 +602,9 @@ export function ListSitesSettings() {
 
   return (
     <SettingsCard
-      title="List sites"
+      title={t('List sites')}
       testID="list-sites-settings"
-      description="Lets every reader sync their own AniList or MyAnimeList. Register ManhuaReader once on each site. Readers sign in on the site itself; no passwords are kept here.">
+      description={t('Lets every reader sync their own AniList or MyAnimeList. Register ManhuaReader once on each site. Readers sign in on the site itself; no passwords are kept here.')}>
       {SITES.map((site) => {
         const cur = s?.lists?.[site.service];
         return (
@@ -623,18 +614,16 @@ export function ListSitesSettings() {
               {cur?.ready ? (
                 <Badge variant="success">
                   <Icon name="check" size={12} className="text-success" />
-                  <Text>Ready</Text>
+                  <Text>{t('Ready')}</Text>
                 </Badge>
               ) : null}
               <View className="flex-1" />
-              <Button title="Open the site" icon="external" variant="link" size="sm" onPress={() => void Linking.openURL(site.where)} />
+              <Button title={t('Open the site')} icon="external" variant="link" size="sm" onPress={() => void Linking.openURL(site.where)} />
             </View>
             <Text variant="caption" className="text-muted-foreground">
               {site.steps}
             </Text>
-            <Text variant="caption" className="text-muted-foreground">
-              Redirect URL to register on {site.name}:
-            </Text>
+            <Text variant="caption" className="text-muted-foreground">{t('Redirect URL to register on {name}:', { name: site.name })}</Text>
             <Text testID={`redirect-${site.service}`} variant="caption-strong" selectable className="rounded-sm bg-muted px-2 py-1.5">
               {cur?.redirect_url ?? ''}
             </Text>
@@ -645,21 +634,21 @@ export function ListSitesSettings() {
                   icon="link"
                   value={registered[site.service]}
                   onChangeText={(v) => setRegistered((x) => ({ ...x, [site.service]: v }))}
-                  placeholder="Registered another address? Paste it here"
+                  placeholder={t('Registered another address? Paste it here')}
                   autoCapitalize="none"
                   autoCorrect={false}
                   inputMode="url"
                 />
                 <Text variant="caption" className="text-muted-foreground">
                   {cur.paste
-                    ? `${site.name} won't come back to this server by itself, so readers paste the address or code they get after allowing ManhuaReader.`
-                    : `Leave empty to use this server's own address. With any other address, readers paste the address they land on.`}
+                    ? t('{name} won\'t come back to this server by itself, so readers paste the address or code they get after allowing ManhuaReader.', { name: site.name })
+                    : t('Leave empty to use this server\'s own address. With any other address, readers paste the address they land on.')}
                 </Text>
                 {cur.pin_url && registered[site.service] !== cur.pin_url ? (
                   <View className="flex-row">
                     <Button
                       testID={`${site.service}-use-pin`}
-                      title="Use AniList's copy-the-code page instead"
+                      title={t('Use AniList\'s copy-the-code page instead')}
                       variant="link"
                       size="sm"
                       onPress={() => setRegistered((x) => ({ ...x, [site.service]: cur.pin_url! }))}
@@ -673,7 +662,7 @@ export function ListSitesSettings() {
               icon="key"
               value={ids[site.service]}
               onChangeText={(v) => setIds((x) => ({ ...x, [site.service]: v }))}
-              placeholder={`${site.name} client ID`}
+              placeholder={t('{name} client ID', { name: site.name })}
               autoCapitalize="none"
               autoCorrect={false}
             />
@@ -684,10 +673,10 @@ export function ListSitesSettings() {
               onChangeText={(v) => setSecrets((x) => ({ ...x, [site.service]: v }))}
               placeholder={
                 cur?.client_secret_set
-                  ? 'Secret set. Paste a new one to replace it'
+                  ? t('Secret set. Paste a new one to replace it')
                   : site.secret === 'required'
-                    ? 'Client secret'
-                    : 'Client secret, if it has one'
+                    ? t('Client secret')
+                    : t('Client secret, if it has one')
               }
               autoCapitalize="none"
               autoCorrect={false}
@@ -697,10 +686,8 @@ export function ListSitesSettings() {
         );
       })}
       <View className="gap-2.5 pt-3">
-        <Text variant="ui-strong">Address readers use</Text>
-        <Text variant="caption" className="text-muted-foreground">
-          The redirect URLs of this server use it. Leave empty to use the address you have open now.
-        </Text>
+        <Text variant="ui-strong">{t('Address readers use')}</Text>
+        <Text variant="caption" className="text-muted-foreground">{t('The redirect URLs of this server use it. Leave empty to use the address you have open now.')}</Text>
         <Input
           testID="public-url"
           icon="link"
@@ -712,7 +699,7 @@ export function ListSitesSettings() {
           inputMode="url"
         />
         <View className="flex-row">
-          <Button testID="list-sites-save" title="Save" size="sm" busy={busy} onPress={() => void save()} />
+          <Button testID="list-sites-save" title={t('Save')} size="sm" busy={busy} onPress={() => void save()} />
         </View>
         <NoteText note={note} testID="list-sites-message" />
       </View>
@@ -750,8 +737,8 @@ export function UsersSettings() {
   }
 
   async function add() {
-    if (!name.trim()) return setNote({ text: 'Choose a user name.', error: true });
-    if (password.length < MIN_PASSWORD) return setNote({ text: `Use at least ${MIN_PASSWORD} characters.`, error: true });
+    if (!name.trim()) return setNote({ text: t('Choose a user name.'), error: true });
+    if (password.length < MIN_PASSWORD) return setNote({ text: t('Use at least {MIN_PASSWORD} characters.', { MIN_PASSWORD }), error: true });
     setAdding(true);
     await act(async () => {
       await client!.addUser({ username: name.trim(), password, role, allow_adult: adult });
@@ -759,44 +746,44 @@ export function UsersSettings() {
       setPassword('');
       setAdult(false);
       setRole('reader');
-    }, `${name.trim()} can now sign in. Pass on the password, they can change it in Settings.`);
+    }, t('{name} can now sign in. Pass on the password, they can change it in Settings.', { name: name.trim() }));
     setAdding(false);
   }
 
   return (
-    <SettingsCard title="Users" testID="users-settings" description="Everyone who signs in to this ManhuaReader. Each has their own progress and library.">
+    <SettingsCard title={t('Users')} testID="users-settings" description={t('Everyone who signs in to this ManhuaReader. Each has their own progress and library.')}>
       {(users ?? []).map((u) => (
         <UserItem key={u.id} u={u} onAct={act} />
       ))}
       <View className="gap-2.5 pt-3">
-        <Text variant="ui-strong">Add a user</Text>
-        <Input testID="new-user-name" value={name} onChangeText={setName} placeholder="User name" autoCapitalize="none" autoCorrect={false} />
+        <Text variant="ui-strong">{t('Add a user')}</Text>
+        <Input testID="new-user-name" value={name} onChangeText={setName} placeholder={t('User name')} autoCapitalize="none" autoCorrect={false} />
         <Input
           testID="new-user-password"
           value={password}
           onChangeText={setPassword}
-          placeholder={`Password, at least ${MIN_PASSWORD} characters`}
+          placeholder={t('Password, at least {MIN_PASSWORD} characters', { MIN_PASSWORD })}
           secureTextEntry
           autoCapitalize="none"
           autoComplete="new-password"
         />
         <View className="flex-row flex-wrap items-center gap-3">
           <Segmented
-            label="Role"
+            label={t('Role')}
             value={role}
             onChange={setRole}
             options={[
-              { value: 'reader', label: 'Reader', testID: 'new-user-reader' },
-              { value: 'admin', label: 'Admin', testID: 'new-user-admin' },
+              { value: 'reader', label: t('Reader'), testID: 'new-user-reader' },
+              { value: 'admin', label: t('Admin'), testID: 'new-user-admin' },
             ]}
           />
           <View className="flex-row items-center gap-2">
-            <Switch testID="new-user-adult" label="May see 18+" value={adult || role === 'admin'} disabled={role === 'admin'} onValueChange={setAdult} />
-            <Text variant="ui">May see 18+</Text>
+            <Switch testID="new-user-adult" label={t('May see 18+')} value={adult || role === 'admin'} disabled={role === 'admin'} onValueChange={setAdult} />
+            <Text variant="ui">{t('May see 18+')}</Text>
           </View>
         </View>
         <View className="flex-row">
-          <Button testID="add-user" title="Add user" icon="user-plus" variant="secondary" size="sm" busy={adding} onPress={() => void add()} />
+          <Button testID="add-user" title={t('Add user')} icon="user-plus" variant="secondary" size="sm" busy={adding} onPress={() => void add()} />
         </View>
         <NoteText note={note} testID="users-message" />
       </View>
@@ -817,41 +804,39 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
         <View className="min-w-[150px] flex-1 gap-0.5">
           <View className="flex-row flex-wrap items-center gap-2">
             <Text variant="ui-strong">{u.username}</Text>
-            <Badge variant={u.admin ? 'solid' : 'outline'} label={u.admin ? 'Admin' : 'Reader'} />
-            {u.two_factor ? <Badge variant="outline" label="Two-step" /> : null}
+            <Badge variant={u.admin ? 'solid' : 'outline'} label={u.admin ? t('Admin') : t('Reader')} />
+            {u.two_factor ? <Badge variant="outline" label={t('Two-step')} /> : null}
             {u.you ? (
-              <Text variant="caption" className="text-muted-foreground">
-                you
-              </Text>
+              <Text variant="caption" className="text-muted-foreground">{t('you')}</Text>
             ) : null}
           </View>
           <Text variant="caption" className="text-muted-foreground">
-            {u.chapters_read} {u.chapters_read === 1 ? 'chapter' : 'chapters'} read, {u.devices} {u.devices === 1 ? 'device' : 'devices'} signed in
+            {tn('{n} chapters read', u.chapters_read)}, {tn('{n} devices signed in', u.devices)}
           </Text>
         </View>
-        <Button testID={`edit-${u.username}`} title={open ? 'Done' : 'Edit'} variant="outline" size="sm" onPress={() => setOpen(!open)} />
+        <Button testID={`edit-${u.username}`} title={open ? t('Done') : t('Edit')} variant="outline" size="sm" onPress={() => setOpen(!open)} />
       </View>
       {open ? (
         <View className="gap-2.5">
           <View className="flex-row flex-wrap items-center gap-3">
             <Segmented
-              label="Role"
+              label={t('Role')}
               value={u.role}
               onChange={(role) => void onAct(() => client!.updateUser(u.id, { role }))}
               options={[
-                { value: 'reader', label: 'Reader', testID: `role-reader-${u.username}` },
-                { value: 'admin', label: 'Admin', testID: `role-admin-${u.username}` },
+                { value: 'reader', label: t('Reader'), testID: `role-reader-${u.username}` },
+                { value: 'admin', label: t('Admin'), testID: `role-admin-${u.username}` },
               ]}
             />
             <View className="flex-row items-center gap-2">
               <Switch
                 testID={`adult-${u.username}`}
-                label="May see 18+"
+                label={t('May see 18+')}
                 value={u.allow_adult}
                 disabled={u.admin}
                 onValueChange={(v) => void onAct(() => client!.updateUser(u.id, { allow_adult: v }))}
               />
-              <Text variant="ui">May see 18+</Text>
+              <Text variant="ui">{t('May see 18+')}</Text>
             </View>
           </View>
           <View className="flex-row flex-wrap items-center gap-2">
@@ -860,63 +845,63 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
               containerClassName="min-w-[200px] flex-1"
               value={newPassword}
               onChangeText={setNewPassword}
-              placeholder="New password"
+              placeholder={t('New password')}
               secureTextEntry
               autoCapitalize="none"
               autoComplete="new-password"
             />
             <Button
-              title="Set password"
+              title={t('Set password')}
               variant="outline"
               size="sm"
               onPress={() =>
                 void onAct(async () => {
-                  if (newPassword.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
+                  if (newPassword.length < MIN_PASSWORD) throw new Error(t('Use at least {MIN_PASSWORD} characters.', { MIN_PASSWORD }));
                   await client!.updateUser(u.id, { password: newPassword });
                   setNewPassword('');
-                }, `New password set for ${u.username}. Their devices are signed out.`)
+                }, t('New password set for {username}. Their devices are signed out.', { username: u.username }))
               }
             />
           </View>
           <View className="flex-row flex-wrap gap-2">
             <Button
-              title="Sign out their devices"
+              title={t('Sign out their devices')}
               variant="outline"
               size="sm"
-              onPress={() => void onAct(() => client!.signOutUser(u.id), `${u.username} is signed out everywhere.`)}
+              onPress={() => void onAct(() => client!.signOutUser(u.id), t('{username} is signed out everywhere.', { username: u.username }))}
             />
             {u.two_factor && !u.you ? (
               <Button
                 testID={`reset-two-factor-${u.username}`}
-                title="Turn off two-step sign-in"
+                title={t('Turn off two-step sign-in')}
                 variant="outline"
                 size="sm"
                 onPress={async () => {
                   const ok = await ask({
-                    title: `Turn off two-step sign-in for ${u.username}?`,
-                    text: 'For when they lost their phone and their recovery codes. They sign in with the password alone until they turn it on again.',
-                    ok: 'Turn off',
+                    title: t('Turn off two-step sign-in for {username}?', { username: u.username }),
+                    text: t('For when they lost their phone and their recovery codes. They sign in with the password alone until they turn it on again.'),
+                    ok: t('Turn off'),
                   });
-                  if (ok) await onAct(() => client!.updateUser(u.id, { reset_two_factor: true }), `Two-step sign-in is off for ${u.username}.`);
+                  if (ok) await onAct(() => client!.updateUser(u.id, { reset_two_factor: true }), t('Two-step sign-in is off for {username}.', { username: u.username }));
                 }}
               />
             ) : null}
             {!u.you ? (
               <Button
                 testID={`remove-${u.username}`}
-                title={`Remove ${u.username}`}
+                title={t('Remove {username}', { username: u.username })}
                 icon="trash"
                 variant="destructive"
                 size="sm"
                 onPress={async () => {
                   const ok = await ask({
-                    title: `Remove ${u.username}?`,
-                    text: 'They can no longer sign in, and their reading progress and library are deleted.',
-                    ok: 'Remove',
+                    title: t('Remove {username}?', { username: u.username }),
+                    text: t('They can no longer sign in, and their reading progress and library are deleted.'),
+                    ok: t('Remove'),
                     destructive: true,
                   });
                   if (!ok) return;
-                  await onAct(() => client!.removeUser(u.id), `${u.username} removed.`);
+                  await onAct(() => client!.removeUser(u.id), t('{username} removed.', { username: u.username }));
                 }}
               />
             ) : null}
