@@ -39,7 +39,9 @@ jobs:
         if: failure()
         with:
           name: playwright-results
-          path: test-results/
+          path: |
+            test-results/
+            playwright-report/
           retention-days: 7
 
   # Storybook: every story drawn in Chromium, its play run, its picture compared with the one in the repo

@@ -77,7 +77,8 @@ server/                  the ManhuaReader server (see server.md): library, metad
   listsync.ts, trackers.ts  AniList and MyAnimeList sync
   db.ts                  SQLite schema (node:sqlite)
   test/                  node:test tests: a library folder made on the fly (fixtures.ts), fake metadata sites and ManhuaScraper (fakemeta.ts)
-e2e/                     Playwright tests; seed.mts (library folder and a 0.9 database), fake-scraper.mts
+e2e/                     Playwright: one spec per feature, page objects in pages/, fixtures in support/; seed.mts (library folder and a 0.9 database), fake-scraper.mts
+.storybook/              Storybook (React Native Web on Vite): preview, fixtures, stubs; stories are *.stories.tsx beside their component
 Dockerfile               the server and the web app in one image
 ```
 
@@ -125,16 +126,16 @@ A test library to read: `npm run build:web && bash e2e/start-reader.sh` seeds a 
 
 ## Tests
 
+Test first: [testing.md](testing.md) has the loop and each kind of test.
+
 ```bash
 npm run typecheck
 npm run lint
-npm test                        # unit tests (Vitest): API client, progress saving, reader geometry ...
-npm run test:watch              # the same, again on every save: write the test first, then the code
+npm test                        # logic (Vitest, Node); npm run test:watch while you write the test first
+npm run test:components         # every Storybook story in Chromium, with its screenshot compared (npm run storybook to look)
 npm run test:server             # the server (node:test) on a generated library folder, with fake metadata sites
-npm run build:web && npm run e2e   # browser tests on desktop and phone sizes
+npm run build:web && npm run e2e   # the app in a browser on desktop and phone sizes (Playwright), one spec per feature
 ```
-
-The end-to-end tests seed a library folder and a 0.9 database and start the ManhuaReader server with the web build (`e2e/start-reader.sh`, metadata look-ups off) and a stand-in ManhuaScraper (`e2e/fake-scraper.mts`), then check that the upgrade kept the reading progress, sign in, Home, Library's two scopes and the Seal, read in both modes with the end of a chapter and the week, the exact place within a page, seamless reading into the next chapter, long pages in paged mode, swipes on a phone, progress sync, marking (with the confirm dialog), 18+ per account, users in Settings, the ManhuaScraper line on a series page, the requests page and sign-out.
 
 ## CI and releases
 

@@ -44,7 +44,7 @@
     "wasm-vips": "0.0.20"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
+    "@playwright/test": "^1.66.0",
     "@storybook/addon-a11y": "^11.0.5",
     "@storybook/addon-docs": "^11.0.5",
     "@storybook/addon-vitest": "^11.0.5",
@@ -82,7 +82,8 @@
     "i18n": "node --disable-warning=ExperimentalWarning scripts/i18n.mts",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "test:components": "vitest run --project components"
+    "test:components": "vitest run --project components",
+    "e2e:ui": "playwright test --ui"
   },
   "private": true,
   "engines": {
