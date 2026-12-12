@@ -1,0 +1,21 @@
+/* The faces of Ink & Seal (src/app/_layout.tsx loads the same files with expo-font). */
+@font-face {
+  font-family: 'MochiyPopOne-Regular';
+  src: url('/fonts/MochiyPopOne-Regular.ttf');
+}
+@font-face {
+  font-family: 'RoundedMplus1c-Regular';
+  src: url('/fonts/RoundedMplus1c-Regular.ttf');
+}
+@font-face {
+  font-family: 'RoundedMplus1c-Medium';
+  src: url('/fonts/RoundedMplus1c-Medium.ttf');
+}
+@font-face {
+  font-family: 'RoundedMplus1c-Bold';
+  src: url('/fonts/RoundedMplus1c-Bold.ttf');
+}
+@font-face {
+  font-family: 'RoundedMplus1c-ExtraBold';
+  src: url('/fonts/RoundedMplus1c-ExtraBold.ttf');
+}

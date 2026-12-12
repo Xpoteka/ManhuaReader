@@ -88,7 +88,7 @@ const PrefsContext = createContext<PrefsValue | null>(null);
  * The theme alone, in its own context: covers, progress bars and icons take their colours from it, and
  * would otherwise all draw again on every change of a setting (each tap in the Library's Filter is one).
  */
-const ThemeChoiceContext = createContext<ThemeChoice>(DEFAULT_PREFS.theme);
+export const ThemeChoiceContext = createContext<ThemeChoice>(DEFAULT_PREFS.theme);
 
 export function PrefsProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);

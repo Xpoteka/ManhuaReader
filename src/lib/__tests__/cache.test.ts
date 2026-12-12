@@ -9,14 +9,23 @@ const client = () => ({}) as Client;
 
 describe('sameAs', () => {
   it('returns the old value when nothing changed', () => {
-    const a = [{ id: 1, tags: ['x'], next: { id: 3 } }, { id: 2, tags: [], next: null }];
+    const a = [
+      { id: 1, tags: ['x'], next: { id: 3 } },
+      { id: 2, tags: [], next: null },
+    ];
     const b = JSON.parse(JSON.stringify(a));
     expect(sameAs(a, b)).toBe(a);
   });
 
   it('keeps unchanged cards and replaces the changed one', () => {
-    const a = [{ id: 1, unread: 2 }, { id: 2, unread: 0 }];
-    const out = sameAs(a, [{ id: 1, unread: 2 }, { id: 2, unread: 1 }]);
+    const a = [
+      { id: 1, unread: 2 },
+      { id: 2, unread: 0 },
+    ];
+    const out = sameAs(a, [
+      { id: 1, unread: 2 },
+      { id: 2, unread: 1 },
+    ]);
     expect(out).not.toBe(a);
     expect(out[0]).toBe(a[0]);
     expect(out[1]).toEqual({ id: 2, unread: 1 });
@@ -63,7 +72,22 @@ describe('the shared cache', () => {
 
 describe('the search', () => {
   const card = (id: number, title: string): LibraryCard =>
-    ({ id, title, cover: '', type: null, status: '', year: null, genres: [], adult: false, chapters: 1, read: 0, unread: 1, last_read_at: null, latest_chapter: null, next: null }) as LibraryCard;
+    ({
+      id,
+      title,
+      cover: '',
+      type: null,
+      status: '',
+      year: null,
+      genres: [],
+      adult: false,
+      chapters: 1,
+      read: 0,
+      unread: 1,
+      last_read_at: null,
+      latest_chapter: null,
+      next: null,
+    }) as LibraryCard;
 
   it('finds every word, in any order, whatever the case or the accents', () => {
     const cards = [card(1, 'Pokémon Garden'), card(2, 'Night Garden'), card(3, 'Tower')];

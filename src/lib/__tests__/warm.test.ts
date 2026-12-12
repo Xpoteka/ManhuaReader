@@ -16,7 +16,11 @@ const brief = (id: number, name = `Person ${id}`): PersonBrief => ({
   image: `/api/people/${id}/picture?v=1&sizes=s`,
 });
 
-const page = (id: number, details: PersonPage['details']): PersonPage => ({ ...pageFromBrief(brief(id)), details, description: details === 'ready' ? 'About them' : null });
+const page = (id: number, details: PersonPage['details']): PersonPage => ({
+  ...pageFromBrief(brief(id)),
+  details,
+  description: details === 'ready' ? 'About them' : null,
+});
 
 /** A server that has looked up the people in `ready` and is still looking up the others. */
 function fakeClient(ready: Set<number>) {

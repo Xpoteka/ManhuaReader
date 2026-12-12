@@ -65,7 +65,15 @@ test('credits become Details facts and the Staff row', () => {
 });
 
 test('person facts', () => {
-  const base = { born: '1985-03-04', died: null, hometown: 'Seoul', years_active: '2012', company_type: null, occupations: ['Writer'], kind: 'person' as const };
+  const base = {
+    born: '1985-03-04',
+    died: null,
+    hometown: 'Seoul',
+    years_active: '2012',
+    company_type: null,
+    occupations: ['Writer'],
+    kind: 'person' as const,
+  };
   expect(personFacts(base)).toEqual(['Born Mar 4, 1985', 'From Seoul', 'Active since 2012', 'Writer']);
   expect(personFacts({ ...base, years_active: '2001–2010', born: null, hometown: null, occupations: [] })).toEqual(['Active 2001–2010']);
   expect(personFacts({ ...base, kind: 'company', company_type: 'Korean' })).toEqual([]);

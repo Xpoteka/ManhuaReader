@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { lite, meter, pageQuality, pagesAhead, resetConnection, sample, setPictureQuality } from '../connection';
 import { pageVariant, withVariant } from '../pageSource';
 
-vi.mock('expo-network', () => ({ getNetworkStateAsync: vi.fn(() => Promise.resolve({})), addNetworkStateListener: vi.fn(), NetworkStateType: { CELLULAR: 'CELLULAR' } }));
+vi.mock('expo-network', () => ({
+  getNetworkStateAsync: vi.fn(() => Promise.resolve({})),
+  addNetworkStateListener: vi.fn(),
+  NetworkStateType: { CELLULAR: 'CELLULAR' },
+}));
 
 describe('picture quality follows the connection (1.25.0)', () => {
   beforeEach(resetConnection);

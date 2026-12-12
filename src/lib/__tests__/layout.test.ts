@@ -1,6 +1,21 @@
 import { expect, test } from 'vitest';
 
-import { endOf, fitContain, gridColumns, isTall, itemAt, itemOf, offsets, pageHeight, placeIn, scrollFor, startPage, startPlace, stripItems, tapZone } from '../layout';
+import {
+  endOf,
+  fitContain,
+  gridColumns,
+  isTall,
+  itemAt,
+  itemOf,
+  offsets,
+  pageHeight,
+  placeIn,
+  scrollFor,
+  startPage,
+  startPlace,
+  stripItems,
+  tapZone,
+} from '../layout';
 
 test('page heights follow the image ratio, with a fallback', () => {
   expect(pageHeight({ width: 800, height: 2000 }, 400)).toBe(1000);

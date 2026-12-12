@@ -41,7 +41,7 @@ export type Account = { server: string; username: string | null; role?: Role | n
 
 type Status = 'loading' | 'signedOut' | 'signedIn';
 
-type SessionValue = {
+export type SessionValue = {
   status: Status;
   account: Account | null;
   client: Client | null;
@@ -60,7 +60,7 @@ type SessionValue = {
   handleError: (e: unknown) => string;
 };
 
-const SessionContext = createContext<SessionValue | null>(null);
+export const SessionContext = createContext<SessionValue | null>(null);
 
 function deviceName(): string {
   if (Platform.OS === 'web') {

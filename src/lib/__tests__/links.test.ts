@@ -13,7 +13,7 @@ describe('links', () => {
     vi.useRealTimers();
   });
 
-  it('See more opens the row\'s own page', () => {
+  it("See more opens the row's own page", () => {
     expect(moreHref('discover')).toEqual({ pathname: '/more/[kind]', params: { kind: 'discover' } });
   });
 

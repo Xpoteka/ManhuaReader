@@ -32,8 +32,17 @@ test('chapter names and volumes', () => {
   expect(volumeLabel({ volume: '3' })).toBe('Volume 3');
   expect(volumeLabel({ volume: null })).toBeNull();
   expect(volumeLabel({})).toBeNull();
-  const groups = groupByVolume([{ n: 1, volume: '1' }, { n: 2, volume: '1' }, { n: 3, volume: null }, { n: 4, volume: '2' }]);
-  expect(groups.map((g) => [g.volume, g.chapters.map((c) => c.n)])).toEqual([['1', [1, 2]], [null, [3]], ['2', [4]]]);
+  const groups = groupByVolume([
+    { n: 1, volume: '1' },
+    { n: 2, volume: '1' },
+    { n: 3, volume: null },
+    { n: 4, volume: '2' },
+  ]);
+  expect(groups.map((g) => [g.volume, g.chapters.map((c) => c.n)])).toEqual([
+    ['1', [1, 2]],
+    [null, [3]],
+    ['2', [4]],
+  ]);
   expect(groupByVolume([{ volume: undefined }, { volume: undefined }])).toHaveLength(1);
 });
 

@@ -49,3 +49,4 @@ playwright-report/
 
 # the server run locally (npm run server)
 /data/
+.vitest/

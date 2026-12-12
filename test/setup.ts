@@ -43,8 +43,21 @@ vi.mock('expo-network', () => ({
 }));
 vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn(async () => null), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock('expo-file-system', () => {
-  class Directory { exists = false; constructor(..._: unknown[]) {} create() {} delete() {} list() { return []; } }
-  class File { exists = false; size = 0; constructor(..._: unknown[]) {} delete() {} }
+  class Directory {
+    exists = false;
+    constructor(..._: unknown[]) {}
+    create() {}
+    delete() {}
+    list() {
+      return [];
+    }
+  }
+  class File {
+    exists = false;
+    size = 0;
+    constructor(..._: unknown[]) {}
+    delete() {}
+  }
   return { Directory, File, Paths: { document: '/doc', cache: '/cache' } };
 });
 vi.mock('expo-audio', () => ({ setAudioModeAsync: vi.fn(), useAudioPlayer: vi.fn(), useAudioPlayerStatus: vi.fn(() => ({})) }));

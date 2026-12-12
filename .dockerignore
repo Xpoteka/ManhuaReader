@@ -8,3 +8,7 @@ playwright-report
 coverage
 .git
 data
+storybook-static
+.storybook
+.vitest
+**/__screenshots__

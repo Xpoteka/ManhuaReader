@@ -1,31 +1,80 @@
 import { fileURLToPath } from 'node:url';
 
+import { storybookTest } from '@storybook/addon-vitest/vitest-plugin';
+import { playwright } from '@vitest/browser-playwright';
 import { defineConfig } from 'vitest/config';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
 /**
- * Unit tests of the app's logic (domain models, utils, hooks without screens) in Node.
- * `npm test` runs them once, `npm run test:watch` while you write the test first.
- * Components are tested in Storybook (see docs/testing.md).
+ * Two kinds of tests (docs/testing.md):
+ * - `unit`: the app's logic (domain models, utils, hooks) in Node. `npm test`, `npm run test:watch`.
+ * - `components`: every Storybook story drawn in Chromium, its `play` run, and on Linux its picture
+ *   compared with the one in the repo. `npm run test:components`.
  */
 export default defineConfig({
-  resolve: {
-    alias: [
-      { find: /^@\/assets\/(.*)$/, replacement: here('./assets/$1') },
-      { find: /^@\/(.*)$/, replacement: here('./src/$1') },
-      // Metro's require.context does not exist here: read locales/ from disk instead
-      { find: /^\.\/locales$/, replacement: here('./src/lib/locales.node.ts') },
-      { find: /^react-native$/, replacement: 'react-native-web' },
-    ],
-  },
   define: { __DEV__: 'true' },
   test: {
-    include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
-    exclude: ['node_modules', 'e2e', 'server', 'dist'],
-    environment: 'node',
-    setupFiles: ['./test/setup.ts'],
-    clearMocks: true,
+    // the test server only listens on this machine, and may write files (the screenshots)
+    api: { host: '127.0.0.1', allowWrite: true },
+    projects: [
+      {
+        extends: true,
+        resolve: {
+          alias: [
+            { find: /^@\/assets\/(.*)$/, replacement: here('./assets/$1') },
+            { find: /^@\/(.*)$/, replacement: here('./src/$1') },
+            // Metro's require.context does not exist here: read locales/ from disk instead
+            {
+              find: /^\.\/locales$/,
+              replacement: here('./src/lib/locales.node.ts'),
+            },
+            { find: /^react-native$/, replacement: 'react-native-web' },
+          ],
+        },
+        test: {
+          name: 'unit',
+          include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+          exclude: ['node_modules', 'e2e', 'server', 'dist'],
+          environment: 'node',
+          setupFiles: ['./test/setup.ts'],
+          clearMocks: true,
+        },
+      },
+      {
+        plugins: [
+          storybookTest({
+            configDir: here('./.storybook'),
+            storybookScript: 'npm run storybook -- --ci',
+          }),
+        ],
+        test: {
+          name: 'components',
+          // the stories need the real stylesheet (Tailwind through PostCSS, the fonts)
+          css: true,
+          setupFiles: ['./.storybook/vitest.setup.ts'],
+          browser: {
+            enabled: true,
+            headless: true,
+            provider: playwright({
+              launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {},
+            }),
+            instances: [{ browser: 'chromium' }],
+            // a phone's width: the stories show how components look where most reading happens
+            viewport: { width: 414, height: 896 },
+            expect: {
+              toMatchScreenshot: {
+                comparatorName: 'pixelmatch',
+                comparatorOptions: {
+                  threshold: 0.1,
+                  allowedMismatchedPixelRatio: 0.001,
+                },
+              },
+            },
+          },
+        },
+      },
+    ],
     coverage: {
       provider: 'v8',
       include: ['src/lib/**/*.ts'],

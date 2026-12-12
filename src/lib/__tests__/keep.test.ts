@@ -19,9 +19,7 @@ describe('keep on this device', () => {
   it('saves unread new chapters of kept series that are not on the device yet', () => {
     const updates = [update(1, 10), update(2, 10, true), update(3, 20), update(4, 10), update(5, 10)];
     const state = (id: number) => (id === 4 ? 'done' : id === 5 ? 'queued' : 'none') as 'none' | 'queued' | 'downloading' | 'done';
-    expect(chaptersToKeep(updates, { '10': true, '20': false }, state)).toEqual([
-      { chapterId: 1, label: 'Chapter 1', seriesTitle: 'Series 10' },
-    ]);
+    expect(chaptersToKeep(updates, { '10': true, '20': false }, state)).toEqual([{ chapterId: 1, label: 'Chapter 1', seriesTitle: 'Series 10' }]);
   });
 
   it('keeps nothing when no series is kept', () => {

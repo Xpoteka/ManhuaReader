@@ -1,0 +1,31 @@
+name: Update screenshots
+
+# The components' pictures (src/**/__screenshots__) are taken on Linux, as CI compares them. After a change
+# of look that is meant, run this on the branch (Actions > Update screenshots > Run workflow): it takes
+# them again and commits them to the branch. Look at the pictures in the commit before merging.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:components -- --update
+      - name: Commit the new pictures
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add -A 'src/**/__screenshots__/*.png'
+          git diff --cached --quiet && echo "No picture changed" && exit 0
+          git commit -m "Update component screenshots"
+          git push
