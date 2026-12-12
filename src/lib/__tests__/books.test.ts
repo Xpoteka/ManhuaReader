@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import type { BookCard, TextSection, UpcomingBook } from '../api';
 import { bookSubtitle, chapterAt, clock, fileStarts, formatLabel, lineAt, locate, names, searchBooks, sectionAt, seriesLine, sortBooks } from '../books';
 import { timeline } from '../calendar';

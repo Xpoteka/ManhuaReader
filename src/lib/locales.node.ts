@@ -1,4 +1,4 @@
-/** locales.ts for Jest, which has no require.context: reads the same folder from disk. */
+/** locales.ts for Vitest, which has no require.context: reads the same folder from disk. */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

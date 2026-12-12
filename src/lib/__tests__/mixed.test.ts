@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import type { BookCard, SeriesCard } from '../api';
 import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, mixCards, type MyState, NO_FILTERS, reverseFor } from '../library';
 

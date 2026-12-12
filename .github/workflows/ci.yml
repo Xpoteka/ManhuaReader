@@ -29,7 +29,7 @@ jobs:
           node -e "const p=require('./package.json').version,a=require('./app.json').expo.version; if(p!==a){console.error('package.json '+p+' vs app.json '+a);process.exit(1)}"
       - run: npm run typecheck
       - run: npm run lint
-      - run: npx jest --coverage
+      - run: npm run test:coverage
       - run: npm run test:server
       - run: npm run build:web
       # End-to-end: the web build, served by ManhuaReader's server, reading a seeded library folder (e2e/seed.mts)

@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import type { SeriesCard } from '../api';
 import { type AgendaRow, arrivedLine, chaptersLabel, dayTitle, entryNote, lateLine, timeline } from '../calendar';
 import { dayHeading, dayLabel, groupByDay } from '../dates';

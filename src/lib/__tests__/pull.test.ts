@@ -1,3 +1,5 @@
+import { describe, expect, it } from 'vitest';
+
 import { BEAT, beatCurve } from '../beat';
 import { IOS_THRESHOLD, iosPull, markTop, WEB_THRESHOLD, webMove, webPull } from '../pull';
 

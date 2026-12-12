@@ -1,3 +1,5 @@
+import { describe, expect, it, vi } from 'vitest';
+
 import type { Client, PersonBrief, PersonPage } from '../api';
 import { cached } from '../cache';
 import { completePerson, knownPerson, pageFromBrief, personKey, personLayout, rememberPerson, warmPeople, warmPerson } from '../warm';
@@ -20,7 +22,7 @@ const page = (id: number, details: PersonPage['details']): PersonPage => ({ ...p
 function fakeClient(ready: Set<number>) {
   const calls: string[] = [];
   const client = {
-    person: jest.fn(async (id: number, wait = 0, ahead = false) => {
+    person: vi.fn(async (id: number, wait = 0, ahead = false) => {
       calls.push(`${id} wait=${wait}${ahead ? ' ahead' : ''}`);
       if (id < 0) throw new Error('offline');
       if (wait > 0) ready.add(id); // the request that waits comes back when the look-up is done

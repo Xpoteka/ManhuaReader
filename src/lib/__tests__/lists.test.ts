@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import type { ListLink, SeriesListInfo } from '../api';
 import { accountName, ago, contentOf, entryLine, linkLine, listRef, scoreText, statusLabel, summaryText } from '../lists';
 

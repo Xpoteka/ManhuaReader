@@ -1,3 +1,5 @@
+import { describe, expect, it } from 'vitest';
+
 import { ApiError, Client, compareVersions, normalizeServer } from '../api';
 
 describe('normalizeServer', () => {

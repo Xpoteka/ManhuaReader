@@ -1,4 +1,4 @@
-/** Every file in locales/, by language code: Metro bundles each one (Jest uses locales.node.ts). */
+/** Every file in locales/, by language code: Metro bundles each one (Vitest uses locales.node.ts). */
 type Context = { keys(): string[]; (file: string): unknown };
 const files = (require as unknown as { context(dir: string, deep: boolean, match: RegExp): Context }).context(
   '../../locales',

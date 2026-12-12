@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import { miniPlayerPlace } from '../playing';
 
 /** A phone: a floating tab bar of 80 points, a home indicator of 20. */

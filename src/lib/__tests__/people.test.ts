@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import type { PersonWork, SeriesCard, SeriesCredit } from '../api';
 import { applyView, activeFilters, DEFAULT_VIEW, filterChoices, matches, NO_FILTERS } from '../library';
 import { careerLine, creditFacts, initialsOf, personFacts, rolesLine, staffCredits, timeline, workLine } from '../people';

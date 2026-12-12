@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import { endOf, fitContain, gridColumns, isTall, itemAt, itemOf, offsets, pageHeight, placeIn, scrollFor, startPage, startPlace, stripItems, tapZone } from '../layout';
 
 test('page heights follow the image ratio, with a fallback', () => {

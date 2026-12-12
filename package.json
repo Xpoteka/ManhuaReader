@@ -20,8 +20,8 @@
     "expo-image": "~58.0.19",
     "expo-keep-awake": "~58.0.4",
     "expo-linking": "~58.0.17",
-    "expo-network": "~58.0.6",
     "expo-localization": "~58.0.5",
+    "expo-network": "~58.0.6",
     "expo-router": "~58.0.34",
     "expo-secure-store": "~58.0.3",
     "expo-splash-screen": "~58.0.15",
@@ -45,17 +45,17 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",
-    "@testing-library/react-native": "^14.1.1",
-    "@types/jest": "^30.0.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.7",
     "@types/react": "~19.3.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.0.0",
     "eslint-config-expo": "~58.0.4",
-    "jest": "^30.5.2",
-    "jest-expo": "^58.0.16",
+    "jsdom": "^31.2.0",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "3",
-    "typescript": "~6.0.3"
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2"
   },
   "scripts": {
     "start": "expo start",
@@ -65,7 +65,9 @@
     "build:web": "expo export -p web",
     "typecheck": "tsc --noEmit && tsc -p server/tsconfig.json",
     "lint": "expo lint",
-    "test": "jest",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
     "test:server": "node --disable-warning=ExperimentalWarning --test server/test/*.test.ts",
     "server": "node --disable-warning=ExperimentalWarning server/main.ts",
     "e2e": "playwright test",
@@ -74,25 +76,5 @@
   "private": true,
   "engines": {
     "node": ">=22.18"
-  },
-  "jest": {
-    "preset": "jest-expo",
-    "testPathIgnorePatterns": [
-      "/node_modules/",
-      "/e2e/",
-      "/server/"
-    ],
-    "collectCoverageFrom": [
-      "src/lib/**/*.ts",
-      "!src/lib/**/*.web.ts",
-      "!src/lib/offline.ts",
-      "!src/lib/secure.ts"
-    ],
-    "setupFiles": [
-      "./jest.setup.js"
-    ],
-    "moduleNameMapper": {
-      "^\\./locales$": "<rootDir>/src/lib/locales.node.ts"
-    }
   }
 }

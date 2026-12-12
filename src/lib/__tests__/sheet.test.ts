@@ -1,3 +1,5 @@
+import { describe, expect, test } from 'vitest';
+
 import { closeDuration, shouldDismiss, shouldGoBack } from '@/lib/sheet';
 
 describe('swipe down on a sheet (1.11.0)', () => {

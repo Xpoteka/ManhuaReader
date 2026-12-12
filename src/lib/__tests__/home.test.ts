@@ -1,3 +1,5 @@
+import { describe, expect, test } from 'vitest';
+
 import type { BookCard, SeriesCard } from '../api';
 import { chaptersToTidy, TIDY_AFTER_MS } from '../downloads';
 import {

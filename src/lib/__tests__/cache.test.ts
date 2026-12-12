@@ -1,3 +1,5 @@
+import { describe, expect, it, vi } from 'vitest';
+
 import type { Client } from '../api';
 import { cached, keep, load, sameAs } from '../cache';
 import { holdsWords, searchWords } from '../search';
@@ -42,7 +44,7 @@ describe('the shared cache', () => {
 
   it('asks once while a load is on its way', async () => {
     const c = client();
-    const fetch = jest.fn(async () => [{ id: 1 }]);
+    const fetch = vi.fn(async () => [{ id: 1 }]);
     const [a, b] = await Promise.all([load(c, 'lib', fetch), load(c, 'lib', fetch)]);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(a).toBe(b);

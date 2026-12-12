@@ -1,3 +1,5 @@
+import { expect, test } from 'vitest';
+
 import type { Person, Tag } from '../api';
 import {
   chapterDisplay,

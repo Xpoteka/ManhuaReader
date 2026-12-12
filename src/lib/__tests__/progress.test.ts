@@ -1,10 +1,14 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
 import type { Client } from '../api';
-import { ProgressSaver } from '../progress';
+import { PENDING_KEY, PENDING_OWNER_KEY, ProgressSaver, switchPendingOwner } from '../progress';
 
 function setup(fail: (id: number) => number | null = () => null) {
   const saved: [number, number, number | null, boolean | undefined][] = [];
   const client = {
-    saveProgress: jest.fn(async (id: number, page: number, pages: number | null, completed?: boolean) => {
+    saveProgress: vi.fn(async (id: number, page: number, pages: number | null, completed?: boolean) => {
       const status = fail(id);
       if (status !== null) throw Object.assign(new Error('x'), { status });
       saved.push([id, page, pages, completed]);
@@ -21,8 +25,8 @@ function setup(fail: (id: number) => number | null = () => null) {
   return { saver: new ProgressSaver(client, 1000, storage), saved, client, stored: () => stored };
 }
 
-beforeEach(() => jest.useFakeTimers());
-afterEach(() => jest.useRealTimers());
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
 
 test('saves the latest page once after the delay', async () => {
   const { saver, saved } = setup();
@@ -30,7 +34,7 @@ test('saves the latest page once after the delay', async () => {
   saver.record(1, 1, 10);
   saver.record(1, 2, 10);
   expect(saved).toEqual([]);
-  await jest.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(1000);
   expect(saved).toEqual([[1, 2, 10, undefined]]);
 });
 
@@ -81,14 +85,10 @@ test('a completed mark survives a later page change before the save', async () =
 });
 
 describe('switchPendingOwner', () => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const mod = require('@react-native-async-storage/async-storage');
-  const AsyncStorage = mod.default ?? mod;
-  const { PENDING_KEY, PENDING_OWNER_KEY, switchPendingOwner } = jest.requireActual('../progress');
   const pending = async () => JSON.parse((await AsyncStorage.getItem(PENDING_KEY)) ?? 'null');
 
   beforeEach(async () => {
-    jest.useRealTimers();
+    vi.useRealTimers();
     await AsyncStorage.clear();
   });
 
@@ -97,7 +97,7 @@ describe('switchPendingOwner', () => {
     await AsyncStorage.setItem(PENDING_KEY, JSON.stringify({ 1: { page: 3, pages: 9, at: 1 } }));
     await switchPendingOwner('http://nas:8787|alice');
     expect(await pending()).toEqual({ 1: { page: 3, pages: 9, at: 1 } });
-    expect(JSON.parse(await AsyncStorage.getItem(PENDING_OWNER_KEY))).toBe('http://nas:8787|alice');
+    expect(JSON.parse((await AsyncStorage.getItem(PENDING_OWNER_KEY)) ?? 'null')).toBe('http://nas:8787|alice');
 
     await switchPendingOwner('http://nas:8787|bob'); // Bob must not send Alice's pages
     expect(await pending()).toBeNull();

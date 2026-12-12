@@ -128,7 +128,8 @@ A test library to read: `npm run build:web && bash e2e/start-reader.sh` seeds a 
 ```bash
 npm run typecheck
 npm run lint
-npm test                        # unit tests (Jest): API client, progress saving, reader geometry ...
+npm test                        # unit tests (Vitest): API client, progress saving, reader geometry ...
+npm run test:watch              # the same, again on every save: write the test first, then the code
 npm run test:server             # the server (node:test) on a generated library folder, with fake metadata sites
 npm run build:web && npm run e2e   # browser tests on desktop and phone sizes
 ```

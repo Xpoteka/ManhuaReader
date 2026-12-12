@@ -1,3 +1,5 @@
+import { describe, expect, it } from 'vitest';
+
 import { Client } from '../api';
 import { pickSize, sizedPath, sizesOf } from '../pictures';
 
