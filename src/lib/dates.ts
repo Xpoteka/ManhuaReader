@@ -1,42 +1,48 @@
-// Formatters are slow to make (each toLocaleDateString with options makes one): keep each kind once (1.11.0).
+import { locale, t } from './i18n';
+
+// Formatters are slow to make (each toLocaleDateString with options makes one): keep each kind once (1.11.0),
+// in the app's language (1.24.0; English is written the British way: "Thursday 3 December").
 const FORMATS = {
-  weekdayGB: ['en-GB', { weekday: 'long' }],
-  dateGB: ['en-GB', { day: 'numeric', month: 'long' }],
-  dateYearGB: ['en-GB', { day: 'numeric', month: 'long', year: 'numeric' }],
-  weekday: [undefined, { weekday: 'long' }],
-  short: [undefined, { day: 'numeric', month: 'short' }],
-  shortYear: [undefined, { day: 'numeric', month: 'short', year: 'numeric' }],
-  monthYear: [undefined, { month: 'short', year: 'numeric' }],
-} as const satisfies Record<string, [string | undefined, Intl.DateTimeFormatOptions]>;
-const formats = new Map<keyof typeof FORMATS, Intl.DateTimeFormat>();
+  weekday: { weekday: 'long' },
+  date: { day: 'numeric', month: 'long' },
+  dateYear: { day: 'numeric', month: 'long', year: 'numeric' },
+  fullDate: { weekday: 'long', day: 'numeric', month: 'long' },
+  fullDateYear: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' },
+  short: { day: 'numeric', month: 'short' },
+  shortYear: { day: 'numeric', month: 'short', year: 'numeric' },
+  monthYear: { month: 'short', year: 'numeric' },
+} as const satisfies Record<string, Intl.DateTimeFormatOptions>;
+const formats = new Map<string, Intl.DateTimeFormat>();
 function format(d: Date, kind: keyof typeof FORMATS): string {
-  let f = formats.get(kind);
-  if (!f) formats.set(kind, (f = new Intl.DateTimeFormat(FORMATS[kind][0], FORMATS[kind][1])));
+  const lang = locale();
+  const key = `${lang} ${kind}`;
+  let f = formats.get(key);
+  if (!f) formats.set(key, (f = new Intl.DateTimeFormat(lang, FORMATS[kind])));
   return f.format(d);
 }
 
 /** The date written out: "Thursday 3 December" (with the year when it is not this year). */
 export function longDate(d: Date, now = new Date()): string {
-  const weekday = format(d, 'weekdayGB');
-  const date = format(d, d.getFullYear() === now.getFullYear() ? 'dateGB' : 'dateYearGB');
-  return `${weekday} ${date}`;
+  const thisYear = d.getFullYear() === now.getFullYear();
+  if (locale() !== 'en-GB') return format(d, thisYear ? 'fullDate' : 'fullDateYear');
+  return `${format(d, 'weekday')} ${format(d, thisYear ? 'date' : 'dateYear')}`;
 }
 
 /** Day headings: "Today", "Yesterday", then the date written out ("Thursday 3 December"). */
 export function dayHeading(iso: string | null, now = new Date()): string {
   const short = dayLabel(iso, now);
-  if (!iso || short === 'Today' || short === 'Yesterday') return short;
+  if (!iso || short === t('Today') || short === t('Yesterday')) return short;
   return longDate(new Date(iso), now);
 }
 
 /** "Today", "Yesterday", "Monday", or a date, for a row's short day. */
 export function dayLabel(iso: string | null, now = new Date()): string {
-  if (!iso) return 'Earlier';
+  if (!iso) return t('Earlier');
   const d = new Date(iso);
   const start = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((start(now) - start(d)) / 86_400_000);
-  if (days <= 0) return 'Today';
-  if (days === 1) return 'Yesterday';
+  if (days <= 0) return t('Today');
+  if (days === 1) return t('Yesterday');
   if (days < 7) return format(d, 'weekday');
   return format(d, d.getFullYear() === now.getFullYear() ? 'short' : 'shortYear');
 }

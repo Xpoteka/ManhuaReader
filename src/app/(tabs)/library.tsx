@@ -57,6 +57,7 @@ import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
 import { useApi } from '@/lib/useApi';
 import { useShelfGrid } from '@/lib/useShelfGrid';
+import { t, tn } from '@/lib/i18n';
 
 type Scope = 'mine' | 'server';
 const KINDS: MediaKind[] = ['comics', 'ebook', 'audiobook'];
@@ -268,7 +269,7 @@ export default function Library() {
           width={grid.tile}
           saved={saved}
           stamp={!offline}
-          subtitle={offline ? `${saved} ${saved === 1 ? 'chapter' : 'chapters'} saved` : undefined}
+          subtitle={offline ? tn('{n} chapters saved', saved ?? 0) : undefined}
           onToggleLibrary={offline ? undefined : onToggleSeries}
           pending={shelf.pending === item.id}
         />
@@ -282,7 +283,7 @@ export default function Library() {
     setData((cur) => (cur ? withInLibrary(cur, s.id, want) : cur));
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) setData((cur) => (cur ? withInLibrary(cur, s.id, !want) : cur));
-    else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+    else say(want ? t('Added to your library.') : t('Removed from your library. Your place is kept.'));
   }
   const setBookIn = (id: number, want: boolean) => books.setData((cur) => (cur ? withInLibrary(cur, id, want) : cur));
   async function toggleBook(b: BookCard) {
@@ -292,10 +293,10 @@ export default function Library() {
     setPendingBook(b.id);
     try {
       await client.setBookInLibrary(b.id, want);
-      say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+      say(want ? t('Added to your library.') : t('Removed from your library. Your place is kept.'));
     } catch {
       setBookIn(b.id, !want);
-      say('That did not work. Try again.');
+      say(t('That did not work. Try again.'));
     } finally {
       setPendingBook(null);
     }
@@ -308,14 +309,16 @@ export default function Library() {
   if (loading) return <Loading />;
   if (error && !data && !offline) return <ErrorView message={error} onRetry={() => void series.reload()} />;
 
-  const where = grid.wide ? host(account?.server) || 'the server' : 'the server';
+  const where = grid.wide ? host(account?.server) || t('the server') : t('the server');
   const line = offline
-    ? `Offline, ${savedBySeries.size} series on this device`
+    ? tn('Offline, {n} series on this device', savedBySeries.size)
     : query
-      ? `“${query}” in ${scope === 'mine' ? 'My library' : `Everything on ${where}`}, ${shown.length} found`
+      ? scope === 'mine'
+        ? tn('“{query}” in My library, {n} found', shown.length, { query })
+        : tn('“{query}” in Everything on {where}, {n} found', shown.length, { query, where })
       : scope === 'mine'
-        ? `My library, ${shelfCount} of ${all.length} on ${where}`
-        : `Everything on ${where}, ${all.length}`;
+        ? t('My library, {shelfCount} of {n} on {where}', { shelfCount, n: all.length, where })
+        : t('Everything on {where}, {n}', { where, n: all.length });
   const sortNow = SORTS.find((o) => o.value === view.sort) ?? SORTS[0];
   const filterCount = activeFilters(view.filters);
   const askFor = (q: string) => router.push({ pathname: '/requests', params: q ? { q } : {} });
@@ -326,9 +329,9 @@ export default function Library() {
 
   // At the top of the Filter sheet: which library; and in its Show group, what this device and this account show.
   const filterTop = !offline ? (
-    <Group title="Library">
-      <FilterChip testID="scope-mine" label={`My library ${shelfCount}`} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
-      <FilterChip testID="scope-server" label={`Everything ${all.length}`} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
+    <Group title={t('Library')}>
+      <FilterChip testID="scope-mine" label={t('My library {shelfCount}', { shelfCount })} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
+      <FilterChip testID="scope-server" label={t('Everything {n}', { n: all.length })} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
     </Group>
   ) : null;
   const filterShow = (
@@ -337,7 +340,7 @@ export default function Library() {
         <FilterChip
           testID="on-device"
           icon="downloaded"
-          label="On this device"
+          label={t('On this device')}
           active={onDevice}
           onPress={() => (offline ? device.open() : setFilters({ ...view.filters, onDevice: !view.filters.onDevice }))}
         />
@@ -353,7 +356,7 @@ export default function Library() {
   const header = (
     <View className="gap-3 pb-4">
       <PageHeader
-        title="Library"
+        title={t('Library')}
         testID="page-title"
         description={line}
         className="pb-0"
@@ -364,11 +367,11 @@ export default function Library() {
               {canAsk ? (
                 <Button
                   testID="ask-for-series"
-                  title={grid.wide && roomy ? 'Ask for something' : 'Ask'}
+                  title={grid.wide && roomy ? t('Ask for something') : t('Ask')}
                   icon="plus"
                   variant="outline"
                   size={grid.wide ? 'default' : 'sm'}
-                  accessibilityLabel="Ask for a series or a book"
+                  accessibilityLabel={t('Ask for a series or a book')}
                   onPress={() => askFor(query)}
                 />
               ) : null}
@@ -383,10 +386,10 @@ export default function Library() {
           variant="outline"
           size="sm"
           icon={isAscending(view) ? 'sort-up' : 'sort-down'}
-          title={`Sort, ${sortNow.label}`}
+          title={t('Sort, {label}', { label: sortNow.label })}
           testID="sort"
           onPress={() => setSheet('sort')}
-          accessibilityLabel={`Sort: ${sortNow.label}, ${isAscending(view) ? 'ascending' : 'descending'}`}
+          accessibilityLabel={isAscending(view) ? t('Sort: {label}, ascending', { label: sortNow.label }) : t('Sort: {label}, descending', { label: sortNow.label })}
         />
         <View className="min-w-0 flex-1">{grid.wide ? <ActiveFilters filters={view.filters} onChange={setFilters} /> : null}</View>
         <Button
@@ -394,7 +397,7 @@ export default function Library() {
           variant={filterCount ? 'default' : 'outline'}
           size="sm"
           icon="filter"
-          title={filterCount ? `Filter, ${filterCount}` : 'Filter'}
+          title={filterCount ? t('Filter, {filterCount}', { filterCount }) : t('Filter')}
           onPress={() => setSheet('filters')}
         />
       </View>
@@ -404,7 +407,7 @@ export default function Library() {
           variant="link"
           size="sm"
           className="self-start"
-          title={`${outside} more outside My library`}
+          title={tn('{n} more outside My library', outside)}
           onPress={() => setView({ scope: 'server' })}
         />
       ) : null}
@@ -418,8 +421,7 @@ export default function Library() {
   );
 
   const nothingOnShelf = scope === 'mine' && shelfCount === 0 && !offline;
-  const noun = hasBooks ? 'series or books' : 'series';
-  // what the list leaves free at its end: the floating tab bar, or nothing while the search bar is there
+    // what the list leaves free at its end: the floating tab bar, or nothing while the search bar is there
   const under = searchBar ? 0 : barSpace;
   return (
     <KeyboardAvoidingView className="flex-1 bg-background" behavior={Platform.OS === 'web' ? undefined : 'padding'} enabled={searchBar}>
@@ -450,39 +452,39 @@ export default function Library() {
               nothingOnShelf ? (
                 <Empty
                   testID="library-empty"
-                  title="Nothing on your shelf yet"
-                  text={`Add ${noun} from everything on your server. Your shelf keeps them apart from the rest.`}>
-                  <Button testID="empty-browse" title="Show everything" onPress={() => setView({ scope: 'server' })} />
+                  title={t('Nothing on your shelf yet')}
+                  text={hasBooks ? t('Add series or books from everything on your server. Your shelf keeps them apart from the rest.') : t('Add series from everything on your server. Your shelf keeps them apart from the rest.')}>
+                  <Button testID="empty-browse" title={t('Show everything')} onPress={() => setView({ scope: 'server' })} />
                 </Empty>
               ) : all.length === 0 ? (
-                <Empty title="Nothing on the server yet" text="Series show up here once ManhuaScraper has downloaded chapters of them." />
+                <Empty title={t('Nothing on the server yet')} text={t('Series show up here once ManhuaScraper has downloaded chapters of them.')} />
               ) : view.sort === 'recent' && !query.trim() && !pool.some((s) => s.last_read_at) ? (
                 // Last read lists only what was read (1.14.0)
-                <Empty testID="nothing-read" title="Nothing read yet" text="Last read lists only what you have opened. Another order shows everything.">
-                  <Button testID="nothing-read-sort" title="Sort A to Z" onPress={() => setView({ sort: 'title', reverse: false })} />
+                <Empty testID="nothing-read" title={t('Nothing read yet')} text={t('Last read lists only what you have opened. Another order shows everything.')}>
+                  <Button testID="nothing-read-sort" title={t('Sort A to Z')} onPress={() => setView({ sort: 'title', reverse: false })} />
                 </Empty>
               ) : (
                 <Empty
                   testID="no-match"
                   symbol="sweat"
                   stock="tamago"
-                  title={`No ${noun} match`}
+                  title={hasBooks ? t('No series or books match') : t('No series match')}
                   text={
                     outside > 0
-                      ? `Nothing in My library. The rest of the server has ${outside}.`
+                      ? tn('Nothing in My library. The rest of the server has {n}.', outside)
                       : canAsk && query.trim()
-                        ? 'Try another search, turn off a filter, or ask for it.'
-                        : 'Try another search, or turn off a filter.'
+                        ? t('Try another search, turn off a filter, or ask for it.')
+                        : t('Try another search, or turn off a filter.')
                   }>
                   <View className="flex-row flex-wrap justify-center gap-2">
                     {outside > 0 ? (
-                      <Button testID="search-everything" icon="server" title={`Show ${outside} from everything`} onPress={() => setView({ scope: 'server' })} />
+                      <Button testID="search-everything" icon="server" title={tn('Show {n} from everything', outside)} onPress={() => setView({ scope: 'server' })} />
                     ) : null}
                     {activeFilters(view.filters) ? (
-                      <Button testID="no-match-clear" variant="outline" title="Clear filters" onPress={() => setFilters(NO_FILTERS)} />
+                      <Button testID="no-match-clear" variant="outline" title={t('Clear filters')} onPress={() => setFilters(NO_FILTERS)} />
                     ) : null}
                     {canAsk && query.trim() ? (
-                      <Button testID="no-match-ask" icon="plus" title={`Ask for ${query.trim()}`} onPress={() => askFor(query.trim())} />
+                      <Button testID="no-match-ask" icon="plus" title={t('Ask for {query}', { query: query.trim() })} onPress={() => askFor(query.trim())} />
                     ) : null}
                   </View>
                 </Empty>
@@ -500,9 +502,7 @@ export default function Library() {
         ) : null}
         {offline ? (
           <View className="absolute left-4 right-4 items-start" style={{ bottom: under + 16 }} pointerEvents="none">
-            <Balloon toast symbol="asleep" testID="offline-balloon">
-              You are offline. Showing what is on this device.
-            </Balloon>
+            <Balloon toast symbol="asleep" testID="offline-balloon">{t('You are offline. Showing what is on this device.')}</Balloon>
           </View>
         ) : null}
       </View>
@@ -512,7 +512,7 @@ export default function Library() {
           value={text}
           onChangeText={setText}
           onClose={closeSearch}
-          placeholder={hasBooks ? 'Search titles, authors, people' : 'Search titles, people, tags'}
+          placeholder={hasBooks ? t('Search titles, authors, people') : t('Search titles, people, tags')}
         />
       ) : null}
       <SortSheet visible={sheet === 'sort'} view={view} onChange={(sort, reverse) => setView({ sort, reverse })} onClose={() => setSheet(null)} />

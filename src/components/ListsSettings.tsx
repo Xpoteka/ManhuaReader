@@ -21,6 +21,7 @@ import type { ListContent, ListEntry, ListLink, ListService, ListStatus } from '
 import { LIST_CONTENTS, LIST_STATUSES, accountName, contentOf, linkLine, listRef, scoreText, statusLabel, summaryText } from '@/lib/lists';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
+import { t, tn } from '@/lib/i18n';
 
 type Note = { text: string; error: boolean } | null;
 
@@ -57,11 +58,13 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
   const backFrom = params.list === 'anilist' || params.list === 'mal' ? params.list : null;
   const backNote: Note = backFrom
     ? params.linked !== '1'
-      ? { text: `${siteName(backFrom)} isn't linked. Try again.`, error: true }
+      ? { text: t('{siteName} isn\'t linked. Try again.', { siteName: siteName(backFrom) }), error: true }
       : params.again === '1'
         ? { text: againText(siteName(backFrom), params.account), error: true }
         : {
-            text: `${siteName(backFrom)} is linked${params.account ? ` as ${params.account}` : ''}. Your list is coming over now.`,
+            text: params.account
+              ? t('{site} is linked as {account}. Your list is coming over now.', { site: siteName(backFrom), account: params.account })
+              : t('{site} is linked. Your list is coming over now.', { site: siteName(backFrom) }),
             error: false,
           }
     : null;
@@ -81,9 +84,9 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
     if (!links.length && !always) return null;
     return (
       <SettingsCard
-        title="Lists"
+        title={t('Lists')}
         testID="lists-settings"
-        description="Sync your AniList or MyAnimeList: saved series, chapters read and ratings. An admin sets this up first in Settings, Admin, List sites.">
+        description={t('Sync your AniList or MyAnimeList: saved series, chapters read and ratings. An admin sets this up first in Settings, Admin, List sites.')}>
         <View />
       </SettingsCard>
     );
@@ -131,8 +134,8 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
         tab.location.href = start.url;
       } else await Linking.openURL(start.url);
       return start.paste
-        ? `Allow ManhuaReader on ${name}, then copy the address of the page you land on, or the code it shows, and paste it below.`
-        : 'Allow ManhuaReader on the page that opened, then come back here.';
+        ? t('Allow ManhuaReader on {name}, then copy the address of the page you land on, or the code it shows, and paste it below.', { name })
+        : t('Allow ManhuaReader on the page that opened, then come back here.');
     });
   };
 
@@ -143,7 +146,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
       load();
       setTimeout(load, 2500); // the first sync runs in the background
       if (l.again) throw new Error(againText(l.name, l.account));
-      return `${l.name} is linked as ${l.account}. Your list is coming over now.`;
+      return t('{name} is linked as {account}. Your list is coming over now.', { name: l.name, account: l.account });
     });
 
   const sync = (l: ListLink, label: string) =>
@@ -155,9 +158,9 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
 
   async function unlink(l: ListLink, label: string) {
     const ok = await ask({
-      title: `Unlink ${label}?`,
-      text: `Nothing changes on ${l.name} or in your library here; they just stop syncing.`,
-      ok: 'Unlink',
+      title: t('Unlink {label}?', { label }),
+      text: t('Nothing changes on {name} or in your library here; they just stop syncing.', { name: l.name }),
+      ok: t('Unlink'),
       destructive: true,
     });
     if (ok) await run(`unlink-${listRef(l)}`, async () => (await client!.unlinkList(listRef(l)), load(), null));
@@ -194,9 +197,9 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
 
   return (
     <SettingsCard
-      title="Lists"
+      title={t('Lists')}
       testID="lists-settings"
-      description="Link your own AniList or MyAnimeList, more than one account each if you like. Series saved there come into your library, and chapters read and ratings go both ways, every 15 minutes and right after you read.">
+      description={t('Link your own AniList or MyAnimeList, more than one account each if you like. Series saved there come into your library, and chapters read and ratings go both ways, every 15 minutes and right after you read.')}>
       {sites.map(({ service, rows }, si) => {
         const linked = rows.filter((l) => l.linked);
         const site = rows[0];
@@ -215,7 +218,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                 </View>
                 <Button
                   testID={`list-${service}-link`}
-                  title="Link"
+                  title={t('Link')}
                   icon="link"
                   variant="outline"
                   size="sm"
@@ -239,7 +242,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                         <Text variant="ui-strong">{l.name}</Text>
                         {content !== 'all' ? (
                           <Text variant="caption-strong" className="text-seal" testID={`${p}-content-tag`}>
-                            {content === 'adult' ? 'Only 18+' : 'No 18+'}
+                            {content === 'adult' ? t('Only 18+') : t('No 18+')}
                           </Text>
                         ) : null}
                       </View>
@@ -249,37 +252,35 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                     </View>
                     <Button
                       testID={`${p}-sync`}
-                      title="Sync now"
+                      title={t('Sync now')}
                       icon="refresh"
                       variant="outline"
                       size="sm"
                       busy={busy === `sync-${listRef(l)}`}
                       onPress={() => void sync(l, label)}
                     />
-                    <Button testID={`${p}-unlink`} title="Unlink" variant="ghost" size="sm" onPress={() => void unlink(l, label)} />
+                    <Button testID={`${p}-unlink`} title={t('Unlink')} variant="ghost" size="sm" onPress={() => void unlink(l, label)} />
                   </View>
                   {l.last_error ? (
                     <View className="flex-row flex-wrap items-center gap-2">
                       <Text variant="ui" className="text-destructive">
                         {l.last_error}
                       </Text>
-                      {/ended/.test(l.last_error) ? <Button title="Link again" variant="link" size="sm" onPress={() => void link(service)} /> : null}
+                      {/ended/.test(l.last_error) ? <Button title={t('Link again')} variant="link" size="sm" onPress={() => void link(service)} /> : null}
                     </View>
                   ) : null}
                   {l.last_summary ? (
-                    <Text variant="caption" className="text-muted-foreground">
-                      Last sync: {summaryText(l.last_summary, l.name)} {l.entries} on your list.
-                    </Text>
+                    <Text variant="caption" className="text-muted-foreground">{t('Last sync: {summary}', { summary: summaryText(l.last_summary, l.name) })} {tn('{n} on your list.', l.entries)}</Text>
                   ) : null}
                   {l.unmatched ? (
                     <View className="flex-row flex-wrap items-center gap-x-2">
                       <Text variant="caption" className="text-muted-foreground">
-                        {l.unmatched} {l.unmatched === 1 ? "isn't" : "aren't"} on this server yet.
+                        {tn("{n} aren't on this server yet.", l.unmatched)}
                       </Text>
-                      <Button testID={`${p}-missing`} title="Show" variant="link" size="sm" onPress={() => void showMissing(l, label)} />
+                      <Button testID={`${p}-missing`} title={t('Show')} variant="link" size="sm" onPress={() => void showMissing(l, label)} />
                     </View>
                   ) : null}
-                  <SettingRow title="Bring into my library" description="Series with these statuses there come into your library once." below>
+                  <SettingRow title={t('Bring into my library')} description={t('Series with these statuses there come into your library once.')} below>
                     {LIST_STATUSES.map((s) => {
                       const on = l.import_statuses.includes(s.value);
                       return (
@@ -297,34 +298,34 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                     })}
                   </SettingRow>
                   {l.sync_adult !== undefined ? (
-                    <SettingRow title="18+ series" description={LIST_CONTENTS.find((c) => c.value === content)!.text} below>
+                    <SettingRow title={t('18+ series')} description={LIST_CONTENTS.find((c) => c.value === content)!.text} below>
                       <Segmented
                         size="sm"
-                        label="What syncs with this account"
+                        label={t('What syncs with this account')}
                         value={content}
                         options={choices.map((c) => ({ value: c.value, label: c.label, testID: `${p}-content-${c.value}` }))}
                         onChange={(c) => c !== content && setContent(l, c)}
                       />
                     </SettingRow>
                   ) : null}
-                  <SettingRow title="Chapters read" description="Whichever side is further wins. Nothing is ever marked unread.">
+                  <SettingRow title={t('Chapters read')} description={t('Whichever side is further wins. Nothing is ever marked unread.')}>
                     <Switch
                       testID={`${p}-progress`}
-                      label="Sync chapters read"
+                      label={t('Sync chapters read')}
                       value={l.sync_progress}
                       onValueChange={(v) => void change(l, { sync_progress: v })}
                     />
                   </SettingRow>
-                  <SettingRow title="Ratings" description="Your rating of a series, on its page here.">
-                    <Switch testID={`${p}-ratings`} label="Sync ratings" value={l.sync_ratings} onValueChange={(v) => void change(l, { sync_ratings: v })} />
+                  <SettingRow title={t('Ratings')} description={t('Your rating of a series, on its page here.')}>
+                    <Switch testID={`${p}-ratings`} label={t('Sync ratings')} value={l.sync_ratings} onValueChange={(v) => void change(l, { sync_ratings: v })} />
                   </SettingRow>
                   <SettingRow
-                    title={`Keep my library on ${label}`}
-                    description="Series you add here, or start reading, go on the list too. Taken out here, they come off the list, or are marked Dropped if you read some. Completed ones stay."
+                    title={t('Keep my library on {label}', { label })}
+                    description={t('Series you add here, or start reading, go on the list too. Taken out here, they come off the list, or are marked Dropped if you read some. Completed ones stay.')}
                     last>
                     <Switch
                       testID={`${p}-add`}
-                      label={`Keep my library on ${label}`}
+                      label={t('Keep my library on {label}', { label })}
                       value={l.add_to_list}
                       onValueChange={(v) => void change(l, { add_to_list: v })}
                     />
@@ -337,7 +338,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
               <View className="flex-row pt-1">
                 <Button
                   testID={`list-${service}-another`}
-                  title={`Link another ${site.name} account`}
+                  title={t('Link another {name} account', { name: site.name })}
                   icon="plus"
                   variant="outline"
                   size="sm"
@@ -347,17 +348,12 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
             ) : null}
             {addingHere ? (
               <View className="gap-2 rounded-md border-hairline border-border p-3" testID={`list-${service}-adding`}>
-                <Text variant="ui-strong">Another {site.name} account</Text>
-                <Text variant="caption" className="text-muted-foreground">
-                  {site.name} signs you in as whoever is signed in there now. Sign out on {site.name} first (or use a private window), then sign in as the other
-                  account.
-                </Text>
-                <Text variant="caption-strong" className="pt-1 text-muted-foreground">
-                  What syncs with it
-                </Text>
+                <Text variant="ui-strong">{t('Another {name} account', { name: site.name })}</Text>
+                <Text variant="caption" className="text-muted-foreground">{t('{name} signs you in as whoever is signed in there now. Sign out on {name} first (or use a private window), then sign in as the other account.', { name: site.name })}</Text>
+                <Text variant="caption-strong" className="pt-1 text-muted-foreground">{t('What syncs with it')}</Text>
                 <Segmented
                   size="sm"
-                  label="What syncs with the new account"
+                  label={t('What syncs with the new account')}
                   value={adding.content}
                   options={LIST_CONTENTS.map((c) => ({ value: c.value, label: c.label, testID: `list-${service}-new-${c.value}` }))}
                   onChange={(c) => setAdding({ service, content: c })}
@@ -368,7 +364,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                 <View className="flex-row flex-wrap gap-2 pt-1">
                   <Button
                     testID={`list-${service}-link-another`}
-                    title={`Continue to ${site.name}`}
+                    title={t('Continue to {name}', { name: site.name })}
                     icon="link"
                     size="sm"
                     busy={busy === `link-${service}`}
@@ -376,7 +372,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                   />
                   {site.paste ? (
                     <Button
-                      title="I already have the address or code"
+                      title={t('I already have the address or code')}
                       variant="link"
                       size="sm"
                       onPress={() => {
@@ -385,35 +381,32 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                       }}
                     />
                   ) : null}
-                  <Button title="Cancel" variant="ghost" size="sm" onPress={() => setAdding(null)} />
+                  <Button title={t('Cancel')} variant="ghost" size="sm" onPress={() => setAdding(null)} />
                 </View>
               </View>
             ) : null}
             {pasteHere ? (
               <View className="gap-2 pt-1" testID={`list-${service}-paste`}>
-                <Text variant="caption" className="text-muted-foreground">
-                  After allowing ManhuaReader on {site.name}, copy the address of the page you land on (even if it does not open), or the code {site.name}{' '}
-                  shows.
-                </Text>
+                <Text variant="caption" className="text-muted-foreground">{t('After allowing ManhuaReader on {name}, copy the address of the page you land on (even if it does not open), or the code {name} shows.', { name: site.name })}</Text>
                 <Input
                   testID={`list-${service}-paste-input`}
                   icon="link"
                   value={pasting.input}
                   onChangeText={(v) => setPasting({ ...pasting, input: v })}
-                  placeholder={service === 'anilist' ? 'Address, code or token' : 'Address or code'}
+                  placeholder={service === 'anilist' ? t('Address, code or token') : t('Address or code')}
                   autoCapitalize="none"
                   autoCorrect={false}
                 />
                 <View className="flex-row flex-wrap gap-2">
                   <Button
                     testID={`list-${service}-finish`}
-                    title="Finish linking"
+                    title={t('Finish linking')}
                     size="sm"
                     disabled={!pasting.input.trim()}
                     busy={busy === `finish-${service}`}
                     onPress={() => void finish(service, pasting.input, pasting.content)}
                   />
-                  <Button title="Cancel" variant="ghost" size="sm" onPress={() => setPasting(null)} />
+                  <Button title={t('Cancel')} variant="ghost" size="sm" onPress={() => setPasting(null)} />
                 </View>
               </View>
             ) : null}
@@ -421,7 +414,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
               <View className="flex-row">
                 <Button
                   testID={`list-${service}-have-code`}
-                  title="I already have the address or code"
+                  title={t('I already have the address or code')}
                   variant="link"
                   size="sm"
                   onPress={() => setPasting({ service, input: '' })}
@@ -437,9 +430,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
         </Text>
       ) : null}
       <SheetFrame visible={!!missing} onClose={() => setMissing(null)} testID="lists-missing">
-        <Text variant="caption-strong" className="px-3 py-2 text-muted-foreground">
-          On your {missing?.name} list, not on this server
-        </Text>
+        <Text variant="caption-strong" className="px-3 py-2 text-muted-foreground">{t('On your {name} list, not on this server', { name: missing?.name })}</Text>
         {missing && !missing.entries ? (
           <View className="items-center py-6">
             <Loader />
@@ -457,7 +448,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
                     {e.title}
                   </Text>
                   <Text variant="caption" className="text-muted-foreground">
-                    {[statusLabel(e.status), e.progress ? `chapter ${e.progress}` : null, scoreText(e.score) ? `${scoreText(e.score)} out of 10` : null]
+                    {[statusLabel(e.status), e.progress ? t('chapter {progress}', { progress: e.progress }) : null, scoreText(e.score) ? t('{score} out of 10', { score: scoreText(e.score) }) : null]
                       .filter(Boolean)
                       .join(', ')}
                   </Text>
@@ -467,9 +458,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
             ))}
           </SheetScroll>
         )}
-        <Text variant="caption" className="px-3 pt-2 text-muted-foreground">
-          They come into your library by themselves once ManhuaScraper has them. An admin can add them there.
-        </Text>
+        <Text variant="caption" className="px-3 pt-2 text-muted-foreground">{t('They come into your library by themselves once ManhuaScraper has them. An admin can add them there.')}</Text>
       </SheetFrame>
       {dialog}
     </SettingsCard>
@@ -478,5 +467,7 @@ export function ListsSettings({ always }: { always?: boolean } = {}) {
 
 /** Signed in as an account that was linked already: how to link another one instead. */
 function againText(name: string, account?: string | null): string {
-  return `${account ?? 'That account'} was linked already. To link another ${name} account, sign out on ${name} first (or use a private window), then try again.`;
+  return account
+    ? t('{account} was linked already. To link another {name} account, sign out on {name} first (or use a private window), then try again.', { account, name })
+    : t('That account was linked already. To link another {name} account, sign out on {name} first (or use a private window), then try again.', { name });
 }

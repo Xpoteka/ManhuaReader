@@ -9,7 +9,7 @@
 Tailwind CSS 3 through [NativeWind](https://www.nativewind.dev) 4 (`className` on React Native components, on web, Android and iOS). The look is the **Ink & Seal** design system: [design-system.md](design-system.md) has the tokens, type, icons and components, [screens.md](screens.md) each screen. The components live in the repo (`src/components/ui/`) and are ours to change.
 
 - Colours are CSS variables in `src/global.css` (`--background`, `--seal`, `--keyline` ...), used as `bg-background`, `text-seal-ink` and so on. `dark:` follows the theme in Settings (`useSyncColorScheme` in `src/lib/theme.ts`), which also mirrors the colours as values for the few places that need them (navigation, SVG drawings, the reader, which is always black).
-- Fonts are bundled in `assets/fonts/` (Mochiy Pop One, M PLUS Rounded 1c in four weights, each its own family because Android can't pick weights) and loaded in `src/app/_layout.tsx` before the splash screen hides.
+- Fonts are bundled in `assets/fonts/` (Mochiy Pop One, M PLUS Rounded 1c in four weights, each its own family because Android can't pick weights), cut down to Latin and Cyrillic (1.24.0; Mochiy Pop One has no Cyrillic, so its file carries M PLUS Rounded 1c ExtraBold's) and loaded in `src/app/_layout.tsx` before the splash screen hides.
 - Icons are the app's own, in `src/components/ui/icons.json`, drawn with react-native-svg by `<Icon name>`. There is no icon library (Lucide is gone). The logo and the six state Symbols are in `mark-paths.ts` and `symbol-paths.ts`.
 - `cn()` in `src/lib/utils.ts` merges classes with tailwind-merge, **extended** for our line weights (`border-hairline`, `border-rule`, `border-heavy`) and font families (`font-display`, `font-sans`, `font-body`, `font-strong`, `font-heading`). Add a new custom width or family there too, or tailwind-merge may drop it next to a colour class. Variants use `class-variance-authority`.
 - On the web, don't use `hairlineWidth()` in the Tailwind config (it prints invalid CSS), and give an `<Svg>` a width and height or wrap it in a sized View (react-native-svg's web default is 300 by 150).
@@ -51,9 +51,13 @@ src/lib/
   pictures.ts            which copy of a picture to load for the width it is shown at
   warm.ts                people's pages fetched before they are opened (a finger on a name, the names of a series' About tab)
   theme.ts               colours as values, stocks, the one shadow
+  i18n.ts, language.tsx  texts in the reader's language (t, tn, N_), which language and choosing one (1.24.0); locales.ts loads locales/
+locales/                 one JSON file per language (en.json is made by `npm run i18n`), read by the app and the server
+scripts/i18n.mts         finds the texts in the code, writes en.json, checks every language (`npm run i18n [-- --check]`)
 public/                  web only: index.html template (tab icon, home screen icon, manifest, theme colour) and the icons it links
 server/                  the ManhuaReader server (see server.md): library, metadata, accounts, progress, the web app
   app.ts                 the API
+  i18n.ts                messages in the request's language (Accept-Language), from locales/
   library.ts             scans the library folders (series, chapters, pages, manhua.json, ComicInfo.xml, ids)
   zip.ts, images.ts      reading CBZ/ZIP files and picture sizes, without dependencies
   metadata.ts            AniList, MangaUpdates and MangaDex look-ups
@@ -74,6 +78,17 @@ Dockerfile               the server and the web app in one image
 ```
 
 The apps talk only to the ManhuaReader server ([server.md](server.md)). It reads the library folders itself; ManhuaScraper is optional (requests, what is still downloading, release dates) and only ever reached by the server.
+
+## Languages (1.24.0)
+
+Every text a person reads goes through `src/lib/i18n.ts` (app) or `server/i18n.ts` (server), with the English as the key and `{name}` for what goes in: `t('Open {title}', { title })`, `tn('{n} chapters', count)` for texts that change with a number (`{n}`), `tj()` when a value is an element. The translations are `locales/<code>.json`, one file per language, the same files for the app and the server.
+
+- **The language**: the device's own (expo-localization) unless the reader chose one in Settings › Language; the choice is kept on the device and on the account (`language` on `/api/me`), so other devices take it too. Choosing one draws the whole app again (`LanguageProvider`, `src/lib/language.tsx`) and opens the same page again; that is why `t()` can be a plain function.
+- **Tables made when a file loads** must not call `t()` there (it would run once, in English): mark the text with `N_()` and translate where it is shown (`t(MAP[x])`), or use `translated()` / `translatedMap()`. Values from the server (statuses, kinds, genres) go through `t()` where they are shown; `src/lib/values.ts` lists them for the extractor.
+- **Server**: `throw new HttpError(400, msg('Text {x}', { x }))` is said in the request's language when it is sent; `sayIn(lang)` / `tr(lang, ...)` elsewhere. Texts only developers see stay plain strings.
+- **`npm run i18n`** finds every text in `src/` and `server/` and rewrites `locales/en.json` (a new text with a number gets a guessed English "one" form: check it). `npm run i18n -- --check` lists what is missing or wrong; `server/test/i18n.test.ts` runs it, so a new English text without its line in en.json fails the tests. Other languages may lack texts: they show in English.
+- **Adding a language** is one file: copy `locales/en.json` to `locales/<code>.json` (two or three letters, like `nl`), set `"@name"` to the language's own name ("Nederlands"), translate the values and keep every `{name}`. Texts with a number have one entry per form the language needs (`one`, `few`, `many`, `other`); the app's rules are in `RULES` in `src/lib/i18n.ts` (Hermes has no `Intl.PluralRules`; the server asks Node's), so a language whose rules differ from English, German, French, Italian, Spanish, Portuguese and Russian needs its rule there too. It shows up in Settings › Language by itself.
+- Series titles, descriptions, tags and people's names stay as the sites wrote them.
 
 ## Keeping it fast (1.12.0, 1.13.0)
 

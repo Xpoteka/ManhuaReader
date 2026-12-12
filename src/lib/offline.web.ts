@@ -4,6 +4,7 @@
  */
 import type { ChapterDetail, Client } from './api';
 import type { OfflineEntry, OfflineIndex } from './offline-types';
+import { t } from './i18n';
 
 export const offlineSupported = false;
 
@@ -12,7 +13,7 @@ export async function loadIndex(): Promise<OfflineIndex> {
 }
 
 export async function downloadChapter(_client: Client, _chapterId: number): Promise<OfflineEntry> {
-  throw new Error('Offline downloads are in the Android and iOS apps');
+  throw new Error(t('Offline downloads are in the Android and iOS apps'));
 }
 
 export async function removeChapter(_chapterId: number): Promise<void> {}

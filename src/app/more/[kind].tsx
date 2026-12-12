@@ -29,17 +29,18 @@ import { useSession } from '@/lib/session';
 import { useShelf } from '@/lib/shelf';
 import { useShelfGrid } from '@/lib/useShelfGrid';
 import { useApi } from '@/lib/useApi';
+import { N_, t, translatedMap } from '@/lib/i18n';
 
 /** `needs`: which lists the page is made of. `when`: what is new about a cover, under it (the pages in order of time). */
-const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = {
-  'just-released': { title: 'Just released', line: 'By the day the newest chapter came out, the latest first', needs: ['series', 'books'], when: releasedLine },
-  'new-on-server': { title: 'New on the server', line: 'What arrived on your server last, first', needs: ['series', 'books'], when: arrivedLine },
-  discover: { title: 'Discover manhua', line: 'Picked for you from what you read lately and most, and the time of year', needs: ['series'] },
-  'discover-books': { title: 'Discover books', line: 'Not started yet, picked for you from what you read', needs: ['books'] },
-  'discover-audiobooks': { title: 'Discover audiobooks', line: 'Not started yet, picked for you from what you read and hear', needs: ['books'] },
-  'short-reads': { title: 'Short reads', line: 'Under 10 chapters, not started yet', needs: ['series'] },
-  'read-again': { title: 'Read again', line: 'Finished on your shelf, the latest first', needs: ['series'] },
-};
+const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = translatedMap({
+  'just-released': { title: N_('Just released'), line: N_('By the day the newest chapter came out, the latest first'), needs: ['series', 'books'], when: releasedLine },
+  'new-on-server': { title: N_('New on the server'), line: N_('What arrived on your server last, first'), needs: ['series', 'books'], when: arrivedLine },
+  discover: { title: N_('Discover manhua'), line: N_('Picked for you from what you read lately and most, and the time of year'), needs: ['series'] },
+  'discover-books': { title: N_('Discover books'), line: N_('Not started yet, picked for you from what you read'), needs: ['books'] },
+  'discover-audiobooks': { title: N_('Discover audiobooks'), line: N_('Not started yet, picked for you from what you read and hear'), needs: ['books'] },
+  'short-reads': { title: N_('Short reads'), line: N_('Under 10 chapters, not started yet'), needs: ['series'] },
+  'read-again': { title: N_('Read again'), line: N_('Finished on your shelf, the latest first'), needs: ['series'] },
+}, ['title', 'line']);
 
 const NO_SERIES: SeriesCard[] = [];
 const NO_BOOKS: BookCard[] = [];
@@ -108,7 +109,7 @@ export default function More() {
     set(want);
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) set(!want);
-    else say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+    else say(want ? t('Added to your library.') : t('Removed from your library. Your place is kept.'));
   }
   async function toggleBook(b: BookCard) {
     if (!client) return;
@@ -118,10 +119,10 @@ export default function More() {
     setPendingBook(b.id);
     try {
       await client.setBookInLibrary(b.id, want);
-      say(want ? 'Added to your library.' : 'Removed from your library. Your place is kept.');
+      say(want ? t('Added to your library.') : t('Removed from your library. Your place is kept.'));
     } catch {
       set(!want);
-      say('That did not work. Try again.');
+      say(t('That did not work. Try again.'));
     } finally {
       setPendingBook(null);
     }
@@ -157,7 +158,7 @@ export default function More() {
           columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
           ListHeaderComponent={
             <View className="flex-row items-center gap-3 pb-5" style={{ paddingTop: insets.top + 16 }}>
-              <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="more-back" />
+              <IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="more-back" />
               <View className="min-w-0 flex-1">
                 <Text variant="title" testID="page-title">
                   {title}
@@ -166,7 +167,7 @@ export default function More() {
               </View>
             </View>
           }
-          ListEmptyComponent={<Empty title="Nothing here yet" text="Come back when your server has downloaded more." />}
+          ListEmptyComponent={<Empty title={t('Nothing here yet')} text={t('Come back when your server has downloaded more.')} />}
           renderItem={renderItem}
         />
       </PullToRefresh>

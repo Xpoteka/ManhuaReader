@@ -25,6 +25,8 @@ ENV NODE_ENV=production \
     MANHUASCRAPER_API_KEY=""
 COPY package.json ./
 COPY server/*.ts server/package.json ./server/
+# every language's texts (1.24.0), shared with the apps
+COPY locales/*.json ./locales/
 COPY --from=build /app/dist ./dist
 # /data writable by any user (TrueNAS runs apps as 568); mount a volume here to keep the database.
 # Copied as part of a tree: COPY of the folder itself would create /data as root 755.

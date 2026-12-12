@@ -31,6 +31,7 @@ import { useMe } from '@/lib/me';
 import { useSession } from '@/lib/session';
 import { useApi } from '@/lib/useApi';
 import { cn } from '@/lib/utils';
+import { t, tn } from '@/lib/i18n';
 
 const DAY = 86_400_000;
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
@@ -172,8 +173,8 @@ export default function Calendar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [todayY, cursor, key]);
 
-  if (loading && !data) return <Loading label="Opening the calendar" />;
-  if (error && !data) return <ErrorView title="The calendar did not load" message={error} onRetry={() => reload()} />;
+  if (loading && !data) return <Loading label={t('Opening the calendar')} />;
+  if (error && !data) return <ErrorView title={t('The calendar did not load')} message={error} onRetry={() => reload()} />;
 
   const empty = !days.length && sections.length === 1 && !sections[0].rows.length;
 
@@ -201,17 +202,17 @@ export default function Calendar() {
     <View className="flex-1 bg-background">
       <View style={column}>
         <PageHeader
-          title="Calendar"
+          title={t('Calendar')}
           testID="page-title"
           className="pb-2"
           description={
             connected || chaptarr
-              ? 'What came in, and what is due next.'
+              ? t('What came in, and what is due next.')
               : hasBooks
-                ? 'Chapters and books as your server gets them.'
-                : 'Chapters as your server gets them.'
+                ? t('Chapters and books as your server gets them.')
+                : t('Chapters as your server gets them.')
           }
-          right={<Button variant="outline" size="sm" title="Today" icon="calendar" testID="agenda-today" onPress={toToday} />}
+          right={<Button variant="outline" size="sm" title={t('Today')} icon="calendar" testID="agenda-today" onPress={toToday} />}
         />
       </View>
       {/* pulled down at the top of what is loaded: the days again, and what is due (1.21.0) */}
@@ -237,15 +238,13 @@ export default function Calendar() {
             item.type === 'top' ? (
               <View className="items-center justify-center" style={{ height: TOP_H }} testID="agenda-top">
                 {loadingOlder ? (
-                  <Loader label="Loading earlier days" />
+                  <Loader label={t('Loading earlier days')} />
                 ) : olderError ? (
-                  <Button variant="ghost" size="sm" title="Load earlier days" onPress={() => void loadOlder()} />
+                  <Button variant="ghost" size="sm" title={t('Load earlier days')} onPress={() => void loadOlder()} />
                 ) : cursor ? (
-                  <Button variant="ghost" size="sm" title="Earlier days" onPress={() => void loadOlder()} testID="agenda-earlier" />
+                  <Button variant="ghost" size="sm" title={t('Earlier days')} onPress={() => void loadOlder()} testID="agenda-earlier" />
                 ) : days.length ? (
-                  <Text variant="caption" className="text-muted-foreground" testID="agenda-start">
-                    Nothing came in before this.
-                  </Text>
+                  <Text variant="caption" className="text-muted-foreground" testID="agenda-start">{t('Nothing came in before this.')}</Text>
                 ) : null}
               </View>
             ) : (
@@ -256,11 +255,11 @@ export default function Calendar() {
             empty ? (
               <Empty
                 symbol="asleep"
-                title="Nothing here yet"
+                title={t('Nothing here yet')}
                 text={
                   connected
-                    ? 'Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.'
-                    : 'Chapters your server gets show up here day by day.'
+                    ? t('Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.')
+                    : t('Chapters your server gets show up here day by day.')
                 }
               />
             ) : undefined
@@ -290,7 +289,7 @@ const Part = memo(function Part({ item }: { item: Extract<Item, { type: 'part' }
       ))}
       {first && today && !s.rows.length ? (
         <View className="justify-center pl-2" style={{ height: EMPTY_H }}>
-          <Text variant="muted">Nothing yet today.</Text>
+          <Text variant="muted">{t('Nothing yet today.')}</Text>
         </View>
       ) : null}
     </View>
@@ -310,7 +309,7 @@ function AgendaItem({ r }: { r: Row }) {
         line={[formatLabel(b), names(b.authors)].filter(Boolean).join(', ')}
         dim={done}
         right={<Icon name={b.kind === 'audiobook' ? 'headphones' : 'book'} size={14} className="text-muted-foreground" />}
-        label={b.kind === 'audiobook' ? 'audiobook' : 'book'}
+        label={b.kind === 'audiobook' ? t('audiobook') : t('book')}
       />
     );
   }
@@ -322,9 +321,9 @@ function AgendaItem({ r }: { r: Row }) {
         testID={`upcoming-book-${u.id}`}
         art={<BookCover b={{ id: -u.id, kind: u.kind, title: u.title, authors: u.author ? [u.author] : [], cover: u.cover }} style={{ width: 40 }} small />}
         title={u.title}
-        line={[u.kind === 'audiobook' ? 'Audiobook' : 'Book', u.author, u.series].filter(Boolean).join(', ')}
-        right={<Badge variant="outline" label={u.has_file ? 'Here' : 'Expected'} />}
-        label={u.has_file ? 'here' : 'expected'}
+        line={[u.kind === 'audiobook' ? t('Audiobook') : t('Book'), u.author, u.series].filter(Boolean).join(', ')}
+        right={<Badge variant="outline" label={u.has_file ? t('Here') : t('Expected')} />}
+        label={u.has_file ? t('here') : t('expected')}
       />
     );
   }
@@ -343,7 +342,7 @@ function AgendaItem({ r }: { r: Row }) {
         line={line}
         dim={read}
         right={read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}
-        label={read ? 'read' : g.count > 1 && g.unread < g.count ? `${g.unread} unread` : undefined}
+        label={read ? 'read' : g.count > 1 && g.unread < g.count ? tn('{n} unread', g.unread) : undefined}
       />
     );
   }
@@ -368,8 +367,8 @@ function AgendaItem({ r }: { r: Row }) {
       testID={w.series_id ? `agenda-${w.series_id}` : undefined}
       seriesId={w.series_id}
       title={w.title}
-      line={r.type === 'late' ? lateLine(w) : w.last_release_at ? lastChapter(w.last_release_at) : 'No chapter for a long time'}
-      right={r.type === 'late' ? <Badge variant="outline" label="Late" /> : undefined}
+      line={r.type === 'late' ? lateLine(w) : w.last_release_at ? lastChapter(w.last_release_at) : t('No chapter for a long time')}
+      right={r.type === 'late' ? <Badge variant="outline" label={t('Late')} /> : undefined}
       label={r.type === 'late' ? 'late' : undefined}
     />
   );
@@ -378,7 +377,7 @@ function AgendaItem({ r }: { r: Row }) {
 /** "Last chapter yesterday", "Last chapter on Monday", "Last chapter on 7 Sep". */
 function lastChapter(iso: string): string {
   const when = dayLabel(iso);
-  return `Last chapter ${when === 'Today' || when === 'Yesterday' ? when.toLowerCase() : `on ${when}`}`;
+  return when === t('Today') || when === t('Yesterday') ? t('Last chapter {when}', { when: when.toLowerCase() }) : t('Last chapter on {when}', { when });
 }
 
 /** A row of the agenda: the cover, the series, what came or is coming, and a mark at the right. */

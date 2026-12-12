@@ -13,13 +13,14 @@ import { Text } from '@/components/ui/text';
 import type { FolderListing, LibraryKind, ServerFolder } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
+import { N_, t } from '@/lib/i18n';
 
 /** Folders shown at first; the rest behind "Show more" (a library can hold thousands of series). */
 const PAGE = 40;
 
 const KIND_SHORT: Record<LibraryKind, string> = {
-  comics: 'Manhua library',
-  books: 'Book library',
+  comics: N_('Manhua library'),
+  books: N_('Book library'),
 };
 
 function FolderRow({ folder, label, onPress }: { folder: ServerFolder; label: string; onPress: () => void }) {
@@ -28,7 +29,7 @@ function FolderRow({ folder, label, onPress }: { folder: ServerFolder; label: st
     <Pressable
       testID={`folder-${label}`}
       role="button"
-      accessibilityLabel={`Open ${folder.path}`}
+      accessibilityLabel={t('Open {path}', { path: folder.path })}
       disabled={missing}
       onPress={onPress}
       className={cn('min-h-11 flex-row items-center gap-3 rounded-md px-2 active:bg-accent', Platform.select({ web: 'hover:bg-accent' }))}>
@@ -38,13 +39,11 @@ function FolderRow({ folder, label, onPress }: { folder: ServerFolder; label: st
       </Text>
       {folder.library ? (
         <Badge variant="wash" className="self-center">
-          <Text>{KIND_SHORT[folder.library.kind] ?? 'Library'}</Text>
+          <Text>{KIND_SHORT[folder.library.kind] ? t(KIND_SHORT[folder.library.kind]) : t('Library')}</Text>
         </Badge>
       ) : null}
       {missing ? (
-        <Text variant="caption" className="text-muted-foreground">
-          Not mounted
-        </Text>
+        <Text variant="caption" className="text-muted-foreground">{t('Not mounted')}</Text>
       ) : (
         <Icon name="chevron" size={16} className="text-muted-foreground" />
       )}
@@ -90,14 +89,12 @@ export function FolderPicker({ kind, busy, onAdd }: { kind: LibraryKind; busy: b
     <View testID="folder-picker" className="gap-1.5 rounded-md border-hairline border-border p-2">
       <View className="min-h-9 flex-row items-center gap-2">
         {atTop ? (
-          <Text variant="ui-strong" className="min-w-0 flex-1 px-1">
-            Folders ManhuaReader can see
-          </Text>
+          <Text variant="ui-strong" className="min-w-0 flex-1 px-1">{t('Folders ManhuaReader can see')}</Text>
         ) : (
           <>
             <Button
               testID="folder-up"
-              title={at?.parent ? 'Up' : 'All folders'}
+              title={at?.parent ? t('Up') : t('All folders')}
               icon="back"
               variant="ghost"
               size="sm"
@@ -115,7 +112,7 @@ export function FolderPicker({ kind, busy, onAdd }: { kind: LibraryKind; busy: b
       ))}
       {list.length > shown ? (
         <Button
-          title={`Show ${Math.min(PAGE * 5, list.length - shown)} more`}
+          title={t('Show {min} more', { min: Math.min(PAGE * 5, list.length - shown) })}
           variant="link"
           size="sm"
           className="self-start"
@@ -123,18 +120,14 @@ export function FolderPicker({ kind, busy, onAdd }: { kind: LibraryKind; busy: b
         />
       ) : null}
       {at && !atTop && !list.length ? (
-        <Text variant="caption" className="px-2 py-1 text-muted-foreground">
-          No folders in here.
-        </Text>
+        <Text variant="caption" className="px-2 py-1 text-muted-foreground">{t('No folders in here.')}</Text>
       ) : null}
       {at?.more ? (
-        <Text variant="caption" className="px-2 text-muted-foreground">
-          Only the first 1,000 folders are listed.
-        </Text>
+        <Text variant="caption" className="px-2 text-muted-foreground">{t('Only the first 1,000 folders are listed.')}</Text>
       ) : null}
       {!at && !error ? (
         <Text variant="caption" className="px-2 text-muted-foreground">
-          {loading ? 'Looking…' : 'Looking for folders…'}
+          {loading ? t('Looking…') : t('Looking for folders…')}
         </Text>
       ) : null}
       {error ? (
@@ -147,17 +140,15 @@ export function FolderPicker({ kind, busy, onAdd }: { kind: LibraryKind; busy: b
         <View className="gap-1.5 border-t-hairline border-border px-1 pt-2">
           {at.overlaps?.length ? (
             <Text testID="folder-overlap" variant="caption" className="text-muted-foreground">
-              {`Already read as part of ${at.overlaps.join(', ')}: its series would show twice. Remove that library first, or pick the folder that holds the series.`}
+              {t('Already read as part of {overlaps}: its series would show twice. Remove that library first, or pick the folder that holds the series.', { overlaps: at.overlaps.join(', ') })}
             </Text>
           ) : null}
           {isLibrary ? (
-            <Text variant="caption" className="text-muted-foreground">
-              This folder is already a library.
-            </Text>
+            <Text variant="caption" className="text-muted-foreground">{t('This folder is already a library.')}</Text>
           ) : (
             <Button
               testID="folder-add"
-              title={kind === 'books' ? 'Add as a book library' : 'Add as a manhua library'}
+              title={kind === 'books' ? t('Add as a book library') : t('Add as a manhua library')}
               icon="plus"
               size="sm"
               className="self-start"

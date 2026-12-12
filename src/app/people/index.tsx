@@ -18,14 +18,15 @@ import { Text } from '@/components/ui/text';
 import type { PeopleRole, PersonBrief } from '@/lib/api';
 import { useMiniPlayerSpace } from '@/lib/playing';
 import { useSession } from '@/lib/session';
+import { N_, t, tn, translated } from '@/lib/i18n';
 
-const ROLES: { value: PeopleRole | null; label: string }[] = [
-  { value: null, label: 'Everyone' },
-  { value: 'author', label: 'Authors' },
-  { value: 'artist', label: 'Artists' },
-  { value: 'staff', label: 'Other staff' },
-  { value: 'publisher', label: 'Publishers' },
-];
+const ROLES: { value: PeopleRole | null; label: string }[] = translated([
+  { value: null, label: N_('Everyone') },
+  { value: 'author', label: N_('Authors') },
+  { value: 'artist', label: N_('Artists') },
+  { value: 'staff', label: N_('Other staff') },
+  { value: 'publisher', label: N_('Publishers') },
+]);
 
 export default function PeopleScreen() {
   const insets = useSafeAreaInsets();
@@ -70,22 +71,20 @@ export default function PeopleScreen() {
   const busy = !result || result.key !== key;
   const back = () => (router.canGoBack() ? router.back() : router.replace('/library'));
 
-  if (error && !result) return <ErrorView title="The list did not load" message={error} />;
+  if (error && !result) return <ErrorView title={t('The list did not load')} message={error} />;
 
   const header = (
     <View className="gap-3 pb-3">
       <View className="flex-row items-center gap-3">
         <View className="min-w-0 flex-1">
-          <Text variant="title" testID="people-title">
-            People
-          </Text>
+          <Text variant="title" testID="people-title">{t('People')}</Text>
           <Text variant="muted" testID="people-count">
-            {result ? `${result.total} ${result.total === 1 ? 'match' : 'people and companies'}` : ' '}
+            {result ? result.total === 1 ? t('1 match') : tn('{n} people and companies', result.total) : ' '}
           </Text>
         </View>
         {busy ? <Loader /> : null}
       </View>
-      <Input testID="people-search" icon="search" value={query} onChangeText={setQuery} placeholder="Search people and companies" autoCorrect={false} />
+      <Input testID="people-search" icon="search" value={query} onChangeText={setQuery} placeholder={t('Search people and companies')} autoCorrect={false} />
       <View className="flex-row flex-wrap items-center gap-2">
         {ROLES.map((r) => (
           <FilterChip key={r.label} testID={`people-role-${r.value ?? 'all'}`} label={r.label} active={role === r.value} onPress={() => setRole(r.value)} />
@@ -96,7 +95,7 @@ export default function PeopleScreen() {
           variant="ghost"
           size="sm"
           icon={sort === 'works' ? 'pages' : 'sort-az'}
-          title={sort === 'works' ? 'Most series' : 'A to Z'}
+          title={sort === 'works' ? t('Most series') : t('A to Z')}
           onPress={() => setSort(sort === 'works' ? 'name' : 'works')}
         />
       </View>
@@ -107,7 +106,7 @@ export default function PeopleScreen() {
     <View className="flex-1 bg-background">
       <View style={{ paddingTop: insets.top }} className="bg-background">
         <View className="h-14 flex-row items-center" style={{ paddingHorizontal: wide ? 20 : 12 }}>
-          <IconButton icon="back" label="Back" onPress={back} variant="outline" testID="people-back" />
+          <IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="people-back" />
         </View>
       </View>
       <FlatList
@@ -124,8 +123,8 @@ export default function PeopleScreen() {
               testID="people-empty"
               symbol="sweat"
               stock="tamago"
-              title="Nobody matches"
-              text={query.trim() ? 'Try another name, or another filter.' : 'People show up here once series have their details.'}
+              title={t('Nobody matches')}
+              text={query.trim() ? t('Try another name, or another filter.') : t('People show up here once series have their details.')}
             />
           ) : undefined
         }

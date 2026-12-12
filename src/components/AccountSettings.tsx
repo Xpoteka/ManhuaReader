@@ -15,6 +15,7 @@ import type { Me } from '@/lib/api';
 import { useMe } from '@/lib/me';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
+import { t } from '@/lib/i18n';
 
 const MIN_PASSWORD = 8;
 
@@ -46,9 +47,9 @@ export function AccountSettings() {
   async function changePassword() {
     if (!client) return;
     setMessage(null);
-    if (!current) return setMessage({ text: 'Enter your current password.', error: true });
-    if (password.length < MIN_PASSWORD) return setMessage({ text: `Use at least ${MIN_PASSWORD} characters.`, error: true });
-    if (password !== confirm) return setMessage({ text: 'The two new passwords are not the same.', error: true });
+    if (!current) return setMessage({ text: t('Enter your current password.'), error: true });
+    if (password.length < MIN_PASSWORD) return setMessage({ text: t('Use at least {MIN_PASSWORD} characters.', { MIN_PASSWORD }), error: true });
+    if (password !== confirm) return setMessage({ text: t('The two new passwords are not the same.'), error: true });
     setSaving(true);
     try {
       const res = await client.updateMe({ password, current_password: current });
@@ -57,7 +58,7 @@ export function AccountSettings() {
       setCurrent('');
       setPassword('');
       setConfirm('');
-      setMessage({ text: 'Password changed. Your other devices are signed out.', error: false });
+      setMessage({ text: t('Password changed. Your other devices are signed out.'), error: false });
     } catch (e) {
       // 400 is a wrong current password: say so, don't sign out
       setMessage({ text: e instanceof Error ? e.message : String(e), error: true });
@@ -70,40 +71,40 @@ export function AccountSettings() {
   const name = account?.username;
 
   return (
-    <SettingsCard testID="account-settings" title="Account" description={accounts ? 'Your reading progress and your library are your own.' : undefined}>
+    <SettingsCard testID="account-settings" title={t('Account')} description={accounts ? t('Your reading progress and your library are your own.') : undefined}>
       <View className={cn('flex-row items-center gap-3 py-3', ((accounts && me) || message) && 'border-b-hairline border-border')}>
         <Avatar name={name} />
         <View className="min-w-0 flex-1 gap-0.5">
           <Text testID="account-name" variant="ui-strong">
-            {name ?? 'Signed in'}
+            {name ?? t('Signed in')}
           </Text>
           {name ? (
             <Text variant="caption" className="text-muted-foreground">
-              {role === 'admin' ? 'Admin' : role === 'reader' ? 'Reader' : 'Signed in'}
+              {role === 'admin' ? t('Admin') : role === 'reader' ? t('Reader') : t('Signed in')}
             </Text>
           ) : null}
         </View>
-        <Button testID="sign-out" title="Sign out" icon="sign-out" variant="outline" size="sm" onPress={() => void signOut()} />
+        <Button testID="sign-out" title={t('Sign out')} icon="sign-out" variant="outline" size="sm" onPress={() => void signOut()} />
       </View>
 
       {accounts && me ? (
         <SettingRow
-          title="18+ series"
+          title={t('18+ series')}
           below={me.allow_adult}
           last={!me.can_change_password && !message}
           description={
             me.allow_adult
-              ? `${me.show_adult ? 'Shown' : 'Hidden'} now. Server default follows what an admin set for everyone, which is ${me.server_shows_adult ? 'shown' : 'hidden'}.`
-              : 'Hidden. An admin can allow them for your account.'
+              ? `${me.show_adult ? t('Shown now.') : t('Hidden now.')} ${me.server_shows_adult ? t('Server default follows what an admin set for everyone, which is shown.') : t('Server default follows what an admin set for everyone, which is hidden.')}`
+              : t('Hidden. An admin can allow them for your account.')
           }>
           {me.allow_adult ? (
             <Segmented
-              label="18+ series"
+              label={t('18+ series')}
               value={choiceOf(me)}
               onChange={(k) => void chooseAdult(k)}
               options={(['server', 'show', 'hide'] as AdultChoice[]).map((k) => ({
                 value: k,
-                label: k === 'server' ? 'Server default' : k === 'show' ? 'Show' : 'Hide',
+                label: k === 'server' ? t('Server default') : k === 'show' ? t('Show') : t('Hide'),
                 testID: `adult-${k}`,
               }))}
             />
@@ -113,13 +114,13 @@ export function AccountSettings() {
 
       {accounts && me?.can_change_password ? (
         <View className="gap-2.5 pt-3">
-          <Text variant="ui-strong">Change password</Text>
+          <Text variant="ui-strong">{t('Change password')}</Text>
           <Input
             testID="current-password"
             icon="key"
             value={current}
             onChangeText={setCurrent}
-            placeholder="Current password"
+            placeholder={t('Current password')}
             secureTextEntry
             autoCapitalize="none"
             textContentType="password"
@@ -129,7 +130,7 @@ export function AccountSettings() {
             testID="new-password"
             value={password}
             onChangeText={setPassword}
-            placeholder={`New password, at least ${MIN_PASSWORD} characters`}
+            placeholder={t('New password, at least {MIN_PASSWORD} characters', { MIN_PASSWORD })}
             secureTextEntry
             autoCapitalize="none"
             textContentType="newPassword"
@@ -139,7 +140,7 @@ export function AccountSettings() {
             testID="confirm-password"
             value={confirm}
             onChangeText={setConfirm}
-            placeholder="Repeat the new password"
+            placeholder={t('Repeat the new password')}
             secureTextEntry
             autoCapitalize="none"
             textContentType="newPassword"
@@ -147,7 +148,7 @@ export function AccountSettings() {
             onSubmitEditing={() => void changePassword()}
           />
           <View className="flex-row">
-            <Button testID="change-password" title="Change password" variant="secondary" busy={saving} onPress={() => void changePassword()} />
+            <Button testID="change-password" title={t('Change password')} variant="secondary" busy={saving} onPress={() => void changePassword()} />
           </View>
         </View>
       ) : null}

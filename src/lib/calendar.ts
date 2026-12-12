@@ -5,6 +5,7 @@
  */
 import type { ArrivedDay, BookCard, CalendarEntry, ReleaseCalendar, ReleaseDay, ReleaseGroup, UpcomingBook, WatchItem } from './api';
 import { longDate } from './dates';
+import { locale, t, tn } from './i18n';
 
 export type AgendaRow =
   | { type: 'arrived'; key: string; g: ReleaseGroup }
@@ -26,30 +27,30 @@ const num = (x: number) => (Number.isInteger(x) ? String(x) : String(Math.round(
 /** "Chapter 61", "Chapters 61 and 62", "Chapters 61 to 64". */
 export function chaptersLabel(numbers: number[] | undefined): string {
   const n = (numbers ?? []).map(num);
-  if (!n.length) return 'Next chapter';
-  if (n.length === 1) return `Chapter ${n[0]}`;
-  if (n.length === 2) return `Chapters ${n[0]} and ${n[1]}`;
-  return `Chapters ${n[0]} to ${n[n.length - 1]}`;
+  if (!n.length) return t('Next chapter');
+  if (n.length === 1) return t('Chapter {n}', { n: n[0] });
+  if (n.length === 2) return t('Chapters {a} and {b}', { a: n[0], b: n[1] });
+  return t('Chapters {a} to {b}', { a: n[0], b: n[n.length - 1] });
 }
 
 /** What the badge on an expected chapter says. */
 export function entryNote(e: CalendarEntry, now = new Date()): { label: string; variant: 'outline' | 'wash' | 'solid' } {
   if (e.kind === 'known') {
     const at = new Date(e.at);
-    const time = at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-    return { label: at.getTime() <= now.getTime() ? 'Free now' : `Free at ${time}`, variant: 'solid' };
+    const time = at.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+    return { label: at.getTime() <= now.getTime() ? t('Free now') : t('Free at {time}', { time }), variant: 'solid' };
   }
-  if (e.due || new Date(e.at).getTime() <= now.getTime()) return { label: 'Due now', variant: 'outline' };
-  if (e.confidence === 'high') return { label: 'Likely', variant: 'outline' };
-  if (e.confidence === 'medium') return { label: 'Maybe', variant: 'wash' };
-  return { label: 'A guess', variant: 'wash' };
+  if (e.due || new Date(e.at).getTime() <= now.getTime()) return { label: t('Due now'), variant: 'outline' };
+  if (e.confidence === 'high') return { label: t('Likely'), variant: 'outline' };
+  if (e.confidence === 'medium') return { label: t('Maybe'), variant: 'wash' };
+  return { label: t('A guess'), variant: 'wash' };
 }
 
 /** "Chapter 61, 3 days late" for a late series. */
 export function lateLine(w: WatchItem): string {
   const days = Math.max(1, Math.round(w.overdue_days ?? 0));
-  const what = w.next_chapter != null ? chaptersLabel([w.next_chapter]) : 'The next chapter';
-  return `${what}, ${days} ${days === 1 ? 'day' : 'days'} late`;
+  const what = w.next_chapter != null ? chaptersLabel([w.next_chapter]) : t('The next chapter');
+  return tn('{what}, {n} days late', days, { what });
 }
 
 /** A local day as YYYY-MM-DD. */
@@ -62,9 +63,9 @@ export function dayTitle(day: string, now = new Date()): string {
   const [y, m, d] = day.split('-').map(Number);
   const date = new Date(y, m - 1, d);
   const diff = Math.round((date.getTime() - startOfDay(now).getTime()) / 86_400_000);
-  if (diff === 0) return 'Today';
-  if (diff === -1) return 'Yesterday';
-  if (diff === 1) return 'Tomorrow';
+  if (diff === 0) return t('Today');
+  if (diff === -1) return t('Yesterday');
+  if (diff === 1) return t('Tomorrow');
   return longDate(date, now);
 }
 
@@ -72,9 +73,9 @@ export function dayTitle(day: string, now = new Date()): string {
 export function arrivedLine(g: ReleaseGroup): string {
   if (g.count === 1) return g.last.label;
   const [a, b] = [g.first.number, g.last.number];
-  if (a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) return `${g.count} chapters`;
+  if (a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) return tn('{n} chapters', g.count);
   if (g.count === 2) return chaptersLabel([a, b]);
-  return `Chapters ${num(a)} to ${num(b)}`;
+  return t('Chapters {a} to {b}', { a: num(a), b: num(b) });
 }
 
 /**
@@ -135,10 +136,17 @@ export function timeline(past: ReleaseDay[], cal: ReleaseCalendar | null, now = 
   const pause = (cal?.watch ?? []).filter((w) => w.status === 'hiatus');
   return [
     ...before,
-    { key: 'today', when: 'today', title: 'Today', rows: todayRows },
+    { key: 'today', when: 'today', title: t('Today'), rows: todayRows },
     ...after,
     ...(pause.length
-      ? [{ key: 'break', when: 'break' as const, title: 'On a break', rows: pause.map((w) => ({ type: 'break' as const, key: `b${w.scraper_series_id}`, w })) }]
+      ? [
+          {
+            key: 'break',
+            when: 'break' as const,
+            title: t('On a break'),
+            rows: pause.map((w) => ({ type: 'break' as const, key: `b${w.scraper_series_id}`, w })),
+          },
+        ]
       : []),
   ];
 }

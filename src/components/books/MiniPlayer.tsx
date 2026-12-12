@@ -24,6 +24,7 @@ import { IconButton } from '../ui/button';
 import { Icon } from '../ui/icon';
 import { Text } from '../ui/text';
 import { BookCover } from './BookTile';
+import { t } from '@/lib/i18n';
 
 export { MINI_PLAYER_HEIGHT };
 
@@ -38,7 +39,7 @@ export function MiniPlayerCard({ testID = 'mini-player' }: { testID?: string }) 
     <Pressable
       testID={testID}
       onPress={() => router.push(`/book/listen/${b.id}`)}
-      accessibilityLabel={`Open the player, ${b.title}`}
+      accessibilityLabel={t('Open the player, {title}', { title: b.title })}
       className="flex-row items-center gap-3 overflow-hidden rounded-xl border-rule border-keyline bg-popover px-2"
       style={[{ height: MINI_PLAYER_HEIGHT }, lift(c)]}>
       <BookCover b={b} small style={{ width: 44 }} />
@@ -53,11 +54,11 @@ export function MiniPlayerCard({ testID = 'mini-player' }: { testID?: string }) 
       <Pressable
         testID="mini-toggle"
         onPress={player.toggle}
-        accessibilityLabel={player.playing ? 'Pause' : 'Play'}
+        accessibilityLabel={player.playing ? t('Pause') : t('Play')}
         className="h-11 w-11 items-center justify-center rounded-full bg-seal active:opacity-85">
         <Icon name={player.playing ? 'pause' : 'play'} size={22} className="text-seal-foreground" />
       </Pressable>
-      <IconButton icon="close" label="Stop" size="icon" onPress={player.close} testID="mini-close" />
+      <IconButton icon="close" label={t('Stop')} size="icon" onPress={player.close} testID="mini-close" />
       <View pointerEvents="none" className="absolute inset-x-0 bottom-0 h-[3px] bg-muted">
         <View className="h-full bg-seal" style={{ width: `${fraction * 100}%` }} />
       </View>

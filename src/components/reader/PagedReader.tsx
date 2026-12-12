@@ -28,6 +28,7 @@ import {
 import { isTall, pageHeight, Place, StripItem, tapZone } from '@/lib/layout';
 
 import type { ReaderHandle } from './VerticalReader';
+import { t } from '@/lib/i18n';
 
 type PageItem = StripItem & { kind: 'page' };
 type EndItem = StripItem & { kind: 'end' };
@@ -121,7 +122,7 @@ const SlotPage = memo(function SlotPage({
       cachePolicy="disk"
       recyclingKey={item.key}
       transition={0}
-      accessibilityLabel={`Page ${item.page + 1}`}
+      accessibilityLabel={t('Page {n}', { n: item.page + 1 })}
     />
   );
   const testID = item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`;

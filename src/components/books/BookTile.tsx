@@ -19,6 +19,7 @@ import { Obi } from '../ui/obi';
 import { Seal } from '../ui/seal';
 import { Text } from '../ui/text';
 import { Tone } from '../ui/tone';
+import { t } from '@/lib/i18n';
 
 const STOCK_BG = { sakura: 'bg-stock-sakura', tamago: 'bg-stock-tamago', wakaba: 'bg-stock-wakaba', sora: 'bg-stock-sora' } as const;
 
@@ -133,7 +134,7 @@ export const BookTile = memo(function BookTile({
             pending={pending}
             hoverOnly
             onToggle={() => onToggleLibrary(b)}
-            label={b.in_library ? `Remove ${b.title} from my library` : `Add ${b.title} to my library`}
+            label={b.in_library ? t('Remove {title} from my library', { title: b.title }) : t('Add {title} to my library', { title: b.title })}
           />
         </View>
       ) : null}
@@ -154,14 +155,14 @@ export function BookContinueCard({ b, coverWidth = 56, style }: { b: BookCard; c
   return (
     <View testID={`continue-book-${b.id}`} style={style} className="flex-row items-center gap-3 rounded-lg border-rule border-keyline bg-card p-2.5">
       <Link href={`/book/${b.id}`} asChild>
-        <Pressable testID={`continue-book-${b.id}-book`} accessibilityLabel={`Open ${b.title}`} className={cn('rounded-sm', HOVER_LIFT)}>
+        <Pressable testID={`continue-book-${b.id}-book`} accessibilityLabel={t('Open {title}', { title: b.title })} className={cn('rounded-sm', HOVER_LIFT)}>
           <BookCover b={b} style={{ width: listen ? coverWidth * 1.2 : coverWidth }} small />
         </Pressable>
       </Link>
       <Link href={openHref(b)} asChild>
         <Pressable
           testID={`continue-book-${b.id}-open`}
-          accessibilityLabel={`${listen ? 'Go on listening to' : 'Go on reading'} ${b.title}`}
+          accessibilityLabel={listen ? t('Go on listening to {title}', { title: b.title }) : t('Go on reading {title}', { title: b.title })}
           className={cn('min-w-0 flex-1 justify-between gap-2 self-stretch rounded-md py-0.5', Platform.select({ web: 'hover:opacity-80' }))}>
           <View className="gap-0.5">
             <Text numberOfLines={1} variant="ui-strong">
@@ -194,7 +195,7 @@ export function BookBookmark({ b, testID }: { b: BookCard; testID?: string }) {
       <Link href={`/book/${b.id}`} asChild>
         <Pressable
           testID={testID ? `${testID}-book` : undefined}
-          accessibilityLabel={`Open ${b.title}`}
+          accessibilityLabel={t('Open {title}', { title: b.title })}
           className={cn('aspect-video flex-row items-center gap-4 overflow-hidden px-4', STOCK_BG[stockFor(`book${b.id}`)])}>
           <Tone color={c.text} radius={1.1} style={{ opacity: 0.12 }} />
           <View className="h-[80%] justify-center">
@@ -221,7 +222,7 @@ export function BookBookmark({ b, testID }: { b: BookCard; testID?: string }) {
         <Obi
           testID={testID ? `${testID}-read` : undefined}
           icon={listen ? 'headphones' : undefined}
-          label={listen ? 'Continue listening' : 'Continue reading'}
+          label={listen ? t('Continue listening') : t('Continue reading')}
           meta={bookSubtitle(b)}
           flush
         />

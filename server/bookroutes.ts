@@ -15,6 +15,7 @@ import { bool, type Ctx, HANDLED, HttpError, int, readJson, type Router } from '
 import { imageType } from './images.ts';
 import { audioType, readBytes } from './media.ts';
 import { readEntry, withZip } from './zip.ts';
+import { msg } from './i18n.ts';
 
 export type BookProgress = { position: unknown; fraction: number; completed: boolean; updated_at: string };
 
@@ -136,7 +137,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
 
   function bookOr404(u: User, id: number): Book {
     const b = books.byId(id);
-    if (!b || (b.adult && hides(u))) throw new HttpError(404, 'Book not found');
+    if (!b || (b.adult && hides(u))) throw new HttpError(404, msg('Book not found'));
     return b;
   }
 
@@ -221,7 +222,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
   router.get('/api/chaptarr/covers/:id', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id', { min: 1 });
     const data = await chaptarr.coverBytes(id);
-    if (!data) throw new HttpError(404, 'No cover');
+    if (!data) throw new HttpError(404, msg('No cover'));
     ctx.res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': data.length, 'Cache-Control': 'private, max-age=86400' });
     ctx.res.end(ctx.req.method === 'HEAD' ? undefined : data);
     return HANDLED;
@@ -281,7 +282,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     }
     const cached = chaptarr.cachedCover(id);
     if (cached) return send(cached, 'image/jpeg');
-    throw new HttpError(404, 'No cover');
+    throw new HttpError(404, msg('No cover'));
   });
 
   /**
@@ -291,7 +292,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
   const texts = new Map<string, TextSection[]>();
   router.get('/api/books/:id/text', 'user', (ctx): BookText => {
     const b = bookOr404(ctx.user, int(ctx.params.id, 'id'));
-    if (b.kind !== 'audiobook') throw new HttpError(400, 'Only an audiobook has a text to read along');
+    if (b.kind !== 'audiobook') throw new HttpError(400, msg('Only an audiobook has a text to read along'));
     for (const e of visible(ctx.user)) {
       if (e.kind !== 'ebook' || !sameBook(b, e)) continue;
       const w = books.where(e.id);
@@ -320,7 +321,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const id = int(ctx.params.id, 'id');
     const b = bookOr404(ctx.user, id);
     const f = books.filePath(id, int(ctx.params.index, 'index', { min: 0 }));
-    if (!f) throw new HttpError(404, 'No such file');
+    if (!f) throw new HttpError(404, msg('No such file'));
     const type = b.kind === 'audiobook' ? audioType(f.name) : ebookType(f.name);
     const download = ctx.url.searchParams.get('download') ? f.name.split('/').pop() : undefined;
     return sendFile(ctx, f.path, f.size, type, { download });

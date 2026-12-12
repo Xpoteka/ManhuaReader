@@ -13,6 +13,7 @@ import { Button, buttonTextVariants } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { pairs, type OpenItem } from '@/lib/home';
+import { t } from '@/lib/i18n';
 
 const GAP = 12;
 const STACK_GAP = 10;
@@ -26,7 +27,7 @@ function More({ note, wide, onMore, testID }: { note?: string; wide: boolean; on
           {note}
         </Text>
       ) : null}
-      <Button variant="link" size="sm" title="See more" onPress={onMore} testID={`${testID}-more`} />
+      <Button variant="link" size="sm" title={t('See more')} onPress={onMore} testID={`${testID}-more`} />
     </View>
   );
 }
@@ -38,7 +39,7 @@ function Arrows({ onPage, atStart, atEnd, testID }: { onPage: (dir: 1 | -1) => v
       variant="outline"
       size="icon"
       className="h-8 w-8"
-      accessibilityLabel={dir < 0 ? 'Back' : 'Forward'}
+      accessibilityLabel={dir < 0 ? t('Back') : t('Forward')}
       disabled={dir < 0 ? atStart : atEnd}
       onPress={() => onPage(dir)}
       testID={`${testID}-${dir < 0 ? 'back' : 'forward'}`}>
@@ -84,7 +85,7 @@ export function ContinueRow({ items, art, wide, pad, width }: { items: OpenItem[
         testID="bookmark"
         s={hero.s}
         art={art}
-        label={hero.s.next ? (placeIn(hero.s.next) ? `Continue ${hero.s.next.label}` : `Read ${hero.s.next.label}`) : 'All chapters'}
+        label={hero.s.next ? (placeIn(hero.s.next) ? t('Continue {label}', { label: hero.s.next.label }) : t('Read {label}', { label: hero.s.next.label })) : t('All chapters')}
         meta={placeIn(hero.s.next) ?? undefined}
         href={hero.s.next ? `/read/${hero.s.next.id}` : `/series/${hero.s.id}`}
       />
@@ -95,7 +96,7 @@ export function ContinueRow({ items, art, wide, pad, width }: { items: OpenItem[
   return (
     <View className="gap-2" testID="continue">
       <SectionTitle
-        title="Continue reading"
+        title={t('Continue reading')}
         right={
           wide && box.content > box.view + 4 ? (
             <Arrows testID="continue" atStart={box.x <= 4} atEnd={box.x + box.view >= box.content - 4} onPage={page} />

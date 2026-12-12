@@ -1567,3 +1567,46 @@ test('books: an admin sees book folders and the optional Chaptarr page', async (
   await expect(page.getByTestId('chaptarr-settings')).toBeVisible();
   await expect(page.getByTestId('chaptarr-test')).toBeDisabled();
 });
+
+test('languages: the browser language by default, Settings › Language for the whole app, kept on the account', async ({ browser, page }) => {
+  for (const u of await api('/api/users')) if (u.username === 'lena') await api(`/api/users/${u.id}`, { method: 'DELETE' });
+  await api('/api/users', { method: 'POST', body: { username: 'lena', password: 'lena-pass' } });
+
+  // a French browser gets the app in French before anyone signs in
+  const fr = await browser.newContext({ locale: 'fr-FR', viewport: { width: 1280, height: 800 } });
+  const frPage = await fr.newPage();
+  await frPage.goto('/');
+  await expect(frPage.getByTestId('sign-in')).toContainText('Se connecter');
+  await fr.close();
+
+  // an English browser: English, until lena picks German in Settings
+  await signIn(page, 'lena', 'lena-pass');
+  await settings(page, 'language');
+  await expect(page.getByTestId('language-settings')).toContainText('Same as this device');
+  await page.getByTestId('language-de').click();
+  await expect(page.getByTestId('settings-page-title')).toHaveText('Sprache'); // the app draws again, on the same page
+  await expect(page.getByTestId('language-settings')).toContainText('Für die ganze App');
+  await expect(tab(page, 'library')).toContainText('Bibliothek');
+
+  // kept on the account: another browser signs in and gets German too
+  const other = await browser.newContext({ locale: 'en-GB', viewport: { width: 1280, height: 800 } });
+  const otherPage = await other.newPage();
+  await signInAnyLanguage(otherPage, 'lena', 'lena-pass');
+  await expect(otherPage.getByTestId('nav-settings')).toContainText('Einstellungen');
+  await other.close();
+
+  // and back to the device's language
+  await settings(page, 'language');
+  await page.getByTestId('language-auto').click();
+  await expect(page.getByTestId('settings-page-title')).toHaveText('Language');
+  await expect(tab(page, 'library')).toContainText('Library');
+});
+
+/** signIn() without checking the greeting, which is in the account's language. */
+async function signInAnyLanguage(page: Page, username: string, password: string) {
+  await page.goto('/');
+  await page.getByTestId('username').fill(username);
+  await page.getByTestId('password').fill(password);
+  await page.getByTestId('sign-in').click();
+  await expect(page.getByTestId('nav-settings')).toBeVisible();
+}

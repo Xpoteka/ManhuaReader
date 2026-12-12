@@ -12,6 +12,7 @@ import { Animated, Easing, Platform, View } from 'react-native';
 import { cn } from '@/lib/utils';
 
 import { Loader } from './ui/loader';
+import { t } from '@/lib/i18n';
 
 const HEIGHT = 36;
 const WIDTH = 64;
@@ -131,7 +132,7 @@ export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMar
           )}
           style={{ width: WIDTH, height: HEIGHT }}>
           {busy ? (
-            <Loader size="md" label="Loading again" />
+            <Loader size="md" label={t('Loading again')} />
           ) : (
             <Animated.View style={{ opacity: ink, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               {DOTS.map((size, i) => (

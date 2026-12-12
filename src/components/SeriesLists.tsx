@@ -15,6 +15,7 @@ import type { ListMedia, SeriesListInfo, SeriesLists as Info } from '@/lib/api';
 import { accountName, entryLine, listRef, scoreText, statusLabel } from '@/lib/lists';
 import { useSession } from '@/lib/session';
 import { cn } from '@/lib/utils';
+import { t, tn } from '@/lib/i18n';
 
 export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: number; title: string; rating: number | null | undefined }) {
   const { client, handleError } = useSession();
@@ -61,13 +62,13 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
     <View className="gap-3" testID="series-lists">
       <View className="gap-1.5">
         <View className="flex-row items-baseline gap-2">
-          <Text variant="ui-strong">Your rating</Text>
+          <Text variant="ui-strong">{t('Your rating')}</Text>
           <Text variant="caption" className="text-muted-foreground" testID="my-rating">
-            {rating ? `${scoreText(rating)} out of 10` : 'Not rated'}
+            {rating ? t('{score} out of 10', { score: scoreText(rating) }) : t('Not rated')}
           </Text>
-          {rating ? <Button testID="clear-rating" title="Clear" variant="link" size="sm" onPress={() => void rate(null)} /> : null}
+          {rating ? <Button testID="clear-rating" title={t('Clear')} variant="link" size="sm" onPress={() => void rate(null)} /> : null}
         </View>
-        <View className="max-w-[440px] flex-row gap-1" role="radiogroup" accessibilityLabel="Your rating out of 10">
+        <View className="max-w-[440px] flex-row gap-1" role="radiogroup" accessibilityLabel={t('Your rating out of 10')}>
           {Array.from({ length: 10 }, (_x, i) => i + 1).map((n) => {
             const on = n <= chosen;
             return (
@@ -75,7 +76,7 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
                 key={n}
                 testID={`rate-${n}`}
                 role="radio"
-                accessibilityLabel={`${n} out of 10`}
+                accessibilityLabel={t('{score} out of 10', { score: n })}
                 accessibilityState={{ checked: n === chosen }}
                 onPress={() => void rate(n)}
                 hitSlop={2}
@@ -103,14 +104,14 @@ export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: nu
             <Text variant="ui-strong">{accountName(l, several.has(l.service))}</Text>
             <Text variant="caption" className="text-muted-foreground" numberOfLines={2}>
               {entryLine(l)}
-              {l.title && !l.adult_off && l.matched_by !== 'id' && l.matched_by !== 'sibling' && l.title !== title ? `, as ${l.title}` : ''}
+              {l.title && !l.adult_off && l.matched_by !== 'id' && l.matched_by !== 'sibling' && l.title !== title ? t(', as {title}', { title: l.title }) : ''}
             </Text>
           </View>
-          {l.url ? <Button title="Open" icon="external" variant="ghost" size="sm" onPress={() => void Linking.openURL(l.url!)} /> : null}
+          {l.url ? <Button title={t('Open')} icon="external" variant="ghost" size="sm" onPress={() => void Linking.openURL(l.url!)} /> : null}
           {!l.adult_off ? (
             <Button
               testID={`series-list-${l.service}-change`}
-              title={l.remote_id ? 'Change' : 'Find'}
+              title={l.remote_id ? t('Change') : t('Find')}
               variant="outline"
               size="sm"
               onPress={() => setPicking(l)}
@@ -208,9 +209,7 @@ function PickSheet({
   return (
     <SheetFrame visible onClose={onClose} testID="pick-list-entry">
       <View className="gap-2 px-2 pb-2">
-        <Text variant="caption-strong" className="pt-1 text-muted-foreground">
-          Which one is it on {target.name}?
-        </Text>
+        <Text variant="caption-strong" className="pt-1 text-muted-foreground">{t('Which one is it on {name}?', { name: target.name })}</Text>
         <Input
           testID="pick-search"
           icon="search"
@@ -228,9 +227,7 @@ function PickSheet({
           </View>
         ) : null}
         {results && !results.length ? (
-          <Text variant="muted" className="px-3 py-4">
-            Nothing found. Try another title.
-          </Text>
+          <Text variant="muted" className="px-3 py-4">{t('Nothing found. Try another title.')}</Text>
         ) : null}
         {(results ?? []).map((m) => (
           <Pressable
@@ -248,7 +245,7 @@ function PickSheet({
                 {m.title}
               </Text>
               <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
-                {[m.format, m.year, m.total_chapters ? `${m.total_chapters} chapters` : null, m.status ? statusLabel(m.status) : null]
+                {[m.format, m.year, m.total_chapters ? tn('{n} chapters', m.total_chapters) : null, m.status ? statusLabel(m.status) : null]
                   .filter(Boolean)
                   .join(', ')}
               </Text>
@@ -260,7 +257,7 @@ function PickSheet({
       <View className="flex-row flex-wrap items-center gap-2 px-2 pt-2">
         <Button
           testID="pick-none"
-          title={`Not on ${target.name ?? 'this site'}`}
+          title={target.name ? t('Not on {name}', { name: target.name }) : t('Not on this site')}
           variant="ghost"
           size="sm"
           busy={busy === 'none'}
