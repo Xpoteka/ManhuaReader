@@ -344,7 +344,8 @@ export class People {
     return this.rows;
   }
 
-  private invalidate(): void {
+  /** Read again on next use: credits changed under it (a scan gave a series its old id back, 1.23.1). */
+  invalidate(): void {
     this.rows = null;
   }
 
