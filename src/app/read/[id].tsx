@@ -20,7 +20,7 @@ import { pageQuality, pagesAhead } from '@/shared/lib/connection';
 import { useDownloads } from '@/domains/reader/hooks/downloads';
 import { endOf, itemOf, Place, startPlace, StripItem, stripItems } from '@/domains/reader/model/layout';
 import { offlineChapter } from '@/domains/reader/services/offline';
-import { pageSource, pageVariant, withVariant } from '@/domains/reader/services/pageSource';
+import { pageSource, type PageSource, pageVariant, withVariant } from '@/domains/reader/services/pageSource';
 import { forgetOldPages, notePage } from '@/domains/reader/services/pictureCache';
 import { useReportReaderBars } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
@@ -328,7 +328,14 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     };
   }, [saver]);
 
-  // ---------------------------------------------------------------- screen on, prefetch
+  // ---------------------------------------------------------------- screen on, memory, prefetch
+
+  // iOS says memory is short: let go of every picture held only for speed (1.27.0, the iPad restarts)
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = AppState.addEventListener('memoryWarning', () => void Image.clearMemoryCache().catch(() => false));
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (!prefs.keepAwake || Platform.OS === 'web') return;
@@ -350,13 +357,25 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     },
     [shownPoints],
   );
+  // One picture object per page, kept: the picture views load a page again whenever they get a new
+  // object, even an equal one (PageImage.tsx, the 1.27.0 iPad restarts).
+  const sources = useRef<{ client: unknown; pageUrl: unknown; map: Map<string, PageSource> }>({ client: null, pageUrl: null, map: new Map() });
   const source = useCallback(
-    (it: StripItem & { kind: 'page' }) => {
+    (it: StripItem & { kind: 'page' }): PageSource => {
+      const kept = sources.current;
+      if (kept.client !== client || kept.pageUrl !== pageUrl) sources.current = { client, pageUrl, map: new Map() };
+      const map = sources.current.map;
       const seg = segs[it.seg];
-      if (!seg || seg.offline) return { uri: it.data.url };
-      const src = pageSource(client!, pageUrl(it));
-      // kept on the phone for the last few chapters only (pictureCache.ts)
-      notePage(seg.chapter.id, src.cacheKey ?? src.uri);
+      const id = `${seg?.chapter.id}:${seg?.offline ? 'here' : 'server'}:${it.key}`;
+      let src = map.get(id);
+      if (src) return src;
+      if (!seg || seg.offline) src = { uri: it.data.url };
+      else {
+        src = pageSource(client!, pageUrl(it));
+        // kept on the phone for the last few chapters only (pictureCache.ts)
+        notePage(seg.chapter.id, src.cacheKey ?? src.uri);
+      }
+      map.set(id, src);
       return src;
     },
     [segs, client, pageUrl],

@@ -4,12 +4,14 @@ import {
   endOf,
   fitContain,
   gridColumns,
+  holdsPictures,
   isTall,
   itemAt,
   itemOf,
   offsets,
   pageHeight,
   placeIn,
+  readerWindow,
   scrollFor,
   startPage,
   startPlace,
@@ -90,4 +92,18 @@ test('start page', () => {
 
 test('grid columns grow with the screen', () => {
   expect([390, 600, 900, 1200, 1600].map(gridColumns)).toEqual([3, 4, 5, 6, 8]);
+});
+
+test('only the chapter being read and its neighbours hold pictures', () => {
+  expect(holdsPictures(4, 4)).toBe(true);
+  expect(holdsPictures(3, 4)).toBe(true);
+  expect(holdsPictures(5, 4)).toBe(true);
+  expect(holdsPictures(2, 4)).toBe(false);
+  expect(holdsPictures(0, 30)).toBe(false);
+});
+
+test('phones and tablets keep fewer screens of pages drawn than the web', () => {
+  expect(readerWindow('ios')).toBe(3);
+  expect(readerWindow('android')).toBe(3);
+  expect(readerWindow('web')).toBe(7);
 });
