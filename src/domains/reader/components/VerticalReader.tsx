@@ -5,13 +5,12 @@
  * saved place (a page and how far into it) opens exactly. Tapping anywhere shows or hides the menu;
  * the page edges do not turn anything here, scrolling does.
  */
-import { Image } from 'expo-image';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { FlatList, NativeScrollEvent, NativeSyntheticEvent, Pressable, View } from 'react-native';
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { FlatList, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, View } from 'react-native';
 
-import { meter } from '@/shared/lib/connection';
-import { offsets, pageHeight, Place, placeIn, scrollFor, StripItem } from '../model/layout';
-import { t } from '@/shared/i18n/i18n';
+import { holdsPictures, offsets, pageHeight, Place, placeIn, readerWindow, scrollFor, StripItem } from '../model/layout';
+import type { PageSource } from '../services/pageSource';
+import { PageImage } from './PageImage';
 
 export type ReaderHandle = {
   /** Paged mode: turn a page (a long page scrolls first). Vertical mode: scroll most of a screen. */
@@ -22,7 +21,8 @@ export type ReaderHandle = {
 
 type Props = {
   items: StripItem[];
-  source: (item: StripItem & { kind: 'page' }) => { uri: string; cacheKey?: string; headers?: Record<string, string> };
+  /** The page's picture: the same object every time for the same page (PageImage loads again on a new one). */
+  source: (item: StripItem & { kind: 'page' }) => PageSource;
   width: number;
   height: number;
   maxWidth: number;
@@ -67,6 +67,14 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
   useEffect(() => {
     geometry.current = { tops, heights };
   }, [tops, heights]);
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+  // a picture's own size, when the server didn't know it (stable: PageImage isn't drawn again for it)
+  const onSize = useCallback((key: string, w: number, h: number) => {
+    setLoadedSizes((s) => (s[key] ? s : { ...s, [key]: { w, h } }));
+  }, []);
 
   /** The last scroll position the list reported, also while restoring. */
   const seenY = useRef(0);
@@ -136,10 +144,14 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
     return () => clearTimeout(id);
   }, [tops, restore]);
 
+  /** The chapter being read: chapters far from it are drawn without pictures (holdsPictures). */
+  const [readingSeg, setReadingSeg] = useState(() => items[start.index]?.seg ?? 0);
   const report = useCallback(() => {
     const { tops: t, heights: h } = geometry.current;
     const p = placeIn(t, h, scrollY.current, viewport.current);
     place.current = { index: p.index, offset: p.offset };
+    const seg = itemsRef.current[p.reading]?.seg;
+    if (seg !== undefined) setReadingSeg(seg);
     onPlace(p);
   }, [onPlace]);
   useEffect(() => {
@@ -191,8 +203,9 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
       keyExtractor={(it) => it.key}
       getItemLayout={getItemLayout}
       initialNumToRender={3}
-      maxToRenderPerBatch={4}
-      windowSize={7}
+      maxToRenderPerBatch={Platform.OS === 'web' ? 4 : 2}
+      windowSize={readerWindow(Platform.OS)}
+      extraData={readingSeg}
       onScroll={onScroll}
       onScrollBeginDrag={() => {
         dragged.current = true;
@@ -207,32 +220,62 @@ export const VerticalReader = forwardRef<ReaderHandle, Props>(function VerticalR
         item.kind === 'end' ? (
           <View style={{ width, height: heights[index], marginBottom: gap, overflow: 'hidden' }}>{renderEnd(item)}</View>
         ) : (
-          // the whole width taps, also the margins beside a page on a wide screen
-          <Pressable onPress={onTap} style={{ width, height: heights[index], marginBottom: gap }}>
-            <Image
-              testID={item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`}
-              source={source(item)}
-              style={{ width: pageWidth, height: heights[index], alignSelf: 'center' }}
-              contentFit="contain"
-              recyclingKey={item.key}
-              cachePolicy="disk"
-              transition={0}
-              onLoadStart={() => meter.start(item.key)}
-              onProgress={(e) => meter.progress(item.key, e.total)}
-              onLoad={(e) => {
-                meter.end(item.key, e.cacheType);
-                if (!item.data.width || !item.data.height) {
-                  const { width: w, height: h } = e.source;
-                  if (w && h) setLoadedSizes((s) => (s[item.key] ? s : { ...s, [item.key]: { w, h } }));
-                }
-              }}
-              accessibilityLabel={t('Page {n}', { n: item.page + 1 })}
-            />
-          </Pressable>
+          <PageCell
+            item={item}
+            src={holdsPictures(item.seg, readingSeg) ? source(item) : null}
+            width={width}
+            pageWidth={pageWidth}
+            height={heights[index]}
+            gap={gap}
+            onTap={onTap}
+            onSize={item.data.width && item.data.height ? undefined : onSize}
+          />
         )
       }
       style={{ flex: 1 }}
       contentContainerStyle={{ minHeight: height }}
     />
+  );
+});
+
+/**
+ * A page in the strip. Memoised with plain props, so a page is only drawn again when its own picture,
+ * size or place change (PageImage.tsx: every redraw loaded the picture again on iOS). A page of a chapter
+ * far from the one being read gets no picture (src null) and is an empty space of the same height.
+ */
+const PageCell = memo(function PageCell({
+  item,
+  src,
+  width,
+  pageWidth,
+  height,
+  gap,
+  onTap,
+  onSize,
+}: {
+  item: StripItem & { kind: 'page' };
+  src: PageSource | null;
+  width: number;
+  pageWidth: number;
+  height: number;
+  gap: number;
+  onTap: () => void;
+  onSize?: (key: string, w: number, h: number) => void;
+}) {
+  return (
+    // the whole width taps, also the margins beside a page on a wide screen
+    <Pressable onPress={onTap} style={{ width, height, marginBottom: gap }}>
+      {src ? (
+        <PageImage
+          itemKey={item.key}
+          page={item.page}
+          src={src}
+          width={pageWidth}
+          height={height}
+          testID={item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`}
+          onSize={onSize}
+        />
+      ) : null}
+    </Pressable>
   );
 });

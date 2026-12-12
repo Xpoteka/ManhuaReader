@@ -94,7 +94,7 @@ Every text a person reads goes through `src/shared/i18n/i18n.ts` (app) or `serve
 - Series titles, people's names and descriptions MangaDex has no translation for stay as the sites wrote them.
 
 
-## Keeping it fast (1.12.0, 1.13.0, 1.25.0)
+## Keeping it fast (1.12.0, 1.13.0, 1.25.0, 1.27.0)
 
 Libraries run to thousands of series, and phones are slow. What made every tap stutter before 1.12.0, and the rules that keep it away:
 
@@ -107,6 +107,7 @@ Libraries run to thousands of series, and phones are slow. What made every tap s
 - **A page is fetched before it is opened** where a tap is likely: `usePersonLink` fetches a person's page when a finger lands on the name (`warm.ts`), and the page opens on what the list already knew (name, picture, roles) when the rest is still on its way. Never a full-screen spinner for something a list has already shown.
 - **Pictures go through `Picture`** (and `Cover`, which uses it): it loads the copy that fits the width it is shown at (`pictures.ts`: the server's `&sizes=` hint, `&size=m|s`), tries a failed picture once more, and forgets a failure when the address changes. Say how wide a picture is shown (`width`, or a `style` with a width). The smaller copies of metadata pictures are the ones the sites keep (AniList, MangaDex, MangaUpdates); a series' own cover (`/api/series/{id}/cover`) comes in three sizes the server makes itself (1.25.0, `shrink.ts`).
 - **The phone's storage is not a cache without end** (1.25.0). Server storage is cheap, the phone's is not: what the server can keep, it keeps (`<data>/shrunk`), and the apps keep pictures under a ceiling (`pictureCache.ts`: 200 MB on iOS, whose picture library has no limit of its own; Android's is 250 MB). Pages of chapters read online stay for the last three chapters only. Never put a token in a cached picture's address without a `cacheKey` (or send it in a header, as `pageSource.ts` does): a picture loaded ahead under another key is downloaded and kept twice. Before 1.25.0 a week of reading took 2 GB on an iPhone.
+- **A picture view loads again on every redraw on iOS** (1.27.0). expo-image reloads its picture whenever its props are set again, even with equal values, so a page that is drawn again is unpacked again. Reader pages go through `PageImage` (memo) and get one kept source object per page; never render an `Image` of a page inline in a list's `renderItem`. Only the chapter being read and its neighbours hold pictures (`holdsPictures`). A tall webtoon page unpacked is 60 to 90 MB, and iOS's screen process keeps a copy: in 1.26.0 half an hour of reading on an iPad mini made it reach 3 GB and iOS restarted the screen.
 - To measure: seed a big library (a thousand series), build the web app, and record long tasks with Playwright on a phone viewport with `Emulation.setCPUThrottlingRate` 4, one tap at a time.
 
 ## Running

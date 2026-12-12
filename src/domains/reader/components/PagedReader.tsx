@@ -8,7 +8,6 @@
  * A page much longer than the screen (a webtoon strip) is shown as wide as the screen allows and
  * scrolls inside its page; turning first scrolls through it. On iOS a page can be pinch-zoomed.
  */
-import { Image } from 'expo-image';
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
@@ -20,23 +19,23 @@ import {
   Pressable,
   ScrollView,
   type ScrollViewInstance,
-  StyleSheet,
   View,
   type ViewInstance,
 } from 'react-native';
 
-import { meter } from '@/shared/lib/connection';
 import { isTall, pageHeight, Place, StripItem, tapZone } from '../model/layout';
 
+import type { PageSource } from '../services/pageSource';
+import { PageImage } from './PageImage';
 import type { ReaderHandle } from './VerticalReader';
-import { t } from '@/shared/i18n/i18n';
 
 type PageItem = StripItem & { kind: 'page' };
 type EndItem = StripItem & { kind: 'end' };
 
 type Props = {
   items: StripItem[];
-  source: (item: PageItem) => { uri: string; cacheKey?: string; headers?: Record<string, string> };
+  /** The page's picture: the same object every time for the same page. */
+  source: (item: PageItem) => PageSource;
   width: number;
   height: number;
   /** Long pages are at most this wide (0 = the screen width). */
@@ -65,7 +64,7 @@ const SlotPage = memo(function SlotPage({
   tall,
   contentHeight,
   initialY,
-  source,
+  src,
   onPress,
   register,
   onY,
@@ -78,7 +77,7 @@ const SlotPage = memo(function SlotPage({
   tall: boolean;
   contentHeight: number;
   initialY: number;
-  source: Props['source'];
+  src: PageSource;
   onPress: (pageX: number) => void;
   register: (key: string, s: Scroller | null) => void;
   onY: (key: string, y: number) => void;
@@ -115,19 +114,11 @@ const SlotPage = memo(function SlotPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tall, contentHeight, height]);
 
-  const image = (
-    <Image
-      source={source(item)}
-      style={tall ? { width: pageWidth, height: contentHeight, alignSelf: 'center' } : StyleSheet.absoluteFill}
-      contentFit="contain"
-      cachePolicy="disk"
-      recyclingKey={item.key}
-      transition={0}
-      onLoadStart={() => meter.start(item.key)}
-      onProgress={(e) => meter.progress(item.key, e.total)}
-      onLoad={(e) => meter.end(item.key, e.cacheType)}
-      accessibilityLabel={t('Page {n}', { n: item.page + 1 })}
-    />
+  // drawn on its own (PageImage): turning pages doesn't load the pictures of the pages beside again
+  const image = tall ? (
+    <PageImage itemKey={item.key} page={item.page} src={src} width={pageWidth} height={contentHeight} />
+  ) : (
+    <PageImage itemKey={item.key} page={item.page} src={src} />
   );
   const testID = item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`;
 
@@ -401,7 +392,7 @@ export const PagedReader = forwardRef<ReaderHandle, Props>(function PagedReader(
                 tall={tall}
                 contentHeight={contentHeight}
                 initialY={initialY}
-                source={source}
+                src={source(it)}
                 onPress={onPress}
                 register={register}
                 onY={onY}

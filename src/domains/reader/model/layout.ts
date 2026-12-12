@@ -154,3 +154,17 @@ export function startPlace(
   const offset = progress?.completed || page !== (progress?.page ?? 0) ? 0 : (progress?.offset ?? 0);
   return { page, offset: Math.min(Math.max(offset, 0), 1) };
 }
+
+/**
+ * Whether a chapter's pages may hold their pictures: only the chapter being read and the ones just
+ * before and after it (1.27.0). The strip keeps growing while reading on, so chapters read long ago keep
+ * their place (the strip doesn't move) but are drawn without pictures.
+ */
+export function holdsPictures(seg: number, readingSeg: number): boolean {
+  return Math.abs(seg - readingSeg) <= 1;
+}
+
+/** Pages kept drawn around the screen, in screens (FlatList windowSize): fewer on phones and tablets, where memory is short. */
+export function readerWindow(platform: string): number {
+  return platform === 'web' ? 7 : 3;
+}
