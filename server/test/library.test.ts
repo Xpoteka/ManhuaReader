@@ -259,6 +259,41 @@ describe('scanning', () => {
     );
   });
 
+  test('old ids coming back carry the people of the series along (a credit used to fail the scan)', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    mkdirSync(join(lib, 'Late Credits'));
+    for (const n of [1, 2])
+      writeFileSync(join(lib, 'Late Credits', `Chapter ${n}.cbz`), cbz(`lc${n}`, 2, { series: 'Late Credits', number: n, writer: 'Han Jae-won' }));
+    r = await readerServer({ lib });
+    const { admin } = await twoUsers(r);
+    const first = (await r.call('GET', '/api/library', { token: admin })).body[0];
+    const db = r.app.db;
+    const credited = () =>
+      db
+        .prepare('SELECT series_id FROM series_people')
+        .all()
+        .map((x) => (x as { series_id: number }).series_id);
+    assert.deepEqual(credited(), [first.id]);
+    writeJson(
+      join(lib, 'Late Credits', 'manhua.json'),
+      sidecar({
+        title: 'Late Credits',
+        scraperId: 13,
+        chapters: [
+          { file: 'Chapter 1.cbz', number: 1, scraper_chapter_id: 130 },
+          { file: 'Chapter 2.cbz', number: 2, scraper_chapter_id: 131 },
+        ],
+      }),
+    );
+    const status = await r.app.library.scan();
+    assert.equal(status.error, null);
+    const s = (await r.call('GET', '/api/series/13', { token: admin })).body;
+    assert.equal(s.title, 'Late Credits');
+    assert.deepEqual(credited(), [13]);
+    assert.deepEqual(r.app.people.idsForSeries(13).length, 1);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+  });
+
   test('a long scan lets the server answer in between', async () => {
     const s = (r = await readerServer({ scan: false }));
     const scan = s.app.library.scan();

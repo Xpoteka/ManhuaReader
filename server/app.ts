@@ -193,6 +193,7 @@ export function createApp(opts: AppOptions) {
     onChange: (ids) => {
       metadata.schedule(2_000);
       // new series get their credits; changed ones without metadata read their ComicInfo.xml again
+      people.invalidate();
       people.backfill();
       people.index(ids.filter((id) => !metadata.data(id)));
     },
