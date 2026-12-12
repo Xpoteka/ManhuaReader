@@ -4,6 +4,7 @@ import { afterEach, describe, test } from 'node:test';
 
 import { check } from '../../scripts/i18n.mts';
 import { chapterWords, languages, tr, trn } from '../i18n.ts';
+import { otherDescriptions } from '../metadata.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
 
 let r: Reader | null = null;
@@ -43,6 +44,13 @@ describe('language files', () => {
     assert.ok(replace);
     assert.equal(replace!('label', 'Chapter 12'), 'Kapitel 12');
     assert.equal(chapterWords('en'), undefined);
+  });
+
+  test("a series' description is kept in each of the app's languages MangaDex has (1.25.1)", () => {
+    const kept = otherDescriptions({ en: 'English', de: 'Deutsch<br>Text', 'pt-br': 'Brasil', ja: '日本語', ru: '', 'es-la': 'Latino', es: 'España' });
+    assert.deepEqual(kept, { de: 'Deutsch\nText', pt: 'Brasil', es: 'España' });
+    assert.equal(otherDescriptions({ en: 'Only English' }), undefined);
+    assert.equal(otherDescriptions(null), undefined);
   });
 });
 

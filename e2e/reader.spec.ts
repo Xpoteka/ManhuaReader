@@ -1585,6 +1585,7 @@ test('languages: the browser language by default, Settings › Language for the 
   await expect(page.getByTestId('language-settings')).toContainText('Same as this device');
   await page.getByTestId('language-de').click();
   await expect(page.getByTestId('settings-page-title')).toHaveText('Sprache'); // the app draws again, on the same page
+  await expect(page.getByTestId('language-cover')).toHaveCount(0); // under a cover that is gone again
   await expect(page.getByTestId('language-settings')).toContainText('Für die ganze App');
   await expect(tab(page, 'library')).toContainText('Bibliothek');
 

@@ -322,6 +322,7 @@ export function FilterSheet({
     [...picked.filter((v) => !values.some(([x]) => x === v)).map((v): [string, number] => [v, 0]), ...values].map(([v, count]) => ({
       key: `filter-${id}-${v}`,
       label: label(v),
+      search: `${label(v)} ${v}`.toLowerCase(), // the reader's word or the site's
       count,
       active: picked.includes(v),
       press: () => change(set(flip(picked, v))),
@@ -391,16 +392,16 @@ export function FilterSheet({
       choices: () => listed(choices.types, filters.types, (types) => ({ ...filters, types }), 'type', labelOf),
     },
     genres: {
-      picked: filters.genres,
+      picked: filters.genres.map((v) => t(v)),
       values: choices.genres.length,
       clear: { ...filters, genres: [] },
-      choices: () => listed(choices.genres, filters.genres, (genres) => ({ ...filters, genres }), 'genre'),
+      choices: () => listed(choices.genres, filters.genres, (genres) => ({ ...filters, genres }), 'genre', t),
     },
     tags: {
-      picked: tags,
+      picked: tags.map((v) => t(v)),
       values: choices.tags.length,
       clear: { ...filters, tags: [] },
-      choices: () => listed(choices.tags, tags, (next) => ({ ...filters, tags: next }), 'tag'),
+      choices: () => listed(choices.tags, tags, (next) => ({ ...filters, tags: next }), 'tag', t),
     },
     staff: {
       picked: staff.map((c) => c.name),
@@ -582,16 +583,16 @@ export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; 
   if (filters.released !== 'any')
     chips.push({
       key: 'released',
-      label: { day: 'Released today', week: 'Released this week', month: 'Released this month' }[filters.released],
+      label: { day: t('Released today'), week: t('Released this week'), month: t('Released this month') }[filters.released],
       off: { ...filters, released: 'any' },
     });
   for (const v of filters.mine ?? [])
     chips.push({ key: `m-${v}`, label: myStateLabel(v), off: { ...filters, mine: (filters.mine ?? []).filter((x) => x !== v) } });
   for (const v of filters.status) chips.push({ key: `s-${v}`, label: labelOf(v), off: { ...filters, status: filters.status.filter((x) => x !== v) } });
   for (const v of filters.types) chips.push({ key: `t-${v}`, label: labelOf(v), off: { ...filters, types: filters.types.filter((x) => x !== v) } });
-  for (const v of filters.genres) chips.push({ key: `g-${v}`, label: v, off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });
+  for (const v of filters.genres) chips.push({ key: `g-${v}`, label: t(v), off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });
   for (const v of filters.tags ?? [])
-    chips.push({ key: `tag-${v}`, label: t('Tag: {v}', { v }), off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
+    chips.push({ key: `tag-${v}`, label: t('Tag: {v}', { v: t(v) }), off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
   for (const c of filters.staff ?? [])
     chips.push({ key: `staff-${c.name}`, label: c.name, off: { ...filters, staff: (filters.staff ?? []).filter((x) => !sameCredit(x, c)) } });
   for (const c of filters.studios ?? [])

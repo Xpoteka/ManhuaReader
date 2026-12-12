@@ -15,6 +15,7 @@ import { join } from 'node:path';
 
 import { ArtStore, artVersion, type Kept, type PictureSize, sizedUrl, sizesHint } from './artwork.ts';
 import { type Db, nowIso } from './db.ts';
+import { isLanguage } from './i18n.ts';
 import { sidecarIds, type Library, type MetaFacts, type MetaSource, type SeriesIds } from './library.ts';
 import { AUTO_LINK, bestScore, searchTerms } from './matching.ts';
 import { Throttle, type Ticket, type Urgency } from './pace.ts';
@@ -66,7 +67,9 @@ type Person = {
 /** An author or artist as MangaUpdates lists them, with its id there (1.8.0). */
 export type MuAuthor = { name: string; mangaupdates_id: number | null; type: 'Author' | 'Artist'; url: string | null };
 /** Bumped when MetaData gains fields worth fetching again for every series (1.8.0: people's ids). */
-export const META_VERSION = 2;
+export const META_VERSION = 3;
+/** Whether data of version `v` is looked up again: v3 only adds MangaDex's descriptions, so only for series MangaDex knows. */
+const stale = (v: number, onMangaDex: boolean) => v < 2 || (v < META_VERSION && onMangaDex);
 type Relation = {
   relation: string;
   anilist_id: number | null;
@@ -80,6 +83,19 @@ type Relation = {
 };
 type Tag = { name: string; rank: number | null; category: string | null; spoiler: boolean; description: string | null; adult: boolean };
 
+/** MangaDex's descriptions in the app's other languages, keyed like the app's languages ('pt-br' becomes 'pt'). */
+export function otherDescriptions(byLang: unknown): Record<string, string> | undefined {
+  if (!byLang || typeof byLang !== 'object') return undefined;
+  const out: Record<string, string> = {};
+  for (const [code, text] of Object.entries(byLang as Record<string, unknown>)) {
+    const lang = code.toLowerCase().split('-')[0];
+    const clean = typeof text === 'string' ? cleanText(text) : null;
+    if (lang === 'en' || !isLanguage(lang) || !clean || (out[lang] && code.includes('-'))) continue;
+    out[lang] = clean;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Everything fetched for one series (series_meta.data). */
 export type MetaData = {
   /** META_VERSION when it was fetched; missing before 1.8.0. */
@@ -87,6 +103,8 @@ export type MetaData = {
   title: string | null;
   alt_titles: string[];
   description: string | null;
+  /** The description in other languages, by language code, where MangaDex has one (META_VERSION 3, 1.25.1). */
+  descriptions?: Record<string, string>;
   authors: string[];
   artists: string[];
   genres: string[];
@@ -734,6 +752,7 @@ export class Metadata implements MetaSource {
       title,
       alt_titles: alt,
       description: mu?.description ?? al?.description ?? cleanText(mdAttrs.description?.en),
+      descriptions: otherDescriptions(mdAttrs.description),
       authors: mu?.authors ?? [],
       artists: mu?.artists ?? [],
       genres: mu?.genres.length ? mu.genres : (al?.genres ?? []),
@@ -846,7 +865,7 @@ export class Metadata implements MetaSource {
       const wait = r.error ? RETRY_HOURS * 3_600_000 : DETAILS_DAYS * 86_400_000;
       if (now - at > wait) out.push({ id: s.id, at });
       // fetched by an older ManhuaReader: again, once, after the new series (1.8.0 keeps people's ids)
-      else if (r.data && !r.error && (this.data(s.id)?.v ?? 1) < META_VERSION) out.push({ id: s.id, at: 1 });
+      else if (r.data && !r.error && stale(this.data(s.id)?.v ?? 1, !!r.mangadex_id)) out.push({ id: s.id, at: 1 });
     }
     return out.sort((a, b) => a.at - b.at).map((x) => x.id);
   }
@@ -950,7 +969,7 @@ export class Metadata implements MetaSource {
   }
 
   /** The rich part of a series page, in the shape the apps know (ManhuaScraper 2.2.0's). */
-  detail(seriesId: number) {
+  detail(seriesId: number, lang = 'en') {
     const d = this.data(seriesId);
     const facts = new Map<number, number>();
     const byMu = new Map<number, number>();
@@ -961,7 +980,7 @@ export class Metadata implements MetaSource {
     const files = this.library.seriesFiles(seriesId);
     const people = (kind: string, list: Person[]) => list.map((p, i) => ({ ...p, image: p.image ? artPath(seriesId, `${kind}-${i}`, p.image) : null }));
     return {
-      description: d?.description ?? files?.comic?.summary ?? null,
+      description: d?.descriptions?.[lang] ?? d?.description ?? files?.comic?.summary ?? null,
       authors: d?.authors.length ? d.authors : splitNames(files?.comic?.writer),
       artists: d?.artists.length ? d.artists : splitNames(files?.comic?.penciller),
       alt_titles: d?.alt_titles ?? files?.sidecar?.alt_titles ?? [],
