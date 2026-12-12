@@ -34,11 +34,10 @@ Before a pull request: `npm run typecheck`, `npm run lint`, `npm test`, `npm run
 
 ### Screenshots (visual tests)
 
-`npm run test:components` draws every story in Chromium, runs its `play`, and then compares a picture of it with the one in `__screenshots__/` beside the story file, like Chromatic does, without an account. The comparison is strict (a red that turns crimson on one button fails it).
+After a story has drawn and its `play` has passed, a picture of it is compared with the one in `__screenshots__/` beside the story file, like Chromatic does, without an account. The comparison is strict (a red that turns crimson on one button fails it).
 
-- Pictures are taken on **Linux** (CI's system: fonts are drawn differently elsewhere), so on a Mac the stories are tested without the comparison.
-- A new story has no picture yet: its first run fails and writes one. Look at it, then commit it.
-- **A change of look that is meant**: on Linux, `npm run test:components -- --update`; or on GitHub, Actions › *Update screenshots* › Run workflow on your branch, which takes the pictures again and commits them. Look at the changed pictures in the commit before merging.
+- Text is drawn a little differently on every system and browser build, so the pictures are **taken and compared in one place: the Playwright Docker image** CI runs the `components` job in (`mcr.microsoft.com/playwright:v1.66.0-noble`; keep its tag equal to `@playwright/test`). Elsewhere `npm run test:components` still runs every story and its `play`, without the comparison (`VISUAL=1` turns it on anyway).
+- **A change of look that is meant, or a new story**: add the label `update-screenshots` to the pull request. The *Update screenshots* workflow takes the pictures again in that image, commits them to the branch and takes the label off. Look at the changed pictures in that commit; the next push runs CI on them. With Docker on your own machine, `npm run screenshots` does the same in the same image.
 - When CI fails on a picture, the run's artifact `screenshot-differences` has the new picture and the difference.
 - A story that never stands still (a loader) says `parameters: { visual: false }`.
 

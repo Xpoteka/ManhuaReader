@@ -48,6 +48,8 @@ jobs:
   # (src/**/__screenshots__). A wanted change of look: run the "Update screenshots" workflow on the branch.
   components:
     runs-on: ubuntu-latest
+    # one pinned system and browser, so the pictures compare (keep the tag equal to @playwright/test)
+    container: mcr.microsoft.com/playwright:v1.66.0-noble
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v7
@@ -55,7 +57,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
       - run: npm run test:components
       - uses: actions/upload-artifact@v4
         if: failure()

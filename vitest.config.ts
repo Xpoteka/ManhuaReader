@@ -50,6 +50,8 @@ export default defineConfig({
         ],
         test: {
           name: 'components',
+          // pictures are compared where they were taken: in CI's Playwright image (docs/testing.md), or with VISUAL=1
+          provide: { visual: !!process.env.CI || !!process.env.VISUAL },
           // the stories need the real stylesheet (Tailwind through PostCSS, the fonts)
           css: true,
           setupFiles: ['./.storybook/vitest.setup.ts'],
