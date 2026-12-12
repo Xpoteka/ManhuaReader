@@ -27,7 +27,7 @@ export default defineConfig({
             // Metro's require.context does not exist here: read locales/ from disk instead
             {
               find: /^\.\/locales$/,
-              replacement: here('./src/lib/locales.node.ts'),
+              replacement: here('./src/shared/i18n/locales.node.ts'),
             },
             { find: /^react-native$/, replacement: 'react-native-web' },
           ],
@@ -77,8 +77,8 @@ export default defineConfig({
     ],
     coverage: {
       provider: 'v8',
-      include: ['src/lib/**/*.ts'],
-      exclude: ['src/lib/**/*.web.ts', 'src/lib/offline.ts', 'src/lib/secure.ts', 'src/**/*.test.ts'],
+      include: ['src/shared/**/*.ts', 'src/domains/**/*.ts'],
+      exclude: ['src/**/*.web.ts', 'src/domains/reader/services/offline.ts', 'src/domains/account/services/secure.ts', 'src/**/*.test.ts', 'src/**/types.ts'],
     },
   },
 });

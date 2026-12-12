@@ -15,7 +15,7 @@ One of the app's own 44 icons: a solid, single-colour drawing on a 24 unit grid,
 
 ## In the app
 
-The `Icon` component in `src/components/ui/icon.tsx` draws the path for `name` from `icons.json` with `react-native-svg`: `<Icon name="play" className="text-seal-foreground" />`. On the web, `window.ManhuaReader.icon(name)` returns the same drawing as inline SVG.
+The `Icon` component in `src/shared/ui/atoms/icon.tsx` draws the path for `name` from `icons.json` with `react-native-svg`: `<Icon name="play" className="text-seal-foreground" />`. On the web, `window.ManhuaReader.icon(name)` returns the same drawing as inline SVG.
 
 ## Avoid
 

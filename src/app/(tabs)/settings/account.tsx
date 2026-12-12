@@ -1,7 +1,7 @@
-import { AccountSettings } from '@/components/AccountSettings';
-import { DevicesSettings, TwoFactorSettings } from '@/components/SecuritySettings';
-import { SettingsPage } from '@/components/SettingsNav';
-import { t } from '@/lib/i18n';
+import { AccountSettings } from '@/domains/account/components/AccountSettings';
+import { DevicesSettings, TwoFactorSettings } from '@/domains/account/components/SecuritySettings';
+import { SettingsPage } from '@/domains/settings/components/SettingsNav';
+import { t } from '@/shared/i18n/i18n';
 
 export default function AccountPage() {
   return (

@@ -11,21 +11,23 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BookTile } from '@/components/books/BookTile';
-import { ContinueRow, CoverRow, type Tile } from '@/components/HomeRows';
-import { PullToRefresh } from '@/components/PullToRefresh';
-import { host, useTabBarSpace } from '@/components/AppNav';
-import { SectionTitle } from '@/components/PageHeader';
-import { Bookmark, SeriesTile } from '@/components/SeriesCard';
-import { ErrorView, SymbolPanel } from '@/components/states';
-import { Button, IconButton } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Loader } from '@/components/ui/loader';
-import { Skeleton } from '@/components/ui/misc';
-import { Text } from '@/components/ui/text';
-import type { BookCard, DiscoverEvent, SeriesCard } from '@/lib/api';
-import { dayLabel } from '@/lib/dates';
-import { useDownloads } from '@/lib/downloads';
+import { BookTile } from '@/domains/books/components/BookTile';
+import { ContinueRow, CoverRow, type Tile } from '@/domains/home/components/HomeRows';
+import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
+import { host, useTabBarSpace } from '@/domains/shell/components/AppNav';
+import { SectionTitle } from '@/shared/ui/organisms/PageHeader';
+import { Bookmark, SeriesTile } from '@/domains/series/components/SeriesCard';
+import { ErrorView, SymbolPanel } from '@/shared/ui/organisms/states';
+import { Button, IconButton } from '@/shared/ui/molecules/button';
+import { Input } from '@/shared/ui/molecules/input';
+import { Loader } from '@/shared/ui/atoms/loader';
+import { Skeleton } from '@/shared/ui/atoms/misc';
+import { Text } from '@/shared/ui/atoms/text';
+import type { BookCard } from '@/domains/books/model/types';
+import type { DiscoverEvent } from '@/domains/home/model/types';
+import type { SeriesCard } from '@/domains/series/model/types';
+import { dayLabel } from '@/shared/lib/dates';
+import { useDownloads } from '@/domains/reader/hooks/downloads';
 import {
   arrivedLine,
   continueItems,
@@ -40,16 +42,16 @@ import {
   readAgain,
   releasedLine,
   shortReads,
-} from '@/lib/home';
-import { WIDE_SCREEN } from '@/lib/layout';
-import { cardKey, mixCards, type LibraryCard } from '@/lib/library';
-import { libraryHref, moreHref } from '@/lib/links';
-import { useMe } from '@/lib/me';
-import { useSession } from '@/lib/session';
-import { useApi } from '@/lib/useApi';
-import { cached, load as loadOnce } from '@/lib/cache';
-import { cn } from '@/lib/utils';
-import { t, tn } from '@/lib/i18n';
+} from '@/domains/home/model/home';
+import { WIDE_SCREEN } from '@/shared/lib/screen';
+import { cardKey, mixCards, type LibraryCard } from '@/domains/library/model/library';
+import { libraryHref, moreHref } from '@/domains/library/model/links';
+import { useMe } from '@/shared/session/me';
+import { useSession } from '@/shared/session/session';
+import { useApi } from '@/shared/api/useApi';
+import { cached, load as loadOnce } from '@/shared/api/cache';
+import { cn } from '@/shared/lib/utils';
+import { t, tn } from '@/shared/i18n/i18n';
 
 const isToday = (iso: string | null) => !!iso && dayLabel(iso) === t('Today');
 

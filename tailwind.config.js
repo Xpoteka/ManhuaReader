@@ -1,5 +1,5 @@
 // Tailwind for ManhuaReader (NativeWind): the Ink & Seal design system (docs/design-system.md).
-// Colours are CSS variables in src/global.css, mirrored for native-only spots in src/lib/theme.ts.
+// Colours are CSS variables in src/global.css, mirrored for native-only spots in src/shared/lib/theme.ts.
 const c = (name) => `hsl(var(--${name}))`;
 
 /** @type {import('tailwindcss').Config} */

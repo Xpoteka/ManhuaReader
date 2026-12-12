@@ -5,7 +5,7 @@ import type { Preview } from '@storybook/react-native-web-vite';
 import { colorScheme } from 'nativewind';
 import { View } from 'react-native';
 
-import { ThemeChoiceContext } from '../src/lib/prefs';
+import { ThemeChoiceContext } from '../src/shared/lib/theme';
 
 /**
  * Each story is drawn on the page colour, in the theme the toolbar picks (Paper or Night).

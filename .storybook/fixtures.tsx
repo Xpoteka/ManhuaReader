@@ -4,8 +4,10 @@
  */
 import type { Decorator } from '@storybook/react-native-web-vite';
 
-import { Client, type SeriesCard, type Update } from '../src/lib/api';
-import { SessionContext, type SessionValue } from '../src/lib/session';
+import { Client } from '../src/shared/api/client';
+import type { SeriesCard } from '../src/domains/series/model/types';
+import type { Update } from '../src/domains/calendar/model/types';
+import { SessionContext, type SessionValue } from '../src/shared/session/session';
 
 export const client = new Client('', null);
 

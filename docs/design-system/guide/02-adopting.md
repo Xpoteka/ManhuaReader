@@ -149,7 +149,7 @@ module.exports = {
 
 Take the five files from `fonts/` in this system (`MochiyPopOne-Regular.ttf`, `RoundedMplus1c-Regular.ttf`, `RoundedMplus1c-Medium.ttf`, `RoundedMplus1c-Bold.ttf`, `RoundedMplus1c-ExtraBold.ttf`, about 370 KB together) into `assets/fonts/` and load them with `expo-font` under the family names used above, each file name without `.ttf`. Each file is named after its font's PostScript name, which is the name iOS knows an embedded font by, while Android goes by the file name, so one name works on both. Check the Expo SDK 58 font docs for the current way to do it (config plugin or `useFonts`), and keep the splash screen up until they are loaded. The files are Latin only; Chinese, Japanese and Korean titles fall back to the platform font. The full families (Mochiy Pop One, M PLUS Rounded 1c) are on Google Fonts if you want those scripts in the same faces, at several megabytes per weight.
 
-Then make `src/components/ui/text.tsx` the only place sizes are set:
+Then make `src/shared/ui/atoms/text.tsx` the only place sizes are set:
 
 | Variant | Classes |
 | --- | --- |
@@ -168,13 +168,13 @@ Then make `src/components/ui/text.tsx` the only place sizes are set:
 
 The display variants keep the face's natural line height (1.43) on purpose. React Native on Android cuts off whatever rises above the line box, and this face's tall letters and accents rise far; do not tighten them. Numerals under 24px always take a `sans` variant: the display face's 9 reads as a q at small sizes.
 
-## 4. src/lib/theme.ts
+## 4. src/shared/lib/theme.ts
 
 Mirror the new values in `palette`: `bg`, `card`, `cardAlt` (`muted`), `border`, `text`, `muted`, `danger`, `success`, `overlay`; rename `accent` to `seal` and `accentText` to `sealText`; add `tone`, `keyline` and `ink` (`primary`). Spinners that took `c.accent` become the Loader and take the text colour.
 
 ## 5. Two helpers
 
-**Icons.** The app stops importing `lucide-react-native`. Copy `icons.json` from the Icons group of this system to `src/components/ui/icons.json` (one path per icon, on a 24 unit grid) and replace `src/components/ui/icon.tsx` with the file below. It keeps the shape of the one it replaces, with the same `cssInterop` mapping, so `text-*` and `size-*` classes go on working.
+**Icons.** The app stops importing `lucide-react-native`. Copy `icons.json` from the Icons group of this system to `src/shared/ui/atoms/icons.json` (one path per icon, on a 24 unit grid) and replace `src/shared/ui/atoms/icon.tsx` with the file below. It keeps the shape of the one it replaces, with the same `cssInterop` mapping, so `text-*` and `size-*` classes go on working.
 
 ```tsx
 import { cssInterop } from 'nativewind';
@@ -281,7 +281,7 @@ export function Tone({ level = 1, color }: { level?: 1 | 2 | 3; color: string })
 }
 ```
 
-The fade under a banner is the same idea with the dots of `assets/Tones/tone-fade.svg`: an 8 by 64 cell whose dots grow downward, filled with the page colour, replacing `src/components/ui/fade.tsx`.
+The fade under a banner is the same idea with the dots of `assets/Tones/tone-fade.svg`: an 8 by 64 cell whose dots grow downward, filled with the page colour, replacing `src/shared/ui/fade.tsx`.
 
 ## 6. app.json and assets/images
 

@@ -11,25 +11,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BookTile } from '@/components/books/BookTile';
-import { PullToRefresh } from '@/components/PullToRefresh';
-import { SeriesTile } from '@/components/SeriesCard';
-import { Empty, ErrorView, Loading } from '@/components/states';
-import { Balloon, useToast } from '@/components/ui/balloon';
-import { IconButton } from '@/components/ui/button';
-import { SealMark } from '@/components/ui/seal';
-import { Text } from '@/components/ui/text';
-import type { BookCard, SeriesCard } from '@/lib/api';
-import { arrivedLine, moreList, releasedLine } from '@/lib/home';
-import { cardKey, withInLibrary, type LibraryCard } from '@/lib/library';
-import { MORE_KINDS, type MoreKind } from '@/lib/links';
-import { useMe } from '@/lib/me';
-import { useMiniPlayerSpace } from '@/lib/playing';
-import { useSession } from '@/lib/session';
-import { useShelf } from '@/lib/shelf';
-import { useShelfGrid } from '@/lib/useShelfGrid';
-import { useApi } from '@/lib/useApi';
-import { N_, t, translatedMap } from '@/lib/i18n';
+import { BookTile } from '@/domains/books/components/BookTile';
+import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
+import { SeriesTile } from '@/domains/series/components/SeriesCard';
+import { Empty, ErrorView, Loading } from '@/shared/ui/organisms/states';
+import { Balloon, useToast } from '@/shared/ui/molecules/balloon';
+import { IconButton } from '@/shared/ui/molecules/button';
+import { SealMark } from '@/shared/ui/atoms/seal';
+import { Text } from '@/shared/ui/atoms/text';
+import type { BookCard } from '@/domains/books/model/types';
+import type { SeriesCard } from '@/domains/series/model/types';
+import { arrivedLine, moreList, releasedLine } from '@/domains/home/model/home';
+import { cardKey, withInLibrary, type LibraryCard } from '@/domains/library/model/library';
+import { MORE_KINDS, type MoreKind } from '@/domains/library/model/links';
+import { useMe } from '@/shared/session/me';
+import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
+import { useSession } from '@/shared/session/session';
+import { useShelf } from '@/domains/library/hooks/shelf';
+import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
+import { useApi } from '@/shared/api/useApi';
+import { N_, t, translatedMap } from '@/shared/i18n/i18n';
 
 /** `needs`: which lists the page is made of. `when`: what is new about a cover, under it (the pages in order of time). */
 const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = translatedMap({

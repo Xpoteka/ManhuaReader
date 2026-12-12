@@ -5,8 +5,8 @@
 import { Slot, Stack } from 'expo-router';
 import { View } from 'react-native';
 
-import { SettingsMenu, useWideSettings } from '@/components/SettingsNav';
-import { useColors } from '@/lib/theme';
+import { SettingsMenu, useWideSettings } from '@/domains/settings/components/SettingsNav';
+import { useColors } from '@/shared/lib/theme';
 
 export default function SettingsLayout() {
   const wide = useWideSettings();

@@ -1,7 +1,7 @@
-import { LibrarySettings } from '@/components/AdminSettings';
-import { AdultCheckSettings } from '@/components/SecuritySettings';
-import { SettingsPage } from '@/components/SettingsNav';
-import { t } from '@/lib/i18n';
+import { LibrarySettings } from '@/domains/settings/components/AdminSettings';
+import { AdultCheckSettings } from '@/domains/account/components/SecuritySettings';
+import { SettingsPage } from '@/domains/settings/components/SettingsNav';
+import { t } from '@/shared/i18n/i18n';
 
 export default function AdminLibraryPage() {
   return (

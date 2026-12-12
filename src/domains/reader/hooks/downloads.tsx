@@ -1,0 +1,155 @@
+/** Offline downloads queue (Android and iOS): one chapter at a time, progress for the UI. */
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+
+import type { Client } from '@/shared/api/client';
+import { downloadChapter, loadIndex, offlineSupported, removeChapter } from '../services/offline';
+import type { OfflineIndex } from '../model/offline-types';
+import { usePrefs } from '@/domains/settings/hooks/prefs';
+import { loadRaw, save } from '@/shared/lib/store';
+
+/** When each saved chapter was finished (ms), for "Tidy up after reading". */
+const FINISHED_KEY = 'manhuareader.finishedOffline';
+export const TIDY_AFTER_MS = 7 * 86_400_000;
+
+/** Saved chapters that were finished more than a week ago. Pure, unit tested. */
+export function chaptersToTidy(index: OfflineIndex, finished: Record<string, number>, now = Date.now()): number[] {
+  return Object.keys(index)
+    .filter((id) => finished[id] !== undefined && now - finished[id] >= TIDY_AFTER_MS)
+    .map(Number);
+}
+
+export type QueueItem = { chapterId: number; label: string; seriesTitle: string };
+export type Active = QueueItem & { done: number; total: number };
+
+type DownloadsValue = {
+  supported: boolean;
+  index: OfflineIndex;
+  queue: QueueItem[];
+  active: Active | null;
+  error: string | null;
+  enqueue: (client: Client, items: QueueItem[]) => void;
+  remove: (chapterIds: number[]) => Promise<void>;
+  cancelAll: () => void;
+  isOffline: (chapterId: number) => boolean;
+  /** The reader finished a chapter: remembered for "Tidy up after reading". */
+  markFinished: (chapterId: number) => void;
+  stateOf: (chapterId: number) => 'none' | 'queued' | 'downloading' | 'done';
+};
+
+const DownloadsContext = createContext<DownloadsValue | null>(null);
+
+export function DownloadsProvider({ children }: { children: ReactNode }) {
+  const [index, setIndex] = useState<OfflineIndex>({});
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [active, setActive] = useState<Active | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const clientRef = useRef<Client | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const { prefs } = usePrefs();
+
+  useEffect(() => {
+    void loadIndex().then(setIndex);
+  }, []);
+
+  // Tidy up after reading: on start and whenever the list changes, chapters finished a week ago leave.
+  useEffect(() => {
+    if (!prefs.tidyUp || !offlineSupported || !Object.keys(index).length) return;
+    void (async () => {
+      const finished = await loadRaw<Record<string, number>>(FINISHED_KEY, {});
+      const old = chaptersToTidy(index, finished);
+      if (!old.length) return;
+      for (const id of old) {
+        await removeChapter(id);
+        delete finished[String(id)];
+      }
+      await save(FINISHED_KEY, finished);
+      setIndex(await loadIndex());
+    })();
+  }, [prefs.tidyUp, index]);
+
+  const markFinished = useCallback((chapterId: number) => {
+    void (async () => {
+      const finished = await loadRaw<Record<string, number>>(FINISHED_KEY, {});
+      if (finished[String(chapterId)]) return;
+      finished[String(chapterId)] = Date.now();
+      await save(FINISHED_KEY, finished);
+    })();
+  }, []);
+
+  // Work through the queue one chapter at a time.
+  useEffect(() => {
+    if (active || queue.length === 0 || !clientRef.current) return;
+    const item = queue[0];
+    const client = clientRef.current;
+    const abort = new AbortController();
+    abortRef.current = abort;
+    setActive({ ...item, done: 0, total: 0 });
+    (async () => {
+      try {
+        // every screen that shows what is saved draws again on a change here: the bar moves at most 4 times a second (1.11.0)
+        let shown = 0;
+        await downloadChapter(
+          client,
+          item.chapterId,
+          (done, total) => {
+            const now = Date.now();
+            if (done < total && now - shown < 250) return;
+            shown = now;
+            setActive({ ...item, done, total });
+          },
+          abort.signal,
+        );
+        setError(null);
+      } catch (e) {
+        if (!abort.signal.aborted) setError(`${item.seriesTitle} ${item.label}: ${(e as Error).message}`);
+      } finally {
+        setIndex(await loadIndex());
+        setQueue((q) => q.filter((x) => x.chapterId !== item.chapterId));
+        setActive(null);
+      }
+    })();
+  }, [queue, active]);
+
+  const enqueue = useCallback((client: Client, items: QueueItem[]) => {
+    clientRef.current = client;
+    setQueue((q) => {
+      const have = new Set(q.map((x) => x.chapterId));
+      return [...q, ...items.filter((x) => !have.has(x.chapterId))];
+    });
+  }, []);
+
+  const remove = useCallback(async (ids: number[]) => {
+    for (const id of ids) await removeChapter(id);
+    setIndex(await loadIndex());
+  }, []);
+
+  const cancelAll = useCallback(() => {
+    abortRef.current?.abort();
+    setQueue([]);
+  }, []);
+
+  const isOffline = useCallback((id: number) => Boolean(index[String(id)]), [index]);
+
+  const stateOf = useCallback(
+    (id: number) => {
+      if (active?.chapterId === id) return 'downloading' as const;
+      if (index[String(id)]) return 'done' as const;
+      if (queue.some((x) => x.chapterId === id)) return 'queued' as const;
+      return 'none' as const;
+    },
+    [active, index, queue],
+  );
+
+  const value = useMemo(
+    () => ({ supported: offlineSupported, index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished }),
+    [index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished],
+  );
+  return <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>;
+}
+
+export function useDownloads(): DownloadsValue {
+  const v = useContext(DownloadsContext);
+  if (!v) throw new Error('useDownloads outside DownloadsProvider');
+  return v;
+}

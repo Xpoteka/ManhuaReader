@@ -1,7 +1,7 @@
 /** Settings: the menu on phones; on wide screens (menu at the left) the Account page. */
 import { Redirect, useLocalSearchParams } from 'expo-router';
 
-import { SettingsMenu, useWideSettings } from '@/components/SettingsNav';
+import { SettingsMenu, useWideSettings } from '@/domains/settings/components/SettingsNav';
 
 import AccountPage from './account';
 

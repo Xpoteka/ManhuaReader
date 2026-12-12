@@ -1,6 +1,6 @@
-import { ListsSettings } from '@/components/ListsSettings';
-import { SettingsPage } from '@/components/SettingsNav';
-import { t } from '@/lib/i18n';
+import { ListsSettings } from '@/domains/lists/components/ListsSettings';
+import { SettingsPage } from '@/domains/settings/components/SettingsNav';
+import { t } from '@/shared/i18n/i18n';
 
 export default function ListsPage() {
   return (

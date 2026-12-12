@@ -9,21 +9,21 @@ import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { MiniPlayer } from '@/components/books/MiniPlayer';
-import { DeviceSheetProvider } from '@/components/DeviceSheet';
-import { LanguageCover } from '@/components/LanguageCover';
-import { ToastProvider } from '@/components/Toast';
-import { setPictureQuality, startConnection } from '@/lib/connection';
-import { DownloadsProvider } from '@/lib/downloads';
-import { useKeepOnDevice } from '@/lib/keep';
-import { LanguageProvider, useAccountLanguage, useLanguage, useReturnAfterLanguage } from '@/lib/language';
-import { MeProvider } from '@/lib/me';
-import { startPictureCache } from '@/lib/pictureCache';
-import { PlayerProvider } from '@/lib/player';
-import { PrefsProvider, usePrefs } from '@/lib/prefs';
-import { SessionProvider, useSession } from '@/lib/session';
-import { useColors, useSyncColorScheme } from '@/lib/theme';
-import { t } from '@/lib/i18n';
+import { MiniPlayer } from '@/domains/books/components/MiniPlayer';
+import { DeviceSheetProvider } from '@/domains/reader/components/DeviceSheet';
+import { LanguageCover } from '@/domains/shell/components/LanguageCover';
+import { ToastProvider } from '@/domains/shell/components/Toast';
+import { setPictureQuality, startConnection } from '@/shared/lib/connection';
+import { DownloadsProvider } from '@/domains/reader/hooks/downloads';
+import { useKeepOnDevice } from '@/domains/reader/services/keep';
+import { LanguageProvider, useAccountLanguage, useLanguage, useReturnAfterLanguage } from '@/shared/i18n/language';
+import { MeProvider } from '@/shared/session/me';
+import { startPictureCache } from '@/domains/reader/services/pictureCache';
+import { PlayerProvider } from '@/domains/books/hooks/player';
+import { PrefsProvider, usePrefs } from '@/domains/settings/hooks/prefs';
+import { SessionProvider, useSession } from '@/shared/session/session';
+import { useColors, useSyncColorScheme } from '@/shared/lib/theme';
+import { t } from '@/shared/i18n/i18n';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 // pictures kept on the phone have a ceiling, and the connection decides how heavy they are (1.25.0)

@@ -5,7 +5,7 @@
 import { Redirect, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 
-import { libraryHref } from '@/lib/links';
+import { libraryHref } from '@/domains/library/model/links';
 
 export default function Search() {
   const { q } = useLocalSearchParams<{ q?: string }>();

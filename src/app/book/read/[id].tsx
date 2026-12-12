@@ -9,21 +9,21 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import EpubView, { type EpubPlace, type TocItem } from '@/components/books/EpubView';
-import PdfView, { type PdfPlace } from '@/components/books/PdfView';
-import { SheetFrame, SheetScroll } from '@/components/Sheet';
-import { ErrorView, Loading } from '@/components/states';
-import { Button, IconButton } from '@/components/ui/button';
-import { Progress } from '@/components/ui/misc';
-import { Segmented } from '@/components/ui/segmented';
-import { Text } from '@/components/ui/text';
-import type { BookPosition } from '@/lib/api';
-import { useReportReaderBars } from '@/lib/playing';
-import { type BookTheme, usePrefs } from '@/lib/prefs';
-import { useSession } from '@/lib/session';
-import { useApi } from '@/lib/useApi';
-import { cn } from '@/lib/utils';
-import { t } from '@/lib/i18n';
+import EpubView, { type EpubPlace, type TocItem } from '@/domains/books/components/EpubView';
+import PdfView, { type PdfPlace } from '@/domains/books/components/PdfView';
+import { SheetFrame, SheetScroll } from '@/shared/ui/organisms/sheet/Sheet';
+import { ErrorView, Loading } from '@/shared/ui/organisms/states';
+import { Button, IconButton } from '@/shared/ui/molecules/button';
+import { Progress } from '@/shared/ui/atoms/misc';
+import { Segmented } from '@/shared/ui/molecules/segmented';
+import { Text } from '@/shared/ui/atoms/text';
+import type { BookPosition } from '@/domains/books/model/types';
+import { useReportReaderBars } from '@/domains/books/hooks/playing';
+import { type BookTheme, usePrefs } from '@/domains/settings/hooks/prefs';
+import { useSession } from '@/shared/session/session';
+import { useApi } from '@/shared/api/useApi';
+import { cn } from '@/shared/lib/utils';
+import { t } from '@/shared/i18n/i18n';
 
 const CHROME: Record<BookTheme, { bg: string; fg: string }> = {
   paper: { bg: '#fbfaf6', fg: '#1a1817' },

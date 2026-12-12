@@ -1,6 +1,6 @@
-import { ScraperSettings } from '@/components/AdminSettings';
-import { SettingsPage } from '@/components/SettingsNav';
-import { t } from '@/lib/i18n';
+import { ScraperSettings } from '@/domains/settings/components/AdminSettings';
+import { SettingsPage } from '@/domains/settings/components/SettingsNav';
+import { t } from '@/shared/i18n/i18n';
 
 export default function AdminScraperPage() {
   return (

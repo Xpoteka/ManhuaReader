@@ -1,0 +1,44 @@
+/** The settings domain's data as the ManhuaReader server sends it (moved from src/shared/api/client.ts). */
+import type { LibraryFolder } from '@/domains/library/model/types';
+import type { ListService, ListSiteSettings } from '@/domains/lists/model/types';
+
+/** Server settings (admins). The API key itself is never sent back. */
+export type ServerSettings = {
+  scraper_url: string;
+  scraper_api_key_set: boolean;
+  scraper_api_key_hint: string | null;
+  show_adult_default: boolean;
+  /** Metadata from AniList, MangaUpdates and MangaDex is looked up (1.0.0). */
+  metadata?: boolean;
+  libraries?: LibraryFolder[];
+  /** What to paste into ManhuaScraper's Settings, Reader apps, so new chapters show up at once. */
+  library_hook?: { url: string; secret: string };
+  /** The address readers open ManhuaReader at, for the list sites' way back ('' = the one in use). */
+  public_url?: string;
+  lists?: Record<ListService, ListSiteSettings>;
+  /** Chaptarr, optional (1.6.0); the key itself is never sent back. */
+  chaptarr_url?: string;
+  chaptarr_api_key_set?: boolean;
+  chaptarr_api_key_hint?: string | null;
+  /** Admin pages from outside the home network: with two-step sign-in, or never (1.5.0). */
+  admin_remote?: 'two_factor' | 'never';
+  /** Folders libraries may be in ([] = anywhere) (1.5.0). */
+  library_roots?: string[];
+};
+
+export type SettingsUpdate = {
+  scraper_url?: string;
+  scraper_api_key?: string;
+  show_adult_default?: boolean;
+  metadata?: boolean;
+  public_url?: string;
+  admin_remote?: 'two_factor' | 'never';
+  anilist_client_id?: string;
+  anilist_client_secret?: string;
+  anilist_redirect_url?: string;
+  mal_client_id?: string;
+  mal_client_secret?: string;
+  mal_redirect_url?: string;
+  chaptarr_url?: string;
+  chaptarr_api_key?: string;
+};
