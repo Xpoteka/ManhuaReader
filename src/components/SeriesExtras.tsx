@@ -62,7 +62,7 @@ function TagLink({ name, children, label }: { name: string; children: ReactNode;
     <Pressable
       testID={`tag-${name}`}
       role="link"
-      accessibilityLabel={label ?? t('Everything tagged {name}', { name })}
+      accessibilityLabel={label ?? t('Everything tagged {name}', { name: t(name) })}
       onPress={() => openTag(name)}
       className={cn('rounded-sm active:opacity-60', Platform.select({ web: 'cursor-pointer hover:opacity-70' }))}>
       {children}
@@ -79,14 +79,14 @@ export function Tags({ tags, genres }: { tags?: Tag[]; genres: string[] }) {
     <View className="flex-row flex-wrap items-center gap-1.5" testID="tags">
       {(shown.length ? [] : genres).map((g) => (
         <TagLink key={g} name={g}>
-          <Badge label={g} />
+          <Badge label={t(g)} />
         </TagLink>
       ))}
-      {shown.map((t) => (
-        <TagLink key={t.name} name={t.name}>
-          <Badge variant={t.spoiler ? 'destructive' : 'outline'}>
-            <Text>{t.name}</Text>
-            {t.rank != null ? <Text className="font-sans text-muted-foreground">{t.rank}%</Text> : null}
+      {shown.map((tag) => (
+        <TagLink key={tag.name} name={tag.name}>
+          <Badge variant={tag.spoiler ? 'destructive' : 'outline'}>
+            <Text>{t(tag.name)}</Text>
+            {tag.rank != null ? <Text className="font-sans text-muted-foreground">{tag.rank}%</Text> : null}
           </Badge>
         </TagLink>
       ))}

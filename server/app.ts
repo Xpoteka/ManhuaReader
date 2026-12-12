@@ -1396,7 +1396,7 @@ export function createApp(opts: AppOptions) {
     const hide = hides(ctx.user);
     const progress = progressMap(db, ctx.user.id, [id]);
     const shelf = shelfIds(db, ctx.user.id);
-    const d = metadata.detail(id);
+    const d = metadata.detail(id, requestLanguage(ctx.req));
     const adultIds = new Set(
       library
         .allSeries()

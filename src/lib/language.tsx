@@ -3,14 +3,16 @@
  * goes with their account (GET/PUT /api/me `language`) and is kept on the device too, so the app opens in
  * it before it has signed in.
  *
- * Choosing another language draws the whole app again from the start (a new `key`), so every `t()` runs
- * again, also in memoised parts; the page that was open is opened again (see `useReturnAfterLanguage`).
+ * Choosing another language draws the screens again from the start (a new `key` in the root layout), so every
+ * `t()` runs again, also in parts the React Compiler memoised. That happens under a cover that fades in and
+ * out (LanguageCover), so nobody sees the screens being rebuilt, and the page that was open is opened again
+ * (`useReturnAfterLanguage`). The providers (session, account, player, downloads) stay: a book keeps playing.
  */
 import { getLocales } from 'expo-localization';
 import { router, useRootNavigationState, type Href } from 'expo-router';
-import { createContext, Fragment, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { isLanguage, pickLanguage, setLanguage } from './i18n';
+import { isLanguage, language as currentLanguage, pickLanguage, setLanguage } from './i18n';
 import { useMe } from './me';
 import { loadRaw, save } from './store';
 
@@ -38,7 +40,13 @@ type LanguageValue = {
   language: string;
   /** Switches the app (and keeps the choice on this device). The caller tells the server first. */
   choose: (choice: LanguageChoice) => void;
+  /** The cover over the app during a switch (see LanguageCover). */
+  cover: Cover;
+  covered: () => void;
+  drawn: () => void;
+  uncovered: () => void;
 };
+type Cover = 'off' | 'in' | 'out';
 
 const LanguageContext = createContext<LanguageValue | null>(null);
 
@@ -53,6 +61,9 @@ function takePage(): string | null {
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const [choice, setChoice] = useState<LanguageChoice | null>(null);
+  // a switch: the cover fades in, the app is drawn again under it, then the cover fades out
+  const [cover, setCover] = useState<Cover>('off');
+  const [next, setNext] = useState<LanguageChoice | null>(null);
 
   useEffect(() => {
     void loadRaw<LanguageChoice>(KEY, AUTO).then((c) => {
@@ -62,24 +73,35 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const choose = useCallback((next: LanguageChoice) => {
-    setChoice((old) => {
-      if (old === next) return old;
-      void save(KEY, next);
-      setLanguage(resolve(next));
-      return next;
-    });
+  const choose = useCallback((c: LanguageChoice) => {
+    setNext(c);
+    void save(KEY, c);
+    setCover('in');
   }, []);
+  // the cover is up: switch now (everything below the cover is drawn again)
+  const covered = useCallback(() => {
+    setNext(null);
+    if (next === null) return setCover('out');
+    const same = resolve(next) === currentLanguage();
+    setLanguage(resolve(next));
+    setChoice(next);
+    // the same language (say "auto" on a device in the language chosen before): nothing to draw again
+    if (same) {
+      takePage();
+      setCover('out');
+    }
+  }, [next]);
+  const drawn = useCallback(() => setCover((v) => (v === 'in' ? 'out' : v)), []);
+  const uncovered = useCallback(() => setCover('off'), []);
 
   const language = choice === null ? null : resolve(choice);
-  const value = useMemo(() => (choice === null || language === null ? null : { choice, language, choose }), [choice, language, choose]);
+  const value = useMemo(
+    () => (choice === null || language === null ? null : { choice, language, choose, cover, covered, drawn, uncovered }),
+    [choice, language, choose, cover, covered, drawn, uncovered],
+  );
   // the splash screen stays up until the language is known (a few milliseconds)
   if (!value) return null;
-  return (
-    <LanguageContext.Provider value={value}>
-      <Fragment key={value.language}>{children}</Fragment>
-    </LanguageContext.Provider>
-  );
+  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
 export function useLanguage(): LanguageValue {
@@ -111,12 +133,16 @@ export function rememberPage(path: string): void {
 /** After a language change, opens the page that was open (the app starts again on Home). */
 export function useReturnAfterLanguage(ready: boolean): void {
   const navReady = !!useRootNavigationState()?.key;
+  const { drawn } = useLanguage();
   const done = useRef(false);
   useEffect(() => {
     if (!ready || !navReady || done.current) return;
     done.current = true;
     const to = takePage();
-    // a moment later: the navigator has to finish its first page before it takes another
-    if (to) setTimeout(() => router.replace(to as Href), 0);
-  }, [ready, navReady]);
+    // a moment later: the navigator has to finish its first page before it takes another; then the cover goes
+    setTimeout(() => {
+      if (to) router.replace(to as Href);
+      requestAnimationFrame(() => requestAnimationFrame(drawn));
+    }, 0);
+  }, [ready, navReady, drawn]);
 }
