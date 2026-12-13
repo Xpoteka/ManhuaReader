@@ -12,6 +12,7 @@ import { getLocales } from 'expo-localization';
 import { router, useRootNavigationState, type Href } from 'expo-router';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
+import { type Cover, coverWhenCovered, coverWhenDrawn } from './cover';
 import { isLanguage, language as currentLanguage, pickLanguage, setLanguage } from './i18n';
 import { useMe } from '@/shared/session/me';
 import { loadRaw, save } from '@/shared/lib/store';
@@ -46,7 +47,7 @@ type LanguageValue = {
   drawn: () => void;
   uncovered: () => void;
 };
-type Cover = 'off' | 'in' | 'out';
+
 
 const LanguageContext = createContext<LanguageValue | null>(null);
 
@@ -86,12 +87,10 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     setLanguage(resolve(next));
     setChoice(next);
     // the same language (say "auto" on a device in the language chosen before): nothing to draw again
-    if (same) {
-      takePage();
-      setCover('out');
-    }
+    if (same) takePage();
+    setCover(coverWhenCovered(!same));
   }, [next]);
-  const drawn = useCallback(() => setCover((v) => (v === 'in' ? 'out' : v)), []);
+  const drawn = useCallback(() => setCover(coverWhenDrawn), []);
   const uncovered = useCallback(() => setCover('off'), []);
 
   const language = choice === null ? null : resolve(choice);
