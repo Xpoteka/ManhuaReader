@@ -14,10 +14,35 @@ export const MINI_PLAYER_HEIGHT = 64;
 const CORNER = 16;
 
 export const PlayingBookContext = createContext<BookDetail | null>(null);
+export const PlayingChapterContext = createContext<number>(-1);
+
+export type PlayerActions = {
+  play: (book: BookDetail, at?: number) => void;
+  toggle: () => void;
+  seek: (time: number) => void;
+  skip: (seconds: number) => void;
+  setRate: (rate: number) => void;
+  setSleep: (minutes: number | 'chapter' | null) => void;
+  close: () => void;
+};
+
+export const PlayerActionsContext = createContext<PlayerActions | null>(null);
 
 /** The audiobook in the player (playing or paused), or null. Changes only when a book starts or is closed. */
 export function usePlayingBook(): BookDetail | null {
   return useContext(PlayingBookContext);
+}
+
+/** The chapter index currently playing (-1 when none). Changes only on chapter boundaries, never every 500ms. */
+export function usePlayingChapter(): number {
+  return useContext(PlayingChapterContext);
+}
+
+/** Stable playback controls; never re-renders on 500ms position ticks. */
+export function usePlayerActions(): PlayerActions {
+  const v = useContext(PlayerActionsContext);
+  if (!v) throw new Error('usePlayerActions outside PlayerProvider');
+  return v;
 }
 
 /** Room to add at the bottom of a phone screen's page so its end can scroll out from under the mini player. */

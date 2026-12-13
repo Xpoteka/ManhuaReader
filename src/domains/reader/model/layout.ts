@@ -88,6 +88,16 @@ export function endOf(items: StripItem[], seg: number): number {
   return items.findIndex((it) => it.seg === seg && it.kind === 'end');
 }
 
+/** End item index for every segment in a single O(N) pass, avoiding O(segs * items) scans on scroll. */
+export function segEndsOf(items: StripItem[], count: number): number[] {
+  const out = new Array<number>(count).fill(-1);
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind === 'end' && it.seg < count) out[it.seg] = i;
+  }
+  return out;
+}
+
 /**
  * A place in the strip: the item at the top of the screen and how far into it (0 to 1). Saved as the
  * chapter's page and offset, so the same line of the same page is at the top when the chapter opens again.

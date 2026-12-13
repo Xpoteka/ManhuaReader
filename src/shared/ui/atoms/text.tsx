@@ -34,6 +34,33 @@ const textVariants = cva(cn('text-foreground', Platform.select({ web: 'select-te
 type TextVariantProps = VariantProps<typeof textVariants>;
 export type TextVariant = NonNullable<TextVariantProps['variant']>;
 
+// Precompute every variant's static class string once at module load so the common <Text variant="..." />
+// hot path avoids invoking cva() + tailwind-merge on every render of every tile and chapter row.
+const VARIANT_CLASS: Record<TextVariant, string> = {
+  display: cn(textVariants({ variant: 'display' })),
+  'title-xl': cn(textVariants({ variant: 'title-xl' })),
+  title: cn(textVariants({ variant: 'title' })),
+  heading: cn(textVariants({ variant: 'heading' })),
+  subheading: cn(textVariants({ variant: 'subheading' })),
+  body: cn(textVariants({ variant: 'body' })),
+  ui: cn(textVariants({ variant: 'ui' })),
+  'ui-strong': cn(textVariants({ variant: 'ui-strong' })),
+  muted: cn(textVariants({ variant: 'muted' })),
+  caption: cn(textVariants({ variant: 'caption' })),
+  'caption-strong': cn(textVariants({ variant: 'caption-strong' })),
+  stamp: cn(textVariants({ variant: 'stamp' })),
+  nombre: cn(textVariants({ variant: 'nombre' })),
+};
+
+/** Resolves final Tailwind classes for Text while skipping tailwind-merge on the unstyled fast path. */
+export function resolveTextClass(variant: TextVariant | null | undefined, textClass: string | undefined, className: string | undefined): string {
+  if (!textClass) {
+    const base = VARIANT_CLASS[variant ?? 'body'];
+    return className ? cn(base, className) : base;
+  }
+  return cn(VARIANT_CLASS.body, textClass, variant ? VARIANT_CLASS[variant] : undefined, className);
+}
+
 const ROLE: Partial<Record<TextVariant, Role>> = { display: 'heading', 'title-xl': 'heading', title: 'heading', heading: 'heading' };
 const ARIA_LEVEL: Partial<Record<TextVariant, string>> = { display: '1', 'title-xl': '1', title: '1', heading: '2' };
 
@@ -51,7 +78,7 @@ export function Text({
   // Body by default; a parent's classes (a Button's label) come next, and an explicit variant wins over them.
   return (
     <Component
-      className={cn(textVariants({ variant: 'body' }), textClass, variant && textVariants({ variant }), className)}
+      className={resolveTextClass(variant, textClass, className)}
       role={variant ? ROLE[variant] : undefined}
       aria-level={variant ? ARIA_LEVEL[variant] : undefined}
       {...props}

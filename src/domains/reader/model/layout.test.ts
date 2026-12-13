@@ -15,6 +15,7 @@ import {
   placeIn,
   readerWindow,
   scrollFor,
+  segEndsOf,
   startPage,
   startPlace,
   stripItems,
@@ -54,6 +55,7 @@ test('the strip: pages of each chapter, each followed by its end', () => {
   expect(itemOf(items, 0, 5)).toBe(0); // no such page: the chapter's start
   expect(endOf(items, 0)).toBe(2);
   expect(endOf(items, 1)).toBe(4);
+  expect(segEndsOf(items, 2)).toEqual([2, 4]);
 });
 
 test('long pages scroll inside a page in paged mode, ordinary ones fit', () => {

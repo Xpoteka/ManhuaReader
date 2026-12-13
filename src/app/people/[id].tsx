@@ -48,10 +48,11 @@ const open = (url: string | null) => {
 /** A work's picture from elsewhere (an API path), on the blank cover while it loads. */
 const WorkImage = memo(function WorkImage({ path, title, seed, width }: { path: string | null; title: string; seed: number; width: number }) {
   const [gone, onGone] = useGone(path);
+  const showImage = Boolean(path && !gone);
   return (
     <View className="aspect-[2/3] w-full overflow-hidden rounded-sm border-rule border-keyline">
-      <BlankCover seriesId={seed} title={title} small />
-      {path && !gone ? <Picture path={path} width={width} onGone={onGone} /> : null}
+      <BlankCover seriesId={seed} title={title} small plain={showImage} />
+      {showImage ? <Picture path={path!} width={width} onGone={onGone} /> : null}
     </View>
   );
 });

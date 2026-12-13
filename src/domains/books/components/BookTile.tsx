@@ -75,6 +75,9 @@ export const BookCover = memo(function BookCover({
           source={{ uri, cacheKey: `${client?.server}${b.cover}` }}
           style={even && b.kind === 'audiobook' ? { position: 'absolute', left: 0, right: 0, bottom: 0, aspectRatio: 1 } : StyleSheet.absoluteFill}
           contentFit="cover"
+          cachePolicy="memory-disk"
+          recyclingKey={uri}
+          decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
           transition={150}
           onError={() => setFailed(true)}
         />

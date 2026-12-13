@@ -113,9 +113,19 @@ export function useLite(): boolean {
  * `end` when it is there (only those from the network count).
  */
 const loading = new Map<string, { at: number; bytes: number }>();
+const MAX_TRACKED = 64;
+const STALE_MS = 60_000;
+
+function pruneStale(now: number) {
+  if (loading.size < MAX_TRACKED) return;
+  for (const [k, v] of loading) if (now - v.at > STALE_MS) loading.delete(k);
+}
+
 export const meter = {
   start(key: string) {
-    loading.set(key, { at: Date.now(), bytes: 0 });
+    const now = Date.now();
+    pruneStale(now);
+    loading.set(key, { at: now, bytes: 0 });
   },
   progress(key: string, total: number) {
     const l = loading.get(key);
@@ -125,6 +135,14 @@ export const meter = {
     const l = loading.get(key);
     loading.delete(key);
     if (l && cacheType === 'none') sample(l.bytes, Date.now() - l.at);
+  },
+  /** Drops an in-flight entry when a load errors or its view unmounts so the map never leaks. */
+  cancel(key: string) {
+    loading.delete(key);
+  },
+  /** For tests. */
+  size() {
+    return loading.size;
   },
 };
 

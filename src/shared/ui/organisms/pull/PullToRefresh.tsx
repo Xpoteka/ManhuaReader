@@ -11,7 +11,7 @@
  * Android keeps its own spinner (its lists don't go past their top, so there is nothing to measure), moved
  * down from under the status bar the same way.
  */
-import { cloneElement, type ComponentRef, type ComponentType, type ReactElement, useRef, useState } from 'react';
+import { cloneElement, type ComponentRef, type ComponentType, type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 import { type NativeScrollEvent, type NativeSyntheticEvent, Platform, RefreshControl, type ScrollViewProps, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -34,9 +34,18 @@ export function PullToRefresh({ refreshing, onRefresh, children }: Props) {
   const ref = useRef<ComponentRef<typeof View>>(null);
   const mark = useRef<RefreshMarkHandle>(null);
   const dragging = useRef(false);
+  const measured = useRef(false);
   const [top, setTop] = useState(0);
   // where the list starts on the screen: under a bar of its own, or at the very top behind the status bar
-  const measure = () => ref.current?.measureInWindow((_x, y) => setTop(markTop(insets.top, y)));
+  const measure = useCallback(() => {
+    ref.current?.measureInWindow((_x, y) => {
+      measured.current = true;
+      setTop(markTop(insets.top, y));
+    });
+  }, [insets.top]);
+  useEffect(() => {
+    measured.current = false;
+  }, [insets.top]);
   const list = children.props;
   // the list again, with the scroll handlers that watch for a pull (its own run too)
   const List = children.type as ComponentType<ScrollViewProps>;
@@ -55,7 +64,7 @@ export function PullToRefresh({ refreshing, onRefresh, children }: Props) {
 
   const onScrollBeginDrag = (e: ScrollEvent) => {
     dragging.current = true;
-    measure();
+    if (!measured.current) measure();
     list.onScrollBeginDrag?.(e);
   };
   const onScroll = (e: ScrollEvent) => {

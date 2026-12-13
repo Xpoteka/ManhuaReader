@@ -10,8 +10,8 @@
  * screen with a spinner). This view is only drawn again when its picture, size or place really change.
  */
 import { Image } from 'expo-image';
-import { memo } from 'react';
-import { StyleSheet } from 'react-native';
+import { memo, useEffect } from 'react';
+import { Platform, StyleSheet } from 'react-native';
 
 import { meter } from '@/shared/lib/connection';
 import { t } from '@/shared/i18n/i18n';
@@ -29,9 +29,13 @@ type Props = {
   testID?: string;
   /** The picture's own size once loaded, when the server didn't know it (stable callback). */
   onSize?: (key: string, w: number, h: number) => void;
+  /** Called once the picture has finished loading (stable callback). */
+  onLoaded?: (key: string) => void;
 };
 
-export const PageImage = memo(function PageImage({ itemKey, page, src, width, height, testID, onSize }: Props) {
+export const PageImage = memo(function PageImage({ itemKey, page, src, width, height, testID, onSize, onLoaded }: Props) {
+  useEffect(() => () => meter.cancel(itemKey), [itemKey]);
+
   return (
     <Image
       testID={testID}
@@ -40,14 +44,16 @@ export const PageImage = memo(function PageImage({ itemKey, page, src, width, he
       contentFit="contain"
       recyclingKey={itemKey}
       cachePolicy="disk"
+      decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
       transition={0}
       onLoadStart={() => meter.start(itemKey)}
       onProgress={(e) => meter.progress(itemKey, e.total)}
       onLoad={(e) => {
         meter.end(itemKey, e.cacheType);
+        onLoaded?.(itemKey);
         if (onSize && e.source.width && e.source.height) onSize(itemKey, e.source.width, e.source.height);
       }}
-      onError={() => meter.end(itemKey, undefined)}
+      onError={() => meter.cancel(itemKey)}
       accessibilityLabel={t('Page {n}', { n: page + 1 })}
     />
   );

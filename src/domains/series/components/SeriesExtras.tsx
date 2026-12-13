@@ -38,13 +38,16 @@ function ApiImage({ path, seed, width, className }: { path: string | null; seed:
   const { client } = useSession();
   const c = useColors();
   const [gone, onGone] = useGone(path);
+  const showImage = Boolean(path && client && !gone);
   return (
     <View className={cn('items-center justify-center overflow-hidden border-rule border-keyline', className)} style={{ backgroundColor: c.stock[stockFor(seed)] }}>
-      <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
-      {path && client && !gone ? (
-        <Picture path={path} width={width} onGone={onGone} />
+      {showImage ? (
+        <Picture path={path!} width={width} onGone={onGone} />
       ) : (
-        <Icon name="user" size={22} className="text-stock-foreground opacity-50" />
+        <>
+          <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
+          <Icon name="user" size={22} className="text-stock-foreground opacity-50" />
+        </>
       )}
     </View>
   );
@@ -184,10 +187,7 @@ export function Related({ relations }: { relations?: Relation[] }) {
             key={`${r.title}-${i}`}
             onPress={() => (r.series_id ? router.push(`/series/${r.series_id}`) : open(r.url))}
             className={cn('w-[100px] gap-1.5', Platform.select({ web: 'cursor-pointer' }))}>
-            <View className="aspect-[2/3] w-full overflow-hidden rounded-md border-rule border-keyline">
-              <BlankCover seriesId={i + (r.title?.length ?? 0)} title={r.title ?? undefined} />
-              {r.image ? <RelImage path={r.image} /> : null}
-            </View>
+            <RelatedThumb path={r.image} seed={i + (r.title?.length ?? 0)} title={r.title ?? undefined} />
             <View>
               <Text numberOfLines={2} variant="caption-strong">
                 {r.title}
@@ -204,10 +204,15 @@ export function Related({ relations }: { relations?: Relation[] }) {
   );
 }
 
-function RelImage({ path }: { path: string }) {
+function RelatedThumb({ path, seed, title }: { path: string | null; seed: number; title?: string }) {
   const [gone, onGone] = useGone(path);
-  if (gone) return null;
-  return <Picture path={path} width={100} onGone={onGone} />;
+  const showImage = Boolean(path && !gone);
+  return (
+    <View className="aspect-[2/3] w-full overflow-hidden rounded-md border-rule border-keyline">
+      <BlankCover seriesId={seed} title={title} plain={showImage} />
+      {showImage ? <Picture path={path!} width={100} onGone={onGone} /> : null}
+    </View>
+  );
 }
 
 export function Links({ links }: { links?: ExternalLink[] }) {

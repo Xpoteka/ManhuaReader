@@ -9,6 +9,7 @@
  */
 import { type PictureSize, sizedPath } from '@/shared/lib/pictures';
 import { language, t } from '@/shared/i18n/i18n';
+import { invalidate } from './cache';
 import type {
   AdultCheck,
   DeviceSession,
@@ -172,6 +173,9 @@ export class Client {
       throw new ApiError(t("Can't reach {server}. Check the address and your connection.", { server: this.server }), 0);
     }
     if (!res.ok) throw await errorOf(res);
+    const method = (init.method ?? 'GET').toUpperCase();
+    // Any mutation (except passive analytics) marks cached GET responses stale so the next screen focus refetches
+    if (method !== 'GET' && method !== 'HEAD' && !path.startsWith('/api/for-you/events')) invalidate(this);
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
@@ -628,6 +632,7 @@ export class Client {
   saveBookProgress(id: number, body: { position?: BookPosition | null; fraction: number; completed?: boolean }, keepalive = false): Promise<BookProgress> {
     if (keepalive) {
       // the page is closing: fetch must outlive it
+      invalidate(this);
       return this.fetchImpl(this.url(`/api/books/${id}/progress`), {
         method: 'PUT',
         headers: this.headers(true),

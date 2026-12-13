@@ -27,7 +27,7 @@ import type { BookCard } from '@/domains/books/model/types';
 import type { DiscoverEvent } from '@/domains/home/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
 import { dayLabel } from '@/shared/lib/dates';
-import { useDownloads } from '@/domains/reader/hooks/downloads';
+import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import {
   arrivedLine,
   continueItems,
@@ -53,6 +53,7 @@ import { cached, load as loadOnce } from '@/shared/api/cache';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
 
+const NO_BOOKS: BookCard[] = [];
 const isToday = (iso: string | null) => !!iso && dayLabel(iso) === t('Today');
 
 function HomeSkeleton({ wide }: { wide: boolean }) {
@@ -95,26 +96,34 @@ export default function Home() {
   const wide = width >= WIDE_SCREEN;
   const barSpace = useTabBarSpace();
   const { account, client } = useSession();
-  const downloads = useDownloads();
+  const downloads = useDownloadsIndex();
   const [search, setSearch] = useState('');
   const [banner, setBanner] = useState<{ series: number; url: string | null } | null>(null);
   const [mainW, setMainW] = useState(0);
   const { me, adultKey } = useMe();
   const hasBooks = !!(me?.books && me.books.ebooks + me.books.audiobooks > 0);
-  const { data, error, loading, refreshing, reload } = useApi(`home-${adultKey}-${hasBooks}`, async (api) => {
-    // Just released and New on the server are worked out from the library's cards (1.17.0): one cover for a
-    // series, so one big download doesn't fill a row by itself
-    const none: BookCard[] = [];
-    const [all, cont, mine, bookCont, books] = await Promise.all([
-      api.library('server'),
+  // Share the full library and books keys with Library & More so switching tabs never fetches or stores them twice.
+  const library = useApi(`library-${adultKey}`, (api) => api.library('server'));
+  const booksApi = useApi(`books-${adultKey}-${hasBooks}`, (api) =>
+    hasBooks ? api.books(undefined, 'server').catch(() => NO_BOOKS) : Promise.resolve(NO_BOOKS),
+  );
+  const feed = useApi(`home-feed-${adultKey}-${hasBooks}`, async (api) => {
+    const [cont, mine, bookCont] = await Promise.all([
       api.continueReading(12),
-      api.updates(40, 'mine'),
+      loadOnce(api, 'updates-mine-100', () => api.updates(100, 'mine')),
       // books (1.6.0) never stop Home from opening
-      hasBooks ? api.continueBooks(undefined, 20).catch(() => none) : none,
-      hasBooks ? api.books(undefined, 'server').catch(() => none) : none,
+      hasBooks ? api.continueBooks(undefined, 20).catch(() => NO_BOOKS) : Promise.resolve(NO_BOOKS),
     ]);
-    return { all, cont, mine, bookCont, books };
+    return { cont, mine, bookCont };
   });
+  const data = useMemo(
+    () => (library.data && feed.data ? { all: library.data, books: booksApi.data ?? NO_BOOKS, ...feed.data } : null),
+    [library.data, booksApi.data, feed.data],
+  );
+  const error = library.error ?? feed.error;
+  const loading = (library.loading || feed.loading) && !data;
+  const refreshing = library.refreshing || feed.refreshing || booksApi.refreshing;
+  const reload = (pull = false) => Promise.all([library.reload(pull), feed.reload(pull), hasBooks ? booksApi.reload(pull) : Promise.resolve()]);
 
   // For you (1.23.0): Discover picked for this reader by the server, from what they read and did. An older
   // server (or none) leaves it null and Home picks as before. Asked apart, so it never holds Home up.

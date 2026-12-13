@@ -3,8 +3,8 @@
  * small cards two to a column, all in one row that scrolls sideways. CoverRow: a heading, See more and covers
  * of any width (manhua, ebooks, square audiobooks); phones scroll it, wide screens show what fits.
  */
-import { useRef, useState, type ReactNode } from 'react';
-import { ScrollView, View, type ScrollViewInstance } from 'react-native';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { FlatList, type ListRenderItem, Platform, ScrollView, View, type ScrollViewInstance } from 'react-native';
 
 import { BookBookmark, BookContinueCard } from '@/domains/books/components/BookTile';
 import { SectionTitle } from '@/shared/ui/organisms/PageHeader';
@@ -62,11 +62,20 @@ function Arrows({ onPage, atStart, atEnd, testID }: { onPage: (dir: 1 | -1) => v
  */
 export function ContinueRow({ items, art, wide, pad, width }: { items: OpenItem[]; art: string | null; wide: boolean; pad: number; width: number }) {
   const [heroH, setHeroH] = useState(0);
-  // where the row is, for the arrows on wide screens
+  // where the row is, for the arrows on wide screens (only boolean edge state, never updated on phones)
   const scroller = useRef<ScrollViewInstance>(null);
-  const x = useRef(0);
-  const [box, setBox] = useState({ view: 0, content: 0, x: 0 });
-  const page = (dir: 1 | -1) => scroller.current?.scrollTo({ x: Math.max(0, x.current + dir * Math.max(200, box.view - 120)), animated: true });
+  const metrics = useRef({ view: 0, content: 0, x: 0 });
+  const [edges, setEdges] = useState({ canScroll: false, atStart: true, atEnd: true });
+  const syncEdges = () => {
+    if (!wide) return;
+    const { view, content, x } = metrics.current;
+    const canScroll = content > view + 4;
+    const atStart = x <= 4;
+    const atEnd = x + view >= content - 4;
+    setEdges((prev) => (prev.canScroll === canScroll && prev.atStart === atStart && prev.atEnd === atEnd ? prev : { canScroll, atStart, atEnd }));
+  };
+  const page = (dir: 1 | -1) =>
+    scroller.current?.scrollTo({ x: Math.max(0, metrics.current.x + dir * Math.max(200, metrics.current.view - 120)), animated: true });
   const [hero, ...rest] = items;
   if (!hero) return null;
   const columns = pairs(rest);
@@ -97,11 +106,7 @@ export function ContinueRow({ items, art, wide, pad, width }: { items: OpenItem[
     <View className="gap-2" testID="continue">
       <SectionTitle
         title={t('Continue reading')}
-        right={
-          wide && box.content > box.view + 4 ? (
-            <Arrows testID="continue" atStart={box.x <= 4} atEnd={box.x + box.view >= box.content - 4} onPage={page} />
-          ) : undefined
-        }
+        right={wide && edges.canScroll ? <Arrows testID="continue" atStart={edges.atStart} atEnd={edges.atEnd} onPage={page} /> : undefined}
       />
       <ScrollView
         ref={scroller}
@@ -111,17 +116,31 @@ export function ContinueRow({ items, art, wide, pad, width }: { items: OpenItem[
         contentContainerStyle={{ paddingHorizontal: pad, paddingTop: 8, paddingBottom: 2, gap: GAP, alignItems: 'flex-start' }}
         snapToOffsets={wide ? undefined : snaps}
         decelerationRate="fast"
-        scrollEventThrottle={32}
-        onLayout={(e) => {
-          const view = e.nativeEvent.layout.width;
-          setBox((b) => ({ ...b, view }));
-        }}
-        onContentSizeChange={(content) => setBox((b) => ({ ...b, content }))}
-        onScroll={(e) => {
-          const at = e.nativeEvent.contentOffset.x;
-          x.current = at;
-          setBox((b) => (Math.abs(b.x - at) > 2 ? { ...b, x: at } : b));
-        }}>
+        scrollEventThrottle={wide ? 64 : 0}
+        onLayout={
+          wide
+            ? (e) => {
+                metrics.current.view = e.nativeEvent.layout.width;
+                syncEdges();
+              }
+            : undefined
+        }
+        onContentSizeChange={
+          wide
+            ? (content) => {
+                metrics.current.content = content;
+                syncEdges();
+              }
+            : undefined
+        }
+        onScroll={
+          wide
+            ? (e) => {
+                metrics.current.x = e.nativeEvent.contentOffset.x;
+                syncEdges();
+              }
+            : undefined
+        }>
         <View style={{ width: heroW }} onLayout={(e) => setHeroH(Math.round(e.nativeEvent.layout.height))}>
           {heroNode}
         </View>
@@ -168,6 +187,7 @@ export function CoverRow({
   testID: string;
 }) {
   const [w, setW] = useState(0);
+  const renderTile = useCallback<ListRenderItem<Tile>>(({ item }) => <View>{item.node}</View>, []);
   if (!tiles.length) return null;
   let shown = tiles;
   if (wide) {
@@ -187,15 +207,19 @@ export function CoverRow({
           {w ? shown.map((t) => <View key={t.key}>{t.node}</View>) : null}
         </View>
       ) : (
-        <ScrollView
+        <FlatList
           horizontal
+          data={tiles}
+          keyExtractor={(it) => it.key}
+          renderItem={renderTile}
+          initialNumToRender={4}
+          maxToRenderPerBatch={3}
+          windowSize={3}
+          removeClippedSubviews={Platform.OS === 'android'}
           showsHorizontalScrollIndicator={false}
           style={{ marginHorizontal: -pad }}
-          contentContainerStyle={{ gap: GAP, paddingHorizontal: pad, paddingTop: 8, alignItems: 'flex-start' }}>
-          {tiles.map((t) => (
-            <View key={t.key}>{t.node}</View>
-          ))}
-        </ScrollView>
+          contentContainerStyle={{ gap: GAP, paddingHorizontal: pad, paddingTop: 8, alignItems: 'flex-start' }}
+        />
       )}
     </View>
   );

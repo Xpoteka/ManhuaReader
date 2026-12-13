@@ -47,29 +47,35 @@ describe('picture quality follows the connection (1.25.0)', () => {
     expect(pageQuality()).toBe('lite'); // it is slow now
   });
 
-  it('times only pages from the network', () => {
+  it('times only pages from the network and cancels leaked entries on error/unmount', () => {
     meter.start('a');
     meter.progress('a', 900_000);
     meter.end('a', 'disk');
     expect(lite()).toBe(false);
+    meter.start('errored');
+    expect(meter.size()).toBe(1);
+    meter.cancel('errored');
+    expect(meter.size()).toBe(0);
   });
 });
 
 describe('which copy of a page', () => {
-  it('a good connection: the copy as wide as shown, in the server steps', () => {
-    expect(pageVariant(800, 390, 3, 'normal')).toBe('w=1440');
-    expect(pageVariant(800, 390, 2, 'normal')).toBe('w=1080');
+  it('a good connection: the copy as wide as shown (with 12% slack and pageWidth cap), in the server steps', () => {
+    expect(pageVariant(1600, 390, 3, 'normal')).toBe('w=1080');
+    expect(pageVariant(1600, 700, 2, 'normal')).toBe('w=1440');
+    expect(pageVariant(800, 390, 3, 'normal')).toBe('w=1080');
     expect(pageVariant(null, 320, 2, 'normal')).toBe('w=720');
   });
 
   it('best: the scan itself, unless far wider than shown', () => {
     expect(pageVariant(800, 390, 3, 'best')).toBe('');
     expect(pageVariant(null, 390, 3, 'best')).toBe('');
-    expect(pageVariant(2400, 390, 2, 'best')).toBe('w=1080');
+    expect(pageVariant(2400, 390, 2, 'best')).toBe('w=720');
   });
 
   it('lite: as wide as shown at two pixels a point', () => {
-    expect(pageVariant(800, 390, 3, 'lite')).toBe('w=1080&lite=1');
+    expect(pageVariant(800, 390, 3, 'lite')).toBe('w=720&lite=1');
+    expect(pageVariant(1600, 500, 3, 'lite')).toBe('w=1080&lite=1');
     expect(pageVariant(800, 320, 2, 'lite')).toBe('w=720&lite=1');
   });
 

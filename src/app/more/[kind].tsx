@@ -8,7 +8,7 @@
  */
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, View, type ListRenderItem } from 'react-native';
+import { FlatList, Platform, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookTile } from '@/domains/books/components/BookTile';
@@ -155,6 +155,10 @@ export default function More() {
           data={list}
           numColumns={grid.cols}
           keyExtractor={cardKey}
+          initialNumToRender={6}
+          maxToRenderPerBatch={4}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={{ paddingHorizontal: grid.padding, paddingBottom: insets.bottom + 40 + miniSpace }}
           columnWrapperStyle={grid.cols > 1 ? { gap: grid.gap, marginBottom: 18 } : undefined}
           ListHeaderComponent={

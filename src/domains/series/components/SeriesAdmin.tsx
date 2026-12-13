@@ -16,8 +16,9 @@ import { Text } from '@/shared/ui/atoms/text';
 import type { MatchCandidate, SeriesMatch } from '../model/types';
 import type { ScraperSeries } from '@/domains/requests/model/types';
 import { useSession } from '@/shared/session/session';
+import { shortDate } from '@/shared/lib/dates';
 import { cn } from '@/shared/lib/utils';
-import { locale, t, tn } from '@/shared/i18n/i18n';
+import { t, tn } from '@/shared/i18n/i18n';
 
 /** "2 chapters missing, 1 downloading. Next: chapter 6 around 10 Dec." */
 export function scraperText(x: ScraperSeries): string | null {
@@ -28,8 +29,7 @@ export function scraperText(x: ScraperSeries): string | null {
   const f = x.forecast;
   let next: string | null = null;
   if (f?.next_at) {
-    const d = new Date(f.next_at);
-    const when = Number.isNaN(d.getTime()) ? null : d.toLocaleDateString(locale(), { day: 'numeric', month: 'short' });
+    const when = shortDate(f.next_at, false);
     if (when)
       next = f.next_chapter
         ? f.next_kind === 'known'

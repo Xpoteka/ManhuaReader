@@ -1,11 +1,12 @@
 import '../global.css';
 
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { Fragment, useEffect } from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -15,7 +16,7 @@ import { LanguageCover } from '@/domains/shell/components/LanguageCover';
 import { ToastProvider } from '@/domains/shell/components/Toast';
 import { setPictureQuality, startConnection } from '@/shared/lib/connection';
 import { DownloadsProvider } from '@/domains/reader/hooks/downloads';
-import { useKeepOnDevice } from '@/domains/reader/services/keep';
+import { KeepOnDeviceWatcher } from '@/domains/reader/services/keep';
 import { LanguageProvider, useAccountLanguage, useLanguage, useReturnAfterLanguage } from '@/shared/i18n/language';
 import { MeProvider } from '@/shared/session/me';
 import { startPictureCache } from '@/domains/reader/services/pictureCache';
@@ -39,18 +40,22 @@ const FONTS = {
   'RoundedMplus1c-ExtraBold': require('../../assets/fonts/RoundedMplus1c-ExtraBold.ttf'),
 };
 
+const EMPTY_FONTS = {};
+// Native prebuilt apps embed all 5 fonts via the expo-font config plugin (app.json), so only Web and Expo Go
+// need runtime font registration through useFonts().
+const NEED_RUNTIME_FONTS = Platform.OS === 'web' || Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+
 function Navigation() {
   const { status } = useSession();
   const { prefs, loaded } = usePrefs();
   const dark = useSyncColorScheme();
   const c = useColors();
-  const [fontsLoaded, fontError] = useFonts(FONTS);
-  useKeepOnDevice();
+  const [fontsLoaded, fontError] = useFonts(NEED_RUNTIME_FONTS ? FONTS : EMPTY_FONTS);
   useEffect(() => setPictureQuality(prefs.pictureQuality), [prefs.pictureQuality]);
   useAccountLanguage();
-  const { language } = useLanguage();
-  // keep the splash up until the fonts are in (a font that fails to load falls back to the platform's)
-  const ready = status !== 'loading' && loaded && (fontsLoaded || !!fontError);
+  const { language, loaded: languageLoaded } = useLanguage();
+  // keep the splash up until storage, language catalog, and (on web/Expo Go) fonts are in
+  const ready = languageLoaded && status !== 'loading' && loaded && (fontsLoaded || !!fontError);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync().catch(() => {});
@@ -129,6 +134,7 @@ export default function RootLayout() {
                   <DownloadsProvider>
                     <DeviceSheetProvider>
                       <ToastProvider>
+                        <KeepOnDeviceWatcher />
                         <Navigation />
                       </ToastProvider>
                     </DeviceSheetProvider>

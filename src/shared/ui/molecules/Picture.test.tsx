@@ -6,7 +6,13 @@ import { Client } from '@/shared/api/client';
 
 import { Picture } from './Picture';
 
-type Shown = { source: { uri: string; cacheKey: string }; placeholder: { uri: string } | null; onError: () => void };
+type Shown = {
+  source: { uri: string; cacheKey: string };
+  placeholder: { uri: string } | null;
+  recyclingKey?: string;
+  decodeFormat?: string;
+  onError: () => void;
+};
 
 const { mockSession, mockShown } = vi.hoisted(() => ({ mockSession: { client: null } as { client: Client | null }, mockShown: [] as Shown[] }));
 
@@ -33,6 +39,7 @@ describe('Picture', () => {
     render(<Picture path={face} width={44} />);
     expect(last().source).toEqual({ uri: `http://nas${face}&size=s&token=tok`, cacheKey: `http://nas${face}&size=s` });
     expect(last().placeholder).toBeNull();
+    expect(last().recyclingKey).toBe(`http://nas${face}&size=s&token=tok`);
   });
 
   it('shows the small copy first only where asked to', async () => {

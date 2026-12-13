@@ -3,6 +3,7 @@
  * and the strip of matches in the Library's search. Tapping one opens their page (people/[id]).
  */
 import { router } from 'expo-router';
+import { memo } from 'react';
 import { Platform, Pressable, ScrollView, View } from 'react-native';
 
 import type { PersonBrief } from '../model/types';
@@ -74,22 +75,24 @@ export function PersonPicture({
     <View
       className={cn('items-center justify-center overflow-hidden border-rule border-keyline', round ? 'rounded-full' : 'rounded-md', className)}
       style={{ width: size, height, backgroundColor: c.stock[stockFor(person.name)] }}>
-      <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
       {showImage ? (
         <Picture path={person.image!} width={size} preview={priority === 'high'} priority={priority} onGone={onGone} />
       ) : (
-        <Text
-          className={cn('text-stock-foreground', person.kind === 'company' ? 'font-display' : 'font-heading')}
-          style={{ fontSize: Math.max(11, Math.round(size / 3.2)), lineHeight: Math.max(14, Math.round(size / 2.4)) }}>
-          {initialsOf(person.name)}
-        </Text>
+        <>
+          <Tone color={c.text} radius={1.1} style={{ opacity: 0.16 }} />
+          <Text
+            className={cn('text-stock-foreground', person.kind === 'company' ? 'font-display' : 'font-heading')}
+            style={{ fontSize: Math.max(11, Math.round(size / 3.2)), lineHeight: Math.max(14, Math.round(size / 2.4)) }}>
+            {initialsOf(person.name)}
+          </Text>
+        </>
       )}
     </View>
   );
 }
 
 /** One person in a list: picture, name, roles, how many series here. */
-export function PersonRow({ p, testID }: { p: PersonBrief; testID?: string }) {
+export const PersonRow = memo(function PersonRow({ p, testID }: { p: PersonBrief; testID?: string }) {
   const link = usePersonLink(p);
   return (
     <Pressable
@@ -120,7 +123,7 @@ export function PersonRow({ p, testID }: { p: PersonBrief; testID?: string }) {
       <Icon name="chevron" size={14} className="text-muted-foreground" />
     </Pressable>
   );
-}
+});
 
 /** The people the Library's search found: a row of pictures, and "See all" when there are more. */
 export function PeopleStrip({ people, total, query }: { people: PersonBrief[]; total: number; query: string }) {

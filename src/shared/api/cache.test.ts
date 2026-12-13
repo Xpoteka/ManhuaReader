@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Client } from './client';
-import { cached, keep, load, sameAs } from './cache';
+import { cached, cacheSize, invalidate, isFresh, keep, load, MAX_CACHE_ENTRIES, sameAs } from './cache';
 import { holdsWords, searchWords } from '@/domains/library/model/search';
 import type { LibraryCard } from '@/domains/library/model/library';
 
@@ -67,6 +67,35 @@ describe('the shared cache', () => {
     await expect(load(c, 'x', async () => Promise.reject(new Error('down')))).rejects.toThrow('down');
     expect(cached(c, 'x')).toBeUndefined();
     expect(await load(c, 'x', async () => 5)).toBe(5);
+  });
+
+  it('bounds total entries by LRU and caps heavy detail buckets', () => {
+    const c = client();
+    // Book text bucket is capped at 2
+    keep(c, 'book-text-1', { text: 'a' });
+    keep(c, 'book-text-2', { text: 'b' });
+    keep(c, 'book-text-3', { text: 'c' });
+    expect(cached(c, 'book-text-1')).toBeUndefined();
+    expect(cached(c, 'book-text-2')?.data).toEqual({ text: 'b' });
+    expect(cached(c, 'book-text-3')?.data).toEqual({ text: 'c' });
+
+    // Total entries stay capped at MAX_CACHE_ENTRIES
+    for (let i = 0; i < MAX_CACHE_ENTRIES + 30; i++) keep(c, `k-${i}`, i);
+    expect(cacheSize(c)).toBeLessThanOrEqual(MAX_CACHE_ENTRIES);
+    expect(cached(c, 'k-0')).toBeUndefined();
+    expect(cached(c, `k-${MAX_CACHE_ENTRIES + 29}`)?.data).toBe(MAX_CACHE_ENTRIES + 29);
+  });
+
+  it('tracks freshness and immediately invalidates all keys after a mutation', () => {
+    const c = client();
+    keep(c, 'library', [{ id: 1 }]);
+    expect(isFresh(c, 'library', 15_000)).toBe(true);
+    invalidate(c);
+    expect(isFresh(c, 'library', 15_000)).toBe(false);
+    // Data is still cached for instant stale-while-revalidate display
+    expect(cached(c, 'library')?.data).toEqual([{ id: 1 }]);
+    keep(c, 'library', [{ id: 1 }]);
+    expect(isFresh(c, 'library', 15_000)).toBe(true);
   });
 });
 

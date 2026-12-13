@@ -53,18 +53,12 @@ export function Tone({
 
 /** One row of dots across the middle: the dotted track of Progress and the leader of a chapter row. */
 export function DotRow({ color, cell = 6, radius = 1, style }: { color: string; cell?: number; radius?: number; style?: ViewStyle }) {
-  const id = `dots-${safeId(useId())}`;
   if (WEB) return <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip, webDots(dot('50%', '50%', radius, color), cell), style]} />;
+  // Native uses a single dotted border View instead of allocating an RNSVG offscreen pattern per row/bar.
+  const stroke = Math.max(1, Math.round(radius * 2));
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip, style]}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <Pattern id={id} width={cell} height={cell} patternUnits="userSpaceOnUse">
-            <Circle cx={cell / 2} cy={cell / 2} r={radius} fill={color} />
-          </Pattern>
-        </Defs>
-        <Rect width="100%" height="100%" fill={`url(#${id})`} />
-      </Svg>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clip, styles.center, style]}>
+      <View style={{ width: '100%', height: 0, borderTopWidth: stroke, borderStyle: 'dotted', borderColor: color }} />
     </View>
   );
 }
@@ -119,4 +113,4 @@ export function ToneFade({ color, style }: { color: string; style?: ViewStyle })
   );
 }
 
-const styles = StyleSheet.create({ clip: { overflow: 'hidden' } });
+const styles = StyleSheet.create({ clip: { overflow: 'hidden' }, center: { justifyContent: 'center' } });

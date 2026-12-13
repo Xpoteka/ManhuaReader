@@ -19,6 +19,9 @@ import { loadRaw, save } from '@/shared/lib/store';
 
 /** At most this much of the phone for pictures kept for speed. */
 export const LIMIT_MB = 200;
+/** At most this much RAM for decoded covers/thumbnails in expo-image's memory cache (iOS SDImageCache defaults to unlimited). */
+export const MEMORY_LIMIT_MB = 64;
+export const MEMORY_LIMIT_COUNT = 200;
 /** Pages of this many chapters read online stay on the phone. */
 const KEEP_CHAPTERS = 3;
 const KEY = 'manhuareader.readPages';
@@ -58,7 +61,11 @@ export function startPictureCache(): void {
   if (started) return;
   started = true;
   try {
-    Image.configureCache({ maxDiskSize: LIMIT_MB * 1024 * 1024 });
+    Image.configureCache({
+      maxDiskSize: LIMIT_MB * 1024 * 1024,
+      maxMemoryCost: MEMORY_LIMIT_MB * 1024 * 1024,
+      maxMemoryCount: MEMORY_LIMIT_COUNT,
+    });
   } catch {
     // Android: its own ceiling
   }

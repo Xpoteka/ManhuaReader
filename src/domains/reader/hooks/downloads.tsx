@@ -2,7 +2,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Client } from '@/shared/api/client';
-import { downloadChapter, loadIndex, offlineSupported, removeChapter } from '../services/offline';
+import { downloadChapter, loadIndex, offlineSupported, removeChapter, warmOfflineCovers } from '../services/offline';
 import type { OfflineIndex } from '../model/offline-types';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { loadRaw, save } from '@/shared/lib/store';
@@ -36,7 +36,30 @@ type DownloadsValue = {
   stateOf: (chapterId: number) => 'none' | 'queued' | 'downloading' | 'done';
 };
 
+export type DownloadsActionsValue = {
+  supported: boolean;
+  enqueue: (client: Client, items: QueueItem[]) => void;
+  remove: (chapterIds: number[]) => Promise<void>;
+  cancelAll: () => void;
+  markFinished: (chapterId: number) => void;
+  /** Reads the latest state of a chapter without subscribing the caller to 4 Hz progress updates. */
+  getStateOf: (chapterId: number) => 'none' | 'queued' | 'downloading' | 'done';
+};
+
+export type DownloadsIndexValue = {
+  supported: boolean;
+  index: OfflineIndex;
+  isOffline: (chapterId: number) => boolean;
+};
+
+export type DownloadsStatusValue = DownloadsIndexValue & {
+  stateOf: (chapterId: number) => 'none' | 'queued' | 'downloading' | 'done';
+};
+
 const DownloadsContext = createContext<DownloadsValue | null>(null);
+const DownloadsActionsContext = createContext<DownloadsActionsValue | null>(null);
+const DownloadsIndexContext = createContext<DownloadsIndexValue | null>(null);
+const DownloadsStatusContext = createContext<DownloadsStatusValue | null>(null);
 
 export function DownloadsProvider({ children }: { children: ReactNode }) {
   const [index, setIndex] = useState<OfflineIndex>({});
@@ -50,6 +73,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void loadIndex().then(setIndex);
+    void warmOfflineCovers();
   }, []);
 
   // Tidy up after reading: on start and whenever the list changes, chapters finished a week ago leave.
@@ -131,25 +155,68 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   const isOffline = useCallback((id: number) => Boolean(index[String(id)]), [index]);
 
+  // Only the chapter id that is downloading, not its 4 Hz page count: screens showing status icons don't redraw on every tick.
+  const activeId = active?.chapterId ?? null;
+  const queuedIds = useMemo(() => new Set(queue.map((x) => x.chapterId)), [queue]);
   const stateOf = useCallback(
     (id: number) => {
-      if (active?.chapterId === id) return 'downloading' as const;
+      if (activeId === id) return 'downloading' as const;
       if (index[String(id)]) return 'done' as const;
-      if (queue.some((x) => x.chapterId === id)) return 'queued' as const;
+      if (queuedIds.has(id)) return 'queued' as const;
       return 'none' as const;
     },
-    [active, index, queue],
+    [activeId, index, queuedIds],
   );
+  const stateOfRef = useRef(stateOf);
+  useEffect(() => {
+    stateOfRef.current = stateOf;
+  }, [stateOf]);
+  const getStateOf = useCallback((id: number) => stateOfRef.current(id), []);
 
+  const actionsValue = useMemo<DownloadsActionsValue>(
+    () => ({ supported: offlineSupported, enqueue, remove, cancelAll, markFinished, getStateOf }),
+    [enqueue, remove, cancelAll, markFinished, getStateOf],
+  );
+  const indexValue = useMemo<DownloadsIndexValue>(() => ({ supported: offlineSupported, index, isOffline }), [index, isOffline]);
+  const statusValue = useMemo<DownloadsStatusValue>(() => ({ supported: offlineSupported, index, isOffline, stateOf }), [index, isOffline, stateOf]);
   const value = useMemo(
     () => ({ supported: offlineSupported, index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished }),
     [index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished],
   );
-  return <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>;
+  return (
+    <DownloadsActionsContext.Provider value={actionsValue}>
+      <DownloadsIndexContext.Provider value={indexValue}>
+        <DownloadsStatusContext.Provider value={statusValue}>
+          <DownloadsContext.Provider value={value}>{children}</DownloadsContext.Provider>
+        </DownloadsStatusContext.Provider>
+      </DownloadsIndexContext.Provider>
+    </DownloadsActionsContext.Provider>
+  );
 }
 
 export function useDownloads(): DownloadsValue {
   const v = useContext(DownloadsContext);
   if (!v) throw new Error('useDownloads outside DownloadsProvider');
+  return v;
+}
+
+/** Stable download actions; never re-renders on download progress or index changes. */
+export function useDownloadsActions(): DownloadsActionsValue {
+  const v = useContext(DownloadsActionsContext);
+  if (!v) throw new Error('useDownloadsActions outside DownloadsProvider');
+  return v;
+}
+
+/** Saved chapters index only; re-renders only when a chapter finishes saving or is removed, never during 4 Hz progress. */
+export function useDownloadsIndex(): DownloadsIndexValue {
+  const v = useContext(DownloadsIndexContext);
+  if (!v) throw new Error('useDownloadsIndex outside DownloadsProvider');
+  return v;
+}
+
+/** Saved index + per-chapter state (none/queued/downloading/done); never re-renders on 4 Hz page-count progress ticks. */
+export function useDownloadsStatus(): DownloadsStatusValue {
+  const v = useContext(DownloadsStatusContext);
+  if (!v) throw new Error('useDownloadsStatus outside DownloadsProvider');
   return v;
 }

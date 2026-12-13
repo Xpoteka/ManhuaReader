@@ -13,8 +13,8 @@
  * - Kept in memory and on the device, and shown at once when it is there.
  */
 import { Image } from 'expo-image';
-import { memo, useEffect, useRef, useState } from 'react';
-import { PixelRatio, StyleSheet } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PixelRatio, Platform, StyleSheet } from 'react-native';
 
 import type { Client } from '@/shared/api/client';
 import { lite } from '@/shared/lib/connection';
@@ -33,12 +33,10 @@ const TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 export function useGone(path: string | null | undefined): [gone: boolean, onGone: () => void] {
   const { client } = useSession();
   const [gone, setGone] = useState<{ path: string; client: Client | null } | null>(null);
-  return [
-    !!path && gone?.path === path && gone.client === client,
-    () => {
-      if (path) setGone({ path, client });
-    },
-  ];
+  const onGone = useCallback(() => {
+    if (path) setGone({ path, client });
+  }, [path, client]);
+  return [!!path && gone?.path === path && gone.client === client, onGone];
 }
 
 export const Picture = memo(function Picture({
@@ -65,12 +63,22 @@ export const Picture = memo(function Picture({
   // on mobile data or a slow connection (1.25.0) a copy sharp at two pixels a point is enough
   const scale = lite() ? Math.min(PixelRatio.get(), 2) : PixelRatio.get();
   const pick = local ? { size: null, first: null } : pickSize(path, width, scale);
-  const source = local ? { uri: local, cacheKey: local } : client ? client.picture(path, pick.size) : null;
-  const first = preview && !local && client && pick.first ? client.picture(path, pick.first) : null;
+  const source = useMemo(
+    () => (local ? { uri: local, cacheKey: local } : client ? client.picture(path, pick.size) : null),
+    [local, client, path, pick.size],
+  );
+  const first = useMemo(
+    () => (preview && !local && client && pick.first ? client.picture(path, pick.first) : null),
+    [preview, local, client, path, pick.first],
+  );
   const uri = source?.uri ?? '';
   // failures of this very address: another one (a new token, another picture) starts at none
   const [fails, setFails] = useState<{ uri: string; n: number }>({ uri, n: 0 });
   const n = fails.uri === uri ? fails.n : 0;
+  const effectiveSource = useMemo(
+    () => (source && n ? { uri: `${uri}${uri.includes('?') ? '&' : '?'}again=1`, cacheKey: source.cacheKey } : source),
+    [source, n, uri],
+  );
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gone = useRef(onGone);
   useEffect(() => {
@@ -82,16 +90,18 @@ export const Picture = memo(function Picture({
     },
     [],
   );
-  if (!source || n >= 2) return null;
+  if (!effectiveSource || n >= 2) return null;
   return (
     <Image
       // the second try asks again under another address (a failed address may be remembered as failed)
-      source={n ? { uri: `${uri}${uri.includes('?') ? '&' : '?'}again=1`, cacheKey: source.cacheKey } : source}
+      source={effectiveSource}
       placeholder={first}
       placeholderContentFit="cover"
       style={StyleSheet.absoluteFill}
       contentFit="cover"
       cachePolicy="memory-disk"
+      recyclingKey={uri}
+      decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
       priority={priority}
       transition={TRANSITION}
       accessibilityIgnoresInvertColors

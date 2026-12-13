@@ -39,6 +39,25 @@ function applyLook(r: Rendition, colours: { bg: string; fg: string; link: string
   r.themes.fontSize(`${fontSize}%`);
 }
 
+const LOCATION_LRU_KEY = 'manhuareader.epub-locations-lru';
+const MAX_STORED_LOCATIONS = 10;
+
+function saveLocationCache(key: string, value: string): void {
+  try {
+    const raw = localStorage.getItem(LOCATION_LRU_KEY);
+    const list: string[] = raw ? (JSON.parse(raw) as string[]).filter((k) => k !== key) : [];
+    list.unshift(key);
+    while (list.length > MAX_STORED_LOCATIONS) {
+      const oldest = list.pop();
+      if (oldest) localStorage.removeItem(oldest);
+    }
+    localStorage.setItem(key, value);
+    localStorage.setItem(LOCATION_LRU_KEY, JSON.stringify(list));
+  } catch {
+    // storage unavailable or full: locations are generated again next time
+  }
+}
+
 export default function EpubView({
   url,
   start,
@@ -76,8 +95,6 @@ export default function EpubView({
   const host = useRef<HTMLDivElement>(null);
   const rendition = useRef<Rendition | null>(null);
   const book = useRef<Book | null>(null);
-  // the book's bytes, kept so that changing between pages and scrolling does not load it again
-  const bytes = useRef<{ url: string; data: ArrayBuffer } | null>(null);
   // where the reader was, so that changing the way of reading stays at the same place
   const here = useRef<{ url: string; cfi: string } | null>(null);
   const [readyFor, setReadyFor] = useState<string | null>(null);
@@ -124,17 +141,16 @@ export default function EpubView({
   useEffect(() => {
     let gone = false;
     let keys: ((e: KeyboardEvent) => void) | null = null;
+    let scrollEl: HTMLElement | null = null;
+    let scrollHandler: (() => void) | null = null;
+    let stillTimer: ReturnType<typeof setTimeout> | null = null;
     const el = host.current;
     if (!el) return;
     (async () => {
       try {
-        let data = bytes.current?.url === url ? bytes.current.data : null;
-        if (!data) {
-          const res = await fetch(url);
-          if (!res.ok) throw new Error(t('The server answered {status}', { status: res.status }));
-          data = await res.arrayBuffer();
-          bytes.current = { url, data: data.slice(0) };
-        } else data = data.slice(0);
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(t('The server answered {status}', { status: res.status }));
+        const data = await res.arrayBuffer();
         if (gone) return;
         const b = ePub(data);
         book.current = b;
@@ -273,26 +289,24 @@ export default function EpubView({
           const box = container();
           if (box) {
             let mark = box.scrollTop;
-            let still: ReturnType<typeof setTimeout> | null = null;
-            box.addEventListener(
-              'scroll',
-              () => {
-                if (still) clearTimeout(still);
-                still = setTimeout(() => {
-                  const cfi = gone ? null : topLine();
-                  if (!cfi || !last || cfi === here.current?.cfi) return;
-                  here.current = { url, cfi };
-                  last = { ...last, cfi };
-                  void onPlace(last);
-                }, 300);
-                const top = box.scrollTop;
-                if (top - mark > 48) void onBars?.(false);
-                else if (mark - top > 48) void onBars?.(true);
-                else return;
-                mark = top;
-              },
-              { passive: true },
-            );
+            scrollEl = box;
+            scrollHandler = () => {
+              if (stillTimer) clearTimeout(stillTimer);
+              stillTimer = setTimeout(() => {
+                stillTimer = null;
+                const cfi = gone ? null : topLine();
+                if (!cfi || !last || cfi === here.current?.cfi) return;
+                here.current = { url, cfi };
+                last = { ...last, cfi };
+                void onPlace(last);
+              }, 300);
+              const top = box.scrollTop;
+              if (top - mark > 48) void onBars?.(false);
+              else if (mark - top > 48) void onBars?.(true);
+              else return;
+              mark = top;
+            };
+            box.addEventListener('scroll', scrollHandler, { passive: true });
           }
         }
         // the book's locations make "how far" exact; they take a moment for a long book, so they come after
@@ -307,11 +321,7 @@ export default function EpubView({
         if (saved) b.locations.load(saved);
         else {
           await b.locations.generate(1200);
-          try {
-            localStorage.setItem(key, b.locations.save());
-          } catch {
-            // no room: they are made again next time
-          }
+          if (!gone) saveLocationCache(key, b.locations.save());
         }
         if (!gone && r.location) r.reportLocation();
       } catch (e) {
@@ -320,6 +330,8 @@ export default function EpubView({
     })();
     return () => {
       gone = true;
+      if (stillTimer) clearTimeout(stillTimer);
+      if (scrollEl && scrollHandler) scrollEl.removeEventListener('scroll', scrollHandler);
       if (keys) document.removeEventListener('keyup', keys);
       rendition.current?.destroy();
       book.current?.destroy();
