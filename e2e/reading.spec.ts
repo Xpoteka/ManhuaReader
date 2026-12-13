@@ -188,3 +188,33 @@ test('mark read from the chapter menu and continue reading', async ({ page, app 
   await app.library.open('mine');
   await expect(page.getByTestId('library').getByTestId(`series-${s.id}`)).toContainText('1 unread');
 });
+
+test('a long read in the vertical strip: chapters read long ago leave it, the place stays, and leaving is clean', async ({ page, app }) => {
+  await app.signIn();
+  const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
+  const [ch1, , ch3] = (await api(`/api/series/${tower.id}`)).chapter_list.map((c: { id: number }) => c.id);
+  await page.goto(`/read/${ch1}`);
+  await expect(page.getByTestId('page-0')).toBeVisible();
+  const strip = page.getByTestId('vertical-reader');
+  // read on, chapter after chapter, into the third one
+  for (let i = 0; i < 80 && !page.url().endsWith(`/read/${ch3}`); i++) {
+    await strip.evaluate((el) => (el.scrollTop += 400));
+    await page.waitForTimeout(100);
+  }
+  await expect(page).toHaveURL(new RegExp(`/read/${ch3}$`));
+  const before = await page.getByTestId('page-indicator-small').textContent();
+  const y = await app.reader.stripY();
+  // a moment without scrolling: the first chapter leaves, the third is now the strip's second, at the same place
+  await expect(page.locator('[data-testid^="page-2-"]')).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.locator('[data-testid^="page-1-"]').first()).toBeVisible();
+  await expect(page.getByTestId('page-indicator-small')).toHaveText(before!);
+  await expect.poll(() => app.reader.stripY()).toBeLessThan(y);
+  await expect(page).toHaveURL(new RegExp(`/read/${ch3}$`));
+  // scrolling back up still reaches the chapter before
+  await strip.evaluate((el) => (el.scrollTop = 0));
+  await expect(page.getByTestId('page-0')).toBeVisible();
+  // and closing the reader takes the pages off first, then leaves
+  await page.getByTestId('page-0').click();
+  await page.getByTestId('reader-close').click();
+  await expect(page.getByTestId('reader')).toHaveCount(0);
+});
