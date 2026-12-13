@@ -168,3 +168,20 @@ export function holdsPictures(seg: number, readingSeg: number): boolean {
 export function readerWindow(platform: string): number {
   return platform === 'web' ? 7 : 3;
 }
+
+/**
+ * How many chapters to take off the top of the strip (1.28.0). Reading on for an hour adds chapter after
+ * chapter below; on iPads the screen process keeps something for every page it ever drew in that one long
+ * list, and an hour of it reached its 3 GB limit. Once the reader is in the third chapter of the strip, it
+ * starts again from the chapter before the one being read (a new list, at the same place).
+ */
+export const REFRESH_AFTER = 2;
+export function chaptersToDrop(readingSeg: number): number {
+  return readingSeg >= REFRESH_AFTER ? readingSeg - 1 : 0;
+}
+
+/** The same place in the strip once its first `drop` chapters are gone. */
+export function placeAfterDrop(items: StripItem[], drop: number, place: { index: number; offset: number }): { index: number; offset: number } {
+  const gone = items.findIndex((it) => it.seg >= drop);
+  return { index: Math.max(0, place.index - (gone < 0 ? 0 : gone)), offset: place.offset };
+}

@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import {
   endOf,
   fitContain,
+  chaptersToDrop,
   gridColumns,
   holdsPictures,
   isTall,
@@ -10,6 +11,7 @@ import {
   itemOf,
   offsets,
   pageHeight,
+  placeAfterDrop,
   placeIn,
   readerWindow,
   scrollFor,
@@ -106,4 +108,26 @@ test('phones and tablets keep fewer screens of pages drawn than the web', () => 
   expect(readerWindow('ios')).toBe(3);
   expect(readerWindow('android')).toBe(3);
   expect(readerWindow('web')).toBe(7);
+});
+
+test('the strip starts again from the chapter before once in its third chapter', () => {
+  expect(chaptersToDrop(0)).toBe(0);
+  expect(chaptersToDrop(1)).toBe(0);
+  expect(chaptersToDrop(2)).toBe(1);
+  expect(chaptersToDrop(5)).toBe(4);
+});
+
+test('the place stays the same when chapters leave the top of the strip', () => {
+  const page = (n: number) => ({ url: `/p/${n}`, width: 800, height: 3000 }) as never;
+  const items = stripItems([
+    { id: 1, pages: [page(0), page(1)] },
+    { id: 2, pages: [page(0)] },
+    { id: 3, pages: [page(0), page(1), page(2)] },
+  ]);
+  // chapter 3, page 1 is item 6 (1:0 1:1 1:end 2:0 2:end 3:0 3:1)
+  expect(items[6].key).toBe('3:1');
+  const after = placeAfterDrop(items, 2, { index: 6, offset: 0.4 });
+  const kept = stripItems([{ id: 3, pages: [page(0), page(1), page(2)] }]);
+  expect(kept[after.index].key).toBe('3:1');
+  expect(after.offset).toBe(0.4);
 });

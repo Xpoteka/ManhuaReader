@@ -18,7 +18,7 @@ import type { ChapterDetail } from '@/domains/reader/model/types';
 import type { SeriesDetail } from '@/domains/series/model/types';
 import { pageQuality, pagesAhead } from '@/shared/lib/connection';
 import { useDownloads } from '@/domains/reader/hooks/downloads';
-import { endOf, itemOf, Place, startPlace, StripItem, stripItems } from '@/domains/reader/model/layout';
+import { chaptersToDrop, endOf, itemOf, Place, placeAfterDrop, startPlace, StripItem, stripItems } from '@/domains/reader/model/layout';
 import { offlineChapter } from '@/domains/reader/services/offline';
 import { pageSource, type PageSource, pageVariant, withVariant } from '@/domains/reader/services/pageSource';
 import { forgetOldPages, notePage } from '@/domains/reader/services/pictureCache';
@@ -171,6 +171,11 @@ export default function ReaderRoute() {
 /** A chapter open in the reader, and whether it comes from this device (downloaded) or the server. */
 type Seg = { chapter: ChapterDetail; offline: boolean };
 
+/** Quiet time after scrolling before chapters read long ago leave the strip (ms). */
+const TRIM_AFTER_MS = 1_500;
+/** Time the screen gets to let go of the pages before the reader is left (ms). */
+const LET_GO_MS = 150;
+
 /** The height of an end card in the vertical strip (it is drawn at this size, so the strip knows it in advance). */
 const END_HEIGHT = 420;
 
@@ -281,6 +286,22 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     [client, saver, series, markFinished],
   );
 
+  // ---------------------------------------------------------------- long reads (1.28.0)
+
+  /**
+   * Chapters read long ago leave the top of the strip, and the strip is a new list again, at the same
+   * place. On iPads the screen process keeps something for every page drawn in one long list and does
+   * not let go while the list lives: an hour of reading reached its 3 GB limit and iOS restarted the
+   * screen (2026-12-12/13, even with the app itself at 250 MB). Only in the vertical strip; the paged
+   * reader has three pages at a time.
+   */
+  const trimTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const trimRef = useRef<() => void>(() => {});
+  useEffect(() => () => {
+    if (trimTimer.current) clearTimeout(trimTimer.current);
+  }, []);
+
   const onPlace = useCallback(
     (p: Place) => {
       place.current = p;
@@ -304,9 +325,15 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       // close to the end of the last chapter: fetch the next one
       const lastEnd = endOf(items, segs.length - 1);
       if (lastEnd - p.reading <= 3) void loadNext();
+      // far into a long read: the strip starts again once the reader stops scrolling for a moment
+      if (chaptersToDrop(reading.seg) > 0) {
+        if (trimTimer.current) clearTimeout(trimTimer.current);
+        trimTimer.current = setTimeout(() => trimRef.current(), TRIM_AFTER_MS);
+      }
     },
     [items, segs, saver, finish, loadNext],
   );
+
 
   // the chapter being read is in the address, so reloading the page opens it
   const curId = segs[cur.seg]?.chapter.id;
@@ -404,21 +431,34 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   // ---------------------------------------------------------------- navigation
 
+  /**
+   * Leaving: the pages go off the screen first, and only then the reader (1.28.0). On iPads the screen
+   * process frees the pages and draws the screen behind at the same moment otherwise, and after a long
+   * read that moment took it past its limit (the restart came as the chapter was left).
+   */
+  const [leaving, setLeaving] = useState(false);
+  const letGo = useCallback(async () => {
+    setLeaving(true);
+    if (Platform.OS !== 'web') await new Promise((r) => setTimeout(r, LET_GO_MS));
+  }, []);
+
   const openChapter = useCallback(
     async (target: number) => {
       await saver?.flush();
+      await letGo();
       router.replace(`/read/${target}`);
     },
-    [saver],
+    [saver, letGo],
   );
 
   const close = useCallback(async () => {
     await saver?.flush();
+    await letGo();
     const ch = segs[cur.seg]?.chapter ?? segs[0]?.chapter;
     if (router.canGoBack()) router.back();
     else if (ch) router.replace(`/series/${ch.series_id}`);
     else router.replace('/');
-  }, [saver, segs, cur.seg]);
+  }, [saver, segs, cur.seg, letGo]);
 
   /** Next on an end card: jump to the next chapter's first page when it is already here. */
   const goNext = useCallback(
@@ -437,6 +477,19 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   const chapter = segs[cur.seg]?.chapter ?? null;
   const mode = chapter ? modeFor(chapter.series_id) : prefs.mode;
+  useEffect(() => {
+    trimRef.current = () => {
+      const at = place.current;
+      if (mode !== 'vertical' || leaving || !at) return;
+      const drop = chaptersToDrop(items[at.reading]?.seg ?? 0);
+      if (!drop) return;
+      place.current = null;
+      setSegs((s) => s.slice(drop));
+      setCur((c) => ({ seg: Math.max(0, c.seg - drop), page: c.page }));
+      setStart(placeAfterDrop(items, drop, at));
+      setGeneration((g) => g + 1);
+    };
+  }, [mode, leaving, items]);
 
   /** Switching mode or direction opens the other reader at the same place. */
   const reopenHere = useCallback(() => {
@@ -514,11 +567,11 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   return (
     <View style={{ flex: 1, backgroundColor: readerColors.bg }} testID="reader">
       <StatusBar hidden={!chrome} style="light" />
-      {segs[0].chapter.pages.length === 0 ? (
+      {leaving ? null : segs[0].chapter.pages.length === 0 ? (
         <ErrorView message={t('This chapter has no pages.')} />
       ) : mode === 'vertical' ? (
         <VerticalReader
-          key={`v-${start.index}-${start.offset}`}
+          key={`v-${generation}-${start.index}-${start.offset}`}
           ref={reader}
           items={items}
           source={source}
