@@ -4,6 +4,7 @@ import { View, ViewStyle } from 'react-native';
 
 import { offlineCover } from '@/domains/reader/services/offline';
 import { useSession } from '@/shared/session/session';
+import { sizedPath, sizesOf, type PictureSize } from '@/shared/lib/pictures';
 import { stockFor, useColors, type Stock } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
 
@@ -12,10 +13,16 @@ import { Text } from '@/shared/ui/atoms/text';
 import { Tone } from '@/shared/ui/atoms/tone';
 
 /** The cover to load: the offline copy, else `path` (a poster from the API), else the regular cover. */
-export function useCoverUri(seriesId: number, poster?: string | null): { uri: string | null; cacheKey: string | undefined } {
+export function useCoverUri(
+  seriesId: number,
+  poster?: string | null,
+  preferredSize?: PictureSize | null,
+): { uri: string | null; cacheKey: string | undefined } {
   const { client } = useSession();
   const local = offlineCover(seriesId);
-  const path = poster || `/api/series/${seriesId}/cover`;
+  const rawPath = poster || `/api/series/${seriesId}/cover`;
+  const size = preferredSize && sizesOf(rawPath).includes(preferredSize) ? preferredSize : null;
+  const path = sizedPath(rawPath, size);
   return { uri: local ?? (client ? client.imageUrl(path) : null), cacheKey: local ?? `${client?.server}${path}` };
 }
 

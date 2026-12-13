@@ -36,7 +36,7 @@ import { Text } from '@/shared/ui/atoms/text';
 import type { BookCard } from '@/domains/books/model/types';
 import type { SearchResult } from '@/domains/library/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
-import { useDownloads } from '@/domains/reader/hooks/downloads';
+import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import {
   activeFilters,
   applyView,
@@ -73,7 +73,7 @@ export default function Library() {
   const setFilters = (filters: LibraryFilters) => setView({ filters });
   const [sheet, setSheet] = useState<'sort' | 'filters' | null>(null);
   const shelf = useShelf();
-  const downloads = useDownloads();
+  const downloads = useDownloadsIndex();
   const device = useDeviceSheet();
   const grid = useShelfGrid();
   const { width: screen } = useWindowDimensions();

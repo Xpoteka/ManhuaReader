@@ -3,11 +3,11 @@
  * saves what is missing when it opens; this watcher looks at the newest chapters when the app starts, when
  * it comes back to the front, and every 15 minutes while it is open.
  */
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import type { Update } from '@/domains/calendar/model/types';
-import { useDownloads, type QueueItem } from '../hooks/downloads';
+import { useDownloadsActions, type QueueItem } from '../hooks/downloads';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 
@@ -27,14 +27,9 @@ export function chaptersToKeep(
 export function useKeepOnDevice() {
   const { client, status } = useSession();
   const { prefs } = usePrefs();
-  const downloads = useDownloads();
+  const { supported, enqueue, getStateOf } = useDownloadsActions();
   const anyKept = Object.values(prefs.keep).some(Boolean);
-  // the latest queue state, read when the watcher looks (not when it started)
-  const stateOf = useRef(downloads.stateOf);
-  useEffect(() => {
-    stateOf.current = downloads.stateOf;
-  }, [downloads.stateOf]);
-  const active = downloads.supported && status === 'signedIn' && !!client && anyKept;
+  const active = supported && status === 'signedIn' && !!client && anyKept;
 
   useEffect(() => {
     if (!active || !client) return;
@@ -43,8 +38,8 @@ export function useKeepOnDevice() {
       try {
         const updates = await client.updates(100, 'mine');
         if (stopped) return;
-        const items = chaptersToKeep(updates, prefs.keep, stateOf.current);
-        if (items.length) downloads.enqueue(client, items);
+        const items = chaptersToKeep(updates, prefs.keep, getStateOf);
+        if (items.length) enqueue(client, items);
       } catch {
         // offline or the server is away: the next look tries again
       }
@@ -57,7 +52,11 @@ export function useKeepOnDevice() {
       clearInterval(timer);
       sub.remove();
     };
-    // the queue's own state changes often; looking again is only needed when what is kept changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, client, prefs.keep]);
+  }, [active, client, prefs.keep, enqueue, getStateOf]);
+}
+
+/** Mounted as a sibling leaf so watcher updates never re-render the root navigator or ThemeProvider. */
+export function KeepOnDeviceWatcher() {
+  useKeepOnDevice();
+  return null;
 }

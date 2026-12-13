@@ -36,12 +36,16 @@ beforeEach(() => {
 });
 
 describe('pictures kept on the phone', () => {
-  it('sets a ceiling of 200 MB, once', async () => {
+  it('sets disk and memory cache ceilings, once', async () => {
     const cache = await load();
     cache.startPictureCache();
     cache.startPictureCache();
     expect(image.configureCache).toHaveBeenCalledTimes(1);
-    expect(image.configureCache).toHaveBeenCalledWith({ maxDiskSize: 200 * 1024 * 1024 });
+    expect(image.configureCache).toHaveBeenCalledWith({
+      maxDiskSize: 200 * 1024 * 1024,
+      maxMemoryCost: 64 * 1024 * 1024,
+      maxMemoryCount: 200,
+    });
   });
 
   it('keeps the pages of the last three chapters read, and takes older ones off the phone', async () => {

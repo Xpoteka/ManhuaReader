@@ -21,6 +21,47 @@ const root = () => new Directory(Paths.document, 'chapters');
 const chapterDir = (id: number) => new Directory(root(), String(id));
 const coversDir = () => new Directory(root(), 'covers');
 
+/**
+ * In-memory map of series id -> local cover URI, populated once from coversDir().list() and kept in
+ * step on download/remove so rendering hundreds of <Cover> tiles never triggers synchronous stat() syscalls.
+ */
+let coverCache: Map<number, string> | null = null;
+
+function readCoverCache(): Map<number, string> {
+  const m = new Map<number, string>();
+  try {
+    const dir = coversDir();
+    if (dir.exists) {
+      for (const entry of dir.list()) {
+        if (entry instanceof File) {
+          const id = Number(entry.name);
+          if (Number.isInteger(id) && id > 0) m.set(id, entry.uri);
+        }
+      }
+    }
+  } catch {
+    // directory unavailable
+  }
+  coverCache = m;
+  return m;
+}
+
+/** Populates the offline-cover cache asynchronously at startup. */
+export function warmOfflineCovers(): Promise<void> {
+  if (coverCache !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(() => {
+      if (coverCache === null) readCoverCache();
+      resolve();
+    }, 0);
+  });
+}
+
+/** For tests. */
+export function resetOfflineCoverCache(): void {
+  coverCache = null;
+}
+
 export function loadIndex(): Promise<OfflineIndex> {
   return loadRaw<OfflineIndex>(INDEX_KEY, {});
 }
@@ -69,6 +110,7 @@ export async function downloadChapter(
     covers.create({ idempotent: true, intermediates: true });
     const cover = new File(covers, String(detail.series_id));
     if (!cover.exists) await File.downloadFileAsync(client.imageUrl(`/api/series/${detail.series_id}/cover`), cover);
+    coverCache?.set(detail.series_id, cover.uri);
   } catch {
     // no cover yet: the downloads list shows a placeholder
   }
@@ -103,6 +145,7 @@ export async function removeChapter(chapterId: number): Promise<void> {
     try {
       const cover = new File(coversDir(), String(entry.seriesId));
       if (cover.exists) cover.delete();
+      coverCache?.delete(entry.seriesId);
     } catch {
       // ignore
     }
@@ -123,8 +166,8 @@ export async function offlineChapter(chapterId: number): Promise<ChapterDetail |
 
 export function offlineCover(seriesId: number): string | null {
   try {
-    const cover = new File(coversDir(), String(seriesId));
-    return cover.exists ? cover.uri : null;
+    const cache = coverCache ?? readCoverCache();
+    return cache.get(seriesId) ?? null;
   } catch {
     return null;
   }

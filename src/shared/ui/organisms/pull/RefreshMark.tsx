@@ -54,8 +54,11 @@ export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMar
         const now = live.current.phase;
         if (now === 'busy' || now === 'leaving') return;
         if (value <= 0) {
-          amount.setValue(0);
-          go('idle');
+          // Normal downward scrolling calls pull(0) on every scroll tick: skip Animated writes when already idle.
+          if (now !== 'idle') {
+            amount.setValue(0);
+            go('idle');
+          }
           return;
         }
         amount.setValue(Math.min(value, 1.6));

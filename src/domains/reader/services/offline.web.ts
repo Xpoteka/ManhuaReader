@@ -26,3 +26,7 @@ export async function offlineChapter(_chapterId: number): Promise<ChapterDetail 
 export function offlineCover(_seriesId: number): string | null {
   return null;
 }
+
+export function warmOfflineCovers(): Promise<void> {
+  return Promise.resolve();
+}

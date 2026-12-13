@@ -4,8 +4,8 @@
  * search links here with `?q=`.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { FlatList, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { FlatList, type ListRenderItem, Platform, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PersonRow } from '@/domains/people/components/People';
@@ -70,6 +70,7 @@ export default function PeopleScreen() {
   const pad = wide ? Math.max(32, (width - 760) / 2) : 20;
   const busy = !result || result.key !== key;
   const back = () => (router.canGoBack() ? router.back() : router.replace('/library'));
+  const renderPerson = useCallback<ListRenderItem<PersonBrief>>(({ item }) => <PersonRow p={item} />, []);
 
   if (error && !result) return <ErrorView title={t('The list did not load')} message={error} />;
 
@@ -113,10 +114,14 @@ export default function PeopleScreen() {
         testID="people"
         data={result?.people ?? []}
         keyExtractor={(p) => String(p.id)}
+        initialNumToRender={12}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        removeClippedSubviews={Platform.OS === 'android'}
         ListHeaderComponent={header}
         contentContainerStyle={{ paddingHorizontal: pad, paddingBottom: insets.bottom + 48 + miniSpace }}
         keyboardShouldPersistTaps="handled"
-        renderItem={({ item }) => <PersonRow p={item} />}
+        renderItem={renderPerson}
         ListEmptyComponent={
           result && !busy ? (
             <Empty

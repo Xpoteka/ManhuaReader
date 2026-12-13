@@ -74,8 +74,11 @@ export function SortSheet({
   onChange: (sort: LibrarySort, reverse: boolean) => void;
   onClose: () => void;
 }) {
+  const [mounted, setMounted] = useState(visible);
+  if (visible && !mounted) setMounted(true);
+  if (!mounted) return null;
   return (
-    <SheetFrame visible={visible} onClose={onClose} testID="sort-sheet">
+    <SheetFrame visible={visible} onClose={onClose} onHidden={() => setMounted(false)} testID="sort-sheet">
       <Text variant="caption-strong" className="px-3 py-2 text-muted-foreground">{t('Sort by')}</Text>
       {SORTS.map((o) => {
         const on = view.sort === o.value;
@@ -213,16 +216,7 @@ function Row({ title, value, onPress, testID }: { title: string; value: string |
   );
 }
 
-export function FilterSheet({
-  visible,
-  filters: current,
-  series,
-  shown,
-  onChange,
-  onClose,
-  top,
-  show,
-}: {
+type FilterSheetProps = {
   visible: boolean;
   filters: LibraryFilters;
   /** The series and books the filters choose from (this scope), to offer only values that are there. */
@@ -235,7 +229,20 @@ export function FilterSheet({
   shown: number;
   onChange: (f: LibraryFilters) => void;
   onClose: () => void;
-}) {
+};
+
+/**
+ * Mounts the FilterSheet body only while the sheet is open or animating closed, so computing
+ * filterChoices/creditChoices across thousands of series never runs during Library startup or search typing.
+ */
+export function FilterSheet(props: FilterSheetProps) {
+  const [mounted, setMounted] = useState(props.visible);
+  if (props.visible && !mounted) setMounted(true);
+  if (!mounted) return null;
+  return <FilterSheetOpen {...props} onHidden={() => setMounted(false)} />;
+}
+
+function FilterSheetOpen({ visible, filters: current, series, shown, onChange, onClose, top, show, onHidden }: FilterSheetProps & { onHidden: () => void }) {
   const { height } = useWindowDimensions();
   const c = useColors();
   // a tap lights its chip at once; the Library behind catches up without holding the finger (a transition)
@@ -539,6 +546,7 @@ export function FilterSheet({
     <SheetFrame
       visible={visible}
       onClose={onClose}
+      onHidden={onHidden}
       testID="filter-sheet"
       onBack={() => {
         if (!page) return false;

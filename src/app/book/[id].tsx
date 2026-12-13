@@ -24,8 +24,8 @@ import { SealMark } from '@/shared/ui/atoms/seal';
 import { Text } from '@/shared/ui/atoms/text';
 import type { BookDetail } from '@/domains/books/model/types';
 import { formatLabel, names, seriesLine } from '@/domains/books/model/books';
-import { chapterAt, clock, lengthText, usePlayer } from '@/domains/books/hooks/player';
-import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
+import { chapterAt, clock, lengthText } from '@/domains/books/hooks/player';
+import { useMiniPlayerSpace, usePlayerActions, usePlayingBook, usePlayingChapter } from '@/domains/books/hooks/playing';
 import { useSession } from '@/shared/session/session';
 import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
@@ -62,7 +62,9 @@ export default function BookScreen() {
   const bookId = Number(id);
   const { client, handleError, account } = useSession();
   useCountOpen('book', bookId);
-  const player = usePlayer();
+  const playingBook = usePlayingBook();
+  const playingChapter = usePlayingChapter();
+  const playerActions = usePlayerActions();
   const [toast, say] = useToast();
   const [ask, dialog] = useConfirm();
   const [menu, setMenu] = useState<SheetAction[] | null>(null);
@@ -76,13 +78,13 @@ export default function BookScreen() {
   const wide = width >= 760;
   const pad = wide ? Math.max(32, (width - 936) / 2) : 20;
   const coverW = b.kind === 'audiobook' ? (wide ? 240 : 180) : wide ? 200 : 150;
-  const playingHere = player.book?.id === b.id;
+  const playingHere = playingBook?.id === b.id;
   const obi = obiFor(b, playingHere);
   const back = () => (router.canGoBack() ? router.back() : router.replace('/library'));
 
   function open() {
     if (b.kind === 'audiobook') {
-      if (!playingHere) player.play(b, b.progress?.completed ? 0 : undefined);
+      if (!playingHere) playerActions.play(b, b.progress?.completed ? 0 : undefined);
       router.push(`/book/listen/${b.id}`);
     } else router.push(`/book/read/${b.id}`);
   }
@@ -137,7 +139,7 @@ export default function BookScreen() {
 
   const series = seriesLine(b);
   const facts = [b.year, b.kind === 'audiobook' ? lengthText(b.duration) : b.pages ? tn('{n} pages', b.pages) : null].filter(Boolean) as string[];
-  const chapterNow = playingHere ? player.chapter : b.progress?.position?.time !== undefined ? chapterAt(b.chapters, b.progress.position.time ?? 0) : -1;
+  const chapterNow = playingHere ? playingChapter : b.progress?.position?.time !== undefined ? chapterAt(b.chapters, b.progress.position.time ?? 0) : -1;
   const longText = (b.description ?? '').length > 420;
 
   const titleBlock = (
@@ -231,7 +233,7 @@ export default function BookScreen() {
                     key={`${i}-${ch.start}`}
                     testID={`book-chapter-${i}`}
                     onPress={() => {
-                      player.play(b, ch.start);
+                      playerActions.play(b, ch.start);
                       router.push(`/book/listen/${b.id}`);
                     }}
                     className="flex-row items-center gap-3 border-b-hairline border-border py-3 active:bg-accent">

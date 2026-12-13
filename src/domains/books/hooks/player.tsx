@@ -10,7 +10,7 @@ import { Platform } from 'react-native';
 
 import type { BookDetail } from '../model/types';
 import { chapterAt, fileStarts, locate } from '../model/books';
-import { PlayingBookContext } from './playing';
+import { type PlayerActions, PlayerActionsContext, PlayingBookContext, PlayingChapterContext } from './playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 
@@ -69,9 +69,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const position = book ? (starts[file] ?? 0) + (status.currentTime || 0) : 0;
   const chapter = book ? chapterAt(book.chapters, position) : -1;
 
-  useEffect(() => {
-    if (Platform.OS === 'web') return;
-    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => {});
+  const audioModeReady = useRef(false);
+  const ensureAudioMode = useCallback(() => {
+    if (Platform.OS === 'web' || audioModeReady.current) return;
+    audioModeReady.current = true;
+    void setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: true, interruptionMode: 'doNotMix' }).catch(() => {
+      audioModeReady.current = false;
+    });
   }, []);
 
   /** Saves the place on the server (fails soft: the next save catches up). */
@@ -105,6 +109,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const play = useCallback(
     (b: BookDetail, at?: number) => {
+      ensureAudioMode();
       if (book && book.id === b.id) {
         if (at !== undefined) {
           const { file: f, offset } = locate(starts, at);
@@ -141,14 +146,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [book, client, file, load, player, save, starts],
+    [book, client, ensureAudioMode, file, load, player, save, starts],
   );
 
   // the file loaded: apply the waiting seek (some players drop a seek made before), learn its length
   useEffect(() => {
     const p = pending.current;
-    if (!status.isLoaded || !(status.duration > 0)) return;
-    if (durations[file] === null || durations[file] === undefined) {
+    if (!book || !status.isLoaded || !(status.duration > 0)) return;
+    if (file < durations.length && (durations[file] === null || durations[file] === undefined)) {
       // the player tells a file's length once it loaded: keep it for the book's clock
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setDurations((ds) => ds.map((d, i) => (i === file && (d === null || d === undefined) ? status.duration : d)));
@@ -166,7 +171,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return;
     }
     pending.current = null;
-  }, [status.isLoaded, status.duration, status.currentTime, status.playing, status.error, durations, file, player]);
+  }, [book, status.isLoaded, status.duration, status.currentTime, status.playing, status.error, durations, file, player]);
 
   // the end of a file: the next one, or the book is done
   const atEnd = status.didJustFinish || (status.isLoaded && status.duration > 0 && !status.playing && status.currentTime >= status.duration - 0.3);
@@ -236,6 +241,87 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     [book, total, starts, file, player, load, status.playing],
   );
 
+  const liveActions = useRef<PlayerActions>({
+    play: () => {},
+    toggle: () => {},
+    seek: () => {},
+    skip: () => {},
+    setRate: () => {},
+    setSleep: () => {},
+    close: () => {},
+  });
+
+  const toggle = useCallback(() => {
+    if (!book) return;
+    if (status.playing) player.pause();
+    else {
+      if (finished) {
+        load(book, 0, 0, true);
+        return;
+      }
+      player.play();
+    }
+  }, [book, status.playing, player, finished, load]);
+
+  const skip = useCallback((s: number) => seek(position + s), [seek, position]);
+
+  const setRate = useCallback(
+    (r: number) => {
+      player.setPlaybackRate(r);
+      update({ audioRate: r });
+    },
+    [player, update],
+  );
+
+  const setSleep = useCallback(
+    (m: number | 'chapter' | null) =>
+      setSleepState(
+        m === null
+          ? { until: null, chapterEnd: false }
+          : m === 'chapter'
+            ? { until: null, chapterEnd: true }
+            : { until: Date.now() + m * 60_000, chapterEnd: false },
+      ),
+    [],
+  );
+
+  const close = useCallback(() => {
+    save();
+    player.pause();
+    try {
+      player.replace(null);
+    } catch {
+      // unloading audio buffers is best-effort across platforms
+    }
+    if (Platform.OS !== 'web') {
+      try {
+        player.clearLockScreenControls();
+      } catch {
+        // nothing to clear
+      }
+    }
+    setBook(null);
+    setDurations([]);
+    pending.current = null;
+  }, [save, player]);
+
+  useEffect(() => {
+    liveActions.current = { play, toggle, seek, skip, setRate, setSleep, close };
+  });
+
+  const stableActions = useMemo<PlayerActions>(
+    () => ({
+      play: (b, at) => liveActions.current.play(b, at),
+      toggle: () => liveActions.current.toggle(),
+      seek: (t) => liveActions.current.seek(t),
+      skip: (s) => liveActions.current.skip(s),
+      setRate: (r) => liveActions.current.setRate(r),
+      setSleep: (m) => liveActions.current.setSleep(m),
+      close: () => liveActions.current.close(),
+    }),
+    [],
+  );
+
   const value = useMemo<PlayerValue>(
     () => ({
       book,
@@ -247,73 +333,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       rate,
       sleep,
       error: error ?? status.error ?? null,
-      play,
-      toggle: () => {
-        if (!book) return;
-        if (status.playing) player.pause();
-        else {
-          if (finished) {
-            load(book, 0, 0, true);
-            return;
-          }
-          player.play();
-        }
-      },
-      seek,
-      skip: (s: number) => seek(position + s),
-      setRate: (r: number) => {
-        player.setPlaybackRate(r);
-        update({ audioRate: r });
-      },
-      setSleep: (m) =>
-        setSleepState(
-          m === null
-            ? { until: null, chapterEnd: false }
-            : m === 'chapter'
-              ? { until: null, chapterEnd: true }
-              : { until: Date.now() + m * 60_000, chapterEnd: false },
-        ),
-      close: () => {
-        save();
-        player.pause();
-        if (Platform.OS !== 'web') {
-          try {
-            player.clearLockScreenControls();
-          } catch {
-            // nothing to clear
-          }
-        }
-        setBook(null);
-        setDurations([]);
-        pending.current = null;
-      },
+      ...stableActions,
     }),
-    [
-      book,
-      status.playing,
-      status.isLoaded,
-      status.isBuffering,
-      position,
-      total,
-      chapter,
-      rate,
-      sleep,
-      error,
-      status.error,
-      play,
-      seek,
-      player,
-      finished,
-      load,
-      update,
-      save,
-    ],
+    [book, status.playing, status.isLoaded, status.isBuffering, position, total, chapter, rate, sleep, error, status.error, stableActions],
   );
 
   return (
-    <PlayingBookContext.Provider value={book}>
-      <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>
-    </PlayingBookContext.Provider>
+    <PlayerActionsContext.Provider value={stableActions}>
+      <PlayingBookContext.Provider value={book}>
+        <PlayingChapterContext.Provider value={chapter}>
+          <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>
+        </PlayingChapterContext.Provider>
+      </PlayingBookContext.Provider>
+    </PlayerActionsContext.Provider>
   );
 }
 

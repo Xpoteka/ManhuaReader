@@ -50,6 +50,14 @@ export function dayLabel(iso: string | null, now = new Date()): string {
 /** A month of another year, short enough for the line under a cover: "Nov 2025". */
 export const monthLabel = (d: Date): string => format(d, 'monthYear');
 
+/** "2 Dec", or "2 Dec 2024" in another year, using the cached Intl.DateTimeFormat pool. */
+export function shortDate(iso: string | null, includeOtherYear = true, now = new Date()): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return format(d, includeOtherYear && d.getFullYear() !== now.getFullYear() ? 'shortYear' : 'short');
+}
+
 /** Items grouped under day labels, in the order they come. */
 export function groupByDay<T>(items: T[], when: (t: T) => string | null, now = new Date()): { title: string; data: T[] }[] {
   const out: { title: string; data: T[] }[] = [];

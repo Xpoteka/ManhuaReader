@@ -56,6 +56,18 @@
         }
       ],
       ["expo-audio", { "enableBackgroundPlayback": true, "microphonePermission": false, "recordAudioAndroid": false }],
+      [
+        "expo-font",
+        {
+          "fonts": [
+            "./assets/fonts/MochiyPopOne-Regular.ttf",
+            "./assets/fonts/RoundedMplus1c-Regular.ttf",
+            "./assets/fonts/RoundedMplus1c-Medium.ttf",
+            "./assets/fonts/RoundedMplus1c-Bold.ttf",
+            "./assets/fonts/RoundedMplus1c-ExtraBold.ttf"
+          ]
+        }
+      ],
       "expo-localization"
     ],
     "experiments": {

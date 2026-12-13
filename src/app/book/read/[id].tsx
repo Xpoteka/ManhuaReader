@@ -5,25 +5,30 @@
  * The place is saved for the account a moment after each page turn, and when leaving.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import EpubView, { type EpubPlace, type TocItem } from '@/domains/books/components/EpubView';
-import PdfView, { type PdfPlace } from '@/domains/books/components/PdfView';
+import type { EpubPlace, TocItem } from '@/domains/books/components/EpubView';
+import type { PdfPlace } from '@/domains/books/components/PdfView';
 import { SheetFrame, SheetScroll } from '@/shared/ui/organisms/sheet/Sheet';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
 import { Button, IconButton } from '@/shared/ui/molecules/button';
 import { Progress } from '@/shared/ui/atoms/misc';
 import { Segmented } from '@/shared/ui/molecules/segmented';
 import { Text } from '@/shared/ui/atoms/text';
-import type { BookPosition } from '@/domains/books/model/types';
+import type { BookDetail, BookPosition } from '@/domains/books/model/types';
 import { useReportReaderBars } from '@/domains/books/hooks/playing';
 import { type BookTheme, usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
+import { cached, keep } from '@/shared/api/cache';
 import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/i18n/i18n';
+
+// Code-split epub.js and pdf.js (~2.2 MB combined) so opening an EPUB never downloads PDF.js and vice versa.
+const LazyEpubView = lazy(() => import('@/domains/books/components/EpubView'));
+const LazyPdfView = lazy(() => import('@/domains/books/components/PdfView'));
 
 const CHROME: Record<BookTheme, { bg: string; fg: string }> = {
   paper: { bg: '#fbfaf6', fg: '#1a1817' },
@@ -37,7 +42,7 @@ export default function ReadBook() {
   const bookId = Number(id);
   const { client } = useSession();
   const { prefs, update } = usePrefs();
-  const { data, error, loading } = useApi(`book-${bookId}`, (cl) => cl.book(bookId));
+  const { data, error, loading } = useApi(`book-${bookId}`, (cl) => cl.book(bookId), 0);
   const [chrome, setChrome] = useState(true);
   // an audiobook playing meanwhile: its mini player shows with the bars, above the bottom one
   const [barHeight, setBarHeight] = useState(0);
@@ -67,26 +72,68 @@ export default function ReadBook() {
     return () => clearTimeout(t);
   }, []);
 
-  function saveSoon(p: NonNullable<typeof place>) {
-    setPlace(p);
-    latest.current = p;
-    if (pendingSave.current) clearTimeout(pendingSave.current);
-    pendingSave.current = setTimeout(() => {
+  const updateBookCache = useCallback(
+    (p: NonNullable<typeof place>) => {
+      if (!client) return;
+      const key = `book-${bookId}`;
+      const hit = cached<BookDetail>(client, key);
+      if (!hit) return;
+      keep(client, key, {
+        ...hit.data,
+        progress: { position: p.position, fraction: p.fraction, completed: p.done, updated_at: new Date().toISOString() },
+      });
+    },
+    [client, bookId],
+  );
+
+  const flush = useCallback(() => {
+    if (pendingSave.current && latest.current) {
+      clearTimeout(pendingSave.current);
       pendingSave.current = null;
-      void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done }).catch(() => {});
-    }, 1500);
-  }
+      const p = latest.current;
+      updateBookCache(p);
+      void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done }, true).catch(() => {});
+    }
+  }, [client, bookId, updateBookCache]);
+
+  const saveSoon = useCallback(
+    (p: NonNullable<typeof place>) => {
+      setPlace(p);
+      latest.current = p;
+      if (pendingSave.current) clearTimeout(pendingSave.current);
+      pendingSave.current = setTimeout(() => {
+        pendingSave.current = null;
+        updateBookCache(p);
+        void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done }).catch(() => {});
+      }, 1500);
+    },
+    [client, bookId, updateBookCache],
+  );
+
+  const onEpubPlace = useCallback(
+    async (p: EpubPlace) => {
+      saveSoon({
+        fraction: p.fraction,
+        label: p.chapter,
+        position: { cfi: p.cfi, chapter: p.chapter ?? undefined },
+        done: p.atEnd,
+      });
+    },
+    [saveSoon],
+  );
+  const onPdfPlace = useCallback(
+    async (p: PdfPlace) => {
+      saveSoon({ fraction: p.fraction, label: t('Page {n} of {pages}', { n: p.page + 1, pages: p.pages }), position: { page: p.page }, done: p.fraction >= 1 });
+    },
+    [saveSoon],
+  );
+  const onToc = useCallback(async (items: TocItem[]) => setToc(items), []);
+  const onTap = useCallback(async () => setChrome((v) => !v), []);
+  const onBars = useCallback(async (show: boolean) => setChrome(show), []);
+  const onReaderError = useCallback(async (m: string) => setFailed(m), []);
 
   // leaving, or the app or tab going to the background: save what is waiting (1.6.2: also on the background)
   useEffect(() => {
-    const flush = () => {
-      if (pendingSave.current && latest.current) {
-        clearTimeout(pendingSave.current);
-        pendingSave.current = null;
-        const p = latest.current;
-        void client?.saveBookProgress(bookId, { position: p.position, fraction: p.fraction, completed: p.done }, true).catch(() => {});
-      }
-    };
     const sub = AppState.addEventListener('change', (st) => st !== 'active' && flush());
     if (Platform.OS === 'web') globalThis.addEventListener?.('pagehide', flush);
     return () => {
@@ -94,7 +141,7 @@ export default function ReadBook() {
       if (Platform.OS === 'web') globalThis.removeEventListener?.('pagehide', flush);
       flush();
     };
-  }, [client, bookId]);
+  }, [flush]);
 
   if (loading || start === undefined) return <Loading label={t('Opening the book')} />;
   if (error && !data) return <ErrorView title={t('The book did not load')} message={error} onRetry={() => router.back()} />;
@@ -107,55 +154,52 @@ export default function ReadBook() {
   const url = client.bookFileUrl(b.id, fileIndex);
   const theme = prefs.bookTheme;
   const colours = CHROME[theme];
-  const back = () => (router.canGoBack() ? router.back() : router.replace(`/book/${b.id}`));
-
-  const onEpubPlace = async (p: EpubPlace) => {
-    saveSoon({
-      fraction: p.fraction,
-      label: p.chapter,
-      position: { cfi: p.cfi, chapter: p.chapter ?? undefined },
-      done: p.atEnd,
-    });
+  const back = () => {
+    flush();
+    if (router.canGoBack()) router.back();
+    else router.replace(`/book/${b.id}`);
   };
+
   // the buttons beside the progress line turn an EPUB's pages (a PDF and an EPUB read as a scroll scroll instead)
   const turns = b.format === 'epub' && prefs.bookFlow === 'pages';
   const turnPage = (dir: number) => setTurn({ dir, n: Date.now() });
-  const onPdfPlace = async (p: PdfPlace) => {
-    saveSoon({ fraction: p.fraction, label: t('Page {n} of {pages}', { n: p.page + 1, pages: p.pages }), position: { page: p.page }, done: p.fraction >= 1 });
-  };
 
   return (
     <View className="flex-1" style={{ backgroundColor: b.format === 'pdf' ? '#2a2927' : colours.bg }} testID="book-reader">
       <View className="flex-1" style={{ paddingTop: chrome ? 0 : insets.top, paddingBottom: chrome ? 0 : insets.bottom }}>
         {failed ? (
           <ErrorView title={t('This book did not open')} message={failed} onRetry={back} />
-        ) : b.format === 'epub' ? (
-          <EpubView
-            url={url}
-            start={start?.cfi ?? null}
-            fontSize={prefs.bookFont}
-            theme={theme}
-            flow={prefs.bookFlow}
-            goto={goto}
-            turn={turn}
-            onPlace={onEpubPlace}
-            onToc={async (t) => setToc(t)}
-            onTap={async () => setChrome((v) => !v)}
-            onBars={async (show) => setChrome(show)}
-            onError={async (m) => setFailed(m)}
-            dom={{ style: { flex: 1 }, scrollEnabled: false, bounces: false }}
-          />
         ) : (
-          <PdfView
-            url={url}
-            start={start?.page ?? 0}
-            goto={pdfGoto}
-            night={theme === 'night'}
-            onPlace={onPdfPlace}
-            onTap={async () => setChrome((v) => !v)}
-            onError={async (m) => setFailed(m)}
-            dom={{ style: { flex: 1 } }}
-          />
+          <Suspense fallback={<Loading label={t('Opening the book')} />}>
+            {b.format === 'epub' ? (
+              <LazyEpubView
+                url={url}
+                start={start?.cfi ?? null}
+                fontSize={prefs.bookFont}
+                theme={theme}
+                flow={prefs.bookFlow}
+                goto={goto}
+                turn={turn}
+                onPlace={onEpubPlace}
+                onToc={onToc}
+                onTap={onTap}
+                onBars={onBars}
+                onError={onReaderError}
+                dom={{ style: { flex: 1 }, scrollEnabled: false, bounces: false }}
+              />
+            ) : (
+              <LazyPdfView
+                url={url}
+                start={start?.page ?? 0}
+                goto={pdfGoto}
+                night={theme === 'night'}
+                onPlace={onPdfPlace}
+                onTap={onTap}
+                onError={onReaderError}
+                dom={{ style: { flex: 1 } }}
+              />
+            )}
+          </Suspense>
         )}
       </View>
       {chrome ? (

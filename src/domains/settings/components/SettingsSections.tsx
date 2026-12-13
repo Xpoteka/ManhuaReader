@@ -3,7 +3,7 @@
  * device, and the server and app versions. Each is a hairline Card on its own settings page.
  */
 import Constants from 'expo-constants';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 
 import { host } from '@/domains/shell/components/AppNav';
@@ -14,7 +14,7 @@ import { Segmented } from '@/shared/ui/molecules/segmented';
 import { Switch } from '@/shared/ui/atoms/switch';
 import { Text } from '@/shared/ui/atoms/text';
 import { connectionNote, useLite } from '@/shared/lib/connection';
-import { useDownloads } from '@/domains/reader/hooks/downloads';
+import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import { useMe } from '@/shared/session/me';
 import { formatBytes } from '@/domains/reader/model/offline-types';
 import { DEFAULT_PREFS, usePrefs } from '../hooks/prefs';
@@ -139,11 +139,26 @@ export function AppearanceSettings() {
 /** Saved chapters (apps only; null on the web). */
 export function DeviceSettings() {
   const { prefs, update } = usePrefs();
-  const downloads = useDownloads();
+  const downloads = useDownloadsIndex();
   const device = useDeviceSheet();
-  // read when the page opens and after a clear (it walks the folders: not on every draw)
-  const [use, setUse] = useState(() => (downloads.supported ? storageUse() : null));
+  // walk the cache/chapters folders after the navigation transition settles so opening Settings never stutters
+  const [use, setUse] = useState<{ kept: number; saved: number } | null>(null);
   const [clearing, setClearing] = useState(false);
+  useEffect(() => {
+    if (!downloads.supported) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const raf = requestAnimationFrame(() => {
+      timer = setTimeout(() => {
+        if (live) setUse(storageUse());
+      }, 0);
+    });
+    return () => {
+      live = false;
+      cancelAnimationFrame(raf);
+      if (timer) clearTimeout(timer);
+    };
+  }, [downloads.supported]);
   if (!downloads.supported) return null;
   const saved = Object.values(downloads.index);
   const savedBytes = saved.reduce((n, e) => n + e.bytes, 0);
@@ -152,8 +167,10 @@ export function DeviceSettings() {
     void clearPictures()
       .catch(() => {})
       .finally(() => {
-        setUse(storageUse());
-        setClearing(false);
+        setTimeout(() => {
+          setUse(storageUse());
+          setClearing(false);
+        }, 0);
       });
   };
   return (

@@ -13,7 +13,7 @@ import { router, useRootNavigationState, type Href } from 'expo-router';
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Cover, coverWhenCovered, coverWhenDrawn } from './cover';
-import { isLanguage, language as currentLanguage, pickLanguage, setLanguage } from './i18n';
+import { ensureLanguage, isLanguage, language as currentLanguage, pickLanguage, setLanguage, SOURCE_LANGUAGE } from './i18n';
 import { useMe } from '@/shared/session/me';
 import { loadRaw, save } from '@/shared/lib/store';
 
@@ -39,6 +39,8 @@ type LanguageValue = {
   choice: LanguageChoice;
   /** The language the app is in. */
   language: string;
+  /** False while the initial choice and its catalog chunk are still loading from storage/disk. */
+  loaded: boolean;
   /** Switches the app (and keeps the choice on this device). The caller tells the server first. */
   choose: (choice: LanguageChoice) => void;
   /** The cover over the app during a switch (see LanguageCover). */
@@ -47,7 +49,6 @@ type LanguageValue = {
   drawn: () => void;
   uncovered: () => void;
 };
-
 
 const LanguageContext = createContext<LanguageValue | null>(null);
 
@@ -64,42 +65,59 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   const [choice, setChoice] = useState<LanguageChoice | null>(null);
   // a switch: the cover fades in, the app is drawn again under it, then the cover fades out
   const [cover, setCover] = useState<Cover>('off');
-  const [next, setNext] = useState<LanguageChoice | null>(null);
+  // ref instead of state so `covered` keeps a stable identity (LanguageCover's animation effect never restarts mid-fade)
+  const nextRef = useRef<LanguageChoice | null>(null);
 
   useEffect(() => {
-    void loadRaw<LanguageChoice>(KEY, AUTO).then((c) => {
+    let live = true;
+    void (async () => {
+      const c = await loadRaw<LanguageChoice>(KEY, AUTO);
       const pick = typeof c === 'string' ? c : AUTO;
-      setLanguage(resolve(pick));
+      const target = resolve(pick);
+      await ensureLanguage(target);
+      if (!live) return;
+      setLanguage(target);
       setChoice(pick);
-    });
+    })();
+    return () => {
+      live = false;
+    };
   }, []);
 
   const choose = useCallback((c: LanguageChoice) => {
-    setNext(c);
+    nextRef.current = c;
+    // Start loading the lazy locale chunk immediately while LanguageCover fades in.
+    void ensureLanguage(resolve(c));
     void save(KEY, c);
     setCover('in');
   }, []);
   // the cover is up: switch now (everything below the cover is drawn again)
   const covered = useCallback(() => {
-    setNext(null);
-    if (next === null) return setCover('out');
-    const same = resolve(next) === currentLanguage();
-    setLanguage(resolve(next));
-    setChoice(next);
-    // the same language (say "auto" on a device in the language chosen before): nothing to draw again
-    if (same) takePage();
-    setCover(coverWhenCovered(!same));
-  }, [next]);
+    const pendingChoice = nextRef.current;
+    nextRef.current = null;
+    if (pendingChoice === null) return setCover('out');
+    const target = resolve(pendingChoice);
+    const same = target === currentLanguage();
+    void ensureLanguage(target).then(() => {
+      setLanguage(target);
+      setChoice(pendingChoice);
+      // the same language (say "auto" on a device in the language chosen before): nothing to draw again
+      if (same) takePage();
+      setCover(coverWhenCovered(!same));
+    });
+  }, []);
   const drawn = useCallback(() => setCover(coverWhenDrawn), []);
   const uncovered = useCallback(() => setCover('off'), []);
 
-  const language = choice === null ? null : resolve(choice);
-  const value = useMemo(
-    () => (choice === null || language === null ? null : { choice, language, choose, cover, covered, drawn, uncovered }),
-    [choice, language, choose, cover, covered, drawn, uncovered],
+  const loaded = choice !== null;
+  const resolvedChoice = choice ?? AUTO;
+  const language = loaded ? resolve(resolvedChoice) : SOURCE_LANGUAGE;
+  const value = useMemo<LanguageValue>(
+    () => ({ choice: resolvedChoice, language, loaded, choose, cover, covered, drawn, uncovered }),
+    [resolvedChoice, language, loaded, choose, cover, covered, drawn, uncovered],
   );
-  // the splash screen stays up until the language is known (a few milliseconds)
-  if (!value) return null;
+  // Render children immediately so SessionProvider, PrefsProvider, and DownloadsProvider read storage in parallel;
+  // Navigation holds the splash screen until `loaded` is true.
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
@@ -115,13 +133,13 @@ export function useLanguage(): LanguageValue {
  */
 export function useAccountLanguage(): void {
   const { me } = useMe();
-  const { choice, choose } = useLanguage();
+  const { choice, loaded, choose } = useLanguage();
   const account = me?.language;
   useEffect(() => {
-    if (account === undefined || !me) return;
+    if (!loaded || account === undefined || !me) return;
     const wanted = account && isLanguage(account) ? account : AUTO;
     if (wanted !== choice) choose(wanted);
-  }, [account, me, choice, choose]);
+  }, [loaded, account, me, choice, choose]);
 }
 
 /** Remembers the page that is open, to come back to it once the app is drawn in another language. */

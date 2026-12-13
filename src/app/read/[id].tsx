@@ -17,8 +17,8 @@ import { Text } from '@/shared/ui/atoms/text';
 import type { ChapterDetail } from '@/domains/reader/model/types';
 import type { SeriesDetail } from '@/domains/series/model/types';
 import { pageQuality, pagesAhead } from '@/shared/lib/connection';
-import { useDownloads } from '@/domains/reader/hooks/downloads';
-import { chaptersToDrop, endOf, itemOf, Place, placeAfterDrop, startPlace, StripItem, stripItems } from '@/domains/reader/model/layout';
+import { useDownloadsActions } from '@/domains/reader/hooks/downloads';
+import { chaptersToDrop, itemOf, Place, placeAfterDrop, segEndsOf, startPlace, StripItem, stripItems } from '@/domains/reader/model/layout';
 import { offlineChapter } from '@/domains/reader/services/offline';
 import { pageSource, type PageSource, pageVariant, withVariant } from '@/domains/reader/services/pageSource';
 import { forgetOldPages, notePage } from '@/domains/reader/services/pictureCache';
@@ -197,10 +197,11 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   const [series, setSeries] = useState<SeriesDetail | null>(null);
   const [finished, setFinished] = useState<ReadonlySet<number>>(new Set());
   const [nextState, setNextState] = useState<'idle' | 'loading' | 'failed'>('idle');
-  const downloads = useDownloads();
+  const downloads = useDownloadsActions();
   const reader = useRef<ReaderHandle>(null);
   const saver = useMemo(() => (client ? new ProgressSaver(client) : null), [client]);
   const items = useMemo(() => stripItems(segs.map((s) => s.chapter)), [segs]);
+  const segEnds = useMemo(() => segEndsOf(items, segs.length), [items, segs.length]);
   const place = useRef<Place | null>(null);
   const done = useRef(new Set<number>());
 
@@ -317,21 +318,21 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       const n = seg.chapter.pages.length;
       if (it.kind === 'page') saver?.record(seg.chapter.id, it.page, n, undefined, p.offset);
       else saver?.record(seg.chapter.id, n - 1, n, undefined, 1);
-      // every chapter whose last page was seen to its end is finished
-      segs.forEach((s, i) => {
-        const end = endOf(items, i);
-        if (end > 0 && p.seen >= end - 1) finish(s);
-      });
+      // every chapter whose last page was seen to its end is finished (O(1) lookup via precomputed segEnds)
+      for (let i = 0; i < segs.length; i++) {
+        const end = segEnds[i];
+        if (end > 0 && p.seen >= end - 1) finish(segs[i]);
+      }
       // close to the end of the last chapter: fetch the next one
-      const lastEnd = endOf(items, segs.length - 1);
-      if (lastEnd - p.reading <= 3) void loadNext();
+      const lastEnd = segEnds[segs.length - 1] ?? -1;
+      if (lastEnd >= 0 && lastEnd - p.reading <= 3) void loadNext();
       // far into a long read: the strip starts again once the reader stops scrolling for a moment
       if (chaptersToDrop(reading.seg) > 0) {
         if (trimTimer.current) clearTimeout(trimTimer.current);
         trimTimer.current = setTimeout(() => trimRef.current(), TRIM_AFTER_MS);
       }
     },
-    [items, segs, saver, finish, loadNext],
+    [items, segs, segEnds, saver, finish, loadNext],
   );
 
 
@@ -372,7 +373,12 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   // which copy of each page (1.25.0, pageSource.ts): chosen once, so a change of connection doesn't load a shown page again
   const variants = useRef(new Map<string, string>());
+  const prefetched = useRef(new Set<string>());
+  const pageNotes = useRef(new Map<string, { chapterId: number; key: string }>());
   const shownPoints = prefs.maxWidth ? Math.min(width, prefs.maxWidth) : width;
+  useEffect(() => {
+    prefetched.current.clear();
+  }, [client, shownPoints]);
   const pageUrl = useCallback(
     (it: StripItem & { kind: 'page' }) => {
       let v = variants.current.get(it.key);
@@ -399,35 +405,43 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       if (!seg || seg.offline) src = { uri: it.data.url };
       else {
         src = pageSource(client!, pageUrl(it));
-        // kept on the phone for the last few chapters only (pictureCache.ts)
-        notePage(seg.chapter.id, src.cacheKey ?? src.uri);
+        pageNotes.current.set(it.key, { chapterId: seg.chapter.id, key: src.cacheKey ?? src.uri });
       }
       map.set(id, src);
       return src;
     },
     [segs, client, pageUrl],
   );
+  // Stable callback so PageImage memoization never breaks when new chapters join the strip.
+  const onPageLoaded = useCallback((itemKey: string) => {
+    const entry = pageNotes.current.get(itemKey);
+    if (entry) notePage(entry.chapterId, entry.key);
+  }, []);
 
-  // pages of older chapters read online leave the phone when the reader closes
+  // pages of older chapters read online leave the phone when advancing during binge reading and when the reader closes
+  useEffect(() => {
+    if (cur.seg >= 2 || generation > 0) void forgetOldPages().catch(() => 0);
+  }, [cur.seg, generation]);
   useEffect(() => () => void forgetOldPages().catch(() => 0), []);
 
   const readingItem = segs.length ? itemOf(items, cur.seg, cur.page) : 0;
   useEffect(() => {
     if (!client) return;
-    // fewer pages ahead on mobile data and slow connections (connection.ts)
-    const ahead = items
-      .slice(readingItem + 1, readingItem + 1 + pagesAhead())
-      .filter((it): it is StripItem & { kind: 'page' } => it.kind === 'page' && !segs[it.seg]?.offline)
-      .map((it) => {
-        const src = pageSource(client, pageUrl(it));
-        notePage(segs[it.seg].chapter.id, src.cacheKey ?? src.uri);
-        return src;
-      });
+    // fewer pages ahead on mobile data and slow connections (connection.ts); deduplicated so each URL prefetches once
+    const ahead: PageSource[] = [];
+    for (const it of items.slice(readingItem + 1, readingItem + 1 + pagesAhead())) {
+      if (it.kind !== 'page' || segs[it.seg]?.offline) continue;
+      const src = source(it);
+      if (prefetched.current.has(src.uri)) continue;
+      prefetched.current.add(src.uri);
+      notePage(segs[it.seg].chapter.id, src.cacheKey ?? src.uri);
+      ahead.push(src);
+    }
     if (!ahead.length) return;
     if (Platform.OS === 'web') void Image.prefetch(ahead.map((a) => a.uri), 'disk').catch(() => {});
     // "Purpose: prefetch": the server makes the pages being looked at first (1.25.0)
     else void Image.prefetch(ahead.map((a) => a.uri), { cachePolicy: 'disk', headers: { ...ahead[0].headers, Purpose: 'prefetch' } }).catch(() => {});
-  }, [items, readingItem, segs, client, pageUrl]);
+  }, [items, readingItem, segs, client, source]);
 
   // ---------------------------------------------------------------- navigation
 
@@ -585,6 +599,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
           onPlace={onPlace}
           onTap={toggleChrome}
           onScrollStart={hideChrome}
+          onPageLoaded={onPageLoaded}
         />
       ) : (
         <PagedReader
@@ -603,6 +618,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
           onTap={toggleChrome}
           onEdge={onEdge}
           onScrollStart={hideChrome}
+          onPageLoaded={onPageLoaded}
         />
       )}
 

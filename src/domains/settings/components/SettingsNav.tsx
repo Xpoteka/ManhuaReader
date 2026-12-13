@@ -8,7 +8,7 @@ import { router, usePathname, type Href } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 
-import { useDownloads } from '@/domains/reader/hooks/downloads';
+import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import { WIDE_SCREEN } from '@/shared/lib/screen';
 import { AUTO, useLanguage } from '@/shared/i18n/language';
 import { useMe } from '@/shared/session/me';
@@ -99,7 +99,7 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
   const { me } = useMe();
   const { prefs } = usePrefs();
   const { choice, language } = useLanguage();
-  const downloads = useDownloads();
+  const downloads = useDownloadsIndex();
   const path = usePathname();
   const barSpace = useTabBarSpace();
   const admin = (me?.role ?? account?.role) === 'admin';

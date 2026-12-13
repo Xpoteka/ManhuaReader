@@ -16,6 +16,8 @@ import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import type { Update } from '@/domains/calendar/model/types';
+import { cached, isFresh, load as loadOnce } from '@/shared/api/cache';
 import { WIDE_SCREEN } from '@/shared/lib/screen';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { libraryHref } from '@/domains/library/model/links';
@@ -66,25 +68,35 @@ export function host(server: string | undefined): string {
   return server.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
-/** Unread chapters that arrived in my library in the last 7 days: the Stamp beside Calendar. Checked when the tab changes. */
+const UPDATES_KEY = 'updates-mine-100';
+const UPDATES_TTL_MS = 60_000;
+
+const tallyUpdates = (ups: Update[]): number => {
+  const since = Date.now() - 7 * 86_400_000;
+  return ups.filter((u) => !u.progress?.completed && u.downloaded_at && Date.parse(u.downloaded_at) >= since).length;
+};
+
+/** Unread chapters that arrived in my library in the last 7 days: the Stamp beside Calendar. Shared with Home & cached. */
 function useNewCount(tab: string | undefined): number {
   const { client } = useSession();
-  const [count, setCount] = useState(0);
+  const [fetched, setFetched] = useState<{ at: number; count: number } | null>(null);
+  const hit = client ? cached<Update[]>(client, UPDATES_KEY) : null;
+
   useEffect(() => {
-    if (!client) return;
+    if (!client || isFresh(client, UPDATES_KEY, UPDATES_TTL_MS)) return;
     let live = true;
-    const since = Date.now() - 7 * 86_400_000;
-    client
-      .updates(100, 'mine')
+    loadOnce(client, UPDATES_KEY, () => client.updates(100, 'mine'))
       .then((ups) => {
-        if (live) setCount(ups.filter((u) => !u.progress?.completed && u.downloaded_at && Date.parse(u.downloaded_at) >= since).length);
+        if (live) setFetched({ at: Date.now(), count: tallyUpdates(ups) });
       })
       .catch(() => {});
     return () => {
       live = false;
     };
   }, [client, tab]);
-  return count;
+
+  if (hit && (!fetched || hit.at >= fetched.at)) return tallyUpdates(hit.data);
+  return fetched?.count ?? 0;
 }
 
 /** The avatar: the reader's initial in the display face on a tilted seal disc. */

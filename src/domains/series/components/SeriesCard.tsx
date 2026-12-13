@@ -58,7 +58,7 @@ export const SeriesTile = memo(function SeriesTile({
       <Link href={`/series/${s.id}`} asChild>
         <Pressable testID={`series-${s.id}`} accessibilityLabel={s.title} style={{ width }} className="gap-2">
           <View className={cn('rounded-md', HOVER_LIFT)}>
-            <Cover seriesId={s.id} poster={s.poster} title={s.title} />
+            <Cover seriesId={s.id} poster={s.poster} title={s.title} width={width} />
             {s.adult ? <Badge variant="adult" label="18+" className="absolute left-1.5 top-1.5" /> : null}
             {fraction > 0 && fraction < 1 && s.unread > 0 && s.read > 0 ? <Progress variant="onart" value={fraction} /> : null}
           </View>
@@ -163,16 +163,18 @@ export function Bookmark({
   href: `/read/${number}` | `/series/${number}`;
   testID?: string;
 }) {
-  const { uri, cacheKey } = useCoverUri(s.id, s.poster);
+  const { uri, cacheKey } = useCoverUri(s.id, s.poster, 'l');
   const src = art ?? uri;
   return (
     <View testID={testID} className="overflow-hidden rounded-lg border-rule border-keyline bg-card">
       <Link href={`/series/${s.id}`} asChild>
         <Pressable testID={testID ? `${testID}-series` : undefined} accessibilityLabel={t('Open {title}, all chapters', { title: s.title })} className="aspect-video overflow-hidden bg-muted">
-          <BlankCover seriesId={s.id} />
+          <BlankCover seriesId={s.id} plain={!!src} />
           {src ? (
             <Image
               source={{ uri: src, cacheKey: art ? undefined : cacheKey }}
+              recyclingKey={src}
+              decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
               style={StyleSheet.absoluteFill}
               contentFit="cover"
               contentPosition={art ? 'center' : 'top'}

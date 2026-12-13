@@ -3,13 +3,37 @@
  * Library and the search all need the whole library) share it: a screen opens on what is already here and
  * loads it again behind it, and an answer that is the same as before keeps the very same objects, so
  * nothing on screen draws again for it.
+ *
+ * Bounded by LRU + per-prefix ceilings so long browsing sessions (series details, warmed people, full
+ * audiobook EPUB texts) cannot grow session RAM without limit.
  */
 import type { Client } from './client';
 
-type Entry = { data: unknown; at: number; pending?: Promise<unknown> };
+type Entry = { data: unknown; at: number; version: number; pending?: Promise<unknown> };
+
+/** Maximum total cached API keys per signed-in client. */
+export const MAX_CACHE_ENTRIES = 64;
+
+/** Tighter caps for heavy detail payloads so they never crowd out core lists or bloat RAM. */
+const BUCKET_CAPS: { prefix: string; max: number }[] = [
+  { prefix: 'book-text-', max: 2 },
+  { prefix: 'series-', max: 12 },
+  { prefix: 'person-full-', max: 8 },
+  { prefix: 'person-brief-', max: 24 },
+  { prefix: 'person-', max: 20 },
+  { prefix: 'book-', max: 10 },
+];
+
+function bucketFor(key: string): { prefix: string; max: number } | undefined {
+  for (const b of BUCKET_CAPS) if (key.startsWith(b.prefix)) return b;
+  return undefined;
+}
 
 // by client: signing out or in elsewhere never shows another account's lists
 const store = new WeakMap<Client, Map<string, Entry>>();
+// monotonic mutation counter per client so invalidations within the same millisecond are strictly ordered
+let seq = 0;
+const invalidatedAt = new WeakMap<Client, number>();
 
 function entries(client: Client): Map<string, Entry> {
   let m = store.get(client);
@@ -20,10 +44,57 @@ function entries(client: Client): Map<string, Entry> {
   return m;
 }
 
+function touch(m: Map<string, Entry>, key: string, entry: Entry) {
+  m.delete(key);
+  m.set(key, entry);
+}
+
+function evict(m: Map<string, Entry>, addedKey: string) {
+  const bucket = bucketFor(addedKey);
+  if (bucket) {
+    let count = 0;
+    for (const k of m.keys()) if (k.startsWith(bucket.prefix)) count++;
+    if (count > bucket.max) {
+      for (const [k, v] of m) {
+        if (count <= bucket.max) break;
+        if (k === addedKey || v.pending || !k.startsWith(bucket.prefix)) continue;
+        m.delete(k);
+        count--;
+      }
+    }
+  }
+  if (m.size > MAX_CACHE_ENTRIES) {
+    for (const [k, v] of m) {
+      if (m.size <= MAX_CACHE_ENTRIES) break;
+      if (k === addedKey || v.pending) continue;
+      m.delete(k);
+    }
+  }
+}
+
+/** Marks all currently cached entries for `client` stale so the next screen focus refetches immediately. */
+export function invalidate(client: Client | null): void {
+  if (client) invalidatedAt.set(client, ++seq);
+}
+
+/** True when `key` has a cached value newer than `staleMs` and after the client's last mutation. */
+export function isFresh(client: Client | null, key: string, staleMs: number): boolean {
+  if (!client || staleMs <= 0) return false;
+  const e = entries(client).get(key);
+  if (!e || e.at <= 0) return false;
+  const cut = invalidatedAt.get(client) ?? 0;
+  if (e.version <= cut) return false;
+  return Date.now() - e.at < staleMs;
+}
+
 /** What `key` loaded last with this client, and when (ms since epoch). */
 export function cached<T>(client: Client | null, key: string): { data: T; at: number } | undefined {
-  const e = client ? entries(client).get(key) : undefined;
-  return e && e.at > 0 ? { data: e.data as T, at: e.at } : undefined;
+  if (!client) return undefined;
+  const m = entries(client);
+  const e = m.get(key);
+  if (!e || e.at <= 0) return undefined;
+  touch(m, key, e);
+  return { data: e.data as T, at: e.at };
 }
 
 /** Keeps `data` for `key`, reusing whatever in it is the same as what was kept; returns what it kept. */
@@ -31,7 +102,10 @@ export function keep<T>(client: Client, key: string, data: T): T {
   const m = entries(client);
   const old = m.get(key);
   const next = old && old.at > 0 ? sameAs(old.data as T, data) : data;
-  m.set(key, { data: next, at: Date.now() });
+  const version = ++seq;
+  const entry: Entry = old?.pending ? { data: next, at: Date.now(), version, pending: old.pending } : { data: next, at: Date.now(), version };
+  touch(m, key, entry);
+  evict(m, key);
   return next;
 }
 
@@ -55,16 +129,21 @@ export function load<T>(client: Client, key: string, fetch: () => Promise<T>): P
       throw err;
     },
   );
-  m.set(key, { data: e?.data, at: e?.at ?? 0, pending });
+  touch(m, key, { data: e?.data, at: e?.at ?? 0, version: e?.version ?? 0, pending });
   return pending;
+}
+
+/** Number of cached entries held for a client (for tests). */
+export function cacheSize(client: Client): number {
+  return entries(client).size;
 }
 
 const isPlain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && Object.getPrototypeOf(v) === Object.prototype;
 
 /**
  * `next`, with every part that equals the same part of `prev` replaced by `prev`'s: when nothing changed
- * it returns `prev` itself, and in a changed list the cards that stayed the same keep their identity.
- * (JSON-shaped data: plain objects, arrays and values.)
+ * it returns `prev` itself with zero intermediate array/object allocations, and in a changed list the
+ * cards that stayed the same keep their identity. (JSON-shaped data: plain objects, arrays and values.)
  */
 export function sameAs<T>(prev: T, next: T): T {
   if (Object.is(prev, next)) return prev;
@@ -72,24 +151,39 @@ export function sameAs<T>(prev: T, next: T): T {
   if (pa && Array.isArray(next)) {
     const a = prev as unknown[];
     const b = next as unknown[];
-    let same = a.length === b.length;
-    const out = b.map((v, i) => {
+    let out: unknown[] | null = a.length === b.length ? null : new Array<unknown>(b.length);
+    for (let i = 0; i < b.length; i++) {
+      const v = b[i];
       const r = i < a.length ? sameAs(a[i], v) : v;
-      if (r !== a[i]) same = false;
-      return r;
-    });
-    return (same ? prev : out) as T;
+      if (out === null) {
+        if (!Object.is(r, a[i])) {
+          out = a.slice(0, i);
+          out.push(r);
+        }
+      } else {
+        out[i] = r;
+      }
+    }
+    return (out ?? prev) as T;
   }
   if (!pa && isPlain(prev) && isPlain(next)) {
     const keys = Object.keys(next);
-    let same = keys.length === Object.keys(prev).length;
-    const out: Record<string, unknown> = {};
-    for (const k of keys) {
+    const prevKeyCount = Object.keys(prev).length;
+    let out: Record<string, unknown> | null = keys.length === prevKeyCount ? null : {};
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
       const r = sameAs(prev[k], next[k]);
-      if (r !== prev[k] || !(k in prev)) same = false;
-      out[k] = r;
+      if (out === null) {
+        if (!Object.is(r, prev[k]) || !(k in prev)) {
+          out = {};
+          for (let j = 0; j < i; j++) out[keys[j]] = prev[keys[j]];
+          out[k] = r;
+        }
+      } else {
+        out[k] = r;
+      }
     }
-    return (same ? prev : out) as T;
+    return (out ?? prev) as T;
   }
   return next;
 }

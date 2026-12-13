@@ -18,25 +18,72 @@
  */
 import { cloneElement, isValidElement, type ReactNode } from 'react';
 
-import { catalogFiles } from './locales';
+import { initialCatalogs, languageCodes, loadCatalog } from './locales';
 
 /** A text with forms by number: CLDR plural categories. */
 export type PluralEntry = Partial<Record<'zero' | 'one' | 'two' | 'few' | 'many', string>> & { other: string };
 export type Catalog = { '@name': string } & Record<string, string | PluralEntry>;
 
-const catalogs = catalogFiles as Record<string, Catalog>;
+const catalogs: Record<string, Catalog> = { ...(initialCatalogs as Record<string, Catalog>) };
+const knownCodes = new Set<string>(languageCodes);
 
 export const SOURCE_LANGUAGE = 'en';
 
+/** Own names of shipped languages so Settings can list them without eagerly importing every locale JSON. */
+const NATIVE_NAMES: Record<string, string> = {
+  de: 'Deutsch',
+  en: 'English',
+  es: 'Español',
+  fr: 'Français',
+  it: 'Italiano',
+  pt: 'Português',
+  ru: 'Русский',
+};
+
+function ownName(code: string): string {
+  const loaded = catalogs[code]?.['@name'];
+  if (loaded) return loaded;
+  if (NATIVE_NAMES[code]) return NATIVE_NAMES[code];
+  try {
+    const dn = new Intl.DisplayNames([code], { type: 'language' }).of(code);
+    if (dn) return dn.charAt(0).toLocaleUpperCase(code) + dn.slice(1);
+  } catch {}
+  return code;
+}
+
 /** Every language there is a file for: code and own name ("Deutsch"), English first, then by name. */
-export const LANGUAGES: { code: string; name: string }[] = Object.entries(catalogs)
-  .map(([code, c]) => ({ code, name: c['@name'] || code }))
+export const LANGUAGES: { code: string; name: string }[] = [...knownCodes]
+  .map((code) => ({ code, name: ownName(code) }))
   .sort((a, b) => (a.code === SOURCE_LANGUAGE ? -1 : b.code === SOURCE_LANGUAGE ? 1 : a.name.localeCompare(b.name, 'en')));
 
 let current = SOURCE_LANGUAGE;
+const inflight = new Map<string, Promise<void>>();
 
 export const language = (): string => current;
-export const isLanguage = (code: unknown): boolean => typeof code === 'string' && code in catalogs;
+export const isLanguage = (code: unknown): boolean => typeof code === 'string' && knownCodes.has(code);
+
+/** Loads a language's catalog chunk on demand (instant if already loaded or English). */
+export function ensureLanguage(code: string): Promise<void> {
+  if (!knownCodes.has(code) || catalogs[code]) return Promise.resolve();
+  const pending = inflight.get(code);
+  if (pending) return pending;
+  const p = loadCatalog(code)
+    .then((cat) => {
+      if (cat && typeof cat === 'object') {
+        const loaded = cat as Catalog;
+        catalogs[code] = loaded;
+        if (loaded['@name']) {
+          const entry = LANGUAGES.find((l) => l.code === code);
+          if (entry) entry.name = loaded['@name'];
+        }
+      }
+    })
+    .finally(() => {
+      inflight.delete(code);
+    });
+  inflight.set(code, p);
+  return p;
+}
 
 /** Switches every later `t()` (the caller draws the app again). */
 export function setLanguage(code: string): void {
