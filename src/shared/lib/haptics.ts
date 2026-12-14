@@ -8,7 +8,8 @@
 import * as Haptics from 'expo-haptics';
 import { Platform } from 'react-native';
 
-export type Feel = 'on' | 'off' | 'failed';
+/** `breakthrough` (1.31.0): one heavy thud, a new cultivation realm reached. */
+export type Feel = 'on' | 'off' | 'failed' | 'breakthrough';
 
 type Plan =
   | { kind: 'android'; type: Haptics.AndroidHaptics }
@@ -18,6 +19,11 @@ type Plan =
 
 /** Which buzz a feeling is on a platform (null: none). */
 export function hapticFor(os: string, feel: Feel): Plan {
+  if (feel === 'breakthrough') {
+    if (os === 'android') return { kind: 'android', type: Haptics.AndroidHaptics.Confirm };
+    if (os === 'ios') return { kind: 'impact', style: Haptics.ImpactFeedbackStyle.Heavy };
+    return null;
+  }
   if (os === 'android') {
     const type = feel === 'on' ? Haptics.AndroidHaptics.Toggle_On : feel === 'off' ? Haptics.AndroidHaptics.Toggle_Off : Haptics.AndroidHaptics.Reject;
     return { kind: 'android', type };

@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { hapticFor } from './haptics';
 
 vi.mock('expo-haptics', () => ({
-  AndroidHaptics: { Toggle_On: 'toggle-on', Toggle_Off: 'toggle-off', Reject: 'reject' },
-  ImpactFeedbackStyle: { Medium: 'medium' },
+  AndroidHaptics: { Toggle_On: 'toggle-on', Toggle_Off: 'toggle-off', Reject: 'reject', Confirm: 'confirm' },
+  ImpactFeedbackStyle: { Medium: 'medium', Heavy: 'heavy' },
   NotificationFeedbackType: { Success: 'success', Error: 'error' },
 }));
 
@@ -25,7 +25,13 @@ describe('hapticFor', () => {
     expect(hapticFor('ios', 'failed')).toEqual({ kind: 'notification', type: 'error' });
   });
 
+  it('a breakthrough is one heavy thud (1.31.0)', () => {
+    expect(hapticFor('ios', 'breakthrough')).toEqual({ kind: 'impact', style: 'heavy' });
+    expect(hapticFor('android', 'breakthrough')).toEqual({ kind: 'android', type: 'confirm' });
+  });
+
   it('nothing on the web', () => {
     expect(hapticFor('web', 'on')).toBeNull();
+    expect(hapticFor('web', 'breakthrough')).toBeNull();
   });
 });

@@ -14,11 +14,13 @@ import { RefreshMark, type RefreshMarkHandle } from './RefreshMark';
 type Props = {
   refreshing: boolean;
   onRefresh: () => void;
+  /** Pulled too far, the ink spirit dangles down (1.31.0, Home's easter egg; not on Android, whose own spinner can't be pulled further). */
+  peek?: boolean;
   /** The list: a ScrollView or a FlatList. */
   children: ReactElement;
 };
 
-export function PullToRefresh({ refreshing, onRefresh, children }: Props) {
+export function PullToRefresh({ refreshing, onRefresh, peek, children }: Props) {
   const insets = useSafeAreaInsets();
   const ref = useRef<ComponentRef<typeof View>>(null);
   const mark = useRef<RefreshMarkHandle>(null);
@@ -79,7 +81,7 @@ export function PullToRefresh({ refreshing, onRefresh, children }: Props) {
   return (
     <View ref={ref} style={{ flex: 1 }} testID="pull-to-refresh">
       {children}
-      <RefreshMark ref={mark} refreshing={refreshing} top={top} />
+      <RefreshMark ref={mark} refreshing={refreshing} top={top} peek={peek} />
     </View>
   );
 }

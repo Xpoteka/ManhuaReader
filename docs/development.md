@@ -32,14 +32,15 @@ src/shared/              what every domain builds on (never imports a domain; ES
   i18n/                  texts in the reader's language (t, tn, N_), choosing one (language.tsx); locales.ts loads locales/; values.ts, tagNames.ts for the extractor
   lib/                   cn() (utils.ts), device storage (store.ts), dates, colours as values and the theme choice (theme.ts), screen.ts (WIDE_SCREEN),
                          connection.ts (mobile data or slow: lighter pictures), pictures.ts (which copy of a picture to load for its width),
-                         haptics.ts (the buzz for a switch: on, off, failed)
+                         haptics.ts (the buzz for a switch: on, off, failed; a breakthrough),
+                         taps.ts (seven quick taps, the easter egg's secret knock)
   ui/atoms/              the smallest parts of Ink & Seal: Text, Icon, Badge, Stamp, Switch, Seal, Loader, Tone, Mark, Symbol, Progress
   ui/molecules/          made of atoms: Button, Input, Segmented, Card, Obi, CaptionBox, Balloon, Picture (a picture from the server: the copy that fits, a second try)
   ui/organisms/          PageHeader, states (loading, empty, error); sheet/ (menus, confirm; SheetDrag: swipe down to close; SwipeBack: swipe right to go back a page);
                          pull/ (pull to refresh and its sign)
 src/domains/<domain>/    one folder per part of the app: model/ (its data types and pure rules, unit tested), services/ (device and server work),
                          hooks/ (React state), components/ (its pieces of screens, with their stories)
-  account/               account settings, security (two-step sign-in, devices), the quick 18+ switch; the server's account types
+  account/               account settings, security (two-step sign-in, devices), the quick 18+ switch, the cultivation realm (1.31.0); the server's account types
   books/                 books and audiobooks: shelves, EPUB and PDF pages, the player (one for the app) and its mini player, the text to read along
   calendar/              the agenda: what arrived and what is coming
   home/                  Home's rows and picks (greeting, Just released, Discover)

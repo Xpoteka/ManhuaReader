@@ -113,3 +113,15 @@ export type MeUpdate = {
 
 /** The answer to a change; `token` is set when the password changed (the old token stopped working). */
 export type MeUpdated = Me & { token?: string };
+
+/** A reader's totals (1.31.0, GET /api/me/stats): what the cultivation realm is made of. */
+export type ReadingStats = {
+  /** Chapters read (marked read counts too). */
+  chapters_read: number;
+  /** Series read to their end (finished series, every chapter read). */
+  series_finished: number;
+  /** The most chapters read in one sitting (each finished within 30 minutes of the one before), and how long it took. */
+  longest_sitting: { minutes: number; chapters: number };
+  /** The first progress saved; null: nothing read yet. */
+  reading_since: string | null;
+};

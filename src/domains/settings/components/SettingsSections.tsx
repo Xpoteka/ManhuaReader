@@ -3,12 +3,14 @@
  * device, and the server and app versions. Each is a hairline Card on its own settings page.
  */
 import Constants from 'expo-constants';
-import { useEffect, useState } from 'react';
-import { Platform, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, View } from 'react-native';
 
 import { host } from '@/domains/shell/components/AppNav';
 import { useDeviceSheet } from '@/domains/reader/components/DeviceSheet';
 import { SettingRow, SettingsCard } from './SettingsCard';
+import { openSetting, useWideSettings } from './SettingsNav';
+import { tap } from '@/shared/lib/taps';
 import { Button } from '@/shared/ui/molecules/button';
 import { Segmented } from '@/shared/ui/molecules/segmented';
 import { Switch } from '@/shared/ui/atoms/switch';
@@ -203,6 +205,13 @@ export function AboutSettings() {
   const { account } = useSession();
   const { me } = useMe();
   const serverVersion = me?.version ?? null;
+  const wide = useWideSettings();
+  const taps = useRef<number[]>([]);
+  const onVersionTap = () => {
+    const next = tap(taps.current, Date.now());
+    taps.current = next.taps;
+    if (next.unlocked) openSetting('/settings/realm', wide);
+  };
   return (
     <View className="gap-6">
       <SettingsCard title={t('Server')}>
@@ -212,9 +221,12 @@ export function AboutSettings() {
           </Text>
         </SettingRow>
       </SettingsCard>
-      <Text variant="caption" className="text-center text-muted-foreground" testID="app-version">
-        ManhuaReader {Constants.expoConfig?.version ?? ''}
-      </Text>
+      {/* seven quick taps open the cultivation realm (1.31.0), like Android's build number */}
+      <Pressable onPress={onVersionTap} accessible={false} className="self-center px-4 py-2">
+        <Text variant="caption" className="text-center text-muted-foreground" testID="app-version">
+          ManhuaReader {Constants.expoConfig?.version ?? ''}
+        </Text>
+      </Pressable>
     </View>
   );
 }
