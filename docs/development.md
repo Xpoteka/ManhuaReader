@@ -31,7 +31,8 @@ src/shared/              what every domain builds on (never imports a domain; ES
   session/               sign-in and token (secure.ts: Keychain/Keystore; secure.web.ts: localStorage), the account (me.tsx), whose unsent progress waits
   i18n/                  texts in the reader's language (t, tn, N_), choosing one (language.tsx); locales.ts loads locales/; values.ts, tagNames.ts for the extractor
   lib/                   cn() (utils.ts), device storage (store.ts), dates, colours as values and the theme choice (theme.ts), screen.ts (WIDE_SCREEN),
-                         connection.ts (mobile data or slow: lighter pictures), pictures.ts (which copy of a picture to load for its width)
+                         connection.ts (mobile data or slow: lighter pictures), pictures.ts (which copy of a picture to load for its width),
+                         haptics.ts (the buzz for a switch: on, off, failed)
   ui/atoms/              the smallest parts of Ink & Seal: Text, Icon, Badge, Stamp, Switch, Seal, Loader, Tone, Mark, Symbol, Progress
   ui/molecules/          made of atoms: Button, Input, Segmented, Card, Obi, CaptionBox, Balloon, Picture (a picture from the server: the copy that fits, a second try)
   ui/organisms/          PageHeader, states (loading, empty, error); sheet/ (menus, confirm; SheetDrag: swipe down to close; SwipeBack: swipe right to go back a page);
