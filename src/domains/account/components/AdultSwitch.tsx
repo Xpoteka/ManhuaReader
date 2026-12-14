@@ -2,6 +2,8 @@
  * The quick 18+ switch: shows or hides 18+ series for this account right away, from the Library, the
  * sidebar and Settings. Only there when an admin allows 18+ for the account; the server checks it too.
  * It sets the account's own choice (Settings › Account can put it back on the server default).
+ *
+ * The quickest way (1.30.0): hold any place in the tab bar or the sidebar (AppNav) to switch it, from any screen.
  */
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -15,7 +17,8 @@ import { Switch } from '@/shared/ui/atoms/switch';
 import { Text } from '@/shared/ui/atoms/text';
 import { t } from '@/shared/i18n/i18n';
 
-function useAdultSwitch() {
+/** Whether this account may switch 18+, whether it is shown now, and a toggle that says what it did. */
+export function useAdultSwitch() {
   const { me, setShowAdult } = useMe();
   const { handleError } = useSession();
   const say = useAppToast();
@@ -54,6 +57,11 @@ export function AdultRow({ compact }: { compact?: boolean }) {
     <View className="flex-row items-center gap-3">
       <View className="min-w-0 flex-1">
         <Text variant={compact ? 'caption-strong' : 'ui-strong'}>{t('Show 18+ series')}</Text>
+        {!compact ? (
+          <Text variant="caption" className="text-muted-foreground">
+            {t('Or hold any tab to switch it.')}
+          </Text>
+        ) : null}
       </View>
       <Switch testID={compact ? 'adult-switch-nav' : 'adult-switch'} label={t('Show 18+ series')} value={a.value} onValueChange={(v) => void a.toggle(v)} />
     </View>
