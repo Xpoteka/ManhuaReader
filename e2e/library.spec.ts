@@ -12,6 +12,30 @@ test('18+ series disappear when the server default hides them', async ({ page, a
   await expect(app.library.tile('Night Garden')).toHaveCount(0);
 });
 
+test('holding a place in the tab bar or sidebar shows or hides 18+ from anywhere (1.30.0)', async ({ page, app }, info) => {
+  // a long press, not a click (a click on a place still just goes there): a finger on phones, the mouse beside the sidebar
+  const hold = async (testID: string) => {
+    const box = (await page.getByTestId(testID).boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    if (info.project.name === 'phone') return app.touch.hold(x, y);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.waitForTimeout(900);
+    await page.mouse.up();
+  };
+  await app.signIn();
+  await expect(await app.library.onServer('Night Garden')).toBeVisible();
+  await expect(page.getByTestId('filter-sheet')).toHaveCount(0); // gone down, not over the tab bar
+  await hold('nav-calendar');
+  await expect(page.getByTestId('adult-toast')).toHaveText('18+ series are hidden.');
+  await expect(app.library.tile('Night Garden')).toHaveCount(0); // still the Library: holding went nowhere
+  expect((await api('/api/me')).show_adult).toBe(false);
+  await hold('nav-settings');
+  await expect(page.getByTestId('adult-toast')).toHaveText('18+ series are shown.');
+  await expect(app.library.tile('Night Garden')).toBeVisible();
+  expect((await api('/api/me')).show_adult).toBe(true);
+});
+
 test('my library and the server library are separate; series can be added and removed', async ({ page, app }) => {
   const paged = (await api('/api/library')).find((x: { title: string }) => x.title === 'Paged Saga');
   await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });

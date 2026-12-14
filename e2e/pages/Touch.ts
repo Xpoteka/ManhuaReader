@@ -15,6 +15,14 @@ export class Touch {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
 
+  /** A finger kept still on (x, y) for `ms`, then lifted: a long press. */
+  async hold(x: number, y: number, ms = 900) {
+    const cdp = await this.page.context().newCDPSession(this.page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await this.page.waitForTimeout(ms);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+
   /** Sideways from x0 to x1 at y; `hold` keeps it down at the end and returns how to lift it. */
   async swipeX(y: number, x0: number, x1: number, { steps = 12, hold = false } = {}) {
     const cdp = await this.page.context().newCDPSession(this.page);

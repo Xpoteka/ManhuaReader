@@ -1138,6 +1138,7 @@
   "Optional, not connected": "Optional, not connected",
   "Optional: asking for books, book details and upcoming books": "Optional: asking for books, book details and upcoming books",
   "Optional. Paste these into ManhuaScraper, Settings, Reader apps, so each download shows up right away. For Chaptarr: Settings, Connect, add a Webhook with this address, any user name, and the secret as the password. Without them the folders are read every 15 minutes.": "Optional. Paste these into ManhuaScraper, Settings, Reader apps, so each download shows up right away. For Chaptarr: Settings, Connect, add a Webhook with this address, any user name, and the secret as the password. Without them the folders are read every 15 minutes.",
+  "Or hold any tab to switch it.": "Or hold any tab to switch it.",
   "Or keep scrolling, it follows right here": "Or keep scrolling, it follows right here",
   "Or keep turning, it follows right here": "Or keep turning, it follows right here",
   "Order": "Order",

@@ -8,6 +8,8 @@
  * Search (1.8.0) is there on every main screen: a round button beside the capsule on phones, a field-like
  * row at the top of the sidebar. It opens the Library with its search field ready (1.15.0; before, a page of
  * its own): on phones that field takes the tab bar's place, so the tab bar steps aside while it is out.
+ *
+ * Holding any place (1.30.0) shows or hides 18+ series at once, for accounts an admin allows 18+ (AdultSwitch.tsx).
  */
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
@@ -26,7 +28,7 @@ import { useSearchBarOpen } from '@/domains/library/hooks/searchBar';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 
-import { AdultRow } from '@/domains/account/components/AdultSwitch';
+import { AdultRow, useAdultSwitch } from '@/domains/account/components/AdultSwitch';
 import { SavingBand } from '@/domains/reader/components/DeviceSheet';
 import { NavIcon, type NavIconName } from './NavIcon';
 import { Icon } from '@/shared/ui/atoms/icon';
@@ -46,6 +48,8 @@ const SETTINGS: Item = translated([{ name: 'settings', label: N_('Settings'), ic
 
 export const BAR_HEIGHT = 56;
 export const BAR_INSET = 12;
+/** How long a place in the tab bar or sidebar is held to switch 18+. */
+const HOLD_MS = 600;
 
 /** The floating tab bar's own height from the bottom edge (nothing on wide screens, where it is a sidebar). */
 export function useTabBarHeight(): number {
@@ -114,6 +118,9 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
   const current = state.routes[state.index]?.name;
   const fresh = useNewCount(current);
   const searching = useSearchBarOpen();
+  // hold a place to show or hide 18+ (a press still just goes there)
+  const adult = useAdultSwitch();
+  const hold = adult.allowed ? () => void adult.toggle(!adult.value) : undefined;
   // Phones (1.21.0): the search button's capsule grows out over the tab bar (LibrarySearch.tsx) while the
   // tab bar fades away under it. `opening` is the place that was lit when the search button was pressed: it
   // stays lit until the capsule is there, so the Library's place doesn't flash on the way.
@@ -173,6 +180,8 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
           aria-selected={active}
           accessibilityLabel={i.label}
           onPress={() => press(i.name)}
+          onLongPress={hold}
+          delayLongPress={HOLD_MS}
           className={cn(
             'flex-row items-center rounded-md',
             folded ? 'h-11 w-11 justify-center self-center' : 'h-10 gap-3 px-3',
@@ -286,6 +295,8 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
                   aria-selected={active}
                   accessibilityLabel={i.label}
                   onPress={() => press(i.name)}
+                  onLongPress={hold}
+                  delayLongPress={HOLD_MS}
                   className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
                   <View>
                     <NavIcon name={i.icon} play={played[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
