@@ -13,7 +13,7 @@ src/shared/         what every domain builds on
   api/              the server's client and the data cache
   session/          who is signed in
   i18n/             the app's languages
-  lib/              small helpers (cn, storage, dates, theme, connection, pictures)
+  lib/              small helpers (cn, storage, dates, theme, connection, pictures, haptics)
   ui/atoms/         Text, Icon, Badge, Stamp, Seal, Switch, Loader, Tone, Mark, Symbol, Progress
   ui/molecules/     Button, Input, Segmented, Card, Obi, CaptionBox, Balloon, Picture
   ui/organisms/     PageHeader, states, sheet/, pull/

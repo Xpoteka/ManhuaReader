@@ -4,10 +4,12 @@
  * It sets the account's own choice (Settings › Account can put it back on the server default).
  *
  * The quickest way (1.30.0): hold any place in the tab bar or the sidebar (AppNav) to switch it, from any screen.
+ * Every switch buzzes on phones (1.30.1, shared/lib/haptics.ts), on and off differently, so it can be felt without looking.
  */
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { buzz } from '@/shared/lib/haptics';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 
@@ -29,10 +31,12 @@ export function useAdultSwitch() {
     if (busy) return;
     setBusy(true);
     setShown(next); // at once; the lists follow when the server answers
+    buzz(next ? 'on' : 'off');
     try {
       await setShowAdult(next);
       say(next ? t('18+ series are shown.') : t('18+ series are hidden.'), { testID: 'adult-toast' });
     } catch (e) {
+      buzz('failed');
       say(t('18+ did not change. {handleError}', { handleError: handleError(e) }), { symbol: 'sweat', testID: 'adult-toast' });
     } finally {
       setShown(null);
