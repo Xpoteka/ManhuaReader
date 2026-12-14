@@ -210,3 +210,44 @@ export function finishedSince(db: Db, userId: number, since: string): Finished[]
     .prepare('SELECT chapter_id, series_id, completed_at FROM progress WHERE user_id = ? AND completed = 1 AND completed_at >= ? ORDER BY completed_at')
     .all(userId, since) as Finished[];
 }
+
+/** Two chapters finished at most this far apart belong to one sitting (1.31.0). */
+export const SITTING_GAP_MS = 30 * 60_000;
+
+/**
+ * The longest sitting (1.31.0): chapters finished one after another, each within `gap` of the one before,
+ * from the first finish to the last. `times` are ISO times in any order.
+ */
+export function longestSitting(times: readonly string[], gap = SITTING_GAP_MS): { minutes: number; chapters: number } {
+  const at = times
+    .map((x) => Date.parse(x))
+    .filter((x) => !Number.isNaN(x))
+    .sort((a, b) => a - b);
+  let best = { ms: 0, chapters: 0 };
+  let start = 0;
+  for (let i = 0; i < at.length; i++) {
+    if (i > 0 && at[i] - at[i - 1] > gap) start = i;
+    const run = { ms: at[i] - at[start], chapters: i - start + 1 };
+    if (run.chapters > best.chapters || (run.chapters === best.chapters && run.ms > best.ms)) best = run;
+  }
+  return { minutes: Math.round(best.ms / 60_000), chapters: best.chapters };
+}
+
+/**
+ * A reader's totals (1.31.0), for the app's cultivation realm: chapters read (marked read counts too),
+ * series read to their end (of those this reader may see), the longest sitting, and when reading began.
+ */
+export function readingStats(db: Db, userId: number, series: readonly Series[]) {
+  const progress = progressMap(db, userId);
+  const chaptersRead = [...progress.values()].filter((p) => p.completed).length;
+  const finished = (db.prepare('SELECT completed_at FROM progress WHERE user_id = ? AND completed_at IS NOT NULL').all(userId) as { completed_at: string }[]).map(
+    (r) => r.completed_at,
+  );
+  const first = db.prepare('SELECT MIN(updated_at) AS at FROM progress WHERE user_id = ?').get(userId) as { at: string | null } | undefined;
+  return {
+    chapters_read: chaptersRead,
+    series_finished: series.filter((s) => readToTheEnd(s, progress)).length,
+    longest_sitting: longestSitting(finished),
+    reading_since: first?.at ?? null,
+  };
+}

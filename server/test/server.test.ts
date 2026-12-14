@@ -6,7 +6,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 
 import { checkPassword, hashPassword } from '../auth.ts';
 import { toIso } from '../db.ts';
-import { nextUp } from '../reading.ts';
+import { longestSitting, nextUp } from '../reading.ts';
 import { fakeMeta, type FakeMeta } from './fakemeta.ts';
 import { COVER } from './fixtures.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
@@ -323,6 +323,34 @@ describe('reading progress and my library', () => {
     await r.call('PUT', '/api/progress/30', { token: reader, body: { completed: true } });
     week = await r.call('GET', `/api/week?since=${encodeURIComponent(before)}`, { token: reader });
     assert.equal(week.body.read.length, 1);
+  });
+
+  test('a reader’s totals: chapters read, the longest sitting, when reading began (1.31.0)', async () => {
+    const { admin, reader } = await twoUsers(r);
+    let stats = (await r.call('GET', '/api/me/stats', { token: reader })).body;
+    assert.deepEqual(stats, { chapters_read: 0, series_finished: 0, longest_sitting: { minutes: 0, chapters: 0 }, reading_since: null });
+    await r.call('PUT', '/api/progress/30', { token: reader, body: { completed: true } });
+    await r.call('PUT', '/api/progress/31', { token: reader, body: { completed: true } });
+    await r.call('POST', '/api/progress', { token: reader, body: { chapter_ids: [20] } }); // marked read counts, but is no sitting
+    await r.call('PUT', '/api/progress/21', { token: reader, body: { page: 1 } }); // begun, not read
+    stats = (await r.call('GET', '/api/me/stats', { token: reader })).body;
+    assert.equal(stats.chapters_read, 3);
+    assert.equal(stats.series_finished, 0); // Tower of Tests is ongoing
+    assert.deepEqual(stats.longest_sitting, { minutes: 0, chapters: 2 });
+    assert.ok(Date.parse(stats.reading_since) <= Date.now());
+    assert.equal((await r.call('GET', '/api/me/stats', { token: admin })).body.chapters_read, 0); // per user
+    assert.equal((await r.call('GET', '/api/me/stats')).status, 401);
+  });
+
+  test('the longest sitting: finishes at most 30 minutes apart are one (1.31.0)', () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 11, 14, 20, 0) + min * 60_000).toISOString();
+    assert.deepEqual(longestSitting([]), { minutes: 0, chapters: 0 });
+    assert.deepEqual(longestSitting([at(0)]), { minutes: 0, chapters: 1 });
+    // 0, 20, 45 is one sitting of 45 minutes; 120 starts another; any order
+    assert.deepEqual(longestSitting([at(45), at(0), at(120), at(20)]), { minutes: 45, chapters: 3 });
+    // more chapters beat a longer time
+    assert.deepEqual(longestSitting([at(0), at(29), at(100), at(101), at(102)]), { minutes: 2, chapters: 3 });
+    assert.deepEqual(longestSitting(['soon', at(0)]), { minutes: 0, chapters: 1 });
   });
 
   test('my library is separate from the server library', async () => {

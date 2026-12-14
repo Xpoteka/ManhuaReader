@@ -23,12 +23,14 @@ import { RefreshMark, type RefreshMarkHandle } from './RefreshMark';
 type Props = {
   refreshing: boolean;
   onRefresh: () => void;
+  /** Pulled too far, the ink spirit dangles down (1.31.0, Home's easter egg; not on Android, whose own spinner can't be pulled further). */
+  peek?: boolean;
   /** The list: a ScrollView or a FlatList. */
   children: ReactElement<ScrollViewProps>;
 };
 type ScrollEvent = NativeSyntheticEvent<NativeScrollEvent>;
 
-export function PullToRefresh({ refreshing, onRefresh, children }: Props) {
+export function PullToRefresh({ refreshing, onRefresh, peek, children }: Props) {
   const c = useColors();
   const insets = useSafeAreaInsets();
   const ref = useRef<ComponentRef<typeof View>>(null);
@@ -82,7 +84,7 @@ export function PullToRefresh({ refreshing, onRefresh, children }: Props) {
   return (
     <View ref={ref} style={{ flex: 1 }} onLayout={measure} testID="pull-to-refresh">
       <List key={children.key} {...list} onScroll={onScroll} onScrollBeginDrag={onScrollBeginDrag} onScrollEndDrag={onScrollEndDrag} scrollEventThrottle={16} alwaysBounceVertical />
-      <RefreshMark ref={mark} refreshing={refreshing} top={top} />
+      <RefreshMark ref={mark} refreshing={refreshing} top={top} peek={peek} />
     </View>
   );
 }

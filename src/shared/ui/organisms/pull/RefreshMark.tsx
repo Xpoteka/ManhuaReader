@@ -12,6 +12,8 @@ import { Animated, Easing, Platform, View } from 'react-native';
 import { cn } from '@/shared/lib/utils';
 
 import { Loader } from '@/shared/ui/atoms/loader';
+import { peeks } from './pull';
+import { Peek } from './Peek';
 import { t } from '@/shared/i18n/i18n';
 
 const HEIGHT = 36;
@@ -35,15 +37,37 @@ export type RefreshMarkHandle = {
 
 type Phase = 'idle' | 'pull' | 'ready' | 'busy' | 'leaving';
 
-export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMarkHandle>; refreshing: boolean; top?: number }) {
+export function RefreshMark({
+  ref,
+  refreshing,
+  top = 0,
+  peek = false,
+}: {
+  ref?: Ref<RefreshMarkHandle>;
+  refreshing: boolean;
+  top?: number;
+  /** Pulled too far, the ink spirit dangles down beside the sign (1.31.0, Home). */
+  peek?: boolean;
+}) {
   const [amount] = useState(() => new Animated.Value(0));
   const [nod] = useState(() => new Animated.Value(0));
   const [gone] = useState(() => new Animated.Value(0));
   const [phase, setPhase] = useState<Phase>('idle');
+  const [peeking, setPeeking] = useState(false);
+  const peekOn = useRef(peek);
+  useEffect(() => {
+    peekOn.current = peek;
+  }, [peek]);
+  const peekNow = useRef(false);
   // the phase as the touch handlers see it: several moves arrive between two draws
   const live = useRef<{ phase: Phase; since: number }>({ phase: 'idle', since: 0 });
 
   useImperativeHandle(ref, () => {
+    const look = (on: boolean) => {
+      if (peekNow.current === on) return;
+      peekNow.current = on;
+      setPeeking(on);
+    };
     const go = (next: Phase) => {
       if (live.current.phase === next) return;
       live.current = { phase: next, since: Date.now() };
@@ -54,6 +78,7 @@ export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMar
         const now = live.current.phase;
         if (now === 'busy' || now === 'leaving') return;
         if (value <= 0) {
+          look(false);
           // Normal downward scrolling calls pull(0) on every scroll tick: skip Animated writes when already idle.
           if (now !== 'idle') {
             amount.setValue(0);
@@ -62,6 +87,8 @@ export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMar
           return;
         }
         amount.setValue(Math.min(value, 1.6));
+        // the spirit comes once the pull is long enough, and stays until the finger lets go
+        if (peekOn.current && peeks(value)) look(true);
         if (value >= 1 && now !== 'ready') {
           // far enough: the capsule gives a small nod
           nod.setValue(0);
@@ -70,6 +97,7 @@ export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMar
         go(value >= 1 ? 'ready' : 'pull');
       },
       release() {
+        look(false);
         const now = live.current.phase;
         if (now === 'ready') {
           go('busy');
@@ -110,7 +138,8 @@ export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMar
     };
   }, [refreshing, phase, amount, gone]);
 
-  if (phase === 'idle') return null;
+  // with `peek` the sign's frame stays, so the spirit can finish going back up after the capsule is gone
+  if (phase === 'idle' && !peek) return null;
   const busy = phase === 'busy' || phase === 'leaving';
 
   const y = amount.interpolate({ inputRange: [0, 1, 1.6], outputRange: [-HEIGHT, REST, REST + 14], extrapolate: 'clamp' });
@@ -127,30 +156,35 @@ export function RefreshMark({ ref, refreshing, top = 0 }: { ref?: Ref<RefreshMar
   // (the look is on plain Views inside: react-native-web drops the classes of an Animated.View)
   return (
     <View pointerEvents="none" className="absolute inset-x-0 items-center" style={{ top }}>
-      <Animated.View testID={busy ? 'refreshing' : phase === 'ready' ? 'pull-ready' : 'pulling'} style={{ opacity, transform: [{ translateY: y }, { scale }] }}>
-        <View
-          className={cn(
-            'items-center justify-center rounded-full border-hairline border-border bg-background/90',
-            Platform.select({ web: 'backdrop-blur-md' }),
-          )}
-          style={{ width: WIDTH, height: HEIGHT }}>
-          {busy ? (
-            <Loader size="md" label={t('Loading again')} />
-          ) : (
-            <Animated.View style={{ opacity: ink, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-              {DOTS.map((size, i) => (
-                <Animated.View
-                  key={size}
-                  style={{
-                    transform: [{ scale: amount.interpolate({ inputRange: [DOT_FROM[i], DOT_FROM[i] + 0.3], outputRange: [0, 1], extrapolate: 'clamp' }) }],
-                  }}>
-                  <View className="rounded-full bg-foreground" style={{ width: size, height: size }} />
-                </Animated.View>
-              ))}
-            </Animated.View>
-          )}
-        </View>
-      </Animated.View>
+      {peek ? <Peek shown={peeking} beside={WIDTH / 2 + 14} /> : null}
+      {phase === 'idle' ? null : (
+        <Animated.View
+          testID={busy ? 'refreshing' : phase === 'ready' ? 'pull-ready' : 'pulling'}
+          style={{ opacity, transform: [{ translateY: y }, { scale }] }}>
+          <View
+            className={cn(
+              'items-center justify-center rounded-full border-hairline border-border bg-background/90',
+              Platform.select({ web: 'backdrop-blur-md' }),
+            )}
+            style={{ width: WIDTH, height: HEIGHT }}>
+            {busy ? (
+              <Loader size="md" label={t('Loading again')} />
+            ) : (
+              <Animated.View style={{ opacity: ink, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                {DOTS.map((size, i) => (
+                  <Animated.View
+                    key={size}
+                    style={{
+                      transform: [{ scale: amount.interpolate({ inputRange: [DOT_FROM[i], DOT_FROM[i] + 0.3], outputRange: [0, 1], extrapolate: 'clamp' }) }],
+                    }}>
+                    <View className="rounded-full bg-foreground" style={{ width: size, height: size }} />
+                  </Animated.View>
+                ))}
+              </Animated.View>
+            )}
+          </View>
+        </Animated.View>
+      )}
     </View>
   );
 }

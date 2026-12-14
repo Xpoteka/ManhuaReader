@@ -35,3 +35,11 @@ export function iosPull(y: number, insetTop = 0): number {
 export function markTop(safeTop: number, listTop: number): number {
   return Math.max(0, Math.round(safeTop - listTop));
 }
+
+/** Pulled too far (1.31.0): this far past "far enough", a little ink spirit peeks down from the top (Home's easter egg). */
+export const PEEK_AT = 1.5;
+
+/** Whether a pull this long (as RefreshMark gets it) is long enough for the spirit to peek. */
+export function peeks(amount: number): boolean {
+  return amount >= PEEK_AT;
+}

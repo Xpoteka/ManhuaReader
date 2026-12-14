@@ -18,6 +18,7 @@ import type {
   MeUpdate,
   MeUpdated,
   MediaToken,
+  ReadingStats,
   Role,
   SecurityEvent,
   ServerInfo,
@@ -277,6 +278,11 @@ export class Client {
 
   me(): Promise<Me> {
     return this.request('/api/me');
+  }
+
+  /** This reader's totals, for the cultivation realm (1.31.0; older servers answer 404). */
+  readingStats(): Promise<ReadingStats> {
+    return this.request('/api/me/stats');
   }
 
   /** The user's own settings: 18+ choice, password. */

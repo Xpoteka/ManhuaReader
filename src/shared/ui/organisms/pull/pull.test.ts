@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import { BEAT, beatCurve } from '@/shared/lib/beat';
-import { IOS_THRESHOLD, iosPull, markTop, WEB_THRESHOLD, webMove, webPull } from './pull';
+import { IOS_THRESHOLD, iosPull, markTop, PEEK_AT, peeks, WEB_THRESHOLD, webMove, webPull } from './pull';
 
 describe('pull to refresh', () => {
+  it('pulled too far, the spirit peeks: only well past far enough, and reachable in the browser (1.31.0)', () => {
+    expect(peeks(1)).toBe(false);
+    expect(peeks(PEEK_AT - 0.01)).toBe(false);
+    expect(peeks(PEEK_AT)).toBe(true);
+    expect(peeks(webPull(WEB_THRESHOLD * 3))).toBe(true); // the browser holds the pull at a little past PEEK_AT
+    expect(peeks(iosPull(-IOS_THRESHOLD * 1.5))).toBe(true);
+  });
+
   it('counts half of the finger in the browser, and is far enough at the threshold', () => {
     expect(webPull(0)).toBe(0);
     expect(webPull(-20)).toBe(0);

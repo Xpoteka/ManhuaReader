@@ -18,6 +18,7 @@ import type { ChapterDetail } from '@/domains/reader/model/types';
 import type { SeriesDetail } from '@/domains/series/model/types';
 import { pageQuality, pagesAhead } from '@/shared/lib/connection';
 import { useDownloadsActions } from '@/domains/reader/hooks/downloads';
+import { isNightOwl } from '@/domains/reader/model/nightOwl';
 import { chaptersToDrop, itemOf, Place, placeAfterDrop, segEndsOf, startPlace, StripItem, stripItems } from '@/domains/reader/model/layout';
 import { offlineChapter } from '@/domains/reader/services/offline';
 import { pageSource, type PageSource, pageVariant, withVariant } from '@/domains/reader/services/pageSource';
@@ -103,6 +104,8 @@ function EndCard({
 }) {
   const st = standing(series, chapter.id, finished);
   const caughtUp = !chapter.next;
+  // the clock when the card first came, so it doesn't change while it is read
+  const [owl] = useState(() => isNightOwl(new Date()));
   return (
     <View testID="end-card" className="items-start gap-4 bg-reader px-6 pt-8" style={{ paddingBottom: 32 + bottom }}>
       <View className="w-full max-w-[420px] flex-row items-center gap-4">
@@ -126,6 +129,11 @@ function EndCard({
       <Text className="font-display text-[40px] leading-[48px] text-reader-foreground" role="heading">
         {caughtUp ? t('You’re caught up') : t('To be continued')}
       </Text>
+      {owl ? (
+        <Text variant="ui" className="-mt-2 text-reader-muted" testID="night-owl">
+          {t('The sect elders are asleep. You should be too.')}
+        </Text>
+      ) : null}
       <View className="w-full max-w-[420px] gap-3">
         {caughtUp ? (
           <>

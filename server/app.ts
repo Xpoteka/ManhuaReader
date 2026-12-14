@@ -39,6 +39,7 @@ import {
   markRead,
   progressJson,
   progressMap,
+  readingStats as readerTotals,
   saveProgress,
   setShelfStatus,
   shelfIds,
@@ -469,6 +470,9 @@ export function createApp(opts: AppOptions) {
   });
 
   // ------------------------------------------------------------------ own devices and two-step sign-in
+
+  /** This reader's totals (1.31.0): the apps' cultivation realm. */
+  router.get('/api/me/stats', 'user', (ctx) => readerTotals(db, ctx.user.id, visibleSeries(ctx.user)));
 
   router.get('/api/me/sessions', 'user', (ctx) => accounts.sessions(ctx.user.id).map((s) => ({ ...s, current: s.id === ctx.session.id })));
 

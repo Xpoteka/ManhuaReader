@@ -366,6 +366,7 @@ export default function Home() {
   );
   return (
     <PullToRefresh
+      peek
       refreshing={refreshing}
       onRefresh={() => {
         void forYou.reload(true);
