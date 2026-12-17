@@ -55,6 +55,7 @@ See [Installation](docs/install.md):
 - [iOS and TestFlight](docs/ios-testflight.md)
 - [The ManhuaReader server](docs/server.md): what it keeps, its API
 - [Development](docs/development.md): project layout, tests, builds
+- [Privacy](docs/privacy.md): what ManhuaReader keeps and sends
 
 ## License
 

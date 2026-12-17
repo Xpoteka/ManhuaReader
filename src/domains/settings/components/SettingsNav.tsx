@@ -146,6 +146,7 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
     line: `ManhuaReader ${Constants.expoConfig?.version ?? ''}, ${host(account?.server) || t('this server')}`,
     icon: 'monitor',
   });
+  server.push({ key: 'privacy', href: '/settings/privacy', label: t('Privacy'), line: t('What is kept, where, and who sees it'), icon: 'lock' });
 
   return (
     <ScrollView
