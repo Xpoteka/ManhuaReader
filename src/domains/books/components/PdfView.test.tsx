@@ -13,9 +13,12 @@ const { getPageMock, cleanupMock, renderMock, destroyMock, getDocumentMock } = v
     cleanup: cleanupMock,
   }));
   const destroyMock = vi.fn(async () => {});
-  const getDocumentMock = vi.fn(() => ({
-    promise: Promise.resolve({ numPages: 100, getPage: getPageMock, destroy: destroyMock }),
-  }));
+  // pdf.js 6: a document is destroyed through its loading task
+  const getDocumentMock = vi.fn(() => {
+    const loadingTask = { destroy: destroyMock, promise: undefined as unknown };
+    loadingTask.promise = Promise.resolve({ numPages: 100, getPage: getPageMock, loadingTask });
+    return loadingTask;
+  });
   return { getPageMock, cleanupMock, renderMock, destroyMock, getDocumentMock };
 });
 

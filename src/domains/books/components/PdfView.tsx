@@ -66,7 +66,7 @@ export default function PdfView({
           d = await pdfjs.getDocument({ data }).promise;
         }
         if (gone) {
-          void d.destroy();
+          void d.loadingTask.destroy();
           return;
         }
         doc.current = d;
@@ -90,7 +90,7 @@ export default function PdfView({
       for (const task of taskMap.values()) task.cancel();
       taskMap.clear();
       drawnSet.clear();
-      void doc.current?.destroy();
+      void doc.current?.loadingTask.destroy();
       doc.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

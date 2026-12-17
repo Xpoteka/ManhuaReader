@@ -114,6 +114,12 @@ export function isFresh(client: Client | null, key: string, staleMs: number): bo
   return Date.now() - e.at < staleMs;
 }
 
+/** True when nothing was kept for `key` with this client and nothing is on its way (1.34.0, useApi). */
+export function needsFirstLoad(client: Client, key: string): boolean {
+  const e = entries(client).get(key);
+  return !e || (e.at <= 0 && !e.pending);
+}
+
 /** What `key` loaded last with this client, and when (ms since epoch). */
 export function cached<T>(client: Client | null, key: string): { data: T; at: number } | undefined {
   if (!client) return undefined;

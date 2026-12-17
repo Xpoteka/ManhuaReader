@@ -7,11 +7,12 @@ import { PENDING_KEY, PENDING_OWNER_KEY, switchPendingOwner } from '@/shared/ses
 
 import { ProgressSaver } from './progress';
 
-function setup(fail: (id: number) => number | null = () => null) {
+function setup(fail: (id: number) => number | null | 'hang' = () => null, delay: number | null = 1000) {
   const saved: [number, number, number | null, boolean | undefined][] = [];
   const client = {
     saveProgress: vi.fn(async (id: number, page: number, pages: number | null, completed?: boolean) => {
       const status = fail(id);
+      if (status === 'hang') return new Promise(() => {});
       if (status !== null) throw Object.assign(new Error('x'), { status });
       saved.push([id, page, pages, completed]);
       return { page, pages, completed: !!completed, updated_at: null };
@@ -24,7 +25,7 @@ function setup(fail: (id: number) => number | null = () => null) {
       stored = p;
     },
   };
-  return { saver: new ProgressSaver(client, 1000, storage), saved, client, stored: () => stored };
+  return { saver: new ProgressSaver(client, delay ?? undefined, storage), saved, client, stored: () => stored, put: (id: string, p: unknown) => (stored = { ...stored, [id]: p }) };
 }
 
 beforeEach(() => vi.useFakeTimers());
@@ -38,6 +39,57 @@ test('saves the latest page once after the delay', async () => {
   expect(saved).toEqual([]);
   await vi.advanceTimersByTimeAsync(1000);
   expect(saved).toEqual([[1, 2, 10, undefined]]);
+});
+
+test('by default a save waits five seconds', async () => {
+  const { saver, saved } = setup(undefined, null);
+  saver.record(1, 2, 10);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(saved).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(saved).toEqual([[1, 2, 10, undefined]]);
+});
+
+test('flushWithin stops waiting for a server that does not answer, and the save stays queued', async () => {
+  let hang = true;
+  const { saver, saved, stored } = setup(() => (hang ? 'hang' : null));
+  saver.record(4, 7, 9);
+  let done = false;
+  void saver.flushWithin(2000).then(() => (done = true));
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(done).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(done).toBe(true);
+  expect(stored()).toHaveProperty('4');
+  // a later reader sends it
+  hang = false;
+  const later = new ProgressSaver(
+    { saveProgress: vi.fn(async (id: number, page: number) => void saved.push([id, page, 9, undefined])) } as unknown as Client,
+    1000,
+    { load: async () => stored() as never, save: async () => {} },
+  );
+  await later.flush();
+  expect(saved).toEqual([[4, 7, 9, undefined]]);
+});
+
+test('flushWithin returns as soon as the save is done', async () => {
+  const { saver, saved } = setup();
+  saver.record(1, 1, 2);
+  await saver.flushWithin(2000);
+  expect(saved).toEqual([[1, 1, 2, undefined]]);
+});
+
+test('what another saver stored meanwhile is kept', async () => {
+  let other: (() => void) | null = null;
+  const { saver, saved, stored, put } = setup(() => {
+    other?.();
+    return null;
+  });
+  other = () => put('9', { page: 1, pages: 2, at: 1 });
+  saver.record(1, 1, 2);
+  await saver.flush();
+  expect(saved).toEqual([[1, 1, 2, undefined]]);
+  expect(Object.keys(stored())).toEqual(['9']);
 });
 
 test('the place within the page goes along, rounded', async () => {

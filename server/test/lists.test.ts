@@ -45,6 +45,9 @@ beforeEach(async () => {
   assert.equal(s.status, 200, JSON.stringify(s.body));
 });
 
+/** The cookie the browser that started linking keeps (1.34.0), as a Cookie header. */
+const jar = (start: { headers: Headers }) => ({ Cookie: (start.headers.get('set-cookie') ?? '').split(';')[0] });
+
 /** Goes through the sign-in like a browser would: the site sends the reader back with a code and the state. */
 async function link(service: 'anilist' | 'mal', token = alice, web = false) {
   const start = await r.call('POST', `/api/lists/${service}/link`, { token, body: { web } });
@@ -54,6 +57,7 @@ async function link(service: 'anilist' | 'mal', token = alice, web = false) {
   if (service === 'mal') sites.mal.verifier = url.searchParams.get('code_challenge');
   const back = await fetch(`${r.url}/api/lists/${service}/callback?code=${service === 'mal' ? 'mal-code' : 'al-code'}&state=${encodeURIComponent(state)}`, {
     redirect: 'manual',
+    headers: jar(start),
   });
   await r.app.lists.idle();
   return { url, back, text: await back.text() };
@@ -78,6 +82,7 @@ async function linkAs(service: 'anilist' | 'mal', code: string, token = alice, c
   if (service === 'mal') sites.mal.verifier = url.searchParams.get('code_challenge');
   const back = await fetch(`${r.url}/api/lists/${service}/callback?code=${code}&state=${encodeURIComponent(url.searchParams.get('state')!)}`, {
     redirect: 'manual',
+    headers: jar(start),
   });
   const text = await back.text();
   await r.app.lists.idle();
@@ -140,9 +145,9 @@ describe('linking', () => {
   test('a used or made-up state is refused', async () => {
     const start = await r.call('POST', '/api/lists/anilist/link', { token: alice, body: {} });
     const state = new URL(start.body.url).searchParams.get('state')!;
-    const first = await fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`);
+    const first = await fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`, { headers: jar(start) });
     assert.equal(first.status, 200);
-    const again = await fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`);
+    const again = await fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`, { headers: jar(start) });
     assert.equal(again.status, 400);
     assert.match(await again.text(), /expired/);
     const denied = await fetch(`${r.url}/api/lists/anilist/callback?error=access_denied&state=x`);
@@ -236,7 +241,7 @@ describe('linking from a server only reachable at home', () => {
     const start = await r.call('POST', '/api/lists/mal/link', { token: alice, body: {} });
     const url = new URL(start.body.url);
     sites.mal.verifier = url.searchParams.get('code_challenge');
-    const back = await fetch(`${r.url}/api/lists/mal/callback?code=mal-code&state=${encodeURIComponent(url.searchParams.get('state')!)}`);
+    const back = await fetch(`${r.url}/api/lists/mal/callback?code=mal-code&state=${encodeURIComponent(url.searchParams.get('state')!)}`, { headers: jar(start) });
     assert.equal(back.status, 400);
     const text = await back.text();
     assert.match(text, /Client authentication failed/);
@@ -693,7 +698,7 @@ describe('18+ series', () => {
     const start = await r.call('POST', '/api/lists/anilist/link', { token: admin, body: {} }); // the admin may see 18+
     const state = new URL(start.body.url).searchParams.get('state')!;
     // switch 18+ off before the first sync runs
-    const linked = fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`);
+    const linked = fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`, { headers: jar(start) });
     await (await linked).text();
     await r.app.lists.idle();
     await r.call('PUT', '/api/lists/anilist', { token: admin, body: { sync_adult: false } });
@@ -960,7 +965,7 @@ describe('an account for 18+ series only', () => {
     const start = await r.call('POST', '/api/lists/mal/link', { token: admin, body: { content: 'adult' } });
     const url = new URL(start.body.url);
     sites.mal.verifier = url.searchParams.get('code_challenge');
-    await (await fetch(`${r.url}/api/lists/mal/callback?code=mal-code&state=${url.searchParams.get('state')}`)).text();
+    await (await fetch(`${r.url}/api/lists/mal/callback?code=mal-code&state=${url.searchParams.get('state')}`, { headers: jar(start) })).text();
     await r.app.lists.idle();
     const [, mal] = await accounts(admin);
     assert.deepEqual([mal.content, mal.entries, mal.last_summary.added, mal.last_summary.read_here], ['adult', 1, 1, 1]);
@@ -1067,4 +1072,31 @@ describe('upgrading from before 1.19.0', () => {
 test('titles are compared without case, accents or punctuation', () => {
   assert.equal(normalizeTitle('Solo Leveling: Ragnarök!'), normalizeTitle('solo leveling ragnarok'));
   assert.notEqual(normalizeTitle('Tower of God'), normalizeTitle('Tower of Gods'));
+});
+
+describe('a sign-in comes back to another browser (1.34.0)', () => {
+  test('nothing is linked until the reader confirms whose account it goes to', async () => {
+    const start = await r.call('POST', '/api/lists/anilist/link', { token: alice, body: {} });
+    assert.match(start.headers.get('set-cookie') ?? '', /^mr_link_anilist=[\w-]+; Path=\/api\/lists; Max-Age=900; HttpOnly; SameSite=Lax/);
+    assert.equal(start.body.bind, undefined);
+    const state = new URL(start.body.url).searchParams.get('state')!;
+    // no cookie (another browser), or somebody else's: a page that asks, naming the ManhuaReader account
+    const back = await fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`, { headers: { Cookie: 'mr_link_anilist=not-it' } });
+    assert.equal(back.status, 200);
+    const page = await back.text();
+    assert.match(page, /ManhuaReader account alice/);
+    assert.equal((await lists()).find((x) => x.service === 'anilist').linked, false);
+    // the same state again is refused while it waits
+    assert.equal((await fetch(`${r.url}/api/lists/anilist/callback?code=al-code&state=${state}`)).status, 400);
+    const nonce = /name="nonce" value="([^"]+)"/.exec(page)![1];
+    const confirm = (n: string) =>
+      fetch(`${r.url}/api/lists/anilist/confirm`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `state=${state}&nonce=${n}` });
+    assert.equal((await confirm('wrong-nonce-wrong-nonce1')).status, 400);
+    const ok = await confirm(nonce);
+    assert.equal(ok.status, 200);
+    await ok.text();
+    await r.app.lists.idle();
+    assert.equal((await lists()).find((x) => x.service === 'anilist').linked, true);
+    assert.equal((await confirm(nonce)).status, 400); // once
+  });
 });

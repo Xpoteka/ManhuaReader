@@ -12,3 +12,24 @@ services:
       # Optional: ManhuaScraper, for requests and release dates. Can also be set in Settings.
       MANHUASCRAPER_URL: ""
       MANHUASCRAPER_API_KEY: ""
+      # Optional (1.34.0, docs/internet.md): which addresses are the home network, and which proxies'
+      # X-Forwarded-For counts. Narrow the first when the internet reaches this port some other way
+      # than through a proxy that adds X-Forwarded-For.
+      # MANHUAREADER_HOME_NETWORKS: "192.168.1.0/24"
+      # MANHUAREADER_TRUSTED_PROXIES: "private,cloudflare"
+      # How much disk the smaller copies of pictures may take (MB); the least used go first.
+      # MANHUAREADER_SHRUNK_MAX_MB: "4096"
+    # Hardening (as in deploy/truenas-compose.yaml): nothing in the image can be changed, no Linux
+    # capabilities, no privilege gain, and limits so a flood of requests can't take the host down.
+    # Only /data (and /tmp) can be written.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+    # requests under way get up to 10 seconds to finish on a stop
+    stop_grace_period: 15s

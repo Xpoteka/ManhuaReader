@@ -108,7 +108,7 @@ const DISC = /^(cd|disc|disk|part|teil|volume|vol)[\s._-]*\d+\b/i;
 const KEEP_GONE_DAYS = 30;
 const MAX_DEPTH = 6;
 /** Genres that make a book 18+. */
-const ADULT_GENRE = /\b(erotica|erotic|smut|adult fiction \(18\+\)|18\+|hentai)\b/i;
+export const ADULT_GENRE = /\b(erotica|erotic|smut|adult fiction \(18\+\)|18\+|hentai)\b/i;
 
 /** Lets the server answer requests between two pieces of a long scan. */
 const breather = () => new Promise<void>((r) => setImmediate(r));

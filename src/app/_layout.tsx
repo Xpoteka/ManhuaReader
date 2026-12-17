@@ -25,6 +25,7 @@ import { PrefsProvider, usePrefs } from '@/domains/settings/hooks/prefs';
 import { SessionProvider, useSession } from '@/shared/session/session';
 import { useColors, useSyncColorScheme } from '@/shared/lib/theme';
 import { t } from '@/shared/i18n/i18n';
+import { ErrorBoundary as ErrorScreen, type ErrorBoundaryProps } from '@/shared/ui/organisms/ErrorBoundary';
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 // pictures kept on the phone have a ceiling, and the connection decides how heavy they are (1.25.0)
@@ -119,6 +120,20 @@ function Screens({ status }: { status: ReturnType<typeof useSession>['status'] }
       {/* the audiobook that is playing, over every screen (1.16.0; it used to be on the tabs only) */}
       {status === 'signedIn' ? <MiniPlayer /> : null}
     </>
+  );
+}
+
+/**
+ * A crash anywhere the screens below have no boundary of their own: a calm screen with "Try again" and
+ * "Go home" instead of a white one (expo-router draws this in place of the layout).
+ */
+export function ErrorBoundary(props: ErrorBoundaryProps) {
+  // the layout may have failed before the splash screen went away
+  useEffect(() => void SplashScreen.hideAsync().catch(() => {}), []);
+  return (
+    <SafeAreaProvider>
+      <ErrorScreen {...props} where="root" />
+    </SafeAreaProvider>
   );
 }
 

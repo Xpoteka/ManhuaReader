@@ -1,8 +1,8 @@
 import { useFocusEffect } from 'expo-router';
-import { type SetStateAction, useCallback, useRef, useState } from 'react';
+import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Client } from './client';
-import { cached, isFresh, keep, load as loadOnce, mutationsSettled } from './cache';
+import { cached, isFresh, keep, load as loadOnce, mutationsSettled, needsFirstLoad } from './cache';
 import { useSession } from '@/shared/session/session';
 
 /** Default focus refetch cooldown: skips redundant network hits on rapid tab switching while mutations invalidate immediately. */
@@ -83,6 +83,20 @@ export function useApi<T>(key: string, load: (client: Client) => Promise<T>, sta
       void run(false, true);
     }, [run]),
   );
+
+  // 1.34.0: a screen that mounts during a navigation (Home right after signing in) can miss its first focus
+  // event, and a key that never changes would then never load: the screen stayed on its skeleton. With
+  // nothing kept for the key yet it loads at once; a focus arriving as well joins the same request.
+  useEffect(() => {
+    if (!client || !needsFirstLoad(client, key)) return;
+    let live = true;
+    queueMicrotask(() => {
+      if (live && needsFirstLoad(client, key)) void run(false, true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, key, run]);
 
   const reload = useCallback((pull = false) => run(pull, false), [run]);
 
