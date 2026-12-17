@@ -9,6 +9,7 @@
  */
 import { type PictureSize, sizedPath } from '@/shared/lib/pictures';
 import { language, t } from '@/shared/i18n/i18n';
+import { sleep, timeoutSignal } from '@/shared/lib/async';
 import { invalidate, mutating } from './cache';
 import type {
   AdultCheck,
@@ -95,6 +96,25 @@ export function compareVersions(a: string, b: string): number {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** How long a request may take before it ends with a clear error (the body included). */
+export const REQUEST_TIMEOUT_MS = 15_000;
+/** The wait before a failed load is tried once more. */
+export const RETRY_DELAY_MS = 400;
+
+/** For work the server does while the app waits (a library scan, a list sync, searching every metadata site). */
+export const LONG_REQUEST_MS = 120_000;
+
+export type ClientOptions = { timeoutMs?: number; retryDelayMs?: number };
+
+type RequestInit_ = { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number };
+
+/** Answers worth one more try: the server or a proxy in front of it was busy or restarting. */
+const RETRY_STATUS = new Set([502, 503, 504]);
+
+function timedOut(): ApiError {
+  return new ApiError(t('The server took too long to answer. Check your connection and try again.'), 0, { timeout: true });
+}
+
 async function errorOf(res: Response): Promise<ApiError> {
   let body: Record<string, unknown> = {};
   try {
@@ -122,10 +142,12 @@ export class Client {
      * which take the sign-in token there.
      */
     private readonly media?: () => string | null | undefined,
+    /** Time limit and retry wait (tests make them short). */
+    private readonly options: ClientOptions = {},
   ) {}
 
   withToken(token: string | null): Client {
-    return new Client(this.server, token, this.fetchImpl, this.media);
+    return new Client(this.server, token, this.fetchImpl, this.media, this.options);
   }
 
   /** Absolute URL of an API path ("/api/...") or of a URL the API returned. */
@@ -160,7 +182,8 @@ export class Client {
     return h;
   }
 
-  request<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+  /** `timeoutMs`: this request's own time limit (LONG_REQUEST_MS for slow work on the server). */
+  request<T>(path: string, init: RequestInit_ = {}): Promise<T> {
     const method = (init.method ?? 'GET').toUpperCase();
     const sent = this.send<T>(path, init);
     // a change on its way: screens coming back wait for it before they decide what to load (cache.ts)
@@ -168,25 +191,65 @@ export class Client {
     return sent;
   }
 
-  private async send<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
-    let res: Response;
-    try {
-      res = await this.fetchImpl(this.url(path), {
-        method: init.method ?? 'GET',
-        headers: this.headers(init.body !== undefined),
-        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-        signal: init.signal,
-      });
-    } catch (e) {
-      if ((e as Error)?.name === 'AbortError') throw e;
-      throw new ApiError(t("Can't reach {server}. Check the address and your connection.", { server: this.server }), 0);
-    }
-    if (!res.ok) throw await errorOf(res);
+  /**
+   * One request with a time limit (REQUEST_TIMEOUT_MS, joined with the caller's signal). A load (GET,
+   * HEAD) is tried once more after a network error or a 502/503/504; a change never is, nor anything
+   * the caller aborted.
+   */
+  private async send<T>(path: string, init: RequestInit_): Promise<T> {
     const method = (init.method ?? 'GET').toUpperCase();
-    // Any mutation (except passive analytics) marks cached GET responses stale so the next screen focus refetches
-    if (method !== 'GET' && method !== 'HEAD' && !path.startsWith('/api/for-you/events')) invalidate(this);
-    if (res.status === 204) return undefined as T;
-    return (await res.json()) as T;
+    const idempotent = method === 'GET' || method === 'HEAD';
+    const timeoutMs = init.timeoutMs ?? this.options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    for (let attempt = 0; ; attempt++) {
+      const again = idempotent && attempt === 0;
+      const clock = timeoutSignal(timeoutMs, init.signal);
+      try {
+        let res: Response;
+        try {
+          res = await this.fetchImpl(this.url(path), {
+            method: init.method ?? 'GET',
+            headers: this.headers(init.body !== undefined),
+            body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+            signal: clock.signal,
+          });
+        } catch (e) {
+          if (init.signal?.aborted) throw e;
+          if (clock.timedOut()) throw timedOut();
+          if (again) {
+            await this.backoff(init.signal);
+            continue;
+          }
+          throw new ApiError(t("Can't reach {server}. Check the address and your connection.", { server: this.server }), 0);
+        }
+        if (!res.ok) {
+          if (again && RETRY_STATUS.has(res.status)) {
+            await this.backoff(init.signal);
+            continue;
+          }
+          throw await errorOf(res);
+        }
+        // Any mutation (except passive analytics) marks cached GET responses stale so the next screen focus refetches
+        if (!idempotent && !path.startsWith('/api/for-you/events')) invalidate(this);
+        if (res.status === 204) return undefined as T;
+        try {
+          return (await res.json()) as T;
+        } catch (e) {
+          if (init.signal?.aborted) throw e;
+          if (clock.timedOut()) throw timedOut();
+          // a captive portal (hotel or café Wi-Fi) answers with its own web page
+          throw new ApiError(
+            t('The server sent a web page, not an answer from ManhuaReader. If this Wi-Fi wants you to sign in first, open a browser and do that.'),
+            res.status,
+          );
+        }
+      } finally {
+        clock.clear();
+      }
+    }
+  }
+
+  private backoff(signal?: AbortSignal): Promise<void> {
+    return sleep(this.options.retryDelayMs ?? RETRY_DELAY_MS, signal);
   }
 
   /** Checks that the address is a ManhuaReader server. */
@@ -460,7 +523,7 @@ export class Client {
 
   /** Reads every library folder again (`wait`: answer when done). */
   scanLibrary(wait = false): Promise<LibraryStatus> {
-    return this.request('/api/admin/library/scan', { method: 'POST', body: { wait } });
+    return this.request('/api/admin/library/scan', { method: 'POST', body: { wait }, timeoutMs: wait ? LONG_REQUEST_MS : undefined });
   }
 
   unmatched(): Promise<Unmatched[]> {
@@ -468,12 +531,12 @@ export class Client {
   }
 
   seriesMatch(seriesId: number, q?: string): Promise<SeriesMatch> {
-    return this.request(`/api/series/${seriesId}/match${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    return this.request(`/api/series/${seriesId}/match${q ? `?q=${encodeURIComponent(q)}` : ''}`, { timeoutMs: LONG_REQUEST_MS });
   }
 
   /** Use these entries for the series' metadata, or none (`none`), or find them again (`auto`). */
   setSeriesMatch(seriesId: number, body: Partial<MetaIds> | { none: true } | { auto: true }): Promise<{ ok: boolean; metadata: string }> {
-    return this.request(`/api/series/${seriesId}/match`, { method: 'PUT', body });
+    return this.request(`/api/series/${seriesId}/match`, { method: 'PUT', body, timeoutMs: LONG_REQUEST_MS });
   }
 
   /** Marks a series 18+ or not by hand; null: as the files and sites say. */
@@ -489,7 +552,7 @@ export class Client {
 
   /** Searches every metadata site ManhuaScraper uses (1.18.0); a server before that answers with MangaUpdates alone. */
   async discover(q: string): Promise<DiscoverAnswer> {
-    const found = await this.request<DiscoverAnswer | Discovered[]>(`/api/discover?q=${encodeURIComponent(q)}&sources=all`);
+    const found = await this.request<DiscoverAnswer | Discovered[]>(`/api/discover?q=${encodeURIComponent(q)}&sources=all`, { timeoutMs: LONG_REQUEST_MS });
     return Array.isArray(found) ? { results: found, sources: [], own: false } : found;
   }
 
@@ -502,7 +565,7 @@ export class Client {
   }
 
   discoverBooks(q: string, kind: BookKind): Promise<DiscoveredBook[]> {
-    return this.request(`/api/discover/books?q=${encodeURIComponent(q)}&kind=${kind}`);
+    return this.request(`/api/discover/books?q=${encodeURIComponent(q)}&kind=${kind}`, { timeoutMs: LONG_REQUEST_MS });
   }
 
   requestSeries(body: {
@@ -574,7 +637,7 @@ export class Client {
   }
 
   syncList(ref: ListRef): Promise<ListLink & { summary: ListSyncSummary }> {
-    return this.request(`/api/lists/${ref}/sync`, { method: 'POST' });
+    return this.request(`/api/lists/${ref}/sync`, { method: 'POST', timeoutMs: LONG_REQUEST_MS });
   }
 
   listEntries(ref: ListRef, only?: 'matched' | 'unmatched'): Promise<ListEntry[]> {

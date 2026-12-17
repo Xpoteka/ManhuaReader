@@ -1,14 +1,21 @@
-/** Offline downloads queue (Android and iOS): one chapter at a time, progress for the UI. */
+/**
+ * Offline downloads queue (Android and iOS): one chapter at a time, progress for the UI. The queue is
+ * kept on the device and goes on after the app was closed; at start, half-downloaded chapters are
+ * cleaned up first. A full device stops the queue.
+ */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Client } from '@/shared/api/client';
-import { downloadChapter, loadIndex, offlineSupported, removeChapter, warmOfflineCovers } from '../services/offline';
-import type { OfflineIndex } from '../model/offline-types';
+import { SessionContext } from '@/shared/session/session';
+import { cleanUpOffline, downloadChapter, loadIndex, offlineSupported, removeChapter, warmOfflineCovers } from '../services/offline';
+import { NoSpaceError, queueToResume, queueToSave, type OfflineIndex, type QueueItem, type SavedQueue } from '../model/offline-types';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { loadRaw, save } from '@/shared/lib/store';
 
 /** When each saved chapter was finished (ms), for "Tidy up after reading". */
 const FINISHED_KEY = 'manhuareader.finishedOffline';
+/** The chapters waiting to download, with the server they are for (SavedQueue). */
+const QUEUE_KEY = 'manhuareader.downloadQueue';
 export const TIDY_AFTER_MS = 7 * 86_400_000;
 
 /** Saved chapters that were finished more than a week ago. Pure, unit tested. */
@@ -18,7 +25,7 @@ export function chaptersToTidy(index: OfflineIndex, finished: Record<string, num
     .map(Number);
 }
 
-export type QueueItem = { chapterId: number; label: string; seriesTitle: string };
+export type { QueueItem };
 export type Active = QueueItem & { done: number; total: number };
 
 type DownloadsValue = {
@@ -68,13 +75,52 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const clientRef = useRef<Client | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  // the queue starts once half-downloaded chapters are cleaned up
+  const [ready, setReady] = useState(false);
+  const resuming = useRef(false);
+  const [restored, setRestored] = useState(false);
+  // the session may be missing (tests): then nothing is resumed and the queue needs enqueue's client
+  const session = useContext(SessionContext);
+  const server = session?.status === 'signedIn' ? (session.account?.server ?? null) : null;
+  const sessionClient = session?.client ?? null;
 
   const { prefs } = usePrefs();
 
   useEffect(() => {
-    void loadIndex().then(setIndex);
+    void (async () => {
+      try {
+        await cleanUpOffline();
+      } catch {
+        // nothing cleaned up: the files stay as they were
+      }
+      setIndex(await loadIndex());
+      setReady(true);
+    })();
     void warmOfflineCovers();
   }, []);
+
+  // Go on with the queue the app was closed with, once signed in to the same server.
+  useEffect(() => {
+    if (!ready || !server || resuming.current) return;
+    resuming.current = true;
+    void (async () => {
+      const saved = await loadRaw<SavedQueue | null>(QUEUE_KEY, null);
+      const items = queueToResume(saved, server, await loadIndex());
+      if (items.length) {
+        setQueue((q) => {
+          const have = new Set(q.map((x) => x.chapterId));
+          return [...q, ...items.filter((x) => !have.has(x.chapterId))];
+        });
+      }
+      setRestored(true);
+    })();
+  }, [ready, server]);
+
+  // Keep the queue on the device (not before the kept one came back, or it would be overwritten).
+  useEffect(() => {
+    if (!restored || !server) return;
+    void save(QUEUE_KEY, queueToSave(queue, server));
+  }, [queue, server, restored]);
 
   // Tidy up after reading: on start and whenever the list changes, chapters finished a week ago leave.
   useEffect(() => {
@@ -103,9 +149,9 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   // Work through the queue one chapter at a time.
   useEffect(() => {
-    if (active || queue.length === 0 || !clientRef.current) return;
+    const client = clientRef.current ?? sessionClient;
+    if (!ready || active || queue.length === 0 || !client) return;
     const item = queue[0];
-    const client = clientRef.current;
     const abort = new AbortController();
     abortRef.current = abort;
     setActive({ ...item, done: 0, total: 0 });
@@ -126,14 +172,18 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         );
         setError(null);
       } catch (e) {
-        if (!abort.signal.aborted) setError(`${item.seriesTitle} ${item.label}: ${(e as Error).message}`);
+        if (e instanceof NoSpaceError) {
+          // the next chapter would not fit either: stop, and say why
+          setError((e as Error).message);
+          setQueue([]);
+        } else if (!abort.signal.aborted) setError(`${item.seriesTitle} ${item.label}: ${(e as Error).message}`);
       } finally {
         setIndex(await loadIndex());
         setQueue((q) => q.filter((x) => x.chapterId !== item.chapterId));
         setActive(null);
       }
     })();
-  }, [queue, active]);
+  }, [queue, active, ready, sessionClient]);
 
   const enqueue = useCallback((client: Client, items: QueueItem[]) => {
     clientRef.current = client;

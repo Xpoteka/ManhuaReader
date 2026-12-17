@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { ApiError, Client, compareVersions, normalizeServer } from './client';
 import { mutationsSettled } from './cache';
@@ -91,7 +91,7 @@ describe('Client', () => {
       'GET /api/series/9': { status: 404, body: {} },
       'POST /api/login': { status: 409, body: { detail: { message: 'Create a login' } } },
     });
-    const c = new Client('http://nas', null, impl);
+    const c = new Client('http://nas', null, impl, undefined, { retryDelayMs: 0 });
     await expect(c.me()).rejects.toMatchObject({ status: 401, message: 'Log in first' });
     await expect(c.series(9)).rejects.toMatchObject({ status: 404, message: 'Not found' });
     await expect(c.login('a', 'b')).rejects.toMatchObject({ message: 'Create a login' });
@@ -201,5 +201,107 @@ describe('Client', () => {
     await c.saveProgress(5, 2, 10, undefined, 0.5);
     expect(JSON.parse(calls[1].init!.body as string)).toEqual({ page: 2, pages: 10, completed: null, offset: 0.5 });
     expect(await c.mark({ series_id: 1, up_to: 3, read: true })).toEqual({ changed: 3 });
+  });
+});
+
+describe('Client: slow, broken and odd answers', () => {
+  const ok = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body }) as Response;
+  const fast = { retryDelayMs: 0 };
+
+  it('gives up after its time limit with a clear error, not the caller’s abort', async () => {
+    vi.useFakeTimers();
+    try {
+      let seen: AbortSignal | undefined;
+      const impl = (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          seen = init?.signal ?? undefined;
+          init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        });
+      const c = new Client('http://nas', 't', impl, undefined, { timeoutMs: 1000, ...fast });
+      const p = c.setMyStatus(1, 'reading');
+      const check = expect(p).rejects.toMatchObject({ name: 'ApiError', status: 0, message: expect.stringContaining('too long'), body: { timeout: true } });
+      await vi.advanceTimersByTimeAsync(1000);
+      await check;
+      expect(seen?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('passes the caller’s abort on as it is, and never tries again after it', async () => {
+    const caller = new AbortController();
+    let calls = 0;
+    const impl = (_url: string, init?: RequestInit) => {
+      calls++;
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+      });
+    };
+    const c = new Client('http://nas', 't', impl, undefined, fast);
+    const p = c.request('/api/library', { signal: caller.signal });
+    caller.abort();
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toBe(1);
+  });
+
+  it('tries a load once more after a network error or a 502/503/504', async () => {
+    for (const first of ['network', 502, 503, 504] as const) {
+      let calls = 0;
+      const impl = async () => {
+        if (calls++ === 0) {
+          if (first === 'network') throw new TypeError('Network request failed');
+          return ok({ detail: 'bad gateway' }, first);
+        }
+        return ok([{ id: 1 }]);
+      };
+      const c = new Client('http://nas', 't', impl, undefined, fast);
+      await expect(c.request('/api/library')).resolves.toEqual([{ id: 1 }]);
+      expect(calls).toBe(2);
+    }
+  });
+
+  it('tries only once more, and never for a change or another error', async () => {
+    let calls = 0;
+    const down = new Client('http://nas', 't', async () => (calls++, ok({}, 503)), undefined, fast);
+    await expect(down.request('/api/library')).rejects.toMatchObject({ status: 503 });
+    expect(calls).toBe(2);
+
+    calls = 0;
+    const put = new Client('http://nas', 't', async () => (calls++, ok({}, 503)), undefined, fast);
+    await expect(put.setMyStatus(1, 'reading')).rejects.toMatchObject({ status: 503 });
+    expect(calls).toBe(1);
+
+    calls = 0;
+    const missing = new Client('http://nas', 't', async () => (calls++, ok({}, 404)), undefined, fast);
+    await expect(missing.request('/api/series/1')).rejects.toMatchObject({ status: 404 });
+    expect(calls).toBe(1);
+  });
+
+  it('waits a little before it tries again', async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const c = new Client('http://nas', 't', async () => (calls++ ? ok([]) : ok({}, 502)), undefined, { retryDelayMs: 500 });
+      const p = c.request('/api/library');
+      await vi.advanceTimersByTimeAsync(499);
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(p).resolves.toEqual([]);
+      expect(calls).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('turns a page that is not JSON (a Wi-Fi sign-in page) into a clear error', async () => {
+    const html = {
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError('Unexpected token <');
+      },
+    } as unknown as Response;
+    const c = new Client('http://nas', 't', async () => html, undefined, fast);
+    await expect(c.request('/api/library')).rejects.toMatchObject({ name: 'ApiError', status: 200, message: expect.stringContaining('not an answer from ManhuaReader') });
   });
 });

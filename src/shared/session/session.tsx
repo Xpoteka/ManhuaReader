@@ -11,6 +11,7 @@ import { AppState, Platform } from 'react-native';
 import { ApiError, Client, normalizeServer } from '@/shared/api/client';
 import type { LoginResult, Role } from '@/domains/account/model/types';
 import { switchPendingOwner } from './pendingProgress';
+import { restoreSession, type Restored } from './restore';
 import { getSecret, setSecret } from './secure';
 import { loadRaw, save } from '@/shared/lib/store';
 import { t } from '@/shared/i18n/i18n';
@@ -21,8 +22,6 @@ const MEDIA_KEY = 'manhuareader.media';
 
 /** Renew the picture token when less than this is left of it. */
 const MEDIA_RENEW_MS = 24 * 3_600_000;
-
-type StoredMedia = { server: string; token: string; expires_at: string };
 
 /**
  * The picture token for image URLs: a token; null while one is being fetched; undefined when the
@@ -103,31 +102,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [sameOrigin, setSameOrigin] = useState(false);
 
   useEffect(() => {
-    (async () => {
-      const [saved, tok, fromConfig, storedMedia] = await Promise.all([
-        loadRaw<(Account & { signedIn?: boolean }) | null>(ACCOUNT_KEY, null),
-        getSecret(TOKEN_KEY),
-        webDefaultServer(),
-        getSecret(MEDIA_KEY),
-      ]);
-      setSameOrigin(fromConfig.sameOrigin);
-      setSuggestedServer(fromConfig.sameOrigin ? fromConfig.server : saved?.server || fromConfig.server);
-      if (saved?.server && saved.signedIn) {
-        await switchPendingOwner(`${saved.server}|${(saved.username ?? '').toLowerCase()}`);
-        setAccount({ server: saved.server, username: saved.username, role: saved.role ?? null });
-        setToken(tok);
-        let m: StoredMedia | null = null;
-        try {
-          m = storedMedia ? (JSON.parse(storedMedia) as StoredMedia) : null;
-        } catch {
-          m = null;
+    let live = true;
+    // restoreSession never throws; the catch is a last guard so the app can never stay on its loader
+    void restoreSession({
+      loadAccount: () => loadRaw<(Account & { signedIn?: boolean }) | null>(ACCOUNT_KEY, null),
+      loadToken: () => getSecret(TOKEN_KEY),
+      loadMedia: () => getSecret(MEDIA_KEY),
+      webDefault: webDefaultServer,
+      switchOwner: switchPendingOwner,
+    })
+      .catch((): Restored => ({ status: 'signedOut', account: null, token: null, media: null, suggestedServer: '', sameOrigin: false }))
+      .then((r) => {
+        if (!live) return;
+        setSameOrigin(r.sameOrigin);
+        setSuggestedServer(r.suggestedServer);
+        if (r.status === 'signedIn') {
+          setAccount(r.account);
+          setToken(r.token);
+          setMedia(r.media);
         }
-        setMedia(m && m.server === saved.server && Date.parse(m.expires_at) > Date.now() + 60_000 ? { token: m.token, expires_at: m.expires_at } : null);
-        setStatus('signedIn');
-      } else {
-        setStatus('signedOut');
-      }
-    })();
+        setStatus(r.status);
+      });
+    return () => {
+      live = false;
+    };
   }, [setMedia]);
 
   const keepMedia = useCallback(

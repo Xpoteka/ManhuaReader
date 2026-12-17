@@ -36,21 +36,87 @@ export function formatBytes(n: number): string {
   return t('{n} GB', { n: (n / 1024 ** 3).toFixed(2) });
 }
 
-/** Runs `work` on every item, at most `limit` at a time. Stops at the first error or abort. */
+/**
+ * Runs `work` on every item, at most `limit` at a time. After the first error or an abort no new item
+ * starts, and it waits for the ones already running to settle before it rejects (so the caller may
+ * delete their folder). An abort rejects with "Cancelled".
+ */
 export async function pool<T>(items: T[], limit: number, work: (item: T, i: number) => Promise<void>, signal?: AbortSignal): Promise<void> {
   let next = 0;
-  let failed: unknown = null;
+  let failed = null as { error: unknown } | null;
   async function worker() {
-    while (next < items.length && failed === null) {
-      if (signal?.aborted) throw new Error(t('Cancelled'));
+    while (next < items.length && failed === null && !signal?.aborted) {
       const i = next++;
       try {
         await work(items[i], i);
       } catch (e) {
-        failed = e;
-        throw e;
+        failed ??= { error: e };
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (signal?.aborted) throw new Error(t('Cancelled'));
+  if (failed) throw failed.error;
+}
+
+/** Kept free on the device after a download, for the system and other apps. */
+export const RESERVE_BYTES = 50 * 1024 ** 2;
+/** What a page takes, roughly (a tall webtoon strip is more, a manga page less). */
+export const PAGE_BYTES = 1024 ** 2;
+
+/** Whether `pages` more pages fit in `available` bytes; unknown space (NaN, undefined) lets the download try. */
+export function hasRoomFor(pages: number, available: number | undefined): boolean {
+  if (typeof available !== 'number' || !Number.isFinite(available)) return true;
+  return available >= pages * PAGE_BYTES + RESERVE_BYTES;
+}
+
+/** The device is full: the queue stops (another chapter would not fit either). */
+export class NoSpaceError extends Error {
+  constructor() {
+    super(t('Not enough space on this device'));
+    this.name = 'NoSpaceError';
+  }
+}
+
+/** A folder in chapters/: its name, and whether chapter.json is in it (written last, so the chapter is whole). */
+export type ChapterFolder = { name: string; complete: boolean };
+
+const chapterIdOf = (name: string): number | null => (/^\d+$/.test(name) ? Number(name) : null);
+
+/** Chapter folders to delete at start: a download the app was killed in (no chapter.json), or one the index forgot. */
+export function orphanFolders(folders: ChapterFolder[], index: OfflineIndex): number[] {
+  return folders
+    .filter((f) => chapterIdOf(f.name) !== null && (!f.complete || !index[f.name]))
+    .map((f) => Number(f.name))
+    .sort((a, b) => a - b);
+}
+
+/** Index entries whose chapter is no longer whole on the device. */
+export function staleEntries(index: OfflineIndex, folders: ChapterFolder[]): number[] {
+  const whole = new Set(folders.filter((f) => f.complete).map((f) => f.name));
+  return Object.keys(index)
+    .filter((id) => !whole.has(id))
+    .map(Number)
+    .sort((a, b) => a - b);
+}
+
+/** A chapter waiting to be downloaded. */
+export type QueueItem = { chapterId: number; label: string; seriesTitle: string };
+
+/** The download queue as it is kept on the device, so it goes on after the app was closed. */
+export type SavedQueue = { server: string; items: QueueItem[] };
+
+export function queueToSave(queue: QueueItem[], server: string | null | undefined): SavedQueue | null {
+  return queue.length && server ? { server, items: queue.map(({ chapterId, label, seriesTitle }) => ({ chapterId, label, seriesTitle })) } : null;
+}
+
+/** What to download again at start: the kept queue, when it is for this server, without chapters already saved. */
+export function queueToResume(saved: SavedQueue | null, server: string | null | undefined, index: OfflineIndex): QueueItem[] {
+  if (!saved || !server || saved.server !== server || !Array.isArray(saved.items)) return [];
+  const seen = new Set<number>();
+  return saved.items.filter((x) => {
+    if (!x || typeof x.chapterId !== 'number' || seen.has(x.chapterId) || index[String(x.chapterId)]) return false;
+    seen.add(x.chapterId);
+    return true;
+  });
 }
