@@ -5,8 +5,8 @@
  */
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Platform, Pressable, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, Platform, StyleSheet, useWindowDimensions, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
@@ -17,130 +17,36 @@ import { SeriesAbout } from '@/domains/series/components/SeriesAbout';
 import { MatchSheet, ScraperLine } from '@/domains/series/components/SeriesAdmin';
 import { Sheet, SheetAction, useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
-import { Badge } from '@/shared/ui/atoms/badge';
-import { Button, IconButton } from '@/shared/ui/molecules/button';
+import { IconButton } from '@/shared/ui/molecules/button';
 import { CaptionBox } from '@/shared/ui/molecules/caption-box';
-import { Icon } from '@/shared/ui/atoms/icon';
-import { Loader } from '@/shared/ui/atoms/loader';
 import { Obi } from '@/shared/ui/molecules/obi';
 import { Balloon, useToast } from '@/shared/ui/molecules/balloon';
 import { SealMark } from '@/shared/ui/atoms/seal';
-import { Segmented } from '@/shared/ui/molecules/segmented';
-import { UnreadDot } from '@/shared/ui/atoms/stamp';
 import { Text } from '@/shared/ui/atoms/text';
-import { DotRow, ToneFade } from '@/shared/ui/atoms/tone';
+import { ToneFade } from '@/shared/ui/atoms/tone';
 import type { ChapterItem, SeriesDetail } from '@/domains/series/model/types';
-import type { ListStatus } from '@/domains/lists/model/types';
 import { useDownloadsActions, useDownloadsStatus } from '@/domains/reader/hooks/downloads';
-import { MY_STATUSES, myStatusLabel } from '@/domains/library/model/library';
-import { chapterDisplay, publishedRange, scoreLabel, volumeLabel } from '@/domains/series/model/metadata';
+import { MY_STATUSES } from '@/domains/library/model/library';
+import { volumeLabel } from '@/domains/series/model/metadata';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 import { useShelf } from '@/domains/library/hooks/shelf';
 import { useColors } from '@/shared/lib/theme';
 import { useApi } from '@/shared/api/useApi';
-import { shortDate } from '@/shared/lib/dates';
 import { cn } from '@/shared/lib/utils';
 import { useCountOpen } from '@/domains/series/hooks/opened';
+import { useSeriesActions } from '@/domains/series/hooks/useSeriesActions';
+import { ChapterRow } from '@/domains/series/components/ChapterRow';
+import { SeriesBadges, SeriesLibraryRow, SeriesTabs, SeriesTitleBlock, type SeriesTab } from '@/domains/series/components/SeriesHeading';
 import { t, tn } from '@/shared/i18n/i18n';
-
-/** "page 9 of 24" for a chapter being read, or null. */
-function placeText(ch: ChapterItem): string | null {
-  const p = ch.progress;
-  if (!p || p.completed || (p.page === 0 && !p.pages)) return null;
-  const pages = p.pages ?? ch.pages;
-  return pages ? t('page {n} of {pages}', { n: p.page + 1, pages }) : t('page {n}', { n: p.page + 1 });
-}
-
-/** Memoised chapter row so toggling top-bar chrome or unrelated screen state doesn't redraw 50+ chapter rows. */
-const ChapterRow = memo(function ChapterRow({
-  ch,
-  dl,
-  wide,
-  pad,
-  toneColor,
-  onMenu,
-}: {
-  ch: ChapterItem;
-  dl: 'none' | 'queued' | 'downloading' | 'done';
-  wide: boolean;
-  pad: number;
-  toneColor: string;
-  onMenu: (ch: ChapterItem) => void;
-}) {
-  const read = !!ch.progress?.completed;
-  const place = placeText(ch);
-  const isCurrent = !!place;
-  const date = shortDate(ch.published_at);
-  const named = !!ch.title && ch.title !== ch.label; // phones put the name on its own line
-  return (
-    <View style={{ paddingHorizontal: pad }}>
-      <View
-        className={cn(
-          'min-h-[60px] flex-row items-center gap-3 py-2.5 pl-2 pr-1',
-          isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
-        )}>
-        <Pressable
-          testID={`chapter-${ch.id}`}
-          role="link"
-          accessibilityLabel={read ? t('{chapter}, read', { chapter: chapterDisplay(ch) }) : chapterDisplay(ch)}
-          onPress={() => router.push(`/read/${ch.id}`)}
-          onLongPress={() => onMenu(ch)}
-          className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}>
-          <View className="w-3.5 items-center">{read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}</View>
-          <View className="min-w-0 shrink gap-0.5">
-            <Text numberOfLines={1} variant={read ? 'ui' : 'ui-strong'} className={read ? 'text-muted-foreground' : ''}>
-              {ch.label}
-              {wide && named ? (
-                <Text variant="ui" className="text-muted-foreground">
-                  {' '}
-                  {ch.title}
-                </Text>
-              ) : null}
-            </Text>
-            {!wide && named ? (
-              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
-                {ch.title}
-              </Text>
-            ) : null}
-            {place ? (
-              <Text variant="caption-strong" className="text-seal-ink">
-                {place}
-              </Text>
-            ) : null}
-          </View>
-          <View className="relative h-1.5 min-w-4 flex-1">
-            <DotRow color={toneColor} />
-          </View>
-          {date ? (
-            <Text variant="caption" className="text-muted-foreground">
-              {date}
-            </Text>
-          ) : null}
-        </Pressable>
-        {dl === 'done' ? <Icon name="downloaded" size={16} className="text-success" /> : null}
-        {dl === 'downloading' ? <Loader className="bg-muted-foreground" label={t('Saving')} /> : null}
-        {dl === 'queued' ? <View className="h-1.5 w-1.5 rounded-full bg-muted-foreground" accessibilityLabel={t('Waiting to save')} /> : null}
-        <IconButton
-          icon="more"
-          size="sm"
-          className="h-9 w-9 px-0"
-          label={t('Actions for {label}', { label: ch.label })}
-          onPress={() => onMenu(ch)}
-          testID={`chapter-menu-${ch.id}`}
-        />
-      </View>
-    </View>
-  );
-});
 
 type Row =
   | { kind: 'tabs' | 'about' | 'scraper' | 'empty'; key: string }
   | { kind: 'volume'; key: string; label: string }
   | { kind: 'chapter'; key: string; ch: ChapterItem };
 
-type Tab = 'chapters' | 'about';
+type Tab = SeriesTab;
 
 export default function SeriesScreen() {
   const c = useColors();
@@ -149,7 +55,7 @@ export default function SeriesScreen() {
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const seriesId = Number(id);
-  const { client, handleError, account } = useSession();
+  const { client, account } = useSession();
   useCountOpen('series', seriesId);
   const downloadsStatus = useDownloadsStatus();
   const downloadsActions = useDownloadsActions();
@@ -170,10 +76,9 @@ export default function SeriesScreen() {
     title: string;
     actions: SheetAction[];
   } | null>(null);
-  const [busy, setBusy] = useState(false);
   const [matching, setMatching] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const kept = !!prefs.keep[String(seriesId)];
+  const { busy, notice, mark, toggleLibrary, setStatus } = useSeriesActions({ data, setData, reload, shelf, say });
 
   const rows = useMemo(() => {
     const list = data?.chapter_list ?? [];
@@ -242,35 +147,24 @@ export default function SeriesScreen() {
     const s = data;
     menuRef.current = (ch: ChapterItem) => {
       const read = ch.progress?.completed;
-      const runMark = async (body: Parameters<NonNullable<typeof client>['mark']>[0]) => {
-        setBusy(true);
-        try {
-          await client.mark(body);
-          await reload();
-        } catch (e) {
-          setNotice(handleError(e));
-        } finally {
-          setBusy(false);
-        }
-      };
       const actions: SheetAction[] = [
         read
           ? {
               label: t('Mark as unread'),
               icon: 'eye-off',
-              onPress: () => void runMark({ chapter_ids: [ch.id], read: false }),
+              onPress: () => void mark({ chapter_ids: [ch.id], read: false }),
               testID: 'mark-unread',
             }
           : {
               label: t('Mark as read'),
               icon: 'check',
-              onPress: () => void runMark({ chapter_ids: [ch.id], read: true }),
+              onPress: () => void mark({ chapter_ids: [ch.id], read: true }),
               testID: 'mark-read',
             },
         {
           label: t('Mark this and earlier as read'),
           icon: 'check-all',
-          onPress: () => void runMark({ series_id: s.id, up_to: ch.number, read: true }),
+          onPress: () => void mark({ series_id: s.id, up_to: ch.number, read: true }),
           testID: 'mark-earlier',
         },
       ];
@@ -307,28 +201,6 @@ export default function SeriesScreen() {
   if (!data || !client) return null;
   const s: SeriesDetail = data;
 
-  async function mark(body: Parameters<NonNullable<typeof client>['mark']>[0]) {
-    setBusy(true);
-    try {
-      await client!.mark(body);
-      await reload();
-    } catch (e) {
-      setNotice(handleError(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function toggleLibrary() {
-    const want = !s.in_library;
-    const was = s.my_status ?? null;
-    // the server says the same: Reading once a chapter is read, else Plan to read (Completed shows after reload)
-    setData((cur) => (cur ? { ...cur, in_library: want, my_status: want ? (cur.read > 0 ? 'reading' : 'planning') : null } : cur));
-    const result = await shelf.setInLibrary(s.id, want);
-    if (result === null) setData((cur) => (cur ? { ...cur, in_library: !want, my_status: was } : cur));
-    else say(want ? t('Added to your library.') : t('Removed from your library. Your place is kept.'));
-  }
-
   /** The reader's own status, picked from the menu. */
   function pickStatus() {
     setMenu({
@@ -340,18 +212,6 @@ export default function SeriesScreen() {
         onPress: () => void setStatus(o.value),
       })),
     });
-  }
-
-  async function setStatus(status: ListStatus) {
-    const was = { in_library: s.in_library, my_status: s.my_status ?? null };
-    setData((cur) => (cur ? { ...cur, in_library: true, my_status: status } : cur));
-    try {
-      await client!.setMyStatus(s.id, status);
-      say(t('Marked {myStatusLabel}.', { myStatusLabel: myStatusLabel(status) }));
-    } catch (e) {
-      setData((cur) => (cur ? { ...cur, ...was } : cur));
-      setNotice(handleError(e));
-    }
   }
 
   function save(list: ChapterItem[]) {
@@ -449,92 +309,16 @@ export default function SeriesScreen() {
         meta: placeIn(current) ?? (s.read === 0 ? tn('{n} chapters', s.chapters) : undefined),
       }
     : null;
-  const status = s.status && s.status !== 'unknown' ? t(s.status[0].toUpperCase() + s.status.slice(1)) : null;
-  const people = [...new Set([...s.authors, ...s.artists])];
-  const score = scoreLabel({
-    score: s.score ?? null,
-    rating: s.rating ?? null,
-  });
-  const published = publishedRange({
-    start_date: s.start_date ?? null,
-    end_date: s.end_date ?? null,
-    status: s.status,
-  });
-  const altTitle = s.alt_titles.find((t) => t && t !== s.title);
   const savedHere = Object.values(downloads.index).filter((e) => e.seriesId === s.id);
   const savedBytes = savedHere.reduce((n, e) => n + e.bytes, 0);
   const bannerUri = s.banner ? client.imageUrl(s.banner) : art.uri;
 
-  const titleBlock = (
-    <View className="gap-1.5">
-      <Text variant={wide ? 'title-xl' : 'title'} testID="series-title">
-        {s.title}
-      </Text>
-      {altTitle ? (
-        <Text numberOfLines={1} variant="muted">
-          {altTitle}
-        </Text>
-      ) : null}
-      {people.length ? (
-        <Text variant="muted" numberOfLines={2}>
-          {people.join(', ')}
-        </Text>
-      ) : null}
-    </View>
-  );
+  const titleBlock = <SeriesTitleBlock s={s} wide={wide} />;
 
-  const badges = (
-    <View className="flex-row flex-wrap gap-1.5">
-      {s.type ? <Badge label={t(s.type)} /> : null}
-      {status ? <Badge label={status} /> : null}
-      {published ? <Badge label={published} /> : s.year ? <Badge label={s.year} /> : null}
-      {score ? (
-        <Badge testID="score">
-          <Icon name="star" size={12} />
-          <Text>{score}</Text>
-        </Badge>
-      ) : null}
-      {s.adult ? <Badge variant="adult" label="18+" /> : null}
-    </View>
-  );
+  const badges = <SeriesBadges s={s} />;
 
   const libraryRow = (
-    <View className="gap-2">
-      <View className="flex-row flex-wrap items-center gap-x-3 gap-y-2">
-        {typeof s.in_library === 'boolean' ? (
-          <Button
-            testID="toggle-library"
-            variant="outline"
-            size="sm"
-            busy={shelf.pending === s.id}
-            onPress={() => void toggleLibrary()}
-            accessibilityLabel={s.in_library ? t('{title} is in my library. Remove it', { title: s.title }) : t('Add {title} to my library', { title: s.title })}>
-            {s.in_library ? <SealMark size={18} flat className="border-0" /> : <Icon name="plus" size={16} />}
-            <Text>{s.in_library ? t('In my library') : t('Add to library')}</Text>
-          </Button>
-        ) : null}
-        {s.in_library && s.my_status ? (
-          <Button
-            testID="my-status"
-            variant="outline"
-            size="sm"
-            onPress={pickStatus}
-            accessibilityLabel={t('My status: {myStatusLabel}. Change it', { myStatusLabel: myStatusLabel(s.my_status) })}>
-            <Icon name={MY_STATUSES.find((o) => o.value === s.my_status)?.icon ?? 'clock'} size={16} />
-            <Text>{myStatusLabel(s.my_status)}</Text>
-            <Icon name="chevron" size={14} className="text-muted-foreground" style={{ transform: [{ rotate: '90deg' }] }} />
-          </Button>
-        ) : null}
-        <Text variant="caption" className="text-muted-foreground" testID="series-facts">
-          {s.total_chapters > s.chapters ? tn('{n} of {total} chapters', s.chapters, { total: s.total_chapters }) : tn('{n} chapters', s.chapters)}, {tn('{n} unread', s.unread)}
-        </Text>
-      </View>
-      {shelf.error ? (
-        <Text variant="ui" className="text-destructive">
-          {shelf.error}
-        </Text>
-      ) : null}
-    </View>
+    <SeriesLibraryRow s={s} pending={shelf.pending === s.id} error={shelf.error} onToggle={() => void toggleLibrary()} onPickStatus={pickStatus} />
   );
 
   // SeriesHeader. The banner is shown whole: Back and the menu live in the bar above it, never on the art.
@@ -603,33 +387,16 @@ export default function SeriesScreen() {
     </View>
   );
 
-  // The two parts of the page, in a bar that stays under the top bar while the page scrolls.
   const tabs = (
-    <View className="bg-background" style={{ paddingHorizontal: pad }}>
-      <View className="flex-row items-center gap-3 border-b-hairline border-border pb-3 pt-5">
-        <Segmented
-          value={tab}
-          onChange={switchTab}
-          label={t('Chapters or about the series')}
-          options={[
-            { value: 'chapters', label: t('Chapters'), testID: 'tab-chapters' },
-            { value: 'about', label: t('series::About'), testID: 'tab-about' },
-          ]}
-        />
-        {busy ? <Loader /> : null}
-        <View className="flex-1" />
-        {tab === 'chapters' && s.chapters > 1 ? (
-          <Button
-            testID="sort-chapters"
-            variant="ghost"
-            size="sm"
-            title={newestFirst ? t('Newest first') : t('Oldest first')}
-            icon={newestFirst ? 'sort-down' : 'sort-up'}
-            onPress={() => setNewestFirst(!newestFirst)}
-          />
-        ) : null}
-      </View>
-    </View>
+    <SeriesTabs
+      tab={tab}
+      onTab={switchTab}
+      pad={pad}
+      busy={busy}
+      sortable={s.chapters > 1}
+      newestFirst={newestFirst}
+      onSort={() => setNewestFirst(!newestFirst)}
+    />
   );
 
   const items: Row[] =
