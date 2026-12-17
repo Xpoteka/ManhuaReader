@@ -913,6 +913,7 @@
   "ManhuaReader can't open this format. Download it below for another app.": "ManhuaReader can't open this format. Download it below for another app.",
   "ManhuaReader doesn't see a folder at {path}: it runs in a container and only sees the folders mounted into it.": "ManhuaReader doesn't see a folder at {path}: it runs in a container and only sees the folders mounted into it.",
   "ManhuaReader server": "ManhuaReader server",
+  "ManhuaReader, Home": "ManhuaReader, Home",
   "ManhuaScraper": "ManhuaScraper",
   "ManhuaScraper (optional)": "ManhuaScraper (optional)",
   "ManhuaScraper {version}": "ManhuaScraper {version}",
