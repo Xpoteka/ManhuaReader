@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Client } from './client';
-import { cached, cacheSize, invalidate, isFresh, keep, load, MAX_CACHE_ENTRIES, mutating, mutationsSettled, MUTATION_WAIT_MS, sameAs } from './cache';
+import { cached, cacheSize, invalidate, isFresh, keep, load, MAX_CACHE_ENTRIES, mutating, mutationsSettled, MUTATION_WAIT_MS, needsFirstLoad, sameAs } from './cache';
 import { holdsWords, searchWords } from '@/domains/library/model/search';
 import type { LibraryCard } from '@/domains/library/model/library';
 
@@ -167,5 +167,26 @@ describe('the search', () => {
     // the same card again (its text is folded once and kept)
     expect(ids('pokémon')).toEqual([1]);
     expect(searchWords('  ')).toEqual([]);
+  });
+});
+
+describe('needsFirstLoad', () => {
+  it('is true only while nothing is kept for the key and nothing is on its way', async () => {
+    const c = client();
+    expect(needsFirstLoad(c, 'library-x')).toBe(true);
+    let answer!: (v: number[]) => void;
+    const pending = load(c, 'library-x', () => new Promise<number[]>((r) => (answer = r)));
+    expect(needsFirstLoad(c, 'library-x')).toBe(false); // on its way: a second screen joins it
+    answer([1]);
+    await pending;
+    expect(needsFirstLoad(c, 'library-x')).toBe(false); // kept
+    expect(needsFirstLoad(c, 'library-y')).toBe(true);
+    expect(needsFirstLoad(client(), 'library-x')).toBe(true); // another sign-in keeps its own
+  });
+
+  it('is true again after a first load failed', async () => {
+    const c = client();
+    await expect(load(c, 'k', () => Promise.reject(new Error('offline')))).rejects.toThrow('offline');
+    expect(needsFirstLoad(c, 'k')).toBe(true);
   });
 });
