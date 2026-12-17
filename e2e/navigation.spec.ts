@@ -39,6 +39,12 @@ test('the website has the sidebar when wide and a burger menu when narrower', as
   await expect(drawer).toHaveCount(0);
   await expect(page).toHaveURL(/\/calendar/);
 
+  // the mark in the top bar goes Home (1.33.1)
+  await page.getByTestId('nav-mark').click();
+  await expect(topBar).toContainText('Home');
+  await expect(app.nav.tab('index')).toHaveCount(0); // the drawer stayed shut
+  await expect(page.getByTestId('page-title').first()).toHaveText(/^(Good (morning|afternoon|evening)|Welcome)$/);
+
   // search sits in the top bar
   await page.getByTestId('nav-search').click();
   await expect(page).toHaveURL(/\/library/);
@@ -49,5 +55,11 @@ test('the website has the sidebar when wide and a burger menu when narrower', as
     await page.setViewportSize({ width: 1280, height: 800 });
     await expect(sidebar).toBeVisible();
     await expect(topBar).toHaveCount(0);
+    // the sidebar's mark goes Home too (1.33.1)
+    await app.nav.go('calendar');
+    await expect(page).toHaveURL(/\/calendar/);
+    await page.getByTestId('nav-mark').click();
+    await expect(app.nav.tab('index')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('page-title').first()).toHaveText(/^(Good (morning|afternoon|evening)|Welcome)$/);
   }
 });

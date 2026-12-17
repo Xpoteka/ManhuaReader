@@ -225,15 +225,23 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
           drawer ? { width: DRAWER_WIDTH + insets.left } : null,
         ]}>
         <View className={cn(folded ? 'items-center gap-4' : 'flex-row items-center gap-2.5 px-2')}>
-          <Mark size={36} />
-          {!folded ? (
-            <View className="min-w-0 flex-1">
-              <Text numberOfLines={1} className="font-display text-base leading-[22px]">{t('ManhuaReader')}</Text>
-              <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
-                {host(account?.server)}
-              </Text>
-            </View>
-          ) : null}
+          {/* the mark (and the name beside it) goes Home, as on any website (1.33.1) */}
+          <Pressable
+            testID={drawer ? 'nav-drawer-mark' : 'nav-mark'}
+            role="link"
+            accessibilityLabel={t('ManhuaReader, Home')}
+            onPress={() => press('index')}
+            className={cn('rounded-md', !folded && 'min-w-0 flex-1 flex-row items-center gap-2.5', Platform.select({ web: 'cursor-pointer' }))}>
+            <Mark size={36} />
+            {!folded ? (
+              <View className="min-w-0 flex-1">
+                <Text numberOfLines={1} className="font-display text-base leading-[22px]">{t('ManhuaReader')}</Text>
+                <Text numberOfLines={1} variant="caption" className="text-muted-foreground">
+                  {host(account?.server)}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
           <Pressable
             testID={drawer ? 'nav-menu-close' : 'nav-fold'}
             role="button"
@@ -304,7 +312,15 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
           {fresh ? <View className="absolute right-2 top-2.5 h-2 w-2 rounded-full border border-sidebar bg-seal" /> : null}
         </Pressable>
         <View className="min-w-0 flex-1 flex-row items-center gap-2.5">
-          <Mark size={28} />
+          <Pressable
+            testID="nav-mark"
+            role="link"
+            accessibilityLabel={t('ManhuaReader, Home')}
+            onPress={() => press('index')}
+            hitSlop={6}
+            className={cn('rounded-md', Platform.select({ web: 'cursor-pointer' }))}>
+            <Mark size={28} />
+          </Pressable>
           <Text numberOfLines={1} className="min-w-0 flex-1 font-display text-base leading-[22px]">
             {here?.label ?? t('ManhuaReader')}
           </Text>
