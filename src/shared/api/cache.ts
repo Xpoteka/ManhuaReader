@@ -77,6 +77,33 @@ export function invalidate(client: Client | null): void {
   if (client) invalidatedAt.set(client, ++seq);
 }
 
+// changes sent and not answered yet, by client (1.32.0)
+const sending = new WeakMap<Client, Set<Promise<unknown>>>();
+/** The longest a screen coming back waits for a change still on its way before it decides what to load. */
+export const MUTATION_WAIT_MS = 5_000;
+
+/** Keeps track of a change (`done`: its request) until it is answered, or fails. */
+export function mutating(client: Client, done: Promise<unknown>): void {
+  let set = sending.get(client);
+  if (!set) sending.set(client, (set = new Set()));
+  set.add(done);
+  const off = () => set.delete(done);
+  done.then(off, off);
+}
+
+/**
+ * When a change is still on its way (1.32.0): a promise that settles once every change sent so far is
+ * answered (or after MUTATION_WAIT_MS); null when none is. A screen that comes back while a change is on its
+ * way (a status set, then straight back to the Library) waits for it, so it loads what the change did
+ * instead of keeping what it had.
+ */
+export function mutationsSettled(client: Client | null): Promise<void> | null {
+  const set = client ? sending.get(client) : undefined;
+  if (!set?.size) return null;
+  const all = Promise.allSettled([...set]).then(() => {});
+  return Promise.race([all, new Promise<void>((done) => setTimeout(done, MUTATION_WAIT_MS))]);
+}
+
 /** True when `key` has a cached value newer than `staleMs` and after the client's last mutation. */
 export function isFresh(client: Client | null, key: string, staleMs: number): boolean {
   if (!client || staleMs <= 0) return false;

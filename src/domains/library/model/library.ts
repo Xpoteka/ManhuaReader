@@ -3,7 +3,7 @@ import type { ListStatus } from '@/domains/lists/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
 import type { IconName } from '@/shared/ui/atoms/icon';
 
-import { holdsWords, searchWords } from './search';
+import { holdsExactly, holdsWords, searchWords } from './search';
 import { N_, t, tn, translated } from '@/shared/i18n/i18n';
 
 /**
@@ -304,7 +304,7 @@ export function applyView<T extends LibraryCard>(list: T[], view: LibraryView, q
     chapters: (s) => s.chapters,
   };
   const key = keys[view.sort];
-  if (!key) return view.reverse ? [...out].reverse() : out;
+  if (!key) return exactFirst(view.reverse ? [...out].reverse() : out, words, found);
   // released the same day: what arrived last first
   const second = view.sort === 'released' ? (s: T) => time(arrivedOf(s)) ?? 0 : () => 0;
   const keyed = out.map((s) => ({ s, k: key(s), k2: second(s) }));
@@ -314,7 +314,16 @@ export function applyView<T extends LibraryCard>(list: T[], view: LibraryView, q
   // Last read lists only what was read, but a search still finds the rest; what has no date comes last,
   // whichever way round
   const rest = view.sort === 'recent' && !words.length ? [] : keyed.filter((x) => x.k === null);
-  return [...known, ...rest].map((x) => x.s);
+  return exactFirst([...known, ...rest].map((x) => x.s), words, found);
+}
+
+/** A search's list: what holds the words as typed first, then what the fuzzy search found, each in the sort's order. */
+function exactFirst<T extends LibraryCard>(list: T[], words: string[], found?: Set<number>): T[] {
+  if (!words.length) return list;
+  const exact = list.filter((s) => holdsExactly(s, words) || (!s.book && !!found?.has(s.id)));
+  if (exact.length === list.length) return list;
+  const set = new Set(exact);
+  return [...exact, ...list.filter((s) => !set.has(s))];
 }
 
 /**

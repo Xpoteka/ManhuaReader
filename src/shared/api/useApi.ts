@@ -2,7 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { type SetStateAction, useCallback, useRef, useState } from 'react';
 
 import type { Client } from './client';
-import { cached, isFresh, keep, load as loadOnce } from './cache';
+import { cached, isFresh, keep, load as loadOnce, mutationsSettled } from './cache';
 import { useSession } from '@/shared/session/session';
 
 /** Default focus refetch cooldown: skips redundant network hits on rapid tab switching while mutations invalidate immediately. */
@@ -33,6 +33,11 @@ export function useApi<T>(key: string, load: (client: Client) => Promise<T>, sta
       if (!client) return;
       const c = cached<T>(client, key);
       if (c) setHeld((h) => (h && h.key === key && h.data === c.data ? h : { key, data: c.data }));
+      if (respectFresh && !pull) {
+        // a change still on its way (made on the screen just left): what it changed, not what was kept
+        const busy = mutationsSettled(client);
+        if (busy) await busy;
+      }
       if (respectFresh && !pull && isFresh(client, key, staleMs)) {
         setLoading(false);
         return;

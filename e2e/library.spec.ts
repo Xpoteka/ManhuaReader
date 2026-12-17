@@ -96,11 +96,14 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await expect(app.library.line).toHaveText('“tests tower” in My library, 1 found');
 
   // it searches the library that shows; what the rest of the server has is one press away
-  await field.fill('paged');
+  await field.fill('paged saga'); // 'paged' alone also finds the book Night Pages, a letter off
   await expect(page.getByTestId('no-match')).toContainText('The rest of the server has 1');
   await page.getByTestId('search-everything').click();
   await expect.poll(titles).toEqual(['Paged Saga']);
   await expect(app.library.line).toContainText('Everything');
+  // a typo or two still finds it (1.32.0)
+  await field.fill('pagd sgaa');
+  await expect.poll(titles).toEqual(['Paged Saga']);
 
   // people too (the server looks them up): Writer A wrote three, and is one press from their own page
   await field.fill('writer');
