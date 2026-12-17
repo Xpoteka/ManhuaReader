@@ -12,7 +12,7 @@ test('18+ series disappear when the server default hides them', async ({ page, a
   await expect(app.library.tile('Night Garden')).toHaveCount(0);
 });
 
-test('holding a place in the tab bar or sidebar shows or hides 18+ from anywhere (1.30.0)', async ({ page, app }, info) => {
+test('holding a place in the sidebar or the menu shows or hides 18+ from anywhere (1.30.0)', async ({ page, app }, info) => {
   // a long press, not a click (a click on a place still just goes there): a finger on phones, the mouse beside the sidebar
   const hold = async (testID: string) => {
     const box = (await page.getByTestId(testID).boundingBox())!;
@@ -26,6 +26,7 @@ test('holding a place in the tab bar or sidebar shows or hides 18+ from anywhere
   await app.signIn();
   await expect(await app.library.onServer('Night Garden')).toBeVisible();
   await expect(page.getByTestId('filter-sheet')).toHaveCount(0); // gone down, not over the tab bar
+  await app.nav.open(); // phones: the places are in the burger menu's drawer (1.33.0)
   await hold('nav-calendar');
   await expect(page.getByTestId('adult-toast')).toHaveText('18+ series are hidden.');
   await expect(app.library.tile('Night Garden')).toHaveCount(0); // still the Library: holding went nowhere
@@ -71,7 +72,7 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
   await app.signIn();
   await app.library.open('mine');
-  await app.nav.tab('index').click();
+  await app.nav.go('index');
   const titles = () =>
     page
       .getByTestId('library')
@@ -84,11 +85,11 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await expect(field).toBeFocused();
   await expect(page).toHaveURL(/\/library/);
   await expect(app.library.line).toContainText('My library');
-  // phones: the field is a capsule grown over the tab bar's place, the tab bar faded away under it (1.21.0);
-  // wide screens: in the header, the sidebar stays
+  // phones: the field is a capsule at the bottom (1.21.0), under the website's top bar (1.33.0; the apps'
+  // floating tab bar fades away under it); wide screens: in the header, the sidebar stays
   await expect(page.getByTestId('search-bar')).toHaveCount(phone ? 1 : 0);
-  await expect(page.getByTestId('tab-bar-away')).toHaveCount(phone ? 1 : 0);
-  if (phone) await expect(page.getByTestId('tab-bar-away')).toHaveCSS('opacity', '0');
+  await expect(page.getByTestId('tab-bar-away')).toHaveCount(0);
+  await expect(page.getByTestId(phone ? 'nav-top-bar' : 'nav-sidebar')).toBeVisible();
 
   // every word of it, in any order, and the line under the title says where it looked
   await field.fill('tests tower');
@@ -128,12 +129,14 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await expect(field).toHaveValue('writer');
   await expect.poll(titles).toEqual(['Paged Saga', 'Night Garden']);
 
-  // the search ends: the filter and the sort stay, and on phones the tab bar is back
+  // the search ends: the filter and the sort stay
   await page.getByTestId(phone ? 'search-close' : 'search-clear').click();
   await expect.poll(titles).toEqual(['Long Strip', 'Paged Saga', 'Night Garden']);
   await expect(page.getByTestId('search-bar')).toHaveCount(0);
   await expect(page.getByTestId('tab-bar-away')).toHaveCount(0);
-  await expect(app.nav.tab('library')).toBeVisible();
+  await app.nav.open();
+  await expect(app.nav.tab('library')).toHaveAttribute('aria-selected', 'true');
+  if (phone) await page.getByTestId('nav-menu-close').click();
   await expect(page.getByTestId('filters')).toContainText('Filter, 1');
   if (!phone) await expect(page.getByTestId('active-unread')).toBeVisible();
   else await expect(page.getByTestId('active-filters')).toHaveCount(0); // phones: no chips on the screen

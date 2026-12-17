@@ -9,10 +9,10 @@
  * MiniPlayerCard is the card alone, for a screen that places it itself (the Library's search bar on a phone).
  */
 import { router, useSegments } from 'expo-router';
-import { Pressable, useWindowDimensions, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { WIDE_SCREEN } from '@/shared/lib/screen';
+import { useNavMode } from '@/shared/lib/screen';
 import { usePlayer } from '../hooks/player';
 import { MINI_PLAYER_HEIGHT, miniPlayerPlace, usePlayingBook, useReaderBars } from '../hooks/playing';
 import { useSearchBarOpen } from '@/domains/library/hooks/searchBar';
@@ -69,13 +69,14 @@ export function MiniPlayerCard({ testID = 'mini-player' }: { testID?: string }) 
 export function MiniPlayer() {
   const book = usePlayingBook();
   const segments = useSegments();
-  const { width } = useWindowDimensions();
+  const mode = useNavMode();
   const insets = useSafeAreaInsets();
   const tabBarSpace = useTabBarHeight();
   const bars = useReaderBars();
   const searching = useSearchBarOpen();
   if (!book) return null;
-  const wide = width >= WIDE_SCREEN;
+  // in a corner beside the website's sidebar; across the bottom (above the tab bar in the apps) elsewhere
+  const wide = mode === 'sidebar';
   const place = miniPlayerPlace({ segments, wide, tabBarSpace, insetBottom: insets.bottom, bars, searching });
   if (!place.shown) return null;
   return (

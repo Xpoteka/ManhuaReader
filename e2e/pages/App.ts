@@ -40,6 +40,6 @@ export class App {
     await this.page.getByTestId('username').fill(username);
     await this.page.getByTestId('password').fill(password);
     await this.page.getByTestId('sign-in').click();
-    await expect(this.page.getByTestId('nav-settings')).toBeVisible();
+    await expect(this.page.getByTestId('nav-settings').or(this.page.getByTestId('nav-menu'))).toBeVisible();
   }
 }

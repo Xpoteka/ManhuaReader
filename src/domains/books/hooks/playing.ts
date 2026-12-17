@@ -4,10 +4,9 @@
  * a book is there (to leave room for the mini player), not how far in it is.
  */
 import { createContext, useContext, useEffect, useSyncExternalStore } from 'react';
-import { useWindowDimensions } from 'react-native';
 
 import type { BookDetail } from '../model/types';
-import { WIDE_SCREEN } from '@/shared/lib/screen';
+import { useNavMode } from '@/shared/lib/screen';
 
 export const MINI_PLAYER_HEIGHT = 64;
 /** Wide screens: the mini player is a card in the bottom right corner, this far from the edges. */
@@ -45,11 +44,14 @@ export function usePlayerActions(): PlayerActions {
   return v;
 }
 
-/** Room to add at the bottom of a phone screen's page so its end can scroll out from under the mini player. */
+/**
+ * Room to add at the bottom of a page so its end can scroll out from under the mini player: wherever it runs
+ * across the bottom (everywhere but beside the website's sidebar, where it sits in a corner).
+ */
 export function useMiniPlayerSpace(): number {
   const book = usePlayingBook();
-  const { width } = useWindowDimensions();
-  return book && width < WIDE_SCREEN ? MINI_PLAYER_HEIGHT + 8 : 0;
+  const mode = useNavMode();
+  return book && mode !== 'sidebar' ? MINI_PLAYER_HEIGHT + 8 : 0;
 }
 
 // ---------------------------------------------------------------- the readers' bars

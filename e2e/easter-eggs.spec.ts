@@ -68,7 +68,7 @@ test('Home pulled too far: the ink spirit comes down on its thread, and only on 
   await expect(visible('peek')).toHaveCount(0);
 
   // the Library has pull to refresh too, but no spirit
-  await app.nav.tab('library').click();
+  await app.nav.go('library');
   await expect(page.getByTestId('library')).toBeVisible();
   lift = await pull(260, 760);
   await expect(visible('pull-ready')).toHaveCount(1);

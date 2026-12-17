@@ -13,7 +13,7 @@ export class LibraryPage {
 
   /** The Library, showing my shelf ("mine") or everything on the server ("server"). */
   async open(scope: Scope) {
-    await this.nav.tab('library').click();
+    await this.nav.go('library');
     await this.pickScope(scope);
   }
 

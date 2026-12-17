@@ -1,8 +1,10 @@
 /**
- * The app's navigation: a sidebar on wide screens (folding to a rail of icons, remembered on this device),
- * a tab bar on phones. Used as the tab bar of (tabs)/_layout.tsx.
+ * The app's navigation, used as the tab bar of (tabs)/_layout.tsx. Which one shows (1.33.0, navMode in
+ * lib/screen.ts): the apps always have the floating tab bar, on phones and tablets alike, whatever the width;
+ * the website has the sidebar (folding to a rail of icons, remembered on this device), and in a window
+ * narrower than WIDE_SCREEN a top bar with a burger button that slides the same sidebar out as a drawer.
  *
- * On phones the tab bar floats over the page instead of closing it off: an inset capsule of translucent paper
+ * The tab bar floats over the page instead of closing it off: an inset capsule of translucent paper
  * with a hairline edge, so the page runs on underneath it. Screens leave room for it with useTabBarSpace().
  *
  * Search (1.8.0) is there on every main screen: a round button beside the capsule on phones, a field-like
@@ -13,14 +15,14 @@
  */
 import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { useEffect, useState } from 'react';
-import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { type ReactNode, useEffect, useState } from 'react';
+import { Modal, Platform, Pressable, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Update } from '@/domains/calendar/model/types';
 import { cached, isFresh, load as loadOnce } from '@/shared/api/cache';
-import { WIDE_SCREEN } from '@/shared/lib/screen';
+import { type NavMode, useNavMode } from '@/shared/lib/screen';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { libraryHref } from '@/domains/library/model/links';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
@@ -33,6 +35,7 @@ import { SavingBand } from '@/domains/reader/components/DeviceSheet';
 import { NavIcon, type NavIconName } from './NavIcon';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Mark } from '@/shared/ui/atoms/mark';
+import { Scrim } from '@/shared/ui/organisms/sheet/Sheet';
 import { Stamp } from '@/shared/ui/atoms/stamp';
 import { Text } from '@/shared/ui/atoms/text';
 import { N_, t, tn, translated } from '@/shared/i18n/i18n';
@@ -48,14 +51,17 @@ const SETTINGS: Item = translated([{ name: 'settings', label: N_('Settings'), ic
 
 export const BAR_HEIGHT = 56;
 export const BAR_INSET = 12;
+/** The website's top bar in a narrow window (burger mode). */
+export const TOP_BAR_HEIGHT = 56;
+const DRAWER_WIDTH = 280;
 /** How long a place in the tab bar or sidebar is held to switch 18+. */
 const HOLD_MS = 600;
 
-/** The floating tab bar's own height from the bottom edge (nothing on wide screens, where it is a sidebar). */
+/** The floating tab bar's own height from the bottom edge (nothing on the website, which has a sidebar or a top bar). */
 export function useTabBarHeight(): number {
-  const { width } = useWindowDimensions();
+  const mode = useNavMode();
   const insets = useSafeAreaInsets();
-  if (width >= WIDE_SCREEN) return 0;
+  if (mode !== 'bar') return 0;
   return BAR_HEIGHT + Math.max(insets.bottom, BAR_INSET) + 12;
 }
 
@@ -112,7 +118,7 @@ export function Avatar({ name, size = 32 }: { name: string | null | undefined; s
   );
 }
 
-export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTabBarProps & { wide: boolean }) {
+export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTabBarProps & { mode: NavMode }) {
   const { account } = useSession();
   const { prefs, update } = usePrefs();
   const current = state.routes[state.index]?.name;
@@ -149,13 +155,17 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
 
   // each press plays the icon's little move (NavIcon)
   const [played, setPlayed] = useState<Record<string, number>>({});
+  // the website's drawer (burger mode): a place pressed in it closes it on the way
+  const [menu, setMenu] = useState(false);
   const press = (name: string) => {
+    setMenu(false);
     setPlayed((p) => ({ ...p, [name]: (p[name] ?? 0) + 1 }));
     go(name);
   };
   // the Library as it stands (its filters and sort), with the search field ready to type in
   const openSearch = () => {
-    if (!wide) setOpening(current ?? 'index');
+    setMenu(false);
+    if (mode === 'bar') setOpening(current ?? 'index');
     router.navigate(libraryHref({ focus: true }));
   };
   const go = (name: string) => {
@@ -167,9 +177,8 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
     else if (name === 'settings') router.dismissTo('/settings'); // Settings again: back to its menu
   };
 
-  if (wide) {
-    const folded = prefs.railFolded;
-    const item = (i: Item) => {
+  if (mode !== 'bar') {
+    const item = (i: Item, folded: boolean) => {
       const active = current === i.name;
       const count = i.name === 'calendar' ? fresh : 0;
       return (
@@ -201,11 +210,20 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
         </Pressable>
       );
     };
-    return (
+    // the sidebar, or the drawer (burger mode): the same sidebar opened out, with a cross where the fold button is
+    const sidebar = (folded: boolean, drawer: boolean) => (
       <View
         role="tablist"
-        className={cn('gap-6 border-r-rule border-keyline bg-sidebar', folded ? 'w-[70px] items-stretch px-3' : 'w-[248px] px-3')}
-        style={{ paddingTop: insets.top + 18, paddingBottom: insets.bottom + 14, paddingLeft: insets.left + 12 }}>
+        testID={drawer ? 'nav-drawer' : 'nav-sidebar'}
+        className={cn(
+          'gap-6 bg-sidebar',
+          drawer ? 'h-full border-r-rule border-foreground px-3' : 'border-r-rule border-keyline',
+          !drawer && (folded ? 'w-[70px] items-stretch px-3' : 'w-[248px] px-3'),
+        )}
+        style={[
+          { paddingTop: insets.top + 18, paddingBottom: insets.bottom + 14, paddingLeft: insets.left + 12 },
+          drawer ? { width: DRAWER_WIDTH + insets.left } : null,
+        ]}>
         <View className={cn(folded ? 'items-center gap-4' : 'flex-row items-center gap-2.5 px-2')}>
           <Mark size={36} />
           {!folded ? (
@@ -217,17 +235,17 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
             </View>
           ) : null}
           <Pressable
-            testID="nav-fold"
+            testID={drawer ? 'nav-menu-close' : 'nav-fold'}
             role="button"
-            accessibilityLabel={folded ? t('Open the sidebar') : t('Fold the sidebar')}
-            onPress={() => update({ railFolded: !folded })}
+            accessibilityLabel={drawer ? t('Close the menu') : folded ? t('Open the sidebar') : t('Fold the sidebar')}
+            onPress={() => (drawer ? setMenu(false) : update({ railFolded: !folded }))}
             hitSlop={6}
             className={cn('h-8 w-8 items-center justify-center rounded-md', Platform.select({ web: 'hover:bg-accent' }))}>
-            <Icon name="sidebar" size={18} className="text-muted-foreground" />
+            <Icon name={drawer ? 'close' : 'sidebar'} size={18} className="text-muted-foreground" />
           </Pressable>
         </View>
         <Pressable
-          testID="nav-search"
+          testID={drawer ? 'nav-drawer-search' : 'nav-search'}
           role="button"
           accessibilityLabel={t('Search')}
           onPress={openSearch}
@@ -241,10 +259,10 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
             <Text variant="ui" className="flex-1 text-muted-foreground">{t('Search')}</Text>
           ) : null}
         </Pressable>
-        <View className="gap-1">{NAV_ITEMS.map(item)}</View>
+        <View className="gap-1">{NAV_ITEMS.map((i) => item(i, folded))}</View>
         <View className="flex-1" />
         <SavingBand className={folded ? 'hidden' : 'overflow-hidden rounded-md border border-border'} />
-        <View className="gap-1">{item(SETTINGS)}</View>
+        <View className="gap-1">{item(SETTINGS, folded)}</View>
         {folded ? (
           <View className="items-center" accessibilityLabel={t('Signed in as {name}', { name: account?.username ?? t('reader') })}>
             <Avatar name={account?.username} />
@@ -263,6 +281,45 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
             <AdultRow compact />
           </View>
         )}
+      </View>
+    );
+
+    if (mode === 'sidebar') return sidebar(prefs.railFolded, false);
+
+    // burger mode: a top bar (the menu, the mark, search), and the sidebar as a drawer over the page
+    const here = [...NAV_ITEMS, SETTINGS].find((i) => i.name === current);
+    return (
+      <View
+        testID="nav-top-bar"
+        className="flex-row items-center gap-2 border-b-rule border-keyline bg-sidebar"
+        style={{ paddingTop: insets.top, paddingLeft: insets.left + 8, paddingRight: insets.right + 8, height: TOP_BAR_HEIGHT + insets.top }}>
+        <Pressable
+          testID="nav-menu"
+          role="button"
+          accessibilityLabel={t('Open the menu')}
+          aria-expanded={menu}
+          onPress={() => setMenu(true)}
+          className={cn('h-11 w-11 items-center justify-center rounded-md', Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }))}>
+          <Icon name="menu" size={22} className="text-foreground" />
+          {fresh ? <View className="absolute right-2 top-2.5 h-2 w-2 rounded-full border border-sidebar bg-seal" /> : null}
+        </Pressable>
+        <View className="min-w-0 flex-1 flex-row items-center gap-2.5">
+          <Mark size={28} />
+          <Text numberOfLines={1} className="min-w-0 flex-1 font-display text-base leading-[22px]">
+            {here?.label ?? t('ManhuaReader')}
+          </Text>
+        </View>
+        <Pressable
+          testID="nav-search"
+          role="button"
+          accessibilityLabel={t('Search')}
+          onPress={openSearch}
+          className={cn('h-11 w-11 items-center justify-center rounded-md', Platform.select({ web: 'hover:bg-accent', default: 'active:bg-accent' }))}>
+          <Icon name="search" size={21} className="text-foreground" />
+        </Pressable>
+        <Drawer open={menu} onClose={() => setMenu(false)}>
+          {sidebar(false, true)}
+        </Drawer>
       </View>
     );
   }
@@ -326,5 +383,43 @@ export function AppNav({ state, navigateToTab, emitter, insets, wide }: BottomTa
         </View>
       </Animated.View>
     </View>
+  );
+}
+
+/** The website's drawer (burger mode): slides in from the left over a toned-back page; the scrim or Escape closes it. */
+function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
+  const still = useReducedMotion();
+  const [shown, setShown] = useState(open);
+  const x = useSharedValue(open ? 0 : -DRAWER_WIDTH);
+  const fade = useSharedValue(open ? 1 : 0);
+  if (open && !shown) setShown(true);
+  useEffect(() => {
+    if (!shown) return;
+    const ease = Easing.out(Easing.cubic);
+    const ms = still ? 0 : open ? 220 : 170;
+    fade.set(withTiming(open ? 1 : 0, { duration: ms }));
+    x.set(withTiming(open ? 0 : -DRAWER_WIDTH - 24, { duration: ms, easing: ease }));
+    if (open) return;
+    const gone = setTimeout(() => setShown(false), ms);
+    return () => clearTimeout(gone);
+  }, [open, shown, still, x, fade]);
+  // Escape closes it wherever the focus is
+  useEffect(() => {
+    if (!open || Platform.OS !== 'web') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    globalThis.addEventListener('keydown', onKey);
+    return () => globalThis.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  const slide = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
+  const toned = useAnimatedStyle(() => ({ opacity: fade.get() }));
+  return (
+    <Modal visible={shown} transparent animationType="none" onRequestClose={onClose}>
+      <View className="flex-1 flex-row">
+        <Scrim onPress={onClose} style={toned} />
+        <Animated.View style={[{ height: '100%' }, slide]}>{children}</Animated.View>
+      </View>
+    </Modal>
   );
 }

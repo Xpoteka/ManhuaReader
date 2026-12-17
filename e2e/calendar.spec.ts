@@ -3,7 +3,7 @@ import { expect, test } from './support/fixtures';
 
 test('calendar: one agenda, what arrived above Today and what is coming below it, and signing out', async ({ page, app }) => {
   await app.signIn();
-  await app.nav.tab('calendar').click();
+  await app.nav.go('calendar');
   const agenda = page.getByTestId('calendar');
   // no switches: everything on one list
   await expect(page.getByTestId('calendar-coming')).toHaveCount(0);
