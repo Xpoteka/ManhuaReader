@@ -57,7 +57,10 @@ locales/                 one JSON file per language (en.json is made by `npm run
 scripts/i18n.mts         finds the texts in the code, writes en.json, checks every language (`npm run i18n [-- --check]`)
 public/                  web only: index.html template (tab icon, home screen icon, manifest, theme colour) and the icons it links
 server/                  the ManhuaReader server (see server.md): library, metadata, accounts, progress, the web app
-  app.ts                 the API
+  app.ts                 the server: makes the services, registers the API's routes in order, serves the web app
+  routes/                the API, a file per group (each `xRoutes(router, deps)`): accounts, admin, libraryadmin,
+                         library, shelf, series, requests, foryou, lists, chapters; shared.ts: what several use
+  bookroutes.ts          the books API
   i18n.ts                messages in the request's language (Accept-Language), from locales/
   library.ts             scans the library folders (series, chapters, pages, manhua.json, ComicInfo.xml, ids)
   zip.ts, images.ts      reading CBZ/ZIP files and picture sizes, without dependencies

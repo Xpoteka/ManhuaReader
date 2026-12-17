@@ -17,16 +17,15 @@ import { imageType } from './images.ts';
 import { COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, Shrinker } from './shrink.ts';
 import { bookRoutes } from './bookroutes.ts';
 import { accountRoutes } from './routes/accounts.ts';
-import { chapterRoutes } from './routes/chapters.ts';
 import { adminRoutes } from './routes/admin.ts';
-import { libraryAdminRoutes } from './routes/libraryadmin.ts';
+import { chapterRoutes } from './routes/chapters.ts';
 import { forYouRoutes } from './routes/foryou.ts';
 import { libraryRoutes } from './routes/library.ts';
+import { libraryAdminRoutes } from './routes/libraryadmin.ts';
 import { listRoutes } from './routes/lists.ts';
 import { requestRoutes } from './routes/requests.ts';
 import { seriesRoutes } from './routes/series.ts';
 import { shelfRoutes } from './routes/shelf.ts';
-import { seriesAccess } from './routes/shared.ts';
 import { Books } from './books.ts';
 import { Chaptarr } from './chaptarr.ts';
 import { originOf } from './net.ts';
@@ -206,7 +205,6 @@ export function createApp(opts: AppOptions) {
   const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir, background: opts.metadataBackground });
   people.backfill();
   const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet, budgetBytes: opts.shrunkBudgetBytes });
-  const { visibleSeries } = seriesAccess(library, hides);
 
   /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
   function coverSource(id: number): { key: string; type: string; read: () => Buffer | null } | null {
@@ -257,6 +255,8 @@ export function createApp(opts: AppOptions) {
   /** May this sign-in use admin pages from where it is? */
   const adminHere = (session: Session, home: boolean) => home || (adminRemote() === 'two_factor' && session.user.two_factor && session.two_factor);
 
+  // ------------------------------------------------------------------ the API (routes/), in the order the router tries it
+
   const { setupCode } = accountRoutes(router, {
     db,
     version,
@@ -268,7 +268,7 @@ export function createApp(opts: AppOptions) {
     hides,
     showAdultDefault,
     adminHere,
-    visibleSeries,
+    library,
   });
 
   adminRoutes(router, {

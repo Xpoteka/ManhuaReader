@@ -11,9 +11,10 @@ import type { Chaptarr } from '../chaptarr.ts';
 import type { Db } from '../db.ts';
 import { bool, type Ctx, HttpError, readJson, type Router, str } from '../http.ts';
 import { isLanguage, languages, msg } from '../i18n.ts';
-import type { Series } from '../library.ts';
+import type { Library } from '../library.ts';
 import { readingStats as readerTotals } from '../reading.ts';
 import type { Scraper } from '../scraper.ts';
+import { seriesAccess } from './shared.ts';
 
 function deviceName(req: IncomingMessage, given: unknown): string | null {
   if (typeof given === 'string' && given.trim()) return given.trim();
@@ -32,12 +33,13 @@ export type AccountDeps = {
   hides: (u: User) => boolean;
   showAdultDefault: () => boolean;
   adminHere: (session: Session, home: boolean) => boolean;
-  visibleSeries: (u: User) => Series[];
+  library: Library;
 };
 
 /** Registers the routes; gives back the setup code while there is no account (null after). */
 export function accountRoutes(router: Router, deps: AccountDeps): { setupCode: () => string | null } {
-  const { db, version, accounts, scraper, books, chaptarr, hides, showAdultDefault, adminHere, visibleSeries } = deps;
+  const { db, version, accounts, scraper, books, chaptarr, hides, showAdultDefault, adminHere } = deps;
+  const { visibleSeries } = seriesAccess(deps.library, hides);
 
   // ------------------------------------------------------------------ server, setup, sign-in
 
