@@ -1,13 +1,13 @@
 /**
- * The Library's sort and filter sheets. Sort: one of five orders, and which way round. Filter (1.14.0): a
- * short first page (which library, Unread, this device, 18+) and one row for each kind of filter, which opens
+ * The Library's filter sheet (1.14.0; the sort sheet is SortSheet.tsx, the chips of the filters that are on
+ * ActiveFilters.tsx): a short first page (which library, Unread, this device, 18+) and one row for each kind of filter, which opens
  * its own page in the same sheet: My status, media, when the newest chapter came out, series status, type,
  * genres, tags, staff, studios and publishers. Only the values the library has, most common first. Filters
  * of different kinds all have to match; within one kind, any value does. A page slides in from the right and
  * goes back with the arrow, Escape, Android's back button or a swipe right that follows the finger (1.20.0).
  */
 import { type ReactNode, useEffect, useMemo, useState, useTransition } from 'react';
-import { Platform, Pressable, ScrollView, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import { Platform, Pressable, useWindowDimensions, View, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -18,43 +18,29 @@ import {
   creditChoices,
   type Credited,
   filterChoices,
-  isAscending,
   labelOf,
   type LibraryCard,
   type LibraryFilters,
-  type LibrarySort,
-  type LibraryView,
   MEDIA,
   MY_STATES,
-  myStateLabel,
   NO_FILTERS,
   type ReleasedWithin,
-  reverseFor,
   sameCredit,
-  SORTS,
 } from '../model/library';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { useColors } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
+import { type Choice, FIRST, FilterValuePage } from './FilterValuePage';
 
 import { SheetFrame, SheetScroll } from '@/shared/ui/organisms/sheet/Sheet';
 import { OPEN } from '@/shared/ui/organisms/sheet/sheetMotion';
 import { SwipeBack } from '@/shared/ui/organisms/sheet/SwipeBack';
-import { Button, IconButton } from '@/shared/ui/molecules/button';
-import { Icon, type IconName } from '@/shared/ui/atoms/icon';
-import { Input } from '@/shared/ui/molecules/input';
-import { FilterChip, Segmented } from '@/shared/ui/molecules/segmented';
+import { Button } from '@/shared/ui/molecules/button';
+import { Icon } from '@/shared/ui/atoms/icon';
+import { FilterChip } from '@/shared/ui/molecules/segmented';
 import { Text } from '@/shared/ui/atoms/text';
 import { N_, t, translated } from '@/shared/i18n/i18n';
-
-const SORT_ICONS: Record<LibrarySort, IconName> = {
-  title: 'sort-az',
-  released: 'calendar',
-  added: 'server',
-  recent: 'clock',
-  chapters: 'pages',
-};
 
 export const RELEASED: { value: ReleasedWithin; label: string }[] = translated([
   { value: 'any', label: N_('Any time') },
@@ -62,67 +48,6 @@ export const RELEASED: { value: ReleasedWithin; label: string }[] = translated([
   { value: 'week', label: N_('This week') },
   { value: 'month', label: N_('This month') },
 ]);
-
-export function SortSheet({
-  visible,
-  view,
-  onChange,
-  onClose,
-}: {
-  visible: boolean;
-  view: LibraryView;
-  onChange: (sort: LibrarySort, reverse: boolean) => void;
-  onClose: () => void;
-}) {
-  const [mounted, setMounted] = useState(visible);
-  if (visible && !mounted) setMounted(true);
-  if (!mounted) return null;
-  return (
-    <SheetFrame visible={visible} onClose={onClose} onHidden={() => setMounted(false)} testID="sort-sheet">
-      <Text variant="caption-strong" className="px-3 py-2 text-muted-foreground">{t('Sort by')}</Text>
-      {SORTS.map((o) => {
-        const on = view.sort === o.value;
-        return (
-          <Pressable
-            key={o.value}
-            testID={`sort-${o.value}`}
-            role="radio"
-            aria-checked={on}
-            onPress={() => {
-              onChange(o.value, on ? !view.reverse : false);
-              onClose();
-            }}
-            className={cn('min-h-12 flex-row items-center gap-3 rounded-md px-3 py-1.5 active:bg-accent', Platform.select({ web: 'hover:bg-accent' }))}>
-            <Icon name={SORT_ICONS[o.value]} size={18} className={on ? 'text-foreground' : 'text-muted-foreground'} />
-            <View className="min-w-0 flex-1">
-              <Text variant={on ? 'ui-strong' : 'ui'}>{o.label}</Text>
-              <Text variant="caption" className="text-muted-foreground">
-                {on && view.reverse ? t('The other way round') : o.line}
-              </Text>
-            </View>
-            {on ? <Icon name={isAscending(view) ? 'sort-up' : 'sort-down'} size={18} /> : null}
-          </Pressable>
-        );
-      })}
-      <View className="flex-row items-center justify-between gap-3 px-3 pb-1 pt-3">
-        <Text variant="caption-strong" className="text-muted-foreground">{t('Order')}</Text>
-        <Segmented
-          label={t('Order')}
-          size="sm"
-          value={isAscending(view) ? 'up' : 'down'}
-          onChange={(v) => {
-            onChange(view.sort, reverseFor(view.sort, v === 'up'));
-            onClose();
-          }}
-          options={[
-            { value: 'up', label: t('Ascending'), icon: 'sort-up', testID: 'order-ascending' },
-            { value: 'down', label: t('Descending'), icon: 'sort-down', testID: 'order-descending' },
-          ]}
-        />
-      </View>
-    </SheetFrame>
-  );
-}
 
 export function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -157,13 +82,6 @@ const PAGES: { page: Page; title: string; hint?: string }[] = translated([
 /** Every card has exactly one of these, so a single value is no choice (My status too, but that row is always there: readers look for it). */
 const ONE_EACH: Page[] = ['media', 'status', 'types'];
 
-/** One value of a page: a chip. */
-type Choice = { key: string; label: string; count?: number; icon?: IconName; active: boolean; press: () => void; search?: string };
-
-/** How many chips a long page shows before "Show more". */
-const FIRST = 40;
-/** A page with more choices than this gets a search field. */
-const SEARCH_FROM = 16;
 
 /**
  * Who the Staff and Studios filters can offer: loaded when the sheet opens (not with the Library, it is only
@@ -464,81 +382,20 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
   }
   if (page) {
     const info = PAGES.find((p) => p.page === page)!;
-    const all = pages[page].choices();
-    const q = query.trim().toLowerCase();
-    // the picked ones first, then the most common; a search looks through all of them
-    const found = q ? all.filter((c) => (c.search ?? c.label.toLowerCase()).includes(q)) : [...all.filter((c) => c.active), ...all.filter((c) => !c.active)];
-    const list = found.slice(0, limit);
     body = (
-      <>
-        <View className="h-11 flex-row items-center gap-1 pr-3">
-          <IconButton testID="filter-back" icon="back" label={t('Back to all filters')} size="sm" className="w-10" onPress={back} />
-          <Text variant="subheading" testID="filter-page-title" numberOfLines={1} className="min-w-0 flex-1">
-            {info.title}
-          </Text>
-          <Button
-            testID="filter-page-clear"
-            title={t('Clear')}
-            variant="link"
-            size="sm"
-            disabled={!pages[page].picked.length}
-            onPress={() => change(pages[page].clear)}
-          />
-        </View>
-        <View style={{ minHeight: Math.max(0, firstHeight), maxHeight: cap }}>
-          {info.hint ? (
-            <Text variant="caption" className="px-3 pb-1 text-muted-foreground">
-              {info.hint}
-            </Text>
-          ) : null}
-          {all.length > SEARCH_FROM ? (
-            <View className="px-3 pb-2 pt-1">
-              <Input
-                testID="filter-search"
-                icon="search"
-                placeholder={t('Search {n} {title}', { n: all.length, title: info.title.toLowerCase() })}
-                accessibilityLabel={t('Search {title}', { title: info.title.toLowerCase() })}
-                value={query}
-                onChangeText={(t) => {
-                  setQuery(t);
-                  setLimit(FIRST);
-                }}
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="search"
-              />
-            </View>
-          ) : null}
-          <SheetScroll keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ paddingBottom: 8 }}>
-            <View className="flex-row flex-wrap gap-2 px-3 py-1.5">
-              {list.map((c) => (
-                <FilterChip
-                  key={c.key}
-                  testID={c.key}
-                  icon={c.icon}
-                  label={c.count === undefined ? c.label : `${c.label} ${c.count}`}
-                  active={c.active}
-                  onPress={c.press}
-                />
-              ))}
-              {found.length > list.length ? (
-                <Button
-                  testID="filter-more"
-                  variant="link"
-                  size="sm"
-                  title={t('Show more, {n} left', { n: found.length - list.length })}
-                  onPress={() => setLimit(limit + 100)}
-                />
-              ) : null}
-            </View>
-            {!found.length ? (
-              <Text variant="muted" testID="filter-none" className="px-3 py-2">
-                {q ? t('Nothing here matches “{query}”.', { query: query.trim() }) : t('Nothing to choose from here.')}
-              </Text>
-            ) : null}
-          </SheetScroll>
-        </View>
-      </>
+      <FilterValuePage
+        info={info}
+        all={pages[page].choices()}
+        query={query}
+        setQuery={setQuery}
+        limit={limit}
+        setLimit={setLimit}
+        picked={!!pages[page].picked.length}
+        onClear={() => change(pages[page].clear)}
+        onBack={back}
+        firstHeight={firstHeight}
+        cap={cap}
+      />
     );
   }
 
@@ -570,47 +427,5 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
         <Button testID="filters-done" title={shown === 1 ? t('Show 1') : t('Show {shown}', { shown })} onPress={onClose} />
       </View>
     </SheetFrame>
-  );
-}
-
-/**
- * The filters that are on, as chips beside the toolbar: tapping one turns it off. One line that scrolls
- * sideways. Wide screens only (1.15.0): a phone has no room for them, there the Filter button counts them
- * and the sheet's rows say which.
- */
-export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; onChange: (f: LibraryFilters) => void }) {
-  const chips: { key: string; label: string; off: LibraryFilters }[] = [];
-  for (const v of filters.media ?? [])
-    chips.push({
-      key: `media-${v}`,
-      label: MEDIA.find((m) => m.value === v)?.label ?? v,
-      off: { ...filters, media: (filters.media ?? []).filter((x) => x !== v) },
-    });
-  if (filters.onDevice) chips.push({ key: 'device', label: t('On this device'), off: { ...filters, onDevice: false } });
-  if (filters.unread) chips.push({ key: 'unread', label: t('Unread'), off: { ...filters, unread: false } });
-  if (filters.released !== 'any')
-    chips.push({
-      key: 'released',
-      label: { day: t('Released today'), week: t('Released this week'), month: t('Released this month') }[filters.released],
-      off: { ...filters, released: 'any' },
-    });
-  for (const v of filters.mine ?? [])
-    chips.push({ key: `m-${v}`, label: myStateLabel(v), off: { ...filters, mine: (filters.mine ?? []).filter((x) => x !== v) } });
-  for (const v of filters.status) chips.push({ key: `s-${v}`, label: labelOf(v), off: { ...filters, status: filters.status.filter((x) => x !== v) } });
-  for (const v of filters.types) chips.push({ key: `t-${v}`, label: labelOf(v), off: { ...filters, types: filters.types.filter((x) => x !== v) } });
-  for (const v of filters.genres) chips.push({ key: `g-${v}`, label: t(v), off: { ...filters, genres: filters.genres.filter((x) => x !== v) } });
-  for (const v of filters.tags ?? [])
-    chips.push({ key: `tag-${v}`, label: t('Tag: {v}', { v: t(v) }), off: { ...filters, tags: (filters.tags ?? []).filter((x) => x !== v) } });
-  for (const c of filters.staff ?? [])
-    chips.push({ key: `staff-${c.name}`, label: c.name, off: { ...filters, staff: (filters.staff ?? []).filter((x) => !sameCredit(x, c)) } });
-  for (const c of filters.studios ?? [])
-    chips.push({ key: `studio-${c.name}`, label: c.name, off: { ...filters, studios: (filters.studios ?? []).filter((x) => !sameCredit(x, c)) } });
-  if (!chips.length) return null;
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} testID="active-filters" contentContainerClassName="items-center gap-2">
-      {chips.map((c) => (
-        <FilterChip key={c.key} testID={`active-${c.key}`} label={c.label} active onPress={() => onChange(c.off)} />
-      ))}
-    </ScrollView>
   );
 }

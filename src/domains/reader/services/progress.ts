@@ -27,7 +27,7 @@ export class ProgressSaver {
 
   constructor(
     private client: Client,
-    private delay = 1500,
+    private delay = 5000,
     private storage: Storage = deviceStorage,
   ) {}
 
@@ -48,6 +48,22 @@ export class ProgressSaver {
     if (!this.timer) this.timer = setTimeout(() => void this.flush(), this.delay);
   }
 
+  /**
+   * Flush, but wait for it `ms` at most (closing the reader must not hang on a server that does not
+   * answer). What is not sent by then is already in device storage and goes out with a later flush.
+   */
+  async flushWithin(ms: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gaveUp = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, ms);
+    });
+    try {
+      await Promise.race([this.flush().catch(() => {}), gaveUp]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** Send everything now (also what earlier sessions could not send). */
   async flush(): Promise<void> {
     if (this.timer) {
@@ -65,21 +81,32 @@ export class ProgressSaver {
 
   private async doFlush() {
     const stored = await this.storage.load();
+    const fresh = Object.keys(this.pending).length > 0;
     const all: Pending = { ...stored, ...this.pending };
     this.pending = {};
-    const failed: Pending = {};
+    // written down before sending: a save the server never answers stays on the device (closing the
+    // reader stops waiting for it after a moment, flushWithin)
+    if (fresh) await this.storage.save(all);
+    const sent = new Set<string>();
     for (const [id, p] of Object.entries(all)) {
       try {
         await this.client.saveProgress(Number(id), p.page, p.pages, p.completed, p.offset);
+        sent.add(id);
       } catch (e) {
         const status = (e as { status?: number }).status;
         // 404: the chapter is gone (or hidden 18+); drop it. Anything else: try again later.
-        if (status !== 404 && status !== 400 && status !== 422) failed[id] = p;
+        if (status === 404 || status === 400 || status === 422) sent.add(id);
       }
     }
-    // a newer record() during the flush wins over a failed older one
-    for (const id of Object.keys(failed)) if (this.pending[id]) delete failed[id];
-    await this.storage.save(failed);
+    // storage may have changed meanwhile (another reader's saver): keep what is there, less what went out
+    const now = await this.storage.load();
+    const left: Pending = {};
+    for (const [id, p] of Object.entries(now)) {
+      const went = sent.has(id) && p.at <= all[id].at;
+      // a newer record() during the flush wins over a failed older one
+      if (!went && !this.pending[id]) left[id] = p;
+    }
+    await this.storage.save(left);
   }
 
   dispose() {
