@@ -1852,5 +1852,9 @@
   "Your cultivation realm": "Твоя ступень совершенствования",
   "Your foundation is laid, one chapter at a time.": "Твоё основание заложено, глава за главой.",
   "Your realm is hidden in the mist": "Твоя ступень скрыта в тумане",
-  "Your soul reads ahead of your eyes.": "Твоя душа читает быстрее глаз."
+  "Your soul reads ahead of your eyes.": "Твоя душа читает быстрее глаз.",
+  "Link {name} to ManhuaReader?": "Связать {name} с ManhuaReader?",
+  "Your {name} account {account} will be linked to the ManhuaReader account {who}. ManhuaReader can then read and change your list on {name}.": "Ваш аккаунт {name} {account} будет связан с аккаунтом ManhuaReader {who}. ManhuaReader сможет читать и изменять ваш список на {name}.",
+  "Only go on if you started this from ManhuaReader just now and {who} is your account. Otherwise close this page.": "Продолжайте, только если вы только что начали это в ManhuaReader и {who} — ваш аккаунт. Иначе закройте эту страницу.",
+  "Link to {who}": "Связать с {who}"
 }

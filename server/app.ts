@@ -2287,11 +2287,12 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${mark === 'â—
       // Another browser came back than the one that started (the app opened the phone's browser, or
       // somebody was sent a stranger's link): the reader says whose ManhuaReader account it goes to.
       const who = accounts.get(done.confirm.userId)?.username ?? '?';
-      const title = `Link ${name} to ManhuaReader?`;
-      const body = `<p>${esc(`Your ${name} account ${done.confirm.account.name} will be linked to the ManhuaReader account ${who}. ManhuaReader can then read and change your list on ${name}.`)}</p>
-<p>${esc(`Only go on if you started this from ManhuaReader just now and ${who} is your account. Otherwise close this page.`)}</p>
-<form method="post" action="/api/lists/${k}/confirm"><input type="hidden" name="state" value="${esc(pending)}"><input type="hidden" name="nonce" value="${esc(done.confirm.nonce)}"><button type="submit">${esc(`Link to ${who}`)}</button></form>`;
-      return listPage(ctx, requestLanguage(ctx.req), 200, '?', title, body);
+      const lang = requestLanguage(ctx.req);
+      const title = tr(lang, 'Link {name} to ManhuaReader?', { name });
+      const body = `<p>${esc(tr(lang, 'Your {name} account {account} will be linked to the ManhuaReader account {who}. ManhuaReader can then read and change your list on {name}.', { name, account: done.confirm.account.name, who }))}</p>
+<p>${esc(tr(lang, 'Only go on if you started this from ManhuaReader just now and {who} is your account. Otherwise close this page.', { who }))}</p>
+<form method="post" action="/api/lists/${k}/confirm"><input type="hidden" name="state" value="${esc(pending)}"><input type="hidden" name="nonce" value="${esc(done.confirm.nonce)}"><button type="submit">${esc(tr(lang, 'Link to {who}', { who }))}</button></form>`;
+      return listPage(ctx, lang, 200, '?', title, body);
     } catch (e) {
       return linkedPage(ctx, k, null, e);
     }

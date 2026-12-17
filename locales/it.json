@@ -1689,5 +1689,9 @@
   "Your cultivation realm": "Il tuo regno di coltivazione",
   "Your foundation is laid, one chapter at a time.": "La tua fondazione è posata, un capitolo alla volta.",
   "Your realm is hidden in the mist": "Il tuo regno è nascosto nella nebbia",
-  "Your soul reads ahead of your eyes.": "La tua anima legge più veloce dei tuoi occhi."
+  "Your soul reads ahead of your eyes.": "La tua anima legge più veloce dei tuoi occhi.",
+  "Link {name} to ManhuaReader?": "Collegare {name} a ManhuaReader?",
+  "Your {name} account {account} will be linked to the ManhuaReader account {who}. ManhuaReader can then read and change your list on {name}.": "Il tuo account {name} {account} sarà collegato all'account ManhuaReader {who}. ManhuaReader potrà quindi leggere e modificare la tua lista su {name}.",
+  "Only go on if you started this from ManhuaReader just now and {who} is your account. Otherwise close this page.": "Continua solo se hai appena avviato questa operazione da ManhuaReader e {who} è il tuo account. Altrimenti chiudi questa pagina.",
+  "Link to {who}": "Collega a {who}"
 }
