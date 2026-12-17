@@ -31,7 +31,7 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
 
   // Home's search looks through everything, even after Library was left on My library
   await app.library.open('mine');
-  await app.nav.tab('index').click();
+  await app.nav.go('index');
   if (info.project.name === 'desktop') {
     // right after the tab switch the field can drop a fill, so type until it holds the words
     await expect(async () => {
@@ -59,7 +59,7 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   }
 
   // the Bookmark's artwork opens the series with all its chapters, the Obi the page itself
-  await app.nav.tab('index').click();
+  await app.nav.go('index');
   await page.getByTestId('bookmark-series').click();
   await expect(page.getByTestId('series-title')).toBeVisible();
 });

@@ -61,9 +61,9 @@ type FrameProps = {
  * fading scrim and follows the finger down: a swipe down closes it. Put a sheet's long list in a
  * SheetScroll (not a ScrollView), so the list scrolls inside the sheet and swiping down works from it too.
  *
- * Which of the two follows the navigation (1.15.0): a drawer wherever the app shows its tab bar (a phone held
- * sideways, a small tablet, a narrow window), a panel only beside the sidebar. Before, a screen from 700
- * wide got the panel under the phone's tab bar.
+ * Which of the two goes by the width (1.15.0): a drawer below WIDE_SCREEN (a phone held sideways, a small
+ * tablet, a narrow window), a panel from there. Before, a screen from 700 wide got the panel. Since 1.33.0 a
+ * big tablet keeps the floating tab bar (navMode) and still gets the panel, which covers it with its scrim.
  */
 export function SheetFrame(props: FrameProps) {
   const { width } = useWindowDimensions();

@@ -25,7 +25,7 @@ test('pull to refresh on a phone: the main pages load again, under their own sig
     ['index', 'home'],
     ['library', 'library'],
   ] as const) {
-    await app.nav.tab(place).click();
+    await app.nav.go(place);
     await expect(page.getByTestId(list)).toBeVisible();
     // a short pull: the dots come, then go back without loading anything
     let cdp = await pull(260, 340);

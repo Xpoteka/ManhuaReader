@@ -2,7 +2,7 @@
 
 How the [design system](design-system.md) goes together on each screen. Each section links the design picture (in [docs/design/](design/)) and, where there is one, the app as built (in [docs/screenshots/](screenshots/), taken from the web build with the test library, so covers are plain colours).
 
-There are four places, in the sidebar on wide screens and in the tab bar on phones: **Home**, **Library**, **Calendar** and **Settings**. Series pages and the reader open over them.
+There are four places, in the floating tab bar in the apps (phones and tablets, at any width) and in the sidebar on the website (a burger menu in a narrow window): **Home**, **Library**, **Calendar** and **Settings**. Series pages and the reader open over them.
 
 | | Phone | Computer |
 | --- | --- | --- |
@@ -16,9 +16,11 @@ There are four places, in the sidebar on wide screens and in the tab bar on phon
 
 Design: [Main](design/Main.png), [HomeRail](design/HomeRail.png), [HomePhone](design/HomePhone.png).
 
-- **Wide (900px and up)**: a 248px sidebar with the mark, the app's name and the server, then Home, Library, Calendar (with a Stamp counting new chapters), Settings at the bottom and the signed-in account with the quick **Show 18+ series** switch (only for accounts allowed 18+). The button beside the name folds it to a 70px rail of icons, remembered on the device.
+- **Which one (1.33.0)**: the iOS and Android apps always have the floating tab bar, on a phone or a tablet, upright or sideways. The website always has the sidebar; in a window narrower than 900px (a phone's browser too) it turns into a top bar with a burger button. Before 1.33.0 the width alone decided, so a tablet held sideways got the sidebar and a narrow browser window the tab bar.
+- **Website, 900px and up**: a 248px sidebar with the mark, the app's name and the server, then Home, Library, Calendar (with a Stamp counting new chapters), Settings at the bottom and the signed-in account with the quick **Show 18+ series** switch (only for accounts allowed 18+). The button beside the name folds it to a 70px rail of icons, remembered on the device.
 - **Search** (1.10.0) is on every main screen: a field-like row at the top of the sidebar, and on phones a round button of the same paper beside the tab bar. Since 1.15.0 it opens the Library with its search field ready (see Search), not a page of its own.
-- **Phone and tablet in portrait**: a tab bar with the same four places, floating over the page instead of sitting in a separate band: a rounded pill with a hairline edge, slightly see-through (blurred on the web), inset from the edges of the screen and at most 520px wide. The page runs under it and leaves room at its end. The active place is a solid ink pill; Calendar carries a seal dot when something is new. Tapping Settings while in it goes back to its menu. While chapters are being saved, the SavingBand floats above it ("Saving Salt & Thunder, Chapter 41, 2 more waiting") and opens the device sheet.
+- **Website, narrower than 900px**: a 56px top bar in the sidebar's colour with the burger button (a seal dot on it when Calendar has something new), the mark and the name of the place you are in, and the Search button on the right. The burger slides the sidebar out from the left as a 280px drawer over the toned-back page, the same as the wide sidebar opened out, with a cross where the fold button is. A place goes there and closes the drawer; the scrim, the cross and Escape close it too. Holding a place in it switches 18+ as in the sidebar.
+- **Apps (phones and tablets)**: a tab bar with the same four places, floating over the page instead of sitting in a separate band: a rounded pill with a hairline edge, slightly see-through (blurred on the web), inset from the edges of the screen and at most 520px wide. The page runs under it and leaves room at its end. The active place is a solid ink pill; Calendar carries a seal dot when something is new. Tapping Settings while in it goes back to its menu. While chapters are being saved, the SavingBand floats above it ("Saving Salt & Thunder, Chapter 41, 2 more waiting") and opens the device sheet.
 
 ## Home
 
