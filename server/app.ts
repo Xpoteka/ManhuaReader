@@ -14,7 +14,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Accounts, hidesAdult, maySeeAdult, type Session, type User } from './auth.ts';
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { forYou, type Item, MOODS, type Signal, type Touch, type Trait } from './foryou.ts';
-import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, readText, Router, sendJson, sendWholeFile, str } from './http.ts';
+import { bool, type Ctx, HANDLED, HttpError, int, readJson, readText, Router, sendJson, sendWholeFile, str } from './http.ts';
 import { imageType } from './images.ts';
 import { AHEAD_PAGES, COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, PAGE_QUALITY, pageWidth, Shrinker } from './shrink.ts';
 import { bookRoutes } from './bookroutes.ts';
@@ -22,8 +22,9 @@ import { accountRoutes } from './routes/accounts.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { libraryAdminRoutes } from './routes/libraryadmin.ts';
 import { libraryRoutes } from './routes/library.ts';
+import { seriesRoutes } from './routes/series.ts';
 import { shelfRoutes } from './routes/shelf.ts';
-import { keptSender, sameSecret, sendBytes, sendFile, seriesAccess, serverAddresses, sizeOf } from './routes/shared.ts';
+import { sameSecret, sendBytes, sendFile, seriesAccess, serverAddresses } from './routes/shared.ts';
 import { Books } from './books.ts';
 import { Chaptarr } from './chaptarr.ts';
 import { type FoundSeries, mergeFound } from './discover.ts';
@@ -32,7 +33,7 @@ import { Library } from './library.ts';
 import { CONTENTS, type Content, contentOf, leftOut, ListSync, type TrackerRow } from './listsync.ts';
 import { Metadata, type MetadataUrls } from './metadata.ts';
 import { People } from './people.ts';
-import { advanceStatus, brief, card, markRead, progressJson, progressMap, saveProgress, shelfIds, shelfStatuses } from './reading.ts';
+import { advanceStatus, brief, markRead, progressJson, progressMap, saveProgress, shelfIds } from './reading.ts';
 import { INDEXER_KEY, normalizeUrl, Scraper, type ScraperFound } from './scraper.ts';
 import { DEFAULT_URLS, services, SERVICES, STATUSES, type ServiceKey, type Status, type TrackerUrls } from './trackers.ts';
 import { msg, requestLanguage, sayIn, tr } from './i18n.ts';
@@ -205,8 +206,7 @@ export function createApp(opts: AppOptions) {
   const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir, background: opts.metadataBackground });
   people.backfill();
   const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet, budgetBytes: opts.shrunkBudgetBytes });
-  const { visibleSeries, seriesOr404, seesSeries } = seriesAccess(library, hides);
-  const sendKept = keptSender(metadata.art);
+  const { visibleSeries, seriesOr404 } = seriesAccess(library, hides);
   const { publicBase, redirectUrl } = serverAddresses(settings);
 
   /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
@@ -309,89 +309,17 @@ export function createApp(opts: AppOptions) {
 
   shelfRoutes(router, { db, library, lists, hides });
 
-  router.get('/api/series/:id', 'user', async (ctx) => {
-    const id = int(ctx.params.id, 'id');
-    const s = seriesOr404(ctx.user, id);
-    metadata.want(id);
-    // somebody is looking at this series: its pictures and the pages of its people are made ready (1.13.0)
-    if (opts.metadataBackground) {
-      metadata.keepPictures(id);
-      people.prefetch(id);
-    }
-    const hide = hides(ctx.user);
-    const progress = progressMap(db, ctx.user.id, [id]);
-    const shelf = shelfIds(db, ctx.user.id);
-    const d = metadata.detail(id, requestLanguage(ctx.req));
-    const adultIds = new Set(
-      library
-        .allSeries()
-        .filter((x) => x.adult)
-        .map((x) => x.id),
-    );
-    return {
-      ...d,
-      ...card(s, progress, shelf, shelfStatuses(db, ctx.user.id)),
-      credits: people.forSeries(id, seesSeries(ctx.user)),
-      total_chapters: Math.max(s.chapter_list.length, s.latest_chapter ? Math.floor(s.latest_chapter) : 0),
-      my_rating: lists.rating(ctx.user.id, id),
-      tags: d.tags.filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
-      relations: d.relations.filter((r) => !(hide && (r.adult || (r.series_id !== null && adultIds.has(r.series_id))))).map(({ adult: _a, ...r }) => r),
-      chapter_list: s.chapter_list.map((c) => ({ ...brief(c, progress)!, pages: c.pages, published_at: c.published_at })),
-    };
-  });
-
-  router.get('/api/series/:id/cover', 'media', async (ctx) => {
-    const id = int(ctx.params.id, 'id');
-    seriesOr404(ctx.user, id);
-    const cache = 'private, max-age=3600';
-    // a smaller copy (1.25.0): `?size=s|m|l`, 100, 230 or 480 pixels wide
-    const size = ctx.url.searchParams.get('size');
-    if (size === 's' || size === 'm' || size === 'l') {
-      const src = coverSource(id);
-      if (!src) throw new HttpError(404, msg('No cover yet'));
-      const got = await shrinker.get(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read, 'cover');
-      if (got !== 'original') {
-        const sent = await sendFile(ctx, got.path, got.type, cache, `"c${id}-${size}-${got.key}"`);
-        if (sent) return sent;
-      }
-    }
-    const c = library.cover(id);
-    if (!c) throw new HttpError(404, msg('No cover yet'));
-    if ('path' in c) {
-      const file = await openFile(c.path);
-      if (!file) throw new HttpError(404, msg('No cover yet'));
-      const etag = `"c${id}-${file.size}-${Math.floor(file.mtimeMs)}"`;
-      if (ctx.req.headers['if-none-match'] === etag) {
-        await file.handle.close();
-        return sendBytes(ctx, Buffer.alloc(0), imageType(c.name), cache, etag);
-      }
-      ctx.res.writeHead(200, { 'Content-Type': imageType(c.name), 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
-      pipeFile(ctx.res, file);
-      return HANDLED;
-    }
-    return sendBytes(ctx, c.data, imageType(c.name), cache);
-  });
-
-  router.get('/api/series/:id/art/:name', 'media', async (ctx) => {
-    const id = int(ctx.params.id, 'id');
-    if (!/^(banner|poster|(character|staff|relation)-\d{1,3})$/.test(ctx.params.name)) throw new HttpError(404, msg('No such picture'));
-    seriesOr404(ctx.user, id);
-    const img = await metadata.image(id, ctx.params.name, sizeOf(ctx));
-    if (!img) throw new HttpError(404, msg('No such picture'));
-    return sendKept(ctx, img);
-  });
-
-  /** What ManhuaScraper says about this series: still downloading, missing chapters, next release. Null when not connected. */
-  router.get('/api/series/:id/scraper', 'user', async (ctx) => {
-    const id = int(ctx.params.id, 'id');
-    seriesOr404(ctx.user, id);
-    const sid = library.seriesFiles(id)?.sidecar?.scraper?.series_id;
-    if (!scraper.configured || typeof sid !== 'number') return { connected: scraper.configured, series: null };
-    try {
-      return { connected: true, series: await scraper.series(sid) };
-    } catch {
-      return { connected: true, series: null, error: "ManhuaScraper didn't answer" };
-    }
+  seriesRoutes(router, {
+    db,
+    library,
+    metadata,
+    people,
+    lists,
+    scraper,
+    shrinker,
+    hides,
+    coverSource,
+    metadataBackground: opts.metadataBackground,
   });
 
   // ------------------------------------------------------------------ requests and the release calendar (ManhuaScraper, optional)
