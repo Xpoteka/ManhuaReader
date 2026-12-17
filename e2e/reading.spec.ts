@@ -38,6 +38,9 @@ test('read a webtoon chapter to the end, go on to the next, progress syncs', asy
   await expect(page.getByTestId('read-next')).toContainText('Chapter 2');
 });
 
+/** Progress is saved five seconds after the last page turn while reading (progress.ts): polls wait longer. */
+const SAVED = { timeout: 10_000 };
+
 test('vertical mode: the exact place is kept, the edges do not turn, and scrolling goes on into the next chapter', async ({ page, app }) => {
   await app.signIn();
   const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
@@ -51,7 +54,7 @@ test('vertical mode: the exact place is kept, the edges do not turn, and scrolli
     return { y: el.scrollTop, pageHeight: h };
   });
   await expect(page.getByTestId('page-indicator-small')).toHaveText('2 / 4');
-  await expect.poll(async () => (await api(`/api/chapters/${ch1}`)).progress?.offset).toBeCloseTo(0.37, 2);
+  await expect.poll(async () => (await api(`/api/chapters/${ch1}`)).progress?.offset, SAVED).toBeCloseTo(0.37, 2);
   expect((await api(`/api/chapters/${ch1}`)).progress.page).toBe(1);
   // tapping the right edge only shows the menu: scrolling turns pages here
   const box = (await page.getByTestId('vertical-reader').boundingBox())!;
@@ -68,8 +71,8 @@ test('vertical mode: the exact place is kept, the edges do not turn, and scrolli
   await page.getByTestId('vertical-reader').evaluate((el, h) => (el.scrollTop += h), pageHeight);
   await expect(page).toHaveURL(new RegExp(`/read/${ch2}$`));
   await expect(page.getByTestId('page-indicator-small')).toHaveText(/^\d \/ 4$/);
-  await expect.poll(async () => (await api(`/api/chapters/${ch1}`)).progress?.completed).toBe(true);
-  await expect.poll(async () => (await api(`/api/chapters/${ch2}`)).progress?.page ?? -1).toBeGreaterThanOrEqual(0);
+  await expect.poll(async () => (await api(`/api/chapters/${ch1}`)).progress?.completed, SAVED).toBe(true);
+  await expect.poll(async () => (await api(`/api/chapters/${ch2}`)).progress?.page ?? -1, SAVED).toBeGreaterThanOrEqual(0);
 });
 
 test('paged mode: a long page scrolls inside before turning, and opens where it was left', async ({ page, app }) => {
@@ -89,7 +92,7 @@ test('paged mode: a long page scrolls inside before turning, and opens where it 
   await expect.poll(inner).toBeGreaterThan(100);
   await expect(page.getByTestId('page-indicator')).toHaveText('1 / 3');
   const y = await inner();
-  await expect.poll(async () => (await api(`/api/chapters/${ch1}`)).progress?.offset ?? 0).toBeGreaterThan(0);
+  await expect.poll(async () => (await api(`/api/chapters/${ch1}`)).progress?.offset ?? 0, SAVED).toBeGreaterThan(0);
   await page.reload();
   await expect(page.getByTestId('paged-reader')).toBeVisible();
   await expect.poll(inner).toBe(y);
