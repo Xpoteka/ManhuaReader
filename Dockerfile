@@ -31,10 +31,15 @@ COPY --from=build /app/node_modules/wasm-vips ./node_modules/wasm-vips
 COPY locales/*.json ./locales/
 COPY --from=build /app/dist ./dist
 # /data writable by any user (TrueNAS runs apps as 568); mount a volume here to keep the database.
+# 777 on purpose: the image can't know which user an orchestrator runs it as. Only the empty folder in
+# the image is 777; a mounted volume keeps its own owner and modes, which is what protects the data.
 # Copied as part of a tree: COPY of the folder itself would create /data as root 755.
 COPY --from=build /out/root/ /
 VOLUME /data
 USER node
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
+# the port the server listens on: PORT may be changed when the container starts
+HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- "http://127.0.0.1:${PORT:-8080}/healthz" || exit 1
+# a stop lets requests under way finish for up to 10 seconds (server/main.ts); docker stop waits 10 by default
+STOPSIGNAL SIGTERM
 CMD ["node", "--disable-warning=ExperimentalWarning", "server/main.ts"]

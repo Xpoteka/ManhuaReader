@@ -1,7 +1,8 @@
 /** 1.34.0: findings of a security review, each with the behaviour that closes it. */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer, get as httpGet, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import { afterEach, beforeEach, describe, test } from 'node:test';
 
 import { HASH_LIMITS, hashLoad, inHashSlot } from '../auth.ts';
 import { HttpError, openFile, pipeFile, sendJson } from '../http.ts';
+import { listHas, networkConfig, originOf, parseAddressList } from '../net.ts';
 import { MAX_LINE, Shrinker } from '../shrink.ts';
 import { codeAt, stepAt } from '../totp.ts';
 import { MAX_ENTRY_BYTES, readEntry, readEntryAsync, withZip, ZipError } from '../zip.ts';
@@ -396,6 +398,140 @@ describe("Chaptarr's upcoming books and 18+", () => {
     } finally {
       await books.close();
       await new Promise((go) => fake.close(go));
+    }
+  });
+});
+
+describe('home network and trusted proxies', () => {
+  const req = (socket: string, headers: Record<string, string> = {}) =>
+    ({ socket: { remoteAddress: socket }, headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v])) }) as unknown as IncomingMessage;
+
+  test('ranges, IPv4 and IPv6', () => {
+    const list = parseAddressList('192.168.1.0/24, fd00::/8, 2001:db8::1, 64:ff9b::/96', '');
+    for (const ip of ['192.168.1.7', 'fd12:3456::1', '2001:db8::1', '2001:0db8:0:0:0:0:0:1', '64:ff9b::1.2.3.4', '::ffff:192.168.1.9']) assert.ok(listHas(list, ip), ip);
+    for (const ip of ['192.168.2.7', '172.17.0.1', '2001:db8::2', 'fe80::1', 'nonsense']) assert.ok(!listHas(list, ip), ip);
+    assert.ok(listHas(parseAddressList('cloudflare', ''), '104.16.1.1'));
+    assert.ok(listHas(parseAddressList('cloudflare', ''), '2606:4700::6810:1'));
+    assert.ok(!listHas(parseAddressList('none', 'private'), '10.0.0.1'));
+    assert.ok(listHas(parseAddressList('', 'private'), '10.0.0.1'));
+  });
+
+  test("by default every private address is home; a narrower list leaves Docker's proxy out", () => {
+    const dflt = networkConfig({});
+    assert.equal(originOf(req('172.17.0.1'), dflt).home, true);
+    const narrow = networkConfig({ MANHUAREADER_HOME_NETWORKS: '192.168.1.0/24' });
+    assert.equal(originOf(req('172.17.0.1'), narrow).home, false);
+    assert.equal(originOf(req('192.168.1.20'), narrow).home, true);
+    assert.equal(originOf(req('192.168.1.20'), networkConfig({ MANHUAREADER_HOME_NETWORKS: 'none' })).home, false);
+  });
+
+  test('the reader is the right-most address that is not a trusted proxy', () => {
+    const c = networkConfig({});
+    // Cloudflare in front of Caddy on the NAS: Caddy appends Cloudflare's edge, which is skipped
+    assert.equal(originOf(req('10.0.0.2', { 'X-Forwarded-For': '198.51.100.4, 104.16.0.9' }), c).ip, '198.51.100.4');
+    // a visitor's own made-up entries, further left, never count
+    assert.equal(originOf(req('10.0.0.2', { 'X-Forwarded-For': '10.0.0.9, 1.2.3.4, 203.0.113.5' }), c).ip, '203.0.113.5');
+    // a home reader through the proxy
+    assert.equal(originOf(req('10.0.0.2', { 'X-Forwarded-For': '192.168.1.5' }), c).ip, '192.168.1.5');
+    // cloudflared, which only says CF-Connecting-IP
+    assert.equal(originOf(req('10.0.0.2', { 'CF-Connecting-IP': '198.51.100.8' }), c).ip, '198.51.100.8');
+    // a proxy that isn't trusted: its own address, whatever it says
+    const only = networkConfig({ MANHUAREADER_TRUSTED_PROXIES: '10.0.0.3' });
+    assert.equal(originOf(req('10.0.0.2', { 'X-Forwarded-For': '198.51.100.4' }), only).ip, '10.0.0.2');
+    assert.equal(originOf(req('10.0.0.3', { 'X-Forwarded-For': '198.51.100.4, 104.16.0.9' }), only).ip, '104.16.0.9');
+    // through any proxy it is never home
+    assert.equal(originOf(req('10.0.0.2', { 'X-Forwarded-For': '192.168.1.5' }), c).home, false);
+  });
+});
+
+describe('stopping', () => {
+  test('a stop lets a download under way finish, then closes the database and ends with 0', { skip: process.platform !== 'linux' }, async () => {
+    const web = mkdtempSync(join(tmpdir(), 'mr-web-'));
+    writeFileSync(join(web, 'index.html'), '<!doctype html><title>x</title>');
+    const size = 24 * 1024 * 1024;
+    writeFileSync(join(web, 'big.bin'), Buffer.alloc(size, 1));
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(import.meta.dirname, '..', 'main.ts')], {
+      env: {
+        ...process.env,
+        PORT: '0',
+        HOST: '127.0.0.1',
+        MANHUAREADER_DATA: mkdtempSync(join(tmpdir(), 'mr-data-')),
+        MANHUAREADER_WEB: web,
+        MANHUAREADER_METADATA: 'off',
+        MANHUAREADER_SHRINK: 'off',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (out += d));
+    const exited = new Promise<number | null>((go) => child.on('exit', (code) => go(code)));
+    try {
+      await waitFor(() => /on port/.test(out));
+      const port = await listeningPort(child.pid!);
+      const got = await new Promise<{ bytes: number; started: () => void; done: Promise<number> }>((ready) => {
+        httpGet(`http://127.0.0.1:${port}/big.bin`, (res) => {
+          res.pause();
+          let bytes = 0;
+          const done = new Promise<number>((fin) => {
+            res.on('data', (c: Buffer) => (bytes += c.length));
+            res.on('end', () => fin(bytes));
+            res.on('error', () => fin(bytes));
+          });
+          ready({ bytes, started: () => res.resume(), done });
+        });
+      });
+      child.kill('SIGTERM');
+      await new Promise((go) => setTimeout(go, 300));
+      assert.equal(child.exitCode, null); // still sending
+      got.started();
+      assert.equal(await got.done, size);
+      assert.equal(await exited, 0);
+      assert.match(out, /stopping/);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+});
+
+async function waitFor(ok: () => boolean, ms = 10_000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > until) throw new Error('timed out');
+    await new Promise((go) => setTimeout(go, 25));
+  }
+}
+
+/** The TCP port a process listens on (Linux: /proc/net/tcp and its open sockets). */
+async function listeningPort(pid: number): Promise<number> {
+  const inodes = new Set<string>();
+  for (const fd of readdirSync(`/proc/${pid}/fd`)) {
+    try {
+      const m = /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/${pid}/fd/${fd}`));
+      if (m) inodes.add(m[1]);
+    } catch {
+      // closed meanwhile
+    }
+  }
+  for (const line of readFileSync('/proc/net/tcp', 'utf8').split('\n').slice(1)) {
+    const f = line.trim().split(/\s+/);
+    if (f[3] === '0A' && inodes.has(f[9])) return parseInt(f[1].split(':')[1], 16);
+  }
+  throw new Error('no listening socket');
+}
+
+describe('the image and the compose files', () => {
+  const root = join(import.meta.dirname, '..', '..');
+  test('the health check asks the port the server listens on', () => {
+    const docker = readFileSync(join(root, 'Dockerfile'), 'utf8');
+    assert.match(docker, /HEALTHCHECK .*\$\{PORT:-8080\}\/healthz/);
+    assert.doesNotMatch(docker, /127\.0\.0\.1:8080/);
+  });
+
+  test('docker-compose.yml is hardened like the TrueNAS one', () => {
+    for (const file of ['docker-compose.yml', 'deploy/truenas-compose.yaml']) {
+      const text = readFileSync(join(root, file), 'utf8');
+      for (const want of [/read_only: true/, /cap_drop:\s*\n\s*- ALL/, /no-new-privileges:true/, /mem_limit: /, /tmpfs:\s*\n\s*- \/tmp/]) assert.match(text, want, `${file}: ${want}`);
     }
   });
 });

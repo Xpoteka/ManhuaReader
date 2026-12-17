@@ -210,7 +210,16 @@ describe('asking across the sites ManhuaScraper uses (1.18.0)', () => {
 
   test('a series of another site is asked for on that site, and its picture comes through this server', async () => {
     const hit = ((await find('wolf', reader)).body.results as Row[])[0];
-    assert.equal(hit.cover, `/api/discover/cover?indexer=mangadex&url=${encodeURIComponent(DEX_COVER)}`);
+    const unsigned = `/api/discover/cover?indexer=mangadex&url=${encodeURIComponent(DEX_COVER)}`;
+    assert.match(hit.cover, new RegExp(`^${unsigned.replace(/[?.*+()[\]\\]/g, '\\$&')}&sig=[\\w-]{22}$`));
+    // 1.34.0: only addresses this server handed out (signed), or of the known cover sites, go to ManhuaScraper
+    const sig = new URLSearchParams(hit.cover.split('?')[1]).get('sig');
+    const elsewhere = encodeURIComponent('https://elsewhere.test/x.jpg');
+    assert.equal((await fetch(`${r.url}/api/discover/cover?indexer=mangadex&url=${elsewhere}&sig=${sig}&token=${reader}`)).status, 404);
+    assert.equal((await fetch(`${r.url}/api/discover/cover?indexer=mangadex&url=${elsewhere}&sig=forged&token=${reader}`)).status, 404);
+    const old = await fetch(`${r.url}${unsigned}&token=${reader}`); // asks kept from before: a MangaDex picture
+    assert.equal(old.status, 200);
+    await old.arrayBuffer();
     const pic = await fetch(`${r.url}${hit.cover}&token=${reader}`);
     assert.deepEqual([pic.status, pic.headers.get('content-type')], [200, 'image/png']);
     assert.equal((await pic.arrayBuffer()).byteLength, DOT_PNG.length);

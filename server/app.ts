@@ -6,7 +6,7 @@
  *
  * Everything the apps call is under /api (see docs/server.md). Anything else is the web app.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -15,7 +15,7 @@ import { type Kept, type PictureSize, sizesHint } from './artwork.ts';
 import { Accounts, hidesAdult, maySeeAdult, MEDIA_TOKEN_HOURS, MIN_PASSWORD, publicUser, type Session, type User } from './auth.ts';
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { forYou, type Item, MOODS, type Signal, type Touch, type Trait } from './foryou.ts';
-import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, revalidate, Router, sendJson, sendWholeFile, str } from './http.ts';
+import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, readText, revalidate, Router, sendJson, sendWholeFile, str } from './http.ts';
 import { imageType } from './images.ts';
 import { AHEAD_PAGES, COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, PAGE_QUALITY, pageWidth, Shrinker } from './shrink.ts';
 import { bookRoutes } from './bookroutes.ts';
@@ -1683,7 +1683,7 @@ export function createApp(opts: AppOptions) {
       year: f.year,
       type: f.type,
       // a picture its site only shows on its own pages comes through this server (and ManhuaScraper)
-      cover: f.cover && f.cover_proxied ? `/api/discover/cover?indexer=${encodeURIComponent(f.indexer)}&url=${encodeURIComponent(f.cover)}` : f.cover,
+      cover: f.cover && f.cover_proxied ? proxiedCover(f.indexer, f.cover) : f.cover,
       adult: f.adult,
       url: f.url ?? '',
       /** Where it was found, and where else (names of the sites). */
@@ -1759,11 +1759,39 @@ export function createApp(opts: AppOptions) {
     return { results: mergeFound(q, lists).map((f) => foundJson(f, ctx.user, look, asked)), sources, own: !sites };
   });
 
-  /** A search result's picture, for sites that only show theirs on their own pages (MangaDex): ManhuaScraper fetches it. */
+  /** Signs what this server hands out as a proxied cover, so only those go to ManhuaScraper (1.34.0). */
+  function coverSignature(indexer: string, url: string): string {
+    let secret = settings.get('cover_link_secret');
+    if (!secret) {
+      secret = randomBytes(32).toString('base64url');
+      settings.set('cover_link_secret', secret);
+    }
+    return createHmac('sha256', secret).update(`${indexer}\n${url}`).digest('base64url').slice(0, 22);
+  }
+
+  function proxiedCover(indexer: string, url: string): string {
+    return `/api/discover/cover?indexer=${encodeURIComponent(indexer)}&url=${encodeURIComponent(url)}&sig=${coverSignature(indexer, url)}`;
+  }
+
+  /** The picture sites whose covers asks made before 1.34.0 kept (unsigned): still passed on. */
+  const COVER_HOSTS = /(^|\.)(mangadex\.org|mangadex\.network|mangaupdates\.com|anilist\.co)$/i;
+
+  /**
+   * A search result's picture, for sites that only show theirs on their own pages (MangaDex): ManhuaScraper
+   * fetches it. Only for addresses this server handed out (signed), or on the known cover sites.
+   */
   router.get('/api/discover/cover', 'media', async (ctx) => {
     const indexer = ctx.url.searchParams.get('indexer') ?? '';
     const url = ctx.url.searchParams.get('url') ?? '';
     if (!INDEXER_KEY.test(indexer) || !/^https:\/\/[^\s]{1,900}$/i.test(url) || !scraper.configured) throw new HttpError(404, msg('No such picture'));
+    const sig = ctx.url.searchParams.get('sig') ?? '';
+    let host = '';
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      // not an address
+    }
+    if (!(sig && sameSecret(sig, coverSignature(indexer, url))) && !COVER_HOSTS.test(host)) throw new HttpError(404, msg('No such picture'));
     const pic = await scraper.image(indexer, url);
     return sendBytes(ctx, pic.data, pic.type, 'private, max-age=604800');
   });
@@ -2165,8 +2193,72 @@ export function createApp(opts: AppOptions) {
     const body = await readJson(ctx.req);
     if (!publicBase(ctx.req) && !lists.registered(k))
       throw new HttpError(400, msg('An admin has to save the public address first (Settings › Admin › Security), or the redirect URL registered on the site.'));
-    return lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true, contentIn(body.content));
+    const started = lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true, contentIn(body.content));
+    // the browser that starts linking keeps this; the site sends it back to the callback (1.34.0)
+    ctx.res.setHeader('Set-Cookie', linkCookie(ctx, k, started.bind, 15 * 60));
+    return { url: started.url, paste: started.paste, redirect: started.redirect };
   });
+
+  /** The cookie that ties a list sign-in to the browser that started it: only sent back to /api/lists. */
+  function linkCookie(ctx: Ctx, k: ServiceKey, value: string, maxAge: number): string {
+    return `mr_link_${k}=${value}; Path=/api/lists; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${ctx.origin.https ? '; Secure' : ''}`;
+  }
+
+  function cookie(req: IncomingMessage, name: string): string | null {
+    for (const part of String(req.headers.cookie ?? '').split(';')) {
+      const at = part.indexOf('=');
+      if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+    }
+    return null;
+  }
+
+  const esc = (x: string) => x.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+  /** The small page the list site's callback shows in the browser. */
+  function listPage(ctx: Ctx, lang: string, status: number, mark: '●' | '○' | '?', title: string, body: string): typeof HANDLED {
+    const say = sayIn(lang);
+    const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4efe6;color:#1d1b18;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
+main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${mark === '○' ? '#6b6359' : '#d3381c'};font-size:28px}a{color:#d3381c}button{font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#d3381c;color:#fff;cursor:pointer}</style></head>
+<body><main><div class="mark">${mark}</div><h1>${esc(title)}</h1>${body}<p><a href="manhuareader://settings">${esc(say('Open ManhuaReader'))}</a> · <a href="/settings">${esc(say('Open it here'))}</a></p></main></body></html>`;
+    ctx.res.writeHead(status, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    });
+    ctx.res.end(html);
+    return HANDLED;
+  }
+
+  /** What a linked (or refused) sign-in shows: the web app goes back to its settings, other browsers get a page. */
+  function linkedPage(ctx: Ctx, k: ServiceKey, done: { account: { name: string }; again: boolean; web: boolean } | null, error: unknown) {
+    const name = lists.services[k].name;
+    const lang = requestLanguage(ctx.req);
+    const say = sayIn(lang);
+    let title: string;
+    let text: string;
+    if (done) {
+      title = done.again ? say('{account} was linked already', { account: done.account.name }) : say('{name} is linked', { name });
+      text = done.again
+        ? say(
+            'You are signed in to {name} as {account}, which ManhuaReader already has. To link another account, sign out on {name}, sign in as the other one, then link again from ManhuaReader.',
+            { name, account: done.account.name },
+          )
+        : say('Signed in as {account}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.', { account: done.account.name });
+    } else {
+      title = say("{name} isn't linked", { name });
+      text = error instanceof HttpError ? error.text(ctx.req) : say('Something went wrong. Try again from ManhuaReader.');
+      if (!(error instanceof HttpError)) console.error(error);
+    }
+    ctx.res.setHeader('Set-Cookie', linkCookie(ctx, k, '', 0));
+    if (done?.web) {
+      const back = done ? `&account=${encodeURIComponent(done.account.name)}${done.again ? '&again=1' : ''}` : '';
+      ctx.res.writeHead(302, { Location: `/settings/lists?list=${k}&linked=${done ? 1 : 0}${back}`, 'Cache-Control': 'no-store' });
+      ctx.res.end();
+      return HANDLED;
+    }
+    return listPage(ctx, lang, done ? 200 : 400, done ? '●' : '○', title, `<p>${esc(text)}</p>`);
+  }
 
   /** The reader pastes what the site gave them: the address it sent them to, the code, or AniList's token. */
   router.post('/api/lists/:service/finish', 'user', async (ctx) => {
@@ -2181,15 +2273,7 @@ export function createApp(opts: AppOptions) {
     const k = serviceOf(ctx);
     const name = lists.services[k].name;
     const q = ctx.url.searchParams;
-    let title: string;
-    let text: string;
-    let ok = false;
-    let web = false;
-    let back = '';
     const pending = q.get('state') ?? '';
-    // the browser's language: the reader's choice in the app isn't known here
-    const lang = requestLanguage(ctx.req);
-    const say = sayIn(lang);
     try {
       if (q.get('error'))
         throw new HttpError(
@@ -2198,39 +2282,35 @@ export function createApp(opts: AppOptions) {
         );
       const code = q.get('code');
       if (!code) throw new HttpError(400, msg('{name} sent no code back.', { name }));
-      const done = await lists.finish(k, code, pending);
-      web = done.web;
-      ok = true;
-      back = `&account=${encodeURIComponent(done.account.name)}${done.again ? '&again=1' : ''}`;
-      title = done.again ? say('{account} was linked already', { account: done.account.name }) : say('{name} is linked', { name });
-      text = done.again
-        ? say(
-            'You are signed in to {name} as {account}, which ManhuaReader already has. To link another account, sign out on {name}, sign in as the other one, then link again from ManhuaReader.',
-            { name, account: done.account.name },
-          )
-        : say('Signed in as {account}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.', { account: done.account.name });
+      const done = await lists.finish(k, code, pending, cookie(ctx.req, `mr_link_${k}`));
+      if (!('confirm' in done)) return linkedPage(ctx, k, done, null);
+      // Another browser came back than the one that started (the app opened the phone's browser, or
+      // somebody was sent a stranger's link): the reader says whose ManhuaReader account it goes to.
+      const who = accounts.get(done.confirm.userId)?.username ?? '?';
+      const title = `Link ${name} to ManhuaReader?`;
+      const body = `<p>${esc(`Your ${name} account ${done.confirm.account.name} will be linked to the ManhuaReader account ${who}. ManhuaReader can then read and change your list on ${name}.`)}</p>
+<p>${esc(`Only go on if you started this from ManhuaReader just now and ${who} is your account. Otherwise close this page.`)}</p>
+<form method="post" action="/api/lists/${k}/confirm"><input type="hidden" name="state" value="${esc(pending)}"><input type="hidden" name="nonce" value="${esc(done.confirm.nonce)}"><button type="submit">${esc(`Link to ${who}`)}</button></form>`;
+      return listPage(ctx, requestLanguage(ctx.req), 200, '?', title, body);
     } catch (e) {
-      title = say("{name} isn't linked", { name });
-      text = e instanceof HttpError ? e.text(ctx.req) : say('Something went wrong. Try again from ManhuaReader.');
-      if (!(e instanceof HttpError)) console.error(e);
+      return linkedPage(ctx, k, null, e);
     }
-    if (web) {
-      ctx.res.writeHead(302, { Location: `/settings/lists?list=${k}&linked=${ok ? 1 : 0}${back}`, 'Cache-Control': 'no-store' });
-      ctx.res.end();
-      return HANDLED;
+  });
+
+  /** The reader confirms a sign-in that came back to another browser (the callback's page). */
+  router.post('/api/lists/:service/confirm', 'open', async (ctx) => {
+    const k = serviceOf(ctx);
+    let form: URLSearchParams;
+    try {
+      form = new URLSearchParams(await readText(ctx.req, 4096));
+    } catch (e) {
+      return linkedPage(ctx, k, null, e);
     }
-    const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4efe6;color:#1d1b18;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
-main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381c' : '#6b6359'};font-size:28px}a{color:#d3381c}</style></head>
-<body><main><div class="mark">${ok ? '●' : '○'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="manhuareader://settings">${esc(say('Open ManhuaReader'))}</a> · <a href="/settings">${esc(say('Open it here'))}</a></p></main></body></html>`;
-    ctx.res.writeHead(ok ? 200 : 400, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-    });
-    ctx.res.end(html);
-    return HANDLED;
+    try {
+      return linkedPage(ctx, k, await lists.confirm(k, form.get('state') ?? '', form.get('nonce') ?? ''), null);
+    } catch (e) {
+      return linkedPage(ctx, k, null, e);
+    }
   });
 
   router.delete('/api/lists/:service', 'user', (ctx) => {

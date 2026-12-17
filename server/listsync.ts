@@ -16,6 +16,8 @@
  * apart from a change on the other. Series are matched with the ids the library knows (from metadata or
  * the folder's manhua.json, 1.0.0) or, failing that, by an exact title; the reader can pick by hand.
  */
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+
 import { type Db, nowIso, type Settings } from './db.ts';
 import { HttpError } from './http.ts';
 import { advanceStatus, derivedStatus, isShelfStatus, markRead, progressMap, shelfIds, type Progress, type ShelfStatus } from './reading.ts';
@@ -111,7 +113,22 @@ export type Summary = {
   skipped_other: number;
 };
 
-type Pending = { userId: number; key: ServiceKey; verifier: string; redirect: string; web: boolean; at: number; content?: Content };
+type Pending = {
+  userId: number;
+  key: ServiceKey;
+  verifier: string;
+  redirect: string;
+  web: boolean;
+  at: number;
+  content?: Content;
+  /** What the browser that started linking keeps in a cookie (1.34.0): the callback checks it. */
+  bind: string;
+  /** A sign-in that came back to another browser: kept until the reader confirms it there. */
+  held?: { tokens: Tokens; account: Account; nonce: string };
+};
+
+/** What the callback ended with: linked, or held for the reader to confirm (another browser came back). */
+export type Finished = (Linked & { userId: number; web: boolean }) | { confirm: { nonce: string; account: Account; userId: number; web: boolean } };
 
 /** What linking ended with: `again` when that account was linked already (its sign-in is renewed, nothing else changes). */
 export type Linked = { id: number; account: Account; again: boolean };
@@ -335,7 +352,7 @@ export class ListSync {
    * Where to send the reader to allow ManhuaReader in. `paste`: the site won't come back here by itself
    * (a pin page, or a registered address this server doesn't answer at), so the reader pastes what they get.
    */
-  start(userId: number, key: ServiceKey, callback: string, web: boolean, content?: Content): { url: string; paste: boolean; redirect: string } {
+  start(userId: number, key: ServiceKey, callback: string, web: boolean, content?: Content): { url: string; paste: boolean; redirect: string; state: string; bind: string } {
     const c = this.client(key);
     if (!c) throw new HttpError(409, msg('{name} isn\'t set up on this server yet. An admin adds it in Settings, Admin, List sites.', { name: this.services[key].name }));
     const now = Date.now();
@@ -343,16 +360,39 @@ export class ListSync {
     const state = newState();
     const verifier = newVerifier();
     const redirect = this.redirect(key, callback);
-    this.states.set(state, { userId, key, verifier, redirect, web, at: now, content });
-    return { url: this.services[key].authorizeUrl(c, redirect, state, verifier), paste: this.pasteMode(key), redirect };
+    const bind = randomBytes(18).toString('base64url');
+    this.states.set(state, { userId, key, verifier, redirect, web, at: now, content, bind });
+    return { url: this.services[key].authorizeUrl(c, redirect, state, verifier), paste: this.pasteMode(key), redirect, state, bind };
   }
 
-  /** The site sent the reader back with a code: trade it for a token and link the account. */
-  async finish(key: ServiceKey, code: string, state: string): Promise<Linked & { userId: number; web: boolean }> {
+  /**
+   * The site sent the reader back with a code: trade it for a token and link the account. `bind` is the
+   * cookie of the browser that came back. Only the browser that started linking has it; any other (the
+   * phone's own browser after the app started, or somebody who was sent a stranger's link) gets the
+   * sign-in held instead, until the reader confirms which ManhuaReader account it goes to (1.34.0).
+   */
+  async finish(key: ServiceKey, code: string, state: string, bind: string | null = null): Promise<Finished> {
     const p = this.states.get(state);
-    if (!p || p.key !== key || Date.now() - p.at > STATE_TTL) throw new HttpError(400, msg('This link has expired. Start again from ManhuaReader.'));
+    if (!p || p.key !== key || p.held || Date.now() - p.at > STATE_TTL) throw new HttpError(400, msg('This link has expired. Start again from ManhuaReader.'));
+    const bound = !!bind && bind.length === p.bind.length && timingSafeEqual(Buffer.from(bind), Buffer.from(p.bind));
+    if (!bound) {
+      const tokens = await this.trade(key, code, p);
+      const account = await this.services[key].me(tokens.access_token);
+      p.held = { tokens, account, nonce: randomBytes(18).toString('base64url') };
+      return { confirm: { nonce: p.held.nonce, account, userId: p.userId, web: p.web } };
+    }
     this.states.delete(state);
     const linked = await this.store(p.userId, key, await this.trade(key, code, p), p.content);
+    return { ...linked, userId: p.userId, web: p.web };
+  }
+
+  /** The reader confirmed a held sign-in (see finish()). */
+  async confirm(key: ServiceKey, state: string, nonce: string): Promise<Linked & { userId: number; web: boolean }> {
+    const p = this.states.get(state);
+    const ok = !!p?.held && p.key === key && Date.now() - p.at <= STATE_TTL && nonce.length === p.held.nonce.length && timingSafeEqual(Buffer.from(nonce), Buffer.from(p.held.nonce));
+    if (!ok || !p?.held) throw new HttpError(400, msg('This link has expired. Start again from ManhuaReader.'));
+    this.states.delete(state);
+    const linked = await this.store(p.userId, key, p.held.tokens, p.content);
     return { ...linked, userId: p.userId, web: p.web };
   }
 
