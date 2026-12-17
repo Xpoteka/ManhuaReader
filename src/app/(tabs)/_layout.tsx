@@ -4,6 +4,12 @@ import { AppNav } from '@/domains/shell/components/AppNav';
 import { useNavMode } from '@/shared/lib/screen';
 import { useColors } from '@/shared/lib/theme';
 import { t } from '@/shared/i18n/i18n';
+import { ErrorBoundary as ErrorScreen, type ErrorBoundaryProps } from '@/shared/ui/organisms/ErrorBoundary';
+
+/** A crash in a tab: the calm error screen, with "Try again" and "Go home" (expo-router). */
+export function ErrorBoundary(props: ErrorBoundaryProps) {
+  return <ErrorScreen {...props} where="tabs" />;
+}
 
 /** Where the navigation sits: the apps' floating tab bar at the bottom, the website's sidebar, or its top bar (navMode). */
 const POSITION = { bar: 'bottom', sidebar: 'left', burger: 'top' } as const;

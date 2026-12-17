@@ -9,7 +9,15 @@ export async function getSecret(key: string): Promise<string | null> {
   }
 }
 
+/**
+ * Never throws: a keychain that refuses (locked before the first unlock, a broken Keystore) must not
+ * stop a sign-in or a sign-out. The sign-in then lasts until the app closes.
+ */
 export async function setSecret(key: string, value: string | null): Promise<void> {
-  if (value === null) await SecureStore.deleteItemAsync(key);
-  else await SecureStore.setItemAsync(key, value);
+  try {
+    if (value === null) await SecureStore.deleteItemAsync(key);
+    else await SecureStore.setItemAsync(key, value);
+  } catch {
+    // kept in memory only this time
+  }
 }

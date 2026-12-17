@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { act, render } from '@testing-library/react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { act, render, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Client } from '@/shared/api/client';
 import { DEFAULT_PREFS } from '@/domains/settings/hooks/prefs';
+import { SessionContext, type SessionValue } from '@/shared/session/session';
+import { NoSpaceError } from '../model/offline-types';
+import { downloadChapter } from '../services/offline';
 import { DownloadsProvider, useDownloads, useDownloadsActions, useDownloadsIndex, useDownloadsStatus } from './downloads';
 
 let emitProgress: ((done: number, total: number) => void) | null = null;
@@ -17,6 +22,7 @@ vi.mock('@/domains/settings/hooks/prefs', async (orig) => {
 vi.mock('../services/offline', () => ({
   offlineSupported: true,
   loadIndex: vi.fn(async () => ({})),
+  cleanUpOffline: vi.fn(async () => {}),
   warmOfflineCovers: vi.fn(async () => {}),
   removeChapter: vi.fn(async () => {}),
   downloadChapter: vi.fn(async (_c: Client, _id: number, onProgress?: (done: number, total: number) => void) => {
@@ -100,5 +106,70 @@ describe('DownloadsProvider context isolation', () => {
     });
     vi.useRealTimers();
     expect(DEFAULT_PREFS.mode).toBe('vertical');
+  });
+});
+
+describe('DownloadsProvider queue kept on the device', () => {
+  const session = (server: string) =>
+    ({ status: 'signedIn', account: { server, username: 'ann' }, client: { server } as unknown as Client }) as unknown as SessionValue;
+  const wrap = (value: SessionValue, children: ReactNode) => (
+    <SessionContext.Provider value={value}>
+      <DownloadsProvider>{children}</DownloadsProvider>
+    </SessionContext.Provider>
+  );
+  let view: ReturnType<typeof useDownloads> | null = null;
+  function Spy() {
+    view = useDownloads();
+    return null;
+  }
+
+  beforeEach(async () => {
+    vi.useRealTimers();
+    view = null;
+    await AsyncStorage.clear();
+  });
+
+  it('goes on with the queue the app was closed with, for the same server', async () => {
+    const items = [
+      { chapterId: 10, label: 'Ch 1', seriesTitle: 'S' },
+      { chapterId: 11, label: 'Ch 2', seriesTitle: 'S' },
+    ];
+    await AsyncStorage.setItem('manhuareader.downloadQueue', JSON.stringify({ server: 'http://nas', items }));
+    render(wrap(session('http://nas'), <Spy />));
+    await waitFor(() => expect(view?.active?.chapterId).toBe(10));
+    expect(view!.queue.map((x) => x.chapterId)).toEqual([10, 11]);
+    expect(vi.mocked(downloadChapter).mock.calls[0][1]).toBe(10);
+    finishDownload?.();
+    await waitFor(() => expect(view?.active?.chapterId).toBe(11));
+    const kept = JSON.parse((await AsyncStorage.getItem('manhuareader.downloadQueue'))!);
+    expect(kept.items.map((x: { chapterId: number }) => x.chapterId)).toEqual([11]);
+    finishDownload?.();
+    await waitFor(() => expect(view?.queue).toEqual([]));
+    await waitFor(async () => expect(await AsyncStorage.getItem('manhuareader.downloadQueue')).toBeNull());
+  });
+
+  it('does not download another server’s queue', async () => {
+    await AsyncStorage.setItem('manhuareader.downloadQueue', JSON.stringify({ server: 'http://old', items: [{ chapterId: 10, label: 'Ch 1', seriesTitle: 'S' }] }));
+    render(wrap(session('http://nas'), <Spy />));
+    await waitFor(async () => expect(await AsyncStorage.getItem('manhuareader.downloadQueue')).toBeNull());
+    expect(view!.queue).toEqual([]);
+    expect(downloadChapter).not.toHaveBeenCalled();
+  });
+
+  it('stops the whole queue when the device is full', async () => {
+    vi.mocked(downloadChapter).mockImplementationOnce(async () => {
+      throw new NoSpaceError();
+    });
+    render(wrap(session('http://nas'), <Spy />));
+    await waitFor(() => expect(view).not.toBeNull());
+    await act(async () => {
+      view!.enqueue({} as Client, [
+        { chapterId: 10, label: 'Ch 1', seriesTitle: 'S' },
+        { chapterId: 11, label: 'Ch 2', seriesTitle: 'S' },
+      ]);
+    });
+    await waitFor(() => expect(view?.error).toBe('Not enough space on this device'));
+    await waitFor(() => expect(view?.queue).toEqual([]));
+    expect(downloadChapter).toHaveBeenCalledTimes(1);
   });
 });

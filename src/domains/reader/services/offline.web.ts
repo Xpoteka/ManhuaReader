@@ -30,3 +30,7 @@ export function offlineCover(_seriesId: number): string | null {
 export function warmOfflineCovers(): Promise<void> {
   return Promise.resolve();
 }
+
+export function cleanUpOffline(): Promise<void> {
+  return Promise.resolve();
+}
