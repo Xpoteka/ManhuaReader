@@ -1,6 +1,9 @@
 /** A small router and helpers on top of node:http (no framework, no dependencies). */
+import { createHash } from 'node:crypto';
+import { type FileHandle, open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { gzipSync } from 'node:zlib';
+import { pipeline } from 'node:stream';
+import { gzip, gzipSync } from 'node:zlib';
 
 import type { Session, User } from './auth.ts';
 import { chapterWords, type Msg, requestLanguage, tr } from './i18n.ts';
@@ -94,11 +97,28 @@ export class Router {
         continue;
       }
       const params: Record<string, string> = {};
-      route.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
+      try {
+        route.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])));
+      } catch {
+        // "%E0%A4%A" and the like: a broken address, not a server error
+        throw new HttpError(400, 'Bad address');
+      }
       return { route, params };
     }
     return allowed.length ? { allowed } : null;
   }
+}
+
+/** A small request body as text (forms). */
+export async function readText(req: IncomingMessage, limit = 64 * 1024): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError(413, 'Too much data');
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 export async function readJson(req: IncomingMessage, limit = 4 * 1024 * 1024): Promise<Record<string, unknown>> {
@@ -119,25 +139,134 @@ export async function readJson(req: IncomingMessage, limit = 4 * 1024 * 1024): P
   throw new HttpError(400, 'Send a JSON object');
 }
 
+/** Marks an answer whose JSON may be revalidated: it gets an ETag, and an unchanged one answers 304 (1.34.0). */
+const REVALIDATE = Symbol('revalidate');
+export function revalidate(res: ServerResponse): void {
+  (res as unknown as Record<symbol, boolean>)[REVALIDATE] = true;
+}
+
+/** Answers this big are gzipped off the main thread; smaller ones at once. */
+const ASYNC_GZIP_FROM = 64 * 1024;
+/** The last few big answers gzipped, by their content: the library list is asked for often and changes rarely. */
+const gzipped = new Map<string, Buffer>();
+const GZIP_CACHE_ENTRIES = 8;
+
+/** Whether an If-None-Match header names this ETag. */
+export function etagMatches(req: IncomingMessage | undefined, etag: string): boolean {
+  const h = req?.headers['if-none-match'];
+  if (!h) return false;
+  const bare = etag.replace(/^W\//, '');
+  return h.split(',').some((t) => t.trim() === '*' || t.trim().replace(/^W\//, '') === bare);
+}
+
 export function sendJson(res: ServerResponse, status: number, data: unknown, headers: Record<string, string> = {}): void {
   // chapter labels ("Chapter 12") in the reader's language (1.24.0)
   const words = data === undefined ? undefined : chapterWords(requestLanguage(res.req));
-  let body: string | Buffer = data === undefined ? '' : JSON.stringify(data, words as Parameters<typeof JSON.stringify>[1]);
+  const text = data === undefined ? '' : JSON.stringify(data, words as Parameters<typeof JSON.stringify>[1]);
   const extra: Record<string, string> = {};
-  // big answers (the library with tags, a person's works) go gzipped to apps that take it
-  if (body.length > 2048 && /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] ?? ''))) {
-    body = gzipSync(body, { level: 6 });
-    extra['Content-Encoding'] = 'gzip';
+  const head = res.req?.method === 'HEAD';
+  const zip = text.length > 2048 && /\bgzip\b/.test(String(res.req?.headers['accept-encoding'] ?? ''));
+  let hash: string | null = null;
+  const digest = () => (hash ??= createHash('sha1').update(text).digest('base64url'));
+  if ((res as unknown as Record<symbol, boolean>)[REVALIDATE] && status === 200) {
+    const etag = `W/"${digest()}"`;
+    extra.ETag = etag;
+    extra['Cache-Control'] = 'private, no-cache';
     extra.Vary = 'Accept-Encoding';
+    if (etagMatches(res.req, etag)) {
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, no-cache', Vary: 'Accept-Encoding', ...headers });
+      res.end();
+      return;
+    }
   }
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Content-Length': Buffer.byteLength(body),
-    ...extra,
-    ...headers,
+  const finish = (body: string | Buffer, zipped: boolean) => {
+    if (zipped) {
+      extra['Content-Encoding'] = 'gzip';
+      extra.Vary = 'Accept-Encoding';
+    }
+    if (res.destroyed) return;
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Length': Buffer.byteLength(body),
+      ...extra,
+      ...headers,
+    });
+    res.end(head ? undefined : body);
+  };
+  // big answers (the library with tags, a person's works) go gzipped to apps that take it
+  if (!zip) return finish(text, false);
+  if (text.length < ASYNC_GZIP_FROM) return finish(gzipSync(text, { level: 6 }), true);
+  const key = digest();
+  const had = gzipped.get(key);
+  if (had) {
+    gzipped.delete(key);
+    gzipped.set(key, had);
+    return finish(had, true);
+  }
+  gzip(text, { level: 6 }, (err, out) => {
+    if (err) return finish(text, false);
+    gzipped.set(key, out);
+    while (gzipped.size > GZIP_CACHE_ENTRIES) gzipped.delete(gzipped.keys().next().value as string);
+    finish(out, true);
   });
-  res.end(res.req?.method === 'HEAD' ? undefined : body);
+}
+
+/** A file opened to be sent, with its size from the open file itself (no gap between looking and opening). */
+export type OpenFile = { handle: FileHandle; size: number; mtimeMs: number };
+
+/** Opens a file to send; null when it is gone or isn't a file. */
+export async function openFile(path: string): Promise<OpenFile | null> {
+  let handle: FileHandle;
+  try {
+    handle = await open(path, 'r');
+  } catch {
+    return null;
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) throw new Error('not a file');
+    return { handle, size: st.size, mtimeMs: st.mtimeMs };
+  } catch {
+    await handle.close().catch(() => {});
+    return null;
+  }
+}
+
+/**
+ * Streams an open file (or a part of it: `start` to `end`, inclusive) into the answer, whose head is
+ * written already, and closes the file. A read error or a reader who goes away ends the answer and
+ * closes the file: never an error left unhandled.
+ */
+export function pipeFile(res: ServerResponse, file: OpenFile, range: { start?: number; end?: number } = {}): void {
+  if (res.req?.method === 'HEAD') {
+    void file.handle.close().catch(() => {});
+    res.end();
+    return;
+  }
+  let stream: ReturnType<FileHandle['createReadStream']>;
+  try {
+    stream = file.handle.createReadStream({ start: range.start, end: range.end, autoClose: true });
+  } catch {
+    void file.handle.close().catch(() => {});
+    res.destroy();
+    return;
+  }
+  pipeline(stream, res, (err) => {
+    if (err) {
+      stream.destroy();
+      res.destroy();
+    }
+  });
+}
+
+/** Opens and sends a whole file with these headers (Content-Length added); false when the file is gone. */
+export async function sendWholeFile(res: ServerResponse, path: string, status: number, headers: Record<string, string | number>): Promise<boolean> {
+  const file = await openFile(path);
+  if (!file) return false;
+  res.writeHead(status, { ...headers, 'Content-Length': file.size });
+  pipeFile(res, file);
+  return true;
 }
 
 /** Small checks for request bodies. */

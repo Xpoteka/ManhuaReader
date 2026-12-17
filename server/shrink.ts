@@ -19,7 +19,8 @@
  * the next time). Without wasm-vips (it failed to load) every request gets the picture itself, as before.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 
@@ -56,6 +57,17 @@ const WAIT_MS = { cover: 1_500, page: 4_000 };
 const WAIT_AHEAD_MS = 20_000;
 /** A copy made ahead of time leaves the line free this long after it, so a request never queues behind many. */
 const IDLE_GAP_MS = 30;
+
+/**
+ * The line is bounded (1.34.0): past this many waiting copies, copies made ahead of time are skipped,
+ * and past twice as many a request gets the picture itself at once. Nothing is lost: a skipped copy is
+ * made the next time somebody asks for it.
+ */
+export const MAX_LINE = 200;
+/** How much the copies may take on the disk by default (MANHUAREADER_SHRUNK_MAX_MB); the oldest go first. */
+export const DEFAULT_BUDGET_BYTES = 4 * 1024 * 1024 * 1024;
+/** A copy used again is marked as used at most this often (its file time is what the clean-up goes by). */
+const TOUCH_AFTER_MS = 24 * 3600_000;
 
 /** Picture types libvips reads here (no HEIF/AVIF, no animation: those go as they are). */
 const READS = /^image\/(jpeg|png|webp|bmp|tiff)$/;
@@ -125,13 +137,74 @@ export class Shrinker {
   /** Copies made, and pictures sent as they are because no copy was smaller (for the admin's numbers and the tests). */
   made = 0;
   kept = 0;
+  /** Copies skipped because the line was full. */
+  skipped = 0;
+  /** The most the copies may take on the disk (bytes). */
+  budget: number;
+  private pruning: Promise<number> | null = null;
 
   /** `convert` stands in for wasm-vips (tests). */
-  constructor(opts: { dataDir: string; enabled?: boolean; quiet?: boolean; convert?: Convert }) {
+  constructor(opts: { dataDir: string; enabled?: boolean; quiet?: boolean; convert?: Convert; budgetBytes?: number }) {
     this.dir = join(opts.dataDir, 'shrunk');
     this.enabled = opts.enabled ?? true;
     this.quiet = !!opts.quiet;
     this.convert = opts.convert ?? workerConvert();
+    this.budget = opts.budgetBytes ?? DEFAULT_BUDGET_BYTES;
+  }
+
+  /**
+   * Keeps the copies under the budget: when they take more, the least recently used go (by file time)
+   * until they take at most nine tenths of it. Returns how many were taken away. Reads the folder
+   * without holding the server up; one clean-up at a time.
+   */
+  prune(): Promise<number> {
+    this.pruning ??= this.pruneNow().finally(() => (this.pruning = null));
+    return this.pruning;
+  }
+
+  private async pruneNow(): Promise<number> {
+    const files: { path: string; size: number; at: number }[] = [];
+    let total = 0;
+    let subs: string[];
+    try {
+      subs = await readdir(this.dir);
+    } catch {
+      return 0;
+    }
+    for (const sub of subs) {
+      let names: string[];
+      try {
+        names = await readdir(join(this.dir, sub));
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        const path = join(this.dir, sub, name);
+        try {
+          const st = await stat(path);
+          if (!st.isFile()) continue;
+          files.push({ path, size: st.size, at: st.mtimeMs });
+          total += st.size;
+        } catch {
+          // gone meanwhile
+        }
+      }
+    }
+    if (total <= this.budget) return 0;
+    files.sort((a, b) => a.at - b.at);
+    let removed = 0;
+    for (const f of files) {
+      if (total <= this.budget * 0.9) break;
+      try {
+        await unlink(f.path);
+        total -= f.size;
+        removed++;
+      } catch {
+        // gone meanwhile
+      }
+    }
+    if (!this.quiet && removed) console.log(`Smaller pictures: took ${removed} old copies away to stay under ${Math.round(this.budget / 1024 / 1024)} MB`);
+    return removed;
   }
 
   private file(key: string, want: Want): { path: string; mark: string; id: string } {
@@ -145,6 +218,13 @@ export class Shrinker {
     const f = this.file(key, want);
     try {
       const st = statSync(f.path);
+      if (Date.now() - st.mtimeMs > TOUCH_AFTER_MS) {
+        try {
+          utimesSync(f.path, new Date(), new Date()); // used: the clean-up keeps it longer
+        } catch {
+          // read-only or gone: no matter
+        }
+      }
       return { path: f.path, type: 'image/webp', size: st.size, key: f.id.slice(0, 16) };
     } catch {
       return existsSync(f.mark) ? 'original' : null;
@@ -205,6 +285,11 @@ export class Shrinker {
       }
       return had;
     }
+    // a full line: nothing more ahead of time, and past twice as many not even what is asked for
+    if (this.line.length >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
+      this.skipped++;
+      return Promise.resolve('original');
+    }
     const p = new Promise<Shrunk>((done) => this.enqueue({ key, want, source, rank, done })).finally(() => this.waiting.delete(f.id));
     this.waiting.set(f.id, p);
     void this.work();
@@ -263,6 +348,7 @@ export class Shrinker {
     writeFileSync(tmp, out);
     renameSync(tmp, f.path);
     this.made++;
+    if (this.made % 500 === 0) void this.prune();
     return { path: f.path, type: 'image/webp', size: out.length, key: f.id.slice(0, 16) };
   }
 }

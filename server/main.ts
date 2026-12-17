@@ -12,6 +12,9 @@
  *   MANHUASCRAPER_API_KEY   optional: its API key (Settings › Security there)
  *   MANHUAREADER_METADATA   "off": never look details up on AniList, MangaUpdates or MangaDex
  *   MANHUAREADER_LIBRARY_ROOTS  folders an admin may add libraries in, separated by ":" (/library in Docker)
+ *   MANHUAREADER_SHRUNK_MAX_MB  how much disk the smaller copies of pictures may take (default 4096)
+ *   MANHUAREADER_HOME_NETWORKS  which addresses count as the home network (default "private"; see net.ts)
+ *   MANHUAREADER_TRUSTED_PROXIES  whose X-Forwarded-For counts (default "private,cloudflare"; see net.ts)
  *
  * The library folders and ManhuaScraper are defaults: an admin can change them in the app's Settings.
  */
@@ -49,6 +52,7 @@ const app = createApp({
   // smaller copies of covers made ahead of time (pages: when a phone asks); MANHUAREADER_SHRINK=off: pictures as they are
   shrink: !/^(off|0|false|no)$/i.test(process.env.MANHUAREADER_SHRINK ?? ''),
   shrinkAhead: true,
+  shrunkBudgetBytes: Number(process.env.MANHUAREADER_SHRUNK_MAX_MB) > 0 ? Number(process.env.MANHUAREADER_SHRUNK_MAX_MB) * 1024 * 1024 : undefined,
   scraperUrl: process.env.MANHUASCRAPER_URL ?? '',
   scraperApiKey: process.env.MANHUASCRAPER_API_KEY ?? '',
   // Every linked AniList and MyAnimeList, every 15 minutes (and a minute after starting). What is read,
@@ -63,11 +67,39 @@ const server = createServer((req, res) => void app.handle(req, res));
 server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
   console.log(`ManhuaReader ${version} on port ${port} (data in ${dataDir})`);
 });
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => {
-    server.close();
+/**
+ * Stopping (docker stop, Ctrl+C): no new connections, requests under way get up to SHUTDOWN_MS to
+ * finish (a page being read, a sign-in), idle keep-alive connections close at once; then the database
+ * is closed and the process ends. A second signal stops at once.
+ */
+const SHUTDOWN_MS = 10_000;
+let stopping = false;
+function shutdown(signal: string): void {
+  if (stopping) process.exit(1);
+  stopping = true;
+  console.log(`ManhuaReader: ${signal}, stopping (up to ${SHUTDOWN_MS / 1000} s for requests under way)`);
+  const finish = () => {
     app.close();
-    db.close();
+    try {
+      db.close();
+    } catch {
+      // closed already
+    }
     process.exit(0);
+  };
+  const late = setTimeout(() => {
+    server.closeAllConnections();
+    finish();
+  }, SHUTDOWN_MS);
+  late.unref();
+  // keep-alive connections close as soon as their last answer is sent
+  const idle = setInterval(() => server.closeIdleConnections(), 200);
+  idle.unref();
+  server.close(() => {
+    clearTimeout(late);
+    clearInterval(idle);
+    finish();
   });
+  server.closeIdleConnections();
 }
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => shutdown(sig));

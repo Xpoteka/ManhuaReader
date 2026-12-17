@@ -6,9 +6,8 @@
  *
  * Everything the apps call is under /api (see docs/server.md). Anything else is the web app.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
@@ -16,7 +15,7 @@ import { type Kept, type PictureSize, sizesHint } from './artwork.ts';
 import { Accounts, hidesAdult, maySeeAdult, MEDIA_TOKEN_HOURS, MIN_PASSWORD, publicUser, type Session, type User } from './auth.ts';
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { forYou, type Item, MOODS, type Signal, type Touch, type Trait } from './foryou.ts';
-import { bool, type Ctx, HANDLED, HttpError, int, readJson, Router, sendJson, str } from './http.ts';
+import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, readText, revalidate, Router, sendJson, sendWholeFile, str } from './http.ts';
 import { imageType } from './images.ts';
 import { AHEAD_PAGES, COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, PAGE_QUALITY, pageWidth, Shrinker } from './shrink.ts';
 import { bookRoutes } from './bookroutes.ts';
@@ -98,6 +97,8 @@ export type AppOptions = {
   shrink?: boolean;
   /** Make the covers' smaller copies ahead of time, after a start and a scan (off in the tests). */
   shrinkAhead?: boolean;
+  /** The most the smaller copies may take on the disk (MANHUAREADER_SHRUNK_MAX_MB); the least used go first. */
+  shrunkBudgetBytes?: number;
 };
 
 const CORS = {
@@ -226,7 +227,7 @@ export function createApp(opts: AppOptions) {
   });
   const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir, background: opts.metadataBackground });
   people.backfill();
-  const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet });
+  const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet, budgetBytes: opts.shrunkBudgetBytes });
 
   /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
   function coverSource(id: number): { key: string; type: string; read: () => Buffer | null } | null {
@@ -261,6 +262,12 @@ export function createApp(opts: AppOptions) {
   // books: the same quick look; Chaptarr's details once an hour (new books also ask right after their scan)
   if (opts.scanEveryMs) timers.push(setInterval(() => void books.scan(), opts.scanEveryMs));
   if (opts.scanEveryMs) timers.push(setInterval(() => void chaptarr.sync(), 60 * 60_000));
+  // the smaller copies stay under their budget: a look a minute after a start, then every six hours
+  if (opts.shrinkAhead) {
+    const first = setTimeout(() => void shrinker.prune(), 60_000);
+    first.unref?.();
+    timers.push(setInterval(() => void shrinker.prune(), 6 * 3600_000));
+  }
   for (const t of timers) t.unref?.();
   // the book folders given at start (MANHUAREADER_BOOKS) are mounted for ManhuaReader too
   const rootList = (opts.libraryRoots ?? []).filter(Boolean);
@@ -338,9 +345,9 @@ export function createApp(opts: AppOptions) {
     if (accounts.count()) throw new HttpError(409, msg('There are accounts already. Sign in instead.'));
     if (!ctx.origin.home) {
       ensureSetupCode();
+      const counted = accounts.attempt(ctx.ip);
       const given = typeof body.setup_code === 'string' ? body.setup_code.trim().toLowerCase() : '';
       if (!given || !setupCode || given !== setupCode) {
-        accounts.failed(ctx.ip);
         throw new HttpError(
           403,
           given
@@ -350,6 +357,7 @@ export function createApp(opts: AppOptions) {
           { setup_code_required: true },
         );
       }
+      counted.undo();
     }
     const user = await accounts.create({ username: body.username, password: body.password, role: 'admin', allow_adult: true });
     if (accounts.count() > 1) {
@@ -361,34 +369,36 @@ export function createApp(opts: AppOptions) {
     return { ...signedIn(ctx, user, body.device, false), user: publicUser(user), version };
   });
 
+  /** Checks a password whose try is counted already; a server too busy to check it doesn't count as a wrong one. */
+  async function verifyCounted(counted: { undo: () => void }, name: string, password: unknown): Promise<User | null> {
+    try {
+      return await accounts.verify(name, String(password ?? ''));
+    } catch (e) {
+      counted.undo();
+      throw e;
+    }
+  }
+
   router.post('/api/login', 'open', async (ctx) => {
     const body = await readJson(ctx.req);
     const name = String(body.username ?? '');
-    const wait = Math.max(accounts.lockedOut(ctx.ip), accounts.accountWait(name));
-    if (wait) {
-      const s = Math.ceil(wait / 1000);
-      throw new HttpError(
-        429,
-        s >= 60
-          ? msg('Too many wrong passwords. Try again in {n} minutes.', { n: Math.max(1, Math.round(s / 60)) })
-          : msg('Too many wrong passwords. Try again in {n} seconds.', { n: s }),
-        { 'Retry-After': String(s) },
-      );
-    }
     if (!accounts.count()) throw new HttpError(409, msg('Create the first account first.'));
-    const user = await accounts.verify(name, String(body.password ?? ''));
+    // counted before the slow check, so tries sent at once can't all slip past the lockout
+    const counted = accounts.attempt(ctx.ip, name);
+    const user = await verifyCounted(counted, name, body.password);
     if (!user) {
-      accounts.failed(ctx.ip, name);
       accounts.log('login_failed', { username: name.slice(0, 64), ip: ctx.ip, user: accounts.find(name) });
       throw new HttpError(401, msg('Wrong user name or password'));
     }
     let twoFactor = false;
     if (user.two_factor) {
       const code = typeof body.code === 'string' ? body.code.trim() : '';
-      if (!code) throw new HttpError(401, msg('Enter the code from your authenticator app'), {}, { two_factor_required: true });
+      if (!code) {
+        counted.undo(); // the password was right: the apps ask for the code next
+        throw new HttpError(401, msg('Enter the code from your authenticator app'), {}, { two_factor_required: true });
+      }
       const how = accounts.checkSecondFactor(user, code);
       if (!how) {
-        accounts.failed(ctx.ip, name);
         accounts.log('login_failed', { user, ip: ctx.ip, detail: 'wrong two-step code' });
         throw new HttpError(401, msg('That code doesn\'t match. Use the newest code, or a recovery code.'), {}, { two_factor_required: true });
       }
@@ -452,11 +462,8 @@ export function createApp(opts: AppOptions) {
     const username = str(body.username, 'username', { optional: true });
     const password = str(body.password, 'password', { optional: true });
     if (username || password) {
-      const ok = await accounts.verify(u.username, String(body.current_password ?? ''));
-      if (!ok) {
-        accounts.log('password_check_failed', { user: u, ip: ctx.ip });
-        throw new HttpError(400, msg('The current password is wrong'));
-      }
+      // a wrong current password counts like a wrong sign-in (1.34.0)
+      await checkCurrentPassword(ctx, body.current_password);
       const before = u.username;
       u = await accounts.update(u.id, { username: username || undefined, password: password || undefined });
       if (username && username !== before) accounts.log('username_changed', { user: u, ip: ctx.ip, detail: `${before} → ${u.username}` });
@@ -489,19 +496,32 @@ export function createApp(opts: AppOptions) {
     return { ok: true };
   });
 
+  /** The password again, counted like a sign-in: wrong ones lock out as on the sign-in page. */
   async function checkCurrentPassword(ctx: Ctx, given: unknown): Promise<void> {
-    const ok = await accounts.verify(ctx.user.username, String(given ?? ''));
-    if (!ok) {
-      accounts.failed(ctx.ip, ctx.user.username);
+    const counted = accounts.attempt(ctx.ip, ctx.user.username);
+    const ok = await verifyCounted(counted, ctx.user.username, given);
+    if (ok) accounts.succeeded(ctx.ip, ctx.user.username);
+    else {
       accounts.log('password_check_failed', { user: ctx.user, ip: ctx.ip });
       throw new HttpError(400, msg('The current password is wrong'));
     }
+  }
+
+  /**
+   * An admin turns two-step sign-in on from the home network only (1.34.0): from the internet a stolen
+   * password alone would otherwise be enough to add the thief's own authenticator, and with it the
+   * admin pages from anywhere. Readers may turn it on from anywhere.
+   */
+  function mayEnrollHere(ctx: Ctx): void {
+    if (ctx.user.role === 'admin' && !ctx.origin.home && !(ctx.user.two_factor && ctx.session.two_factor))
+      throw new HttpError(403, msg('Change this from your home network'), {}, { admin_needs: 'home' });
   }
 
   /** Step 1: a new secret for the authenticator app (asks for the password again). */
   router.post('/api/me/two-factor', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
     if (ctx.user.two_factor) throw new HttpError(409, msg('Two-step sign-in is on already. Turn it off first to move it to another app.'));
+    mayEnrollHere(ctx);
     await checkCurrentPassword(ctx, body.current_password);
     return accounts.startTwoFactor(ctx.user);
   });
@@ -509,10 +529,16 @@ export function createApp(opts: AppOptions) {
   /** Step 2: the first code from the app turns it on; the answer holds the recovery codes, shown once. */
   router.post('/api/me/two-factor/confirm', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
+    mayEnrollHere(ctx);
+    const counted = accounts.attempt(ctx.ip, ctx.user.username);
     const codes = accounts.confirmTwoFactor(ctx.user, str(body.code, 'code') ?? '');
-    accounts.markTwoFactor(ctx.token); // this device just proved it
+    counted.undo();
+    // This device just proved it. Only on the home network does that count as a two-step sign-in: from
+    // the internet the device signs in again with a code before admin pages work there.
+    const proved = ctx.origin.home;
+    if (proved) accounts.markTwoFactor(ctx.token);
     accounts.log('two_factor_on', { user: ctx.user, ip: ctx.ip });
-    return { ...meJson(accounts.get(ctx.user.id)!, { ...ctx.session, two_factor: true }, ctx.origin.home), recovery_codes: codes };
+    return { ...meJson(accounts.get(ctx.user.id)!, { ...ctx.session, two_factor: proved || ctx.session.two_factor }, ctx.origin.home), recovery_codes: codes };
   });
 
   /** Turns it off: needs the password and a code (or a recovery code). */
@@ -520,7 +546,9 @@ export function createApp(opts: AppOptions) {
     const body = await readJson(ctx.req);
     if (!ctx.user.two_factor) throw new HttpError(409, msg('Two-step sign-in is off'));
     await checkCurrentPassword(ctx, body.current_password);
+    const counted = accounts.attempt(ctx.ip, ctx.user.username);
     if (!accounts.checkSecondFactor(ctx.user, String(body.code ?? ''))) throw new HttpError(400, msg('That code doesn\'t match'));
+    counted.undo();
     accounts.disableTwoFactor(ctx.user.id);
     accounts.log('two_factor_off', { user: ctx.user, ip: ctx.ip });
     return meJson(accounts.get(ctx.user.id)!, { ...ctx.session, two_factor: false }, ctx.origin.home);
@@ -996,16 +1024,17 @@ export function createApp(opts: AppOptions) {
     return HANDLED;
   }
 
-  /** Sends a picture file from the disk (a smaller copy, shrink.ts). */
-  function sendFile(ctx: Ctx, path: string, type: string, size: number, cache: string, etag: string): typeof HANDLED {
+  /** Sends a picture file from the disk (a smaller copy, shrink.ts); null when it went away meanwhile. */
+  async function sendFile(ctx: Ctx, path: string, type: string, cache: string, etag: string): Promise<typeof HANDLED | null> {
     if (ctx.req.headers['if-none-match'] === etag) {
       ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
       ctx.res.end();
       return HANDLED;
     }
-    ctx.res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Cache-Control': cache, ETag: etag });
-    if (ctx.req.method === 'HEAD') ctx.res.end();
-    else createReadStream(path).pipe(ctx.res);
+    const file = await openFile(path);
+    if (!file) return null;
+    ctx.res.writeHead(200, { 'Content-Type': type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
+    pipeFile(ctx.res, file);
     return HANDLED;
   }
 
@@ -1027,16 +1056,13 @@ export function createApp(opts: AppOptions) {
       ctx.res.end();
       return HANDLED;
     }
-    let size: number;
-    try {
-      size = (await stat(kept.path)).size;
-    } catch {
+    const file = await openFile(kept.path);
+    if (!file) {
       metadata.art.forget(kept); // the file was taken away: fetched again the next time
       throw new HttpError(404, msg('No such picture'));
     }
-    ctx.res.writeHead(200, { 'Content-Type': kept.type, 'Content-Length': size, 'Cache-Control': cache, ETag: etag });
-    if (ctx.req.method === 'HEAD') ctx.res.end();
-    else createReadStream(kept.path).pipe(ctx.res);
+    ctx.res.writeHead(200, { 'Content-Type': kept.type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
+    pipeFile(ctx.res, file);
     return HANDLED;
   }
 
@@ -1050,6 +1076,7 @@ export function createApp(opts: AppOptions) {
     const pick = scope === 'mine' ? series.filter((s) => shelf.has(s.id)) : series.filter((s) => all || s.chapter_list.length);
     const statuses = shelfStatuses(db, ctx.user.id);
     const hide = hides(ctx.user);
+    revalidate(ctx.res); // big and seldom changed: an unchanged list answers 304 (1.34.0)
     // `people`: who is credited (ids), for the Staff and Studios filters; their names come from /api/library/people (1.14.0)
     return pick.map((s) => ({ ...card(s, progress, shelf, statuses), tags: tagNames(s.id, hide), people: people.idsForSeries(s.id) }));
   });
@@ -1429,17 +1456,23 @@ export function createApp(opts: AppOptions) {
       const src = coverSource(id);
       if (!src) throw new HttpError(404, msg('No cover yet'));
       const got = await shrinker.get(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read, 'cover');
-      if (got !== 'original') return sendFile(ctx, got.path, got.type, got.size, cache, `"c${id}-${size}-${got.key}"`);
+      if (got !== 'original') {
+        const sent = await sendFile(ctx, got.path, got.type, cache, `"c${id}-${size}-${got.key}"`);
+        if (sent) return sent;
+      }
     }
     const c = library.cover(id);
     if (!c) throw new HttpError(404, msg('No cover yet'));
     if ('path' in c) {
-      const st = statSync(c.path);
-      const etag = `"c${id}-${st.size}-${Math.floor(st.mtimeMs)}"`;
-      if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), imageType(c.name), cache, etag);
-      ctx.res.writeHead(200, { 'Content-Type': imageType(c.name), 'Content-Length': st.size, 'Cache-Control': cache, ETag: etag });
-      if (ctx.req.method === 'HEAD') ctx.res.end();
-      else createReadStream(c.path).pipe(ctx.res);
+      const file = await openFile(c.path);
+      if (!file) throw new HttpError(404, msg('No cover yet'));
+      const etag = `"c${id}-${file.size}-${Math.floor(file.mtimeMs)}"`;
+      if (ctx.req.headers['if-none-match'] === etag) {
+        await file.handle.close();
+        return sendBytes(ctx, Buffer.alloc(0), imageType(c.name), cache, etag);
+      }
+      ctx.res.writeHead(200, { 'Content-Type': imageType(c.name), 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
+      pipeFile(ctx.res, file);
       return HANDLED;
     }
     return sendBytes(ctx, c.data, imageType(c.name), cache);
@@ -1650,7 +1683,7 @@ export function createApp(opts: AppOptions) {
       year: f.year,
       type: f.type,
       // a picture its site only shows on its own pages comes through this server (and ManhuaScraper)
-      cover: f.cover && f.cover_proxied ? `/api/discover/cover?indexer=${encodeURIComponent(f.indexer)}&url=${encodeURIComponent(f.cover)}` : f.cover,
+      cover: f.cover && f.cover_proxied ? proxiedCover(f.indexer, f.cover) : f.cover,
       adult: f.adult,
       url: f.url ?? '',
       /** Where it was found, and where else (names of the sites). */
@@ -1726,11 +1759,39 @@ export function createApp(opts: AppOptions) {
     return { results: mergeFound(q, lists).map((f) => foundJson(f, ctx.user, look, asked)), sources, own: !sites };
   });
 
-  /** A search result's picture, for sites that only show theirs on their own pages (MangaDex): ManhuaScraper fetches it. */
+  /** Signs what this server hands out as a proxied cover, so only those go to ManhuaScraper (1.34.0). */
+  function coverSignature(indexer: string, url: string): string {
+    let secret = settings.get('cover_link_secret');
+    if (!secret) {
+      secret = randomBytes(32).toString('base64url');
+      settings.set('cover_link_secret', secret);
+    }
+    return createHmac('sha256', secret).update(`${indexer}\n${url}`).digest('base64url').slice(0, 22);
+  }
+
+  function proxiedCover(indexer: string, url: string): string {
+    return `/api/discover/cover?indexer=${encodeURIComponent(indexer)}&url=${encodeURIComponent(url)}&sig=${coverSignature(indexer, url)}`;
+  }
+
+  /** The picture sites whose covers asks made before 1.34.0 kept (unsigned): still passed on. */
+  const COVER_HOSTS = /(^|\.)(mangadex\.org|mangadex\.network|mangaupdates\.com|anilist\.co)$/i;
+
+  /**
+   * A search result's picture, for sites that only show theirs on their own pages (MangaDex): ManhuaScraper
+   * fetches it. Only for addresses this server handed out (signed), or on the known cover sites.
+   */
   router.get('/api/discover/cover', 'media', async (ctx) => {
     const indexer = ctx.url.searchParams.get('indexer') ?? '';
     const url = ctx.url.searchParams.get('url') ?? '';
     if (!INDEXER_KEY.test(indexer) || !/^https:\/\/[^\s]{1,900}$/i.test(url) || !scraper.configured) throw new HttpError(404, msg('No such picture'));
+    const sig = ctx.url.searchParams.get('sig') ?? '';
+    let host = '';
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      // not an address
+    }
+    if (!(sig && sameSecret(sig, coverSignature(indexer, url))) && !COVER_HOSTS.test(host)) throw new HttpError(404, msg('No such picture'));
     const pic = await scraper.image(indexer, url);
     return sendBytes(ctx, pic.data, pic.type, 'private, max-age=604800');
   });
@@ -2132,8 +2193,72 @@ export function createApp(opts: AppOptions) {
     const body = await readJson(ctx.req);
     if (!publicBase(ctx.req) && !lists.registered(k))
       throw new HttpError(400, msg('An admin has to save the public address first (Settings › Admin › Security), or the redirect URL registered on the site.'));
-    return lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true, contentIn(body.content));
+    const started = lists.start(ctx.user.id, k, redirectUrl(ctx.req, k), body.web === true, contentIn(body.content));
+    // the browser that starts linking keeps this; the site sends it back to the callback (1.34.0)
+    ctx.res.setHeader('Set-Cookie', linkCookie(ctx, k, started.bind, 15 * 60));
+    return { url: started.url, paste: started.paste, redirect: started.redirect };
   });
+
+  /** The cookie that ties a list sign-in to the browser that started it: only sent back to /api/lists. */
+  function linkCookie(ctx: Ctx, k: ServiceKey, value: string, maxAge: number): string {
+    return `mr_link_${k}=${value}; Path=/api/lists; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${ctx.origin.https ? '; Secure' : ''}`;
+  }
+
+  function cookie(req: IncomingMessage, name: string): string | null {
+    for (const part of String(req.headers.cookie ?? '').split(';')) {
+      const at = part.indexOf('=');
+      if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+    }
+    return null;
+  }
+
+  const esc = (x: string) => x.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+  /** The small page the list site's callback shows in the browser. */
+  function listPage(ctx: Ctx, lang: string, status: number, mark: '●' | '○' | '?', title: string, body: string): typeof HANDLED {
+    const say = sayIn(lang);
+    const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4efe6;color:#1d1b18;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
+main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${mark === '○' ? '#6b6359' : '#d3381c'};font-size:28px}a{color:#d3381c}button{font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#d3381c;color:#fff;cursor:pointer}</style></head>
+<body><main><div class="mark">${mark}</div><h1>${esc(title)}</h1>${body}<p><a href="manhuareader://settings">${esc(say('Open ManhuaReader'))}</a> · <a href="/settings">${esc(say('Open it here'))}</a></p></main></body></html>`;
+    ctx.res.writeHead(status, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+    });
+    ctx.res.end(html);
+    return HANDLED;
+  }
+
+  /** What a linked (or refused) sign-in shows: the web app goes back to its settings, other browsers get a page. */
+  function linkedPage(ctx: Ctx, k: ServiceKey, done: { account: { name: string }; again: boolean; web: boolean } | null, error: unknown) {
+    const name = lists.services[k].name;
+    const lang = requestLanguage(ctx.req);
+    const say = sayIn(lang);
+    let title: string;
+    let text: string;
+    if (done) {
+      title = done.again ? say('{account} was linked already', { account: done.account.name }) : say('{name} is linked', { name });
+      text = done.again
+        ? say(
+            'You are signed in to {name} as {account}, which ManhuaReader already has. To link another account, sign out on {name}, sign in as the other one, then link again from ManhuaReader.',
+            { name, account: done.account.name },
+          )
+        : say('Signed in as {account}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.', { account: done.account.name });
+    } else {
+      title = say("{name} isn't linked", { name });
+      text = error instanceof HttpError ? error.text(ctx.req) : say('Something went wrong. Try again from ManhuaReader.');
+      if (!(error instanceof HttpError)) console.error(error);
+    }
+    ctx.res.setHeader('Set-Cookie', linkCookie(ctx, k, '', 0));
+    if (done?.web) {
+      const back = done ? `&account=${encodeURIComponent(done.account.name)}${done.again ? '&again=1' : ''}` : '';
+      ctx.res.writeHead(302, { Location: `/settings/lists?list=${k}&linked=${done ? 1 : 0}${back}`, 'Cache-Control': 'no-store' });
+      ctx.res.end();
+      return HANDLED;
+    }
+    return listPage(ctx, lang, done ? 200 : 400, done ? '●' : '○', title, `<p>${esc(text)}</p>`);
+  }
 
   /** The reader pastes what the site gave them: the address it sent them to, the code, or AniList's token. */
   router.post('/api/lists/:service/finish', 'user', async (ctx) => {
@@ -2148,15 +2273,7 @@ export function createApp(opts: AppOptions) {
     const k = serviceOf(ctx);
     const name = lists.services[k].name;
     const q = ctx.url.searchParams;
-    let title: string;
-    let text: string;
-    let ok = false;
-    let web = false;
-    let back = '';
     const pending = q.get('state') ?? '';
-    // the browser's language: the reader's choice in the app isn't known here
-    const lang = requestLanguage(ctx.req);
-    const say = sayIn(lang);
     try {
       if (q.get('error'))
         throw new HttpError(
@@ -2165,39 +2282,35 @@ export function createApp(opts: AppOptions) {
         );
       const code = q.get('code');
       if (!code) throw new HttpError(400, msg('{name} sent no code back.', { name }));
-      const done = await lists.finish(k, code, pending);
-      web = done.web;
-      ok = true;
-      back = `&account=${encodeURIComponent(done.account.name)}${done.again ? '&again=1' : ''}`;
-      title = done.again ? say('{account} was linked already', { account: done.account.name }) : say('{name} is linked', { name });
-      text = done.again
-        ? say(
-            'You are signed in to {name} as {account}, which ManhuaReader already has. To link another account, sign out on {name}, sign in as the other one, then link again from ManhuaReader.',
-            { name, account: done.account.name },
-          )
-        : say('Signed in as {account}. ManhuaReader brings your list over now. You can close this page and go back to ManhuaReader.', { account: done.account.name });
+      const done = await lists.finish(k, code, pending, cookie(ctx.req, `mr_link_${k}`));
+      if (!('confirm' in done)) return linkedPage(ctx, k, done, null);
+      // Another browser came back than the one that started (the app opened the phone's browser, or
+      // somebody was sent a stranger's link): the reader says whose ManhuaReader account it goes to.
+      const who = accounts.get(done.confirm.userId)?.username ?? '?';
+      const title = `Link ${name} to ManhuaReader?`;
+      const body = `<p>${esc(`Your ${name} account ${done.confirm.account.name} will be linked to the ManhuaReader account ${who}. ManhuaReader can then read and change your list on ${name}.`)}</p>
+<p>${esc(`Only go on if you started this from ManhuaReader just now and ${who} is your account. Otherwise close this page.`)}</p>
+<form method="post" action="/api/lists/${k}/confirm"><input type="hidden" name="state" value="${esc(pending)}"><input type="hidden" name="nonce" value="${esc(done.confirm.nonce)}"><button type="submit">${esc(`Link to ${who}`)}</button></form>`;
+      return listPage(ctx, requestLanguage(ctx.req), 200, '?', title, body);
     } catch (e) {
-      title = say("{name} isn't linked", { name });
-      text = e instanceof HttpError ? e.text(ctx.req) : say('Something went wrong. Try again from ManhuaReader.');
-      if (!(e instanceof HttpError)) console.error(e);
+      return linkedPage(ctx, k, null, e);
     }
-    if (web) {
-      ctx.res.writeHead(302, { Location: `/settings/lists?list=${k}&linked=${ok ? 1 : 0}${back}`, 'Cache-Control': 'no-store' });
-      ctx.res.end();
-      return HANDLED;
+  });
+
+  /** The reader confirms a sign-in that came back to another browser (the callback's page). */
+  router.post('/api/lists/:service/confirm', 'open', async (ctx) => {
+    const k = serviceOf(ctx);
+    let form: URLSearchParams;
+    try {
+      form = new URLSearchParams(await readText(ctx.req, 4096));
+    } catch (e) {
+      return linkedPage(ctx, k, null, e);
     }
-    const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-    const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<style>body{font:16px/1.5 system-ui,sans-serif;background:#f4efe6;color:#1d1b18;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
-main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381c' : '#6b6359'};font-size:28px}a{color:#d3381c}</style></head>
-<body><main><div class="mark">${ok ? '●' : '○'}</div><h1>${esc(title)}</h1><p>${esc(text)}</p><p><a href="manhuareader://settings">${esc(say('Open ManhuaReader'))}</a> · <a href="/settings">${esc(say('Open it here'))}</a></p></main></body></html>`;
-    ctx.res.writeHead(ok ? 200 : 400, {
-      'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-    });
-    ctx.res.end(html);
-    return HANDLED;
+    try {
+      return linkedPage(ctx, k, await lists.confirm(k, form.get('state') ?? '', form.get('nonce') ?? ''), null);
+    } catch (e) {
+      return linkedPage(ctx, k, null, e);
+    }
   });
 
   router.delete('/api/lists/:service', 'user', (ctx) => {
@@ -2318,7 +2431,10 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     const index = int(ctx.params.index, 'index', { min: 0 });
     const s = library.seriesOfChapter(id);
     if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
-    const v = ctx.url.searchParams.get('v') ?? '';
+    // `?v=` only makes the address change with the file: the server's own version names the copies, so a
+    // made-up one can't fill the disk with copies of the same page (1.34.0)
+    const v = library.chapterVersion(id);
+    if (!v) throw new HttpError(404, msg('Chapter not found'));
     const cache = 'private, max-age=2592000, immutable';
     // a narrower or lighter copy (1.25.0): `?w=` the pixels the phone shows it at, `&lite=1` on slow connections
     const w = Number(ctx.url.searchParams.get('w')) || 0;
@@ -2339,13 +2455,16 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
         const next = library.pageName(id, i);
         if (next) shrinker.ahead(`page:${id}:${v}:${i}`, imageType(next), want, source(i));
       }
-      if (got !== 'original') return sendFile(ctx, got.path, got.type, got.size, cache, shrunkTag);
+      if (got !== 'original') {
+        const sent = await sendFile(ctx, got.path, got.type, cache, shrunkTag);
+        if (sent) return sent;
+      }
     }
     const etag = `"p${id}-${index}-${v}"`;
     if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), 'image/jpeg', cache, etag);
     let page;
     try {
-      page = library.page(id, index);
+      page = await library.pageAsync(id, index);
     } catch (e) {
       console.error(`Chapter ${id}, page ${index}:`, (e as Error).message);
       throw new HttpError(500, msg('Can\'t read this chapter\'s file. The server log has the details.'));
@@ -2359,14 +2478,11 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     chapterOr404(ctx.user, id);
     const path = library.chapterFile(id);
     if (!path) throw new HttpError(404, msg('This chapter is a folder of images, not one file'));
-    const st = statSync(path);
-    ctx.res.writeHead(200, {
+    const sent = await sendWholeFile(ctx.res, path, 200, {
       'Content-Type': 'application/vnd.comicbook+zip',
-      'Content-Length': st.size,
       'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(path.split(/[\\/]/).pop() ?? 'chapter.cbz')}`,
     });
-    if (ctx.req.method === 'HEAD') ctx.res.end();
-    else createReadStream(path).pipe(ctx.res);
+    if (!sent) throw new HttpError(404, msg('Chapter not found'));
     return HANDLED;
   });
 
@@ -2422,7 +2538,7 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
 
   // ------------------------------------------------------------------ requests
 
-  function serveWeb(req: IncomingMessage, res: ServerResponse, url: URL): void {
+  async function serveWeb(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     if (url.pathname === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       res.end('ok\n');
@@ -2457,25 +2573,35 @@ main{max-width:420px}h1{font-size:22px;margin:0 0 8px}.mark{color:${ok ? '#d3381
     }
     const immutable = !fallback && (path.startsWith('/_expo/') || path.startsWith('/assets/'));
     const type = TYPES[extname(file)] ?? 'application/octet-stream';
-    res.writeHead(200, {
+    const sent = await sendWholeFile(res, file, 200, {
       'Content-Type': type,
-      'Content-Length': statSync(file).size,
       'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
       ...(type.startsWith('text/html') ? { 'Content-Security-Policy': WEB_CSP } : {}),
     });
-    if (req.method === 'HEAD') res.end();
-    else createReadStream(file).pipe(res);
+    if (!sent) sendJson(res, 404, { detail: 'Not found' });
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? '/', 'http://localhost');
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      return sendJson(res, 400, { detail: 'Bad address' });
+    }
     const api = url.pathname === '/api' || url.pathname.startsWith('/api/');
     const origin = originOf(req);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     if (origin.https) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     if (!api) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { detail: 'Method not allowed' });
-      return serveWeb(req, res, url);
+      try {
+        return await serveWeb(req, res, url);
+      } catch (e) {
+        if (!res.headersSent) sendJson(res, 500, { detail: 'Something went wrong on the ManhuaReader server' });
+        else res.destroy();
+        console.error(e);
+        return;
+      }
     }
     for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v);
     res.setHeader('Content-Security-Policy', API_CSP);

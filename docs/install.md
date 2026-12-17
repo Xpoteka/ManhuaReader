@@ -29,13 +29,17 @@ docker run -d --name manhuareader -p 8788:8080 \
 | `MANHUAREADER_LIBRARY_ROOTS` | Folders admins may add libraries in, separated by `:` (`/library` in the image), besides every folder mounted into the container (1.22.0). Empty: any folder. |
 | `MANHUASCRAPER_URL` | Optional. ManhuaScraper's address, as the container reaches it (not `localhost`). |
 | `MANHUASCRAPER_API_KEY` | Optional. ManhuaScraper's API key. |
-| `PORT` | 8080. |
+| `PORT` | 8080 (the health check follows it). |
+| `MANHUAREADER_SHRUNK_MAX_MB` | How much disk the smaller copies of covers and pages in `/data/shrunk` may take, in MB (default 4096, 1.34.0); the least used go first. |
+| `MANHUAREADER_HOME_NETWORKS`, `MANHUAREADER_TRUSTED_PROXIES` | Which addresses are the home network, and whose `X-Forwarded-For` counts (1.34.0). The defaults (`private`; `private,cloudflare`) suit most setups; read [On the internet](internet.md#home-network-and-proxies) before the server can be reached from outside some other way than a tunnel or reverse proxy. |
 
 Both ManhuaScraper settings can also be set (and changed later) by an admin in the app: **Settings › ManhuaScraper**. What is saved there wins over the variables.
 
 Read-only access to the library is enough: ManhuaReader never writes there. The folders are read again every 15 minutes (only changed series folders are opened). For new chapters at once, paste the address and secret from **Settings › Library › New chapters at once** into ManhuaScraper's **Settings › Reader apps**. For new books at once, add a **Webhook** in Chaptarr's **Settings › Connect** with the same address, any user name, and the secret as the password.
 
 Open `http://<host>:8788`.
+
+[docker-compose.yml](../docker-compose.yml) runs the same with the container read-only, without Linux capabilities and with memory and process limits (1.34.0). The bind-mounted `./data` must be writable by the image's user (`node`, uid 1000) or by the `user:` you give it. On a stop the server lets requests under way finish for up to 10 seconds.
 
 ### TrueNAS SCALE
 

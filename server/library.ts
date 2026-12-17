@@ -19,11 +19,12 @@
  */
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, type Stats } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { IMAGE_EXT, imageSize } from './images.ts';
-import { readEntry, withZip, type ZipEntry } from './zip.ts';
+import { readEntry, readEntryAsync, withZip, type ZipEntry } from './zip.ts';
 
 // ---------------------------------------------------------------------- the shapes the API serves
 
@@ -1082,7 +1083,7 @@ export class Library {
       pages = this.measure(row, pages);
       this.db.prepare('UPDATE lib_chapters SET pages = ?, sized = 1 WHERE id = ?').run(JSON.stringify(pages), id);
     }
-    const version = createHash('sha1').update(`${row.size}:${row.mtime}:${row.fingerprint}`).digest('hex').slice(0, 12);
+    const version = Library.versionOf(row);
     const list = series.chapter_list;
     const i = list.findIndex((c) => c.id === id);
     const c = list[i];
@@ -1120,6 +1121,17 @@ export class Library {
     } catch {
       return pages;
     }
+  }
+
+  /** What changes when a chapter's file does: the `?v=` of its page addresses. */
+  private static versionOf(row: Pick<ChapterRow, 'size' | 'mtime' | 'fingerprint'>): string {
+    return createHash('sha1').update(`${row.size}:${row.mtime}:${row.fingerprint}`).digest('hex').slice(0, 12);
+  }
+
+  /** The chapter's version (see chapter()), without reading its pages; null: no such chapter. */
+  chapterVersion(id: number): string | null {
+    const row = this.chapterRow(id);
+    return row ? Library.versionOf(row) : null;
   }
 
   /** One page's bytes and its file name (for the content type). */
@@ -1171,6 +1183,21 @@ export class Library {
     }
     const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
     return { name, data: readFileSync(join(base, name)) };
+  }
+
+  /** page(), read without holding the server up: what the reader's page requests use (1.34.0). */
+  async pageAsync(id: number, index: number): Promise<{ name: string; data: Buffer } | null> {
+    const row = this.chapterRow(id);
+    if (!row) return null;
+    const name = (JSON.parse(row.pages) as [string][])[index]?.[0];
+    if (!name) return null;
+    if (row.kind === 'zip') {
+      const path = join(row.dir, row.file);
+      const e = withZip(path, (_fd, entries) => entries.find((x) => x.name === name));
+      return e ? { name, data: await readEntryAsync(path, e) } : null;
+    }
+    const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
+    return { name, data: await readFile(join(base, name)) };
   }
 
   /** The chapter's CBZ file on disk, or null for chapters that are image folders. */
