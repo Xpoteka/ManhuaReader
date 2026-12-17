@@ -1,0 +1,90 @@
+/**
+ * What the Library lists: the server's series and books mixed, or offline the series saved on this device;
+ * which of them this library and the filters choose from (`pool`), and what shows with the search and the
+ * sort too (`shown`).
+ */
+import { useMemo } from 'react';
+
+import { applyView, type LibraryCard, type LibraryView, mixCards } from '../model/library';
+import type { Scope } from './useLibrarySearch';
+import type { BookCard } from '@/domains/books/model/types';
+import type { SeriesCard } from '@/domains/series/model/types';
+import type { DownloadsIndexValue } from '@/domains/reader/hooks/downloads';
+import { groupBySeries } from '@/domains/reader/model/offline-types';
+import type { Me } from '@/domains/account/model/types';
+import { useApi } from '@/shared/api/useApi';
+
+export function useLibraryCards({
+  view,
+  query,
+  found,
+  me,
+  adultKey,
+  downloads,
+}: {
+  view: LibraryView;
+  query: string;
+  found: Set<number> | undefined;
+  me: Me | null;
+  adultKey: string;
+  downloads: DownloadsIndexValue;
+}) {
+  const hasBooks = !!(me?.books?.ebooks || me?.books?.audiobooks);
+  const series = useApi(`library-${adultKey}`, (c) => c.library('server'));
+  const books = useApi(`books-${adultKey}-${hasBooks}`, (c) => (hasBooks ? c.books(undefined, 'server') : Promise.resolve([] as BookCard[])));
+  const { data, error } = series;
+
+  const savedBySeries = useMemo(() => {
+    const m = new Map<number, number>();
+    for (const g of groupBySeries(downloads.index)) m.set(g.seriesId, g.chapters.length);
+    return m;
+  }, [downloads.index]);
+
+  // Offline: the series saved on this device stand in for the server's list.
+  const offline = !!error && !data && downloads.supported && savedBySeries.size > 0;
+  const offlineCards = useMemo<SeriesCard[]>(
+    () =>
+      groupBySeries(downloads.index).map((g) => ({
+        id: g.seriesId,
+        title: g.seriesTitle,
+        cover: '',
+        type: null,
+        status: '',
+        year: null,
+        genres: [],
+        adult: false,
+        chapters: g.chapters.length,
+        read: 0,
+        unread: 0,
+        last_read_at: null,
+        latest_chapter: null,
+        next: null,
+        in_library: true,
+      })),
+    [downloads.index],
+  );
+
+  const all = useMemo<LibraryCard[]>(() => (offline ? offlineCards : mixCards(data ?? [], books.data ?? [])), [offline, offlineCards, data, books.data]);
+  const shelfCount = useMemo(() => all.filter((s) => s.in_library).length, [all]);
+  const scope: Scope = offline ? 'mine' : (view.scope ?? (shelfCount > 0 ? 'mine' : 'server'));
+  const onDevice = !!view.filters.onDevice || offline;
+  // what the filters choose from: this library, on this device when asked
+  const pool = useMemo(() => {
+    let list = all;
+    if (scope === 'mine' && !offline) list = list.filter((s) => s.in_library);
+    if (onDevice) list = list.filter((s) => !s.book && savedBySeries.has(s.id));
+    return list;
+  }, [all, scope, onDevice, offline, savedBySeries]);
+  // offline the cards have no dates and no reading state to sort by: A to Z
+  const shownView = useMemo(() => (offline ? { ...view, sort: 'title' as const, reverse: false } : view), [view, offline]);
+  // the search, the filters and the sort, all three at once
+  const shown = useMemo(() => applyView(pool, shownView, query, undefined, found), [pool, shownView, query, found]);
+  // a search in My library: how many more the same search and filters find in the rest of the server
+  const outside = useMemo(() => {
+    if (!query || scope !== 'mine' || offline) return 0;
+    const rest = all.filter((s) => !s.in_library && (!onDevice || (!s.book && savedBySeries.has(s.id))));
+    return applyView(rest, shownView, query, undefined, found).length;
+  }, [all, scope, offline, onDevice, savedBySeries, shownView, query, found]);
+
+  return { series, books, hasBooks, savedBySeries, offline, all, shelfCount, scope, onDevice, pool, shown, outside };
+}
