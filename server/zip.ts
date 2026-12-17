@@ -4,7 +4,17 @@
  * sizes and offsets. Node built-ins only (zlib).
  */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
-import { inflateRawSync } from 'node:zlib';
+import { type FileHandle, open } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { inflateRaw, inflateRawSync } from 'node:zlib';
+
+const inflateRawAsync = promisify(inflateRaw);
+
+/**
+ * The most one entry may unpack to (1.34.0). A page is a few megabytes at most; a file that claims, or
+ * inflates to, more is refused instead of filling the server's memory (a "zip bomb").
+ */
+export const MAX_ENTRY_BYTES = { value: 64 * 1024 * 1024 };
 
 export type ZipEntry = {
   name: string;
@@ -103,31 +113,82 @@ export function listEntries(fd: number): ZipEntry[] {
       }
       e += 4 + len;
     }
-    if (!name.endsWith('/')) out.push({ name, method, compressedSize, size: uncompressed, offset, crc });
+    // an entry whose bytes would lie past the end of the file is broken (or lies): left out
+    if (!name.endsWith('/') && offset + 30 + compressedSize <= size) out.push({ name, method, compressedSize, size: uncompressed, offset, crc });
     p = end + commentLen;
   }
   return out;
 }
 
-/** The bytes of one entry. `limit`: read at most this many compressed bytes (for image headers). */
-export function readEntry(fd: number, entry: ZipEntry, limit?: number): Buffer {
-  const local = readAt(fd, entry.offset, 30);
+/** Where an entry's bytes start, after its local header; throws when the header is broken or the entry too big. */
+function dataStart(local: Buffer, entry: ZipEntry, max: number): number {
   if (local.length < 30 || local.readUInt32LE(0) !== LOCAL) throw new ZipError(`Broken ZIP entry ${entry.name}`);
-  const start = entry.offset + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
-  if (entry.method === 0) return readAt(fd, start, limit ? Math.min(limit, entry.size) : entry.size);
-  if (entry.method === 8) {
-    const raw = readAt(fd, start, limit ? Math.min(limit, entry.compressedSize) : entry.compressedSize);
-    if (limit && limit < entry.compressedSize) {
-      // A head of the stream: inflate what we have, ignoring the missing end.
-      try {
-        return inflateRawSync(raw, { finishFlush: 2 /* Z_SYNC_FLUSH */ });
-      } catch {
-        return Buffer.alloc(0);
-      }
-    }
-    return inflateRawSync(raw);
+  if (entry.method !== 0 && entry.method !== 8) throw new ZipError(`Unsupported compression in ${entry.name}`);
+  if (entry.size > max || entry.compressedSize > max) throw new ZipError(`ZIP entry ${entry.name} is too big`);
+  return entry.offset + 30 + local.readUInt16LE(26) + local.readUInt16LE(28);
+}
+
+/** Inflates at most `max` bytes; more is a broken or hostile entry. */
+function inflateCapped(raw: Buffer, entry: ZipEntry, max: number): Buffer {
+  try {
+    return inflateRawSync(raw, { maxOutputLength: max });
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new ZipError(`ZIP entry ${entry.name} is too big`);
+    throw e;
   }
-  throw new ZipError(`Unsupported compression in ${entry.name}`);
+}
+
+/**
+ * The bytes of one entry. `limit`: read at most this many compressed bytes (for image headers). An
+ * entry that is, or unpacks to, more than MAX_ENTRY_BYTES throws a ZipError.
+ */
+export function readEntry(fd: number, entry: ZipEntry, limit?: number): Buffer {
+  const max = MAX_ENTRY_BYTES.value;
+  const start = dataStart(readAt(fd, entry.offset, 30), entry, max);
+  if (entry.method === 0) return readAt(fd, start, limit ? Math.min(limit, entry.size) : entry.size);
+  const raw = readAt(fd, start, limit ? Math.min(limit, entry.compressedSize) : entry.compressedSize);
+  if (limit && limit < entry.compressedSize) {
+    // A head of the stream: inflate what we have, ignoring the missing end.
+    try {
+      return inflateRawSync(raw, { finishFlush: 2 /* Z_SYNC_FLUSH */, maxOutputLength: max });
+    } catch {
+      return Buffer.alloc(0);
+    }
+  }
+  return inflateCapped(raw, entry, max);
+}
+
+async function readAtAsync(fh: FileHandle, position: number, length: number): Promise<Buffer> {
+  const buf = Buffer.alloc(length);
+  let done = 0;
+  while (done < length) {
+    const { bytesRead } = await fh.read(buf, done, length - done, position + done);
+    if (bytesRead <= 0) break;
+    done += bytesRead;
+  }
+  return done === length ? buf : buf.subarray(0, done);
+}
+
+/**
+ * One entry's bytes, read and unpacked without holding the server up (pages: 1.34.0). The entry comes
+ * from listEntries() of the same file.
+ */
+export async function readEntryAsync(path: string, entry: ZipEntry): Promise<Buffer> {
+  const max = MAX_ENTRY_BYTES.value;
+  const fh = await open(path, 'r');
+  try {
+    const start = dataStart(await readAtAsync(fh, entry.offset, 30), entry, max);
+    if (entry.method === 0) return await readAtAsync(fh, start, entry.size);
+    const raw = await readAtAsync(fh, start, entry.compressedSize);
+    try {
+      return await inflateRawAsync(raw, { maxOutputLength: max });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new ZipError(`ZIP entry ${entry.name} is too big`);
+      throw e;
+    }
+  } finally {
+    await fh.close();
+  }
 }
 
 /** Opens a ZIP file, calls `fn` with its fd and entries, and closes it. */

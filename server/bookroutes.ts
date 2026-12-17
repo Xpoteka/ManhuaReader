@@ -2,7 +2,6 @@
  * The books API (1.6.0): ebooks and audiobooks from book libraries, each account's place in them and
  * its shelf, files streamed with Range (audio seeks), and Chaptarr's upcoming books when connected.
  */
-import { createReadStream } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 
 import type { User } from './auth.ts';
@@ -11,7 +10,7 @@ import { alignText, readEpubText, type TextSection } from './booktext.ts';
 import type { Chaptarr } from './chaptarr.ts';
 import { type Db, nowIso } from './db.ts';
 import { ebookType } from './ebook.ts';
-import { bool, type Ctx, HANDLED, HttpError, int, readJson, type Router } from './http.ts';
+import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, type Router } from './http.ts';
 import { imageType } from './images.ts';
 import { audioType, readBytes } from './media.ts';
 import { readEntry, withZip } from './zip.ts';
@@ -99,9 +98,15 @@ export type BookText = {
   sections: TextSection[];
 };
 
-/** Sends a file with Range support (audio and big ebooks), or the whole of it. */
-export function sendFile(ctx: Ctx, path: string, size: number, type: string, opts: { download?: string; cache?: string } = {}): typeof HANDLED {
+/**
+ * Sends a file with Range support (audio and big ebooks), or the whole of it. The size is the open
+ * file's own: a file changed or taken away since the library was read is still answered correctly.
+ */
+export async function sendFile(ctx: Ctx, path: string, type: string, opts: { download?: string; cache?: string } = {}): Promise<typeof HANDLED> {
   const res: ServerResponse = ctx.res;
+  const file = await openFile(path);
+  if (!file) throw new HttpError(404, msg('Book not found'));
+  const size = file.size;
   const headers: Record<string, string | number> = {
     'Content-Type': type,
     'Accept-Ranges': 'bytes',
@@ -114,19 +119,18 @@ export function sendFile(ctx: Ctx, path: string, size: number, type: string, opt
     let end = range[1] && range[2] ? Number(range[2]) : size - 1;
     end = Math.min(end, size - 1);
     if (start > end || start >= size) {
+      await file.handle.close();
       res.writeHead(416, { 'Content-Range': `bytes */${size}` });
       res.end();
       return HANDLED;
     }
     start = Math.max(0, start);
     res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
-    if (ctx.req.method === 'HEAD') res.end();
-    else createReadStream(path, { start, end }).pipe(res);
+    pipeFile(res, file, { start, end });
     return HANDLED;
   }
   res.writeHead(200, { ...headers, 'Content-Length': size });
-  if (ctx.req.method === 'HEAD') res.end();
-  else createReadStream(path).pipe(res);
+  pipeFile(res, file);
   return HANDLED;
 }
 
@@ -213,7 +217,8 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const end = ctx.url.searchParams.get('end') ?? new Date(today.getTime() + 120 * 86_400_000).toISOString().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) throw new HttpError(400, 'start and end are dates (YYYY-MM-DD)');
     try {
-      return { connected: true, items: await chaptarr.upcoming(start, end) };
+      const hide = hides(ctx.user);
+      return { connected: true, items: (await chaptarr.upcoming(start, end)).filter((b) => !(hide && b.adult)) };
     } catch (e) {
       return { connected: true, items: [], error: (e as Error).message };
     }
@@ -221,7 +226,9 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
 
   router.get('/api/chaptarr/covers/:id', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id', { min: 1 });
-    const data = await chaptarr.coverBytes(id);
+    // 18+ as on the calendar: a reader who doesn't see 18+ only gets covers of books shown to them there
+    if (hides(ctx.user) && chaptarr.upcomingAdult(id) !== false) throw new HttpError(404, msg('No cover'));
+    const data = await chaptarr.upcomingCover(id);
     if (!data) throw new HttpError(404, msg('No cover'));
     ctx.res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': data.length, 'Cache-Control': 'private, max-age=86400' });
     ctx.res.end(ctx.req.method === 'HEAD' ? undefined : data);
@@ -324,7 +331,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     if (!f) throw new HttpError(404, msg('No such file'));
     const type = b.kind === 'audiobook' ? audioType(f.name) : ebookType(f.name);
     const download = ctx.url.searchParams.get('download') ? f.name.split('/').pop() : undefined;
-    return sendFile(ctx, f.path, f.size, type, { download });
+    return sendFile(ctx, f.path, type, { download });
   });
 
   /** Where the reader is: `position` is the app's (EPUB location, PDF page, audio time), `fraction` 0..1 of the book. */

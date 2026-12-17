@@ -80,9 +80,36 @@ export type SessionRow = {
   two_factor: boolean;
 };
 
+/**
+ * Password hashing takes a core for about a third of a second. At most HASH_SLOTS run at once and
+ * HASH_QUEUE more wait; anything past that is answered 429 at once, so a flood of sign-ins (wrong
+ * names included) can't fill Node's thread pool and stall file reads for everybody else (1.34.0).
+ */
+export const HASH_LIMITS = { slots: 2, queue: 8 };
+let hashing = 0;
+const hashWaiting: (() => void)[] = [];
+
+/** Runs `fn` in one of the hashing slots; throws 429 when the line is full. */
+export async function inHashSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (hashing >= HASH_LIMITS.slots) {
+    if (hashWaiting.length >= HASH_LIMITS.queue) throw new HttpError(429, 'The server is busy checking passwords. Try again in a moment.', { 'Retry-After': '2' });
+    await new Promise<void>((go) => hashWaiting.push(go));
+  } else hashing++;
+  try {
+    return await fn();
+  } finally {
+    const next = hashWaiting.shift();
+    if (next) next(); // the slot passes straight on
+    else hashing--;
+  }
+}
+
+/** Passwords being hashed and waiting (the tests). */
+export const hashLoad = () => ({ running: hashing, waiting: hashWaiting.length });
+
 export async function hashPassword(password: string, iterations = ITERATIONS.value): Promise<string> {
   const salt = randomBytes(16);
-  const digest = await pbkdf2Async(password, salt, iterations, 32, 'sha256');
+  const digest = await inHashSlot(() => pbkdf2Async(password, salt, iterations, 32, 'sha256'));
   return `pbkdf2_sha256$${iterations}$${salt.toString('hex')}$${digest.toString('hex')}`;
 }
 
@@ -92,7 +119,7 @@ export async function checkPassword(password: string, stored: string | null): Pr
   const iterations = Number(parts[1]);
   if (!Number.isInteger(iterations) || iterations < 1 || !/^[0-9a-f]*$/i.test(parts[2]) || !/^[0-9a-f]+$/i.test(parts[3])) return false;
   const want = Buffer.from(parts[3], 'hex');
-  const got = await pbkdf2Async(password, Buffer.from(parts[2], 'hex'), iterations, want.length, 'sha256');
+  const got = await inHashSlot(() => pbkdf2Async(password, Buffer.from(parts[2], 'hex'), iterations, want.length, 'sha256'));
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
@@ -491,6 +518,42 @@ export class Accounts {
     if (tries.length < ACCOUNT_FREE_FAILURES) return 0;
     const wait = Math.min(ACCOUNT_MAX_WAIT_MS, 1000 * 2 ** (tries.length - ACCOUNT_FREE_FAILURES));
     return Math.max(0, wait - (now - tries[tries.length - 1]));
+  }
+
+  /**
+   * Counts a password (or two-step code) try before it is checked, so that tries sent at once can't all
+   * pass the lockout while the slow check runs (1.34.0). Throws 429 when this address or account has to
+   * wait. The try stays counted as a wrong one unless `undo()` (the password was right but a code is
+   * still missing) or `succeeded()` takes it back.
+   */
+  attempt(ip: string, username: string | null = null, now = Date.now()): { undo: () => void } {
+    const wait = Math.max(this.lockedOut(ip, now), username ? this.accountWait(username, now) : 0);
+    if (wait) {
+      const s = Math.ceil(wait / 1000);
+      throw new HttpError(
+        429,
+        s >= 60
+          ? msg('Too many wrong passwords. Try again in {n} minutes.', { n: Math.max(1, Math.round(s / 60)) })
+          : msg('Too many wrong passwords. Try again in {n} seconds.', { n: s }),
+        { 'Retry-After': String(s) },
+      );
+    }
+    this.failed(ip, username, now);
+    const name = username?.trim().toLowerCase() ?? '';
+    return {
+      undo: () => {
+        Accounts.drop(this.failures, ip, now);
+        if (name) Accounts.drop(this.accountFailures, name, now);
+      },
+    };
+  }
+
+  private static drop(map: Map<string, number[]>, key: string, at: number): void {
+    const tries = map.get(key);
+    if (!tries) return;
+    const i = tries.lastIndexOf(at);
+    if (i >= 0) tries.splice(i, 1);
+    if (!tries.length) map.delete(key);
   }
 
   failed(ip: string, username: string | null = null, now = Date.now()): void {

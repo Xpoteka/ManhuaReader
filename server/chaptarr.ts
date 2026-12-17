@@ -21,7 +21,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Books, Extra } from './books.ts';
+import { ADULT_GENRE, type Books, type Extra } from './books.ts';
 import { HttpError } from './http.ts';
 import { msg } from './i18n.ts';
 
@@ -103,6 +103,8 @@ export type Upcoming = {
   has_file: boolean;
   /** Our own address for its cover (Chaptarr may not be reachable from phones). */
   cover: string | null;
+  /** An 18+ genre (erotica, smut...): hidden from readers who don't see 18+ (1.34.0). */
+  adult: boolean;
 };
 
 const asString = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
@@ -130,6 +132,10 @@ export class Chaptarr {
   /** The last sync: when, how many books matched, and the error if it failed. */
   last: { at: string | null; matched: number; error: string | null } = { at: null, matched: 0, error: null };
   private syncing: Promise<void> | null = null;
+  /** Upcoming books seen: Chaptarr's id → 18+. Their covers are only passed on for ids seen here. */
+  private seen = new Map<number, boolean>();
+  /** Covers of upcoming books passed on lately (a calendar asks for the same few again and again). */
+  private covers = new Map<number, { data: Buffer | null; at: number }>();
 
   constructor(opts: { config: () => ChaptarrConfig; books: Books; dataDir: string; fetchImpl?: typeof fetch }) {
     this.config = opts.config;
@@ -261,6 +267,26 @@ export class Chaptarr {
     return existsSync(p) ? readFileSync(p) : null;
   }
 
+  /**
+   * Whether an upcoming book is 18+: true, false, or null when no calendar showed it (its cover is then
+   * not passed on to readers who don't see 18+).
+   */
+  upcomingAdult(chaptarrId: number): boolean | null {
+    return this.seen.get(chaptarrId) ?? null;
+  }
+
+  /** An upcoming book's cover, kept a while in memory. */
+  async upcomingCover(chaptarrId: number): Promise<Buffer | null> {
+    const hit = this.covers.get(chaptarrId);
+    if (hit && Date.now() - hit.at < (hit.data ? 6 * 3600_000 : 5 * 60_000)) return hit.data;
+    const data = await this.coverBytes(chaptarrId);
+    this.covers.delete(chaptarrId);
+    this.covers.set(chaptarrId, { data, at: Date.now() });
+    // at most 100 covers, a few megabytes
+    while (this.covers.size > 100) this.covers.delete(this.covers.keys().next().value as number);
+    return data;
+  }
+
   /** A cover straight from Chaptarr (upcoming books). */
   async coverBytes(chaptarrId: number): Promise<Buffer | null> {
     const c = this.config();
@@ -272,7 +298,7 @@ export class Chaptarr {
       });
       if (!res.ok) return null;
       const b = Buffer.from(await res.arrayBuffer());
-      return b.length > 100 ? b : null;
+      return b.length > 100 && b.length <= 10_000_000 ? b : null;
     } catch {
       return null;
     }
@@ -285,6 +311,10 @@ export class Chaptarr {
       .filter((b) => b && typeof b.id === 'number' && b.releaseDate)
       .map((b) => {
         const s = seriesOf(b);
+        const adult = (b.genres ?? []).some((g) => typeof g === 'string' && ADULT_GENRE.test(g));
+        this.seen.delete(b.id);
+        this.seen.set(b.id, adult);
+        while (this.seen.size > 5_000) this.seen.delete(this.seen.keys().next().value as number);
         return {
           id: b.id,
           title: asString(b.title) ?? 'Untitled',
@@ -296,6 +326,7 @@ export class Chaptarr {
           narrators: namesOf(b),
           has_file: !!b.hasFiles,
           cover: b.images?.length ? `/api/chaptarr/covers/${b.id}` : null,
+          adult,
         };
       })
       .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.title.localeCompare(b.title));
