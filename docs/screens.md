@@ -139,7 +139,7 @@ Design: [Settings](design/Settings.png), [SettingsWide](design/SettingsWide.png)
 
 Since 1.2.0 Settings is a menu of pages. On phones the menu fills the screen and a page opens over it with Back; tapping Settings in the tab bar again goes back to the menu. On wide screens the menu stays in a 340px column and the page shows beside it (Account first).
 
-The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then **You**: the account (avatar, name, role), **Reading**, **Appearance**, **Lists**, **On this device** (apps); then **Server**: **Admin** (admins) and **About**. Each row has an icon, a line saying what is set now, and a chevron. Each page holds the hairline Cards it had before:
+The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then **You**: the account (avatar, name, role), **Reading**, **Appearance**, **Lists**, **On this device** (apps); then **Server**: **Admin** (admins), **About** and **Privacy** (1.35.0). Each row has an icon, a line saying what is set now, and a chevron. Each page holds the hairline Cards it had before:
 
 - **Account**: who is signed in, Sign out, 18+ (Server default, Show, Hide) and changing the password.
 - **Reading**: reading mode, page direction, space between pages, page width on large screens, tapping the edges, keeping the screen on (apps), and resetting per-series modes.
@@ -147,6 +147,7 @@ The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then
 - **Lists**: the reader's AniList and MyAnimeList (or a line saying an admin sets them up first).
 - **On this device** (apps): saved chapters with **Manage**, and **Tidy up after reading**.
 - **About**: the ManhuaReader server and its version, clearing the image cache (apps), the app's version.
+- **Privacy** (1.35.0): what is kept on the server and on the device, what goes to other sites, who can see it and how to remove it, a hairline Card per subject (the same words as [docs/privacy.md](privacy.md)).
 - **Admin**, a menu of its own: **Library folders** (add, remove, read now, counts, details look-ups, the 18+ default, the webhook for ManhuaScraper, series that need a match), **ManhuaScraper** (optional connection), **List sites**, **Users**, and **Requests** when ManhuaScraper or Chaptarr is connected. The Chaptarr and ManhuaScraper rows say whether they are connected. Each opens its own page with Back to Admin.
 
 ## Saved on this device (apps)
