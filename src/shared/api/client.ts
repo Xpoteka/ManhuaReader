@@ -9,7 +9,7 @@
  */
 import { type PictureSize, sizedPath } from '@/shared/lib/pictures';
 import { language, t } from '@/shared/i18n/i18n';
-import { invalidate } from './cache';
+import { invalidate, mutating } from './cache';
 import type {
   AdultCheck,
   DeviceSession,
@@ -160,7 +160,15 @@ export class Client {
     return h;
   }
 
-  async request<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+  request<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+    const method = (init.method ?? 'GET').toUpperCase();
+    const sent = this.send<T>(path, init);
+    // a change on its way: screens coming back wait for it before they decide what to load (cache.ts)
+    if (method !== 'GET' && method !== 'HEAD' && !path.startsWith('/api/for-you/events')) mutating(this, sent);
+    return sent;
+  }
+
+  private async send<T>(path: string, init: { method?: string; body?: unknown; signal?: AbortSignal }): Promise<T> {
     let res: Response;
     try {
       res = await this.fetchImpl(this.url(path), {

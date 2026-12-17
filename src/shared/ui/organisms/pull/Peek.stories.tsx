@@ -21,7 +21,7 @@ function Held({ amount, peek }: { amount: number; peek: boolean }) {
 const meta = {
   title: 'Organisms/PullTooFar',
   component: Held,
-  args: { amount: 1.6, peek: true },
+  args: { amount: 2.6, peek: true },
   // the spirit sways for as long as the finger holds on
   parameters: { visual: false },
 } satisfies Meta<typeof Held>;
@@ -38,7 +38,7 @@ export const TooFar: Story = {
 
 /** Far enough to load again, not too far: no spirit yet. */
 export const FarEnough: Story = {
-  args: { amount: 1.2 },
+  args: { amount: 2 }, // 1.32.0: a long pull, still short of too far
   play: async ({ canvas }) => {
     await waitFor(() => expect(canvas.getByTestId('pull-ready')).toBeVisible());
     await expect(canvas.queryByTestId('peek')).toBeNull();

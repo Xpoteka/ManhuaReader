@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Client } from './client';
-import { cached, cacheSize, invalidate, isFresh, keep, load, MAX_CACHE_ENTRIES, sameAs } from './cache';
+import { cached, cacheSize, invalidate, isFresh, keep, load, MAX_CACHE_ENTRIES, mutating, mutationsSettled, MUTATION_WAIT_MS, sameAs } from './cache';
 import { holdsWords, searchWords } from '@/domains/library/model/search';
 import type { LibraryCard } from '@/domains/library/model/library';
 
@@ -96,6 +96,44 @@ describe('the shared cache', () => {
     expect(cached(c, 'library')?.data).toEqual([{ id: 1 }]);
     keep(c, 'library', [{ id: 1 }]);
     expect(isFresh(c, 'library', 15_000)).toBe(true);
+  });
+
+  it('a screen coming back can wait for a change still on its way (1.32.0)', async () => {
+    const c = client();
+    expect(mutationsSettled(c)).toBeNull();
+    let answer!: () => void;
+    let fail!: (e: Error) => void;
+    const put = new Promise<void>((done) => (answer = done));
+    const post = new Promise<void>((_ok, no) => (fail = no));
+    post.catch(() => {});
+    mutating(c, put);
+    mutating(c, post);
+    let settled = false;
+    void mutationsSettled(c)!.then(() => (settled = true));
+    answer();
+    await Promise.resolve();
+    expect(settled).toBe(false); // the other one is still on its way
+    fail(new Error('offline')); // a change that fails counts as answered
+    await new Promise((r) => setTimeout(r, 0));
+    expect(settled).toBe(true);
+    expect(mutationsSettled(c)).toBeNull();
+    expect(mutationsSettled(client())).toBeNull(); // by client
+  });
+
+  it('never waits long for a change that hangs', async () => {
+    vi.useFakeTimers();
+    try {
+      const c = client();
+      mutating(c, new Promise(() => {}));
+      let settled = false;
+      void mutationsSettled(c)!.then(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(MUTATION_WAIT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(settled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

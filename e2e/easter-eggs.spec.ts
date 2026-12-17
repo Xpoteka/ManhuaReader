@@ -55,7 +55,7 @@ test('Home pulled too far: the ink spirit comes down on its thread, and only on 
 
   await expect(page.getByTestId('home')).toBeVisible();
   // far enough to load again, not too far: no spirit
-  let lift = await pull(200, 360); // 160 px: past far enough (128), short of too far (192)
+  let lift = await pull(200, 450); // 250 px: past far enough (128), short of too far (320)
   await expect(visible('pull-ready')).toHaveCount(1);
   await expect(visible('peek')).toHaveCount(0);
   await lift();

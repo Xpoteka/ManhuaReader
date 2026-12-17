@@ -55,6 +55,7 @@ async function main(root: string) {
   const library = join(root, 'library');
   mkdirSync(library, { recursive: true });
   const now = Date.now();
+  const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   let chapterId = 0;
   let pagedFirst = 0;
   for (const [k, s] of SERIES.entries()) {
@@ -93,7 +94,8 @@ async function main(root: string) {
       chapterId++;
       if (s.title === 'Paged Saga' && n === 1) pagedFirst = chapterId;
       // the day it came out, as ManhuaScraper writes it: a week between chapters
-      const published = new Date(now - (s.out + (s.chapters - n) * 7) * 86_400_000).toISOString().slice(0, 10);
+      // (the local day, as the app shows it: the UTC one is yesterday in the first hours after midnight east of UTC)
+      const published = localDay(new Date(now - (s.out + (s.chapters - n) * 7) * 86_400_000));
       chapters.push({ file, number: n, scraper_chapter_id: chapterId, published_at: published });
     }
     writeJson(join(folder, 'manhua.json'), sidecar({ title: s.title, scraperId: k + 1, adult: s.adult, latest: s.chapters, chapters }));

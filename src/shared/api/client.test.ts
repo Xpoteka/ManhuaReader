@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError, Client, compareVersions, normalizeServer } from './client';
+import { mutationsSettled } from './cache';
 
 describe('normalizeServer', () => {
   it.each([
@@ -40,6 +41,22 @@ function fakeFetch(answers: Record<string, { status?: number; body?: unknown }>)
 }
 
 describe('Client', () => {
+  it('keeps track of a change until it is answered, but not of loads (1.32.0)', async () => {
+    let answer!: (r: Response) => void;
+    const impl = (_url: string, init?: RequestInit) =>
+      init?.method === 'PUT' ? new Promise<Response>((done) => (answer = done)) : Promise.resolve({ ok: true, status: 200, json: async () => [] } as Response);
+    const c = new Client('http://nas', 't', impl);
+    await c.library('server');
+    expect(mutationsSettled(c)).toBeNull();
+    const put = c.setMyStatus(1, 'dropped');
+    const busy = mutationsSettled(c);
+    expect(busy).not.toBeNull();
+    answer({ ok: true, status: 200, json: async () => ({ series_id: 1, in_library: true, my_status: 'dropped' }) } as Response);
+    await put;
+    await busy;
+    expect(mutationsSettled(c)).toBeNull();
+  });
+
   it('sends the token as a bearer header and in image URLs', async () => {
     const { impl, calls } = fakeFetch({ 'GET /api/library?scope=server': { body: [] } });
     const c = new Client('http://nas', 'tok en', impl);

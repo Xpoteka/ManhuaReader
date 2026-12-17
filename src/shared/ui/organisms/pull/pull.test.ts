@@ -7,9 +7,11 @@ describe('pull to refresh', () => {
   it('pulled too far, the spirit peeks: only well past far enough, and reachable in the browser (1.31.0)', () => {
     expect(peeks(1)).toBe(false);
     expect(peeks(PEEK_AT - 0.01)).toBe(false);
+    expect(peeks(1.5)).toBe(false); // 1.32.0: a long pull is not enough any more
     expect(peeks(PEEK_AT)).toBe(true);
-    expect(peeks(webPull(WEB_THRESHOLD * 3))).toBe(true); // the browser holds the pull at a little past PEEK_AT
-    expect(peeks(iosPull(-IOS_THRESHOLD * 1.5))).toBe(true);
+    expect(peeks(webPull(WEB_THRESHOLD * 4))).toBe(false);
+    expect(peeks(webPull(WEB_THRESHOLD * 5))).toBe(true); // the browser holds the pull at a little past PEEK_AT
+    expect(peeks(iosPull(-IOS_THRESHOLD * 2.5))).toBe(true);
   });
 
   it('counts half of the finger in the browser, and is far enough at the threshold', () => {
@@ -17,7 +19,7 @@ describe('pull to refresh', () => {
     expect(webPull(-20)).toBe(0);
     expect(webPull(WEB_THRESHOLD)).toBe(0.5);
     expect(webPull(WEB_THRESHOLD * 2)).toBe(1);
-    expect(webPull(1000)).toBeLessThan(1.7); // held at a little past
+    expect(webPull(1000)).toBeLessThan(2.8); // held at a little past PEEK_AT
   });
 
   it('tells a pull from a scroll and from a swipe along a row of covers', () => {

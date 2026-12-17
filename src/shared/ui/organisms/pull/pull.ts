@@ -1,8 +1,8 @@
 /** Pull to refresh: how far a pull has to go (1.21.0). PullToRefresh listens to the finger, RefreshMark draws it. */
 
-/** The browser: the finger's way down counts half (the pull feels heavier than the page), up to this much. */
+/** The browser: the finger's way down counts half (the pull feels heavier than the page), up to this much (room for the spirit, PEEK_AT). */
 const WEB_DAMPING = 0.5;
-const WEB_MAX = 104;
+const WEB_MAX = 176;
 /** The browser: how far the damped pull has to go before letting go loads again. */
 export const WEB_THRESHOLD = 64;
 /** iPhone and iPad: how far the list has to be pulled past its top (the list's own rubber band damps the finger). */
@@ -36,8 +36,11 @@ export function markTop(safeTop: number, listTop: number): number {
   return Math.max(0, Math.round(safeTop - listTop));
 }
 
-/** Pulled too far (1.31.0): this far past "far enough", a little ink spirit peeks down from the top (Home's easter egg). */
-export const PEEK_AT = 1.5;
+/**
+ * Pulled too far (1.31.0): this far past "far enough", a little ink spirit peeks down from the top (Home's
+ * easter egg). 1.32.0: two and a half times far enough (was one and a half), so an ordinary pull never meets it.
+ */
+export const PEEK_AT = 2.5;
 
 /** Whether a pull this long (as RefreshMark gets it) is long enough for the spirit to peek. */
 export function peeks(amount: number): boolean {
