@@ -6,12 +6,12 @@
  *
  * Everything the apps call is under /api (see docs/server.md). Anything else is the web app.
  */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
-import { type Kept, type PictureSize, sizesHint } from './artwork.ts';
+import { sizesHint } from './artwork.ts';
 import { Accounts, hidesAdult, maySeeAdult, MEDIA_TOKEN_HOURS, MIN_PASSWORD, publicUser, type Session, type User } from './auth.ts';
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { forYou, type Item, MOODS, type Signal, type Touch, type Trait } from './foryou.ts';
@@ -19,12 +19,13 @@ import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, 
 import { imageType } from './images.ts';
 import { AHEAD_PAGES, COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, PAGE_QUALITY, pageWidth, Shrinker } from './shrink.ts';
 import { bookRoutes } from './bookroutes.ts';
+import { hookSecret, keptSender, sameSecret, sendBytes, sendFile, seriesAccess, serverAddresses, sizeOf } from './routes/shared.ts';
 import { Books } from './books.ts';
 import { Chaptarr } from './chaptarr.ts';
 import { allowedPath, folderPlaces, inside, listFolders, mountHow, notMountedHelp, readMounts, realPath } from './folders.ts';
 import { type FoundSeries, mergeFound } from './discover.ts';
 import { originOf } from './net.ts';
-import { Library, LIBRARY_KINDS, type LibraryKind, type Series } from './library.ts';
+import { Library, LIBRARY_KINDS, type LibraryKind } from './library.ts';
 import { CONTENTS, type Content, contentOf, leftOut, ListSync, type TrackerRow } from './listsync.ts';
 import { artVersion, Metadata, type MetadataUrls } from './metadata.ts';
 import { nameKey, People, type PeopleRole } from './people.ts';
@@ -169,13 +170,6 @@ export const WEB_CSP = [
 
 const ROBOTS = 'User-agent: *\nDisallow: /\n';
 
-/** Compares two secrets in constant time. */
-function sameSecret(a: string, b: string): boolean {
-  const ha = createHash('sha256').update(a).digest();
-  const hb = createHash('sha256').update(b).digest();
-  return timingSafeEqual(ha, hb);
-}
-
 function deviceName(req: IncomingMessage, given: unknown): string | null {
   if (typeof given === 'string' && given.trim()) return given.trim();
   return (req.headers['user-agent'] ?? '').slice(0, 100) || null;
@@ -228,6 +222,9 @@ export function createApp(opts: AppOptions) {
   const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir, background: opts.metadataBackground });
   people.backfill();
   const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet, budgetBytes: opts.shrunkBudgetBytes });
+  const { visibleSeries, seriesOr404, seesSeries } = seriesAccess(library, hides);
+  const sendKept = keptSender(metadata.art);
+  const { publicBase, redirectUrl } = serverAddresses(settings);
 
   /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
   function coverSource(id: number): { key: string; type: string; read: () => Buffer | null } | null {
@@ -285,16 +282,6 @@ export function createApp(opts: AppOptions) {
     }
     if (!/^https?:$/.test(url.protocol)) throw new HttpError(400, msg('The public address starts with https://'));
     return v;
-  }
-
-  /** The secret ManhuaScraper's download webhook sends (Settings › Library). */
-  function hookSecret(): string {
-    let s = settings.get('library_hook_secret');
-    if (!s) {
-      s = randomBytes(24).toString('base64url');
-      settings.set('library_hook_secret', s);
-    }
-    return s;
   }
 
   // ------------------------------------------------------------------ server, setup, sign-in
@@ -623,17 +610,6 @@ export function createApp(opts: AppOptions) {
     return { ok: true };
   });
 
-  /** The address the list sites send readers back to: Settings' public address, or the one this request came to. */
-  function publicBase(req: IncomingMessage | null): string {
-    const set = settings.get('public_url');
-    if (set) return set;
-    // Without a saved public address only a request straight from the home network names it: headers
-    // that came through the internet (Host, X-Forwarded-Host) could name any site.
-    if (!req || !originOf(req).home) return '';
-    return `http://${req.headers.host || 'localhost'}`;
-  }
-  const redirectUrl = (req: IncomingMessage | null, k: ServiceKey) => `${publicBase(req)}/api/lists/${k}/callback`;
-
   /** A redirect URL as registered on a list site: kept as typed, it only has to be a whole web address. */
   function redirectSetting(input: string): string {
     const v = input.trim();
@@ -660,7 +636,7 @@ export function createApp(opts: AppOptions) {
       chaptarr_url: chaptarrConfig().url,
       chaptarr_api_key_set: !!chaptarrConfig().apiKey,
       chaptarr_api_key_hint: chaptarrConfig().apiKey ? `…${chaptarrConfig().apiKey.slice(-4)}` : null,
-      library_hook: { url: `${publicBase(req) || 'http://<this server>'}/api/library/changed`, secret: hookSecret() },
+      library_hook: { url: `${publicBase(req) || 'http://<this server>'}/api/library/changed`, secret: hookSecret(settings) },
       public_url: settings.get('public_url') ?? '',
       admin_remote: adminRemote(),
       library_roots: libraryRoots,
@@ -854,7 +830,7 @@ export function createApp(opts: AppOptions) {
     const basic = /^basic\s+(.+)$/i.exec(auth);
     const basicPass = basic ? Buffer.from(basic[1], 'base64').toString('utf8').split(':').slice(1).join(':') : null;
     const given = ctx.token ?? basicPass ?? ctx.url.searchParams.get('secret');
-    if (!given || !sameSecret(given, hookSecret())) throw new HttpError(401, msg('Wrong or missing secret (Settings › Library shows it)'));
+    if (!given || !sameSecret(given, hookSecret(settings))) throw new HttpError(401, msg('Wrong or missing secret (Settings › Library shows it)'));
     const body = await readJson(ctx.req).catch(() => ({}) as Record<string, unknown>);
     // Chaptarr / Readarr send {eventType, book, author, bookFiles…}: their books are in book libraries
     if (typeof body.eventType === 'string' || basicPass !== null || !library.comicLibraries().length) {
@@ -1001,71 +977,6 @@ export function createApp(opts: AppOptions) {
 
   // ------------------------------------------------------------------ the library
 
-  /** Series this user may see, with or without chapters. */
-  function visibleSeries(user: User): Series[] {
-    const all = library.allSeries();
-    return hides(user) ? all.filter((s) => !s.adult) : all;
-  }
-
-  function seriesOr404(user: User, id: number): Series {
-    const s = library.seriesById(id);
-    if (!s || (s.adult && hides(user))) throw new HttpError(404, msg('Series not found'));
-    return s;
-  }
-
-  function sendBytes(ctx: Ctx, data: Buffer, type: string, cache: string, etag?: string): typeof HANDLED {
-    if (etag && ctx.req.headers['if-none-match'] === etag) {
-      ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
-      ctx.res.end();
-      return HANDLED;
-    }
-    ctx.res.writeHead(200, { 'Content-Type': type, 'Content-Length': data.length, 'Cache-Control': cache, ...(etag ? { ETag: etag } : {}) });
-    ctx.res.end(ctx.req.method === 'HEAD' ? undefined : data);
-    return HANDLED;
-  }
-
-  /** Sends a picture file from the disk (a smaller copy, shrink.ts); null when it went away meanwhile. */
-  async function sendFile(ctx: Ctx, path: string, type: string, cache: string, etag: string): Promise<typeof HANDLED | null> {
-    if (ctx.req.headers['if-none-match'] === etag) {
-      ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
-      ctx.res.end();
-      return HANDLED;
-    }
-    const file = await openFile(path);
-    if (!file) return null;
-    ctx.res.writeHead(200, { 'Content-Type': type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
-    pipeFile(ctx.res, file);
-    return HANDLED;
-  }
-
-  /** `?size=m` or `?size=s` on a picture: the smaller copy its site keeps (artwork.ts), for lists and rows. */
-  function sizeOf(ctx: Ctx): PictureSize | null {
-    const size = ctx.url.searchParams.get('size');
-    return size === 'm' || size === 's' ? size : null;
-  }
-
-  /**
-   * Sends a kept picture (artwork.ts) from the disk. A kept picture never changes (a new address is a new
-   * file under a new `?v=`), so the apps keep it for a year and never ask again.
-   */
-  async function sendKept(ctx: Ctx, kept: Kept): Promise<typeof HANDLED> {
-    const cache = 'private, max-age=31536000, immutable';
-    const etag = `"${kept.key.replace(/[^\w.-]/g, '_')}"`;
-    if (ctx.req.headers['if-none-match'] === etag) {
-      ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
-      ctx.res.end();
-      return HANDLED;
-    }
-    const file = await openFile(kept.path);
-    if (!file) {
-      metadata.art.forget(kept); // the file was taken away: fetched again the next time
-      throw new HttpError(404, msg('No such picture'));
-    }
-    ctx.res.writeHead(200, { 'Content-Type': kept.type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
-    pipeFile(ctx.res, file);
-    return HANDLED;
-  }
-
   router.get('/api/library', 'user', async (ctx) => {
     const scope = ctx.url.searchParams.get('scope') ?? 'server';
     if (scope !== 'server' && scope !== 'mine') throw new HttpError(400, 'scope is server or mine');
@@ -1087,15 +998,6 @@ export function createApp(opts: AppOptions) {
   /** A series' tag names (1.8.0, for the Library's tag filter); 18+ tags not for those who hide 18+. */
   function tagNames(seriesId: number, hide: boolean): string[] {
     return (metadata.data(seriesId)?.tags ?? []).filter((t) => !(hide && t.adult)).map((t) => t.name);
-  }
-
-  /** May this user see this series? */
-  function seesSeries(user: User): (id: number) => boolean {
-    const hide = hides(user);
-    return (id) => {
-      const s = library.seriesById(id);
-      return !!s && !(hide && s.adult);
-    };
   }
 
   /**

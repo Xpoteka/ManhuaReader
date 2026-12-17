@@ -26,6 +26,7 @@ ENV NODE_ENV=production \
     MANHUASCRAPER_API_KEY=""
 COPY package.json ./
 COPY server/*.ts server/package.json ./server/
+COPY server/routes/*.ts ./server/routes/
 COPY --from=build /app/node_modules/wasm-vips ./node_modules/wasm-vips
 # every language's texts (1.24.0), shared with the apps
 COPY locales/*.json ./locales/
