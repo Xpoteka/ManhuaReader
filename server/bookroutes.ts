@@ -347,7 +347,11 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const old = db.prepare('SELECT completed, completed_at FROM book_progress WHERE user_id = ? AND book_id = ?').get(ctx.user.id, id) as
       { completed: number; completed_at: string | null } | undefined;
     const completed = bool(body.completed, 'completed') ?? (old ? !!old.completed : false);
-    const now = nowIso();
+    // "Continue" lists the last touched first: two saves in the same millisecond must still keep their order,
+    // so each save is at least a millisecond after the reader's latest one.
+    const latest = (db.prepare('SELECT MAX(updated_at) AS at FROM book_progress WHERE user_id = ?').get(ctx.user.id) as { at: string | null }).at;
+    let now = nowIso();
+    if (latest && now <= latest) now = new Date(Date.parse(latest) + 1).toISOString();
     const completedAt = completed ? (old?.completed ? (old.completed_at ?? now) : now) : null;
     db.prepare(
       `INSERT INTO book_progress (user_id, book_id, position, fraction, completed, updated_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)

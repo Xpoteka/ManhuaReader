@@ -1,6 +1,6 @@
 {
   "name": "manhuareader",
-  "version": "1.33.1",
+  "version": "1.34.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/dom-webview": "~58.0.2",
@@ -76,7 +76,7 @@
     "test": "vitest run --project unit",
     "test:watch": "vitest --project unit",
     "test:coverage": "vitest run --project unit --coverage",
-    "test:server": "node --disable-warning=ExperimentalWarning --test server/test/*.test.ts",
+    "test:server": "node --disable-warning=ExperimentalWarning scripts/test-server.mts",
     "server": "node --disable-warning=ExperimentalWarning server/main.ts",
     "e2e": "playwright test",
     "i18n": "node --disable-warning=ExperimentalWarning scripts/i18n.mts",

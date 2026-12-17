@@ -5,7 +5,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { after, afterEach, describe, test } from 'node:test';
+import { after, afterEach, describe, mock, test } from 'node:test';
 
 import { parseAbsJson, parseOpf, readEpub, readPdf } from '../ebook.ts';
 import { probeAudio } from '../media.ts';
@@ -206,6 +206,31 @@ describe('book library', () => {
     assert.match(dl.headers.get('content-disposition') ?? '', /attachment; filename\*=UTF-8''Carl/);
     await dl.arrayBuffer();
     assert.equal((await fetch(`${r.url}/api/books/${doom.id}/files/9?token=${reader}`)).status, 404);
+  });
+
+  test('saves in the same millisecond keep their order on the continue row', async () => {
+    r = await readerServer({ lib: null, books: makeBookLibrary() });
+    const { reader } = await twoUsers(r);
+    const list = (await r.call('GET', '/api/books', { token: reader })).body as any[];
+    const book = list.find((b) => b.kind === 'ebook' && b.title === 'A Parade of Horribles');
+    const audio = list.find((b) => b.kind === 'audiobook' && b.title === 'A Parade of Horribles');
+    mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-01T00:00:00.000Z') });
+    try {
+      for (const [first, second] of [
+        [book, audio],
+        [audio, book],
+      ]) {
+        await r.call('PUT', `/api/books/${first.id}/progress`, { token: reader, body: { fraction: 0.1 } });
+        await r.call('PUT', `/api/books/${second.id}/progress`, { token: reader, body: { fraction: 0.2 } });
+        const cont = (await r.call('GET', '/api/books/continue', { token: reader })).body as any[];
+        assert.deepEqual(
+          cont.map((b) => b.id),
+          [second.id, first.id],
+        );
+      }
+    } finally {
+      mock.timers.reset();
+    }
   });
 
   test('each account has its own place, shelf and finished books', async () => {
