@@ -1818,5 +1818,12 @@
   "Your account: user name, role, whether you may see 18+ and whether you show it. Your password is kept only as a salted hash, never the password itself.": "Tu cuenta: nombre de usuario, rol, si puedes ver 18+ y si lo muestras. Tu contraseña solo se guarda como un hash con sal, nunca la contraseña en sí.",
   "Your reading: where you are in each chapter and book, your library, your statuses and ratings, the language you chose, and what you did with Discover’s picks, so it can pick better ones for you.": "Tus lecturas: dónde vas en cada capítulo y libro, tu biblioteca, tus estados y valoraciones, el idioma que elegiste y lo que hiciste con las sugerencias de Descubrir, para sugerirte mejores.",
   "Your sign-in (in the device’s secure storage in the Android and iOS apps), your settings, the chapters you saved to read offline, and progress made offline until it is sent.": "Tu sesión (en el almacenamiento seguro del dispositivo en las apps de Android e iOS), tus ajustes, los capítulos guardados para leer sin conexión y el progreso hecho sin conexión hasta que se envía.",
-  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Tus sesiones: el nombre de cada dispositivo, su dirección de internet (IP) y cuándo se usó por última vez, hasta que cierres su sesión o termine al cabo de un año."
+  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Tus sesiones: el nombre de cada dispositivo, su dirección de internet (IP) y cuándo se usó por última vez, hasta que cierres su sesión o termine al cabo de un año.",
+  "Smart downloads": "Descargas inteligentes",
+  "Series to save": "Series que guardar",
+  "Save every unread chapter of the series you read last, on Wi-Fi.": "Guarda cada capítulo sin leer de las series que leíste por última vez, con wifi.",
+  "On Wi-Fi, every unread chapter of the {n} series you read last is saved.": {
+    "one": "Con wifi, se guarda cada capítulo sin leer de la {n} serie que leíste por última vez.",
+    "other": "Con wifi, se guarda cada capítulo sin leer de las {n} series que leíste por última vez."
+  }
 }

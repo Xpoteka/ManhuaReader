@@ -1818,5 +1818,12 @@
   "Your account: user name, role, whether you may see 18+ and whether you show it. Your password is kept only as a salted hash, never the password itself.": "Votre compte : nom d’utilisateur, rôle, si vous pouvez voir le 18+ et si vous l’affichez. Votre mot de passe n’est conservé que sous forme de hachage salé, jamais le mot de passe lui-même.",
   "Your reading: where you are in each chapter and book, your library, your statuses and ratings, the language you chose, and what you did with Discover’s picks, so it can pick better ones for you.": "Vos lectures : où vous en êtes dans chaque chapitre et livre, votre bibliothèque, vos statuts et notes, la langue choisie, et ce que vous avez fait des suggestions de Découvrir, pour vous en proposer de meilleures.",
   "Your sign-in (in the device’s secure storage in the Android and iOS apps), your settings, the chapters you saved to read offline, and progress made offline until it is sent.": "Votre connexion (dans le stockage sécurisé de l’appareil dans les apps Android et iOS), vos réglages, les chapitres enregistrés pour lire hors ligne et la progression faite hors ligne jusqu’à son envoi.",
-  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Vos connexions : le nom de chaque appareil, son adresse internet (IP) et sa dernière utilisation, jusqu’à ce que vous le déconnectiez ou qu’elle prenne fin au bout d’un an."
+  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Vos connexions : le nom de chaque appareil, son adresse internet (IP) et sa dernière utilisation, jusqu’à ce que vous le déconnectiez ou qu’elle prenne fin au bout d’un an.",
+  "Smart downloads": "Téléchargements intelligents",
+  "Series to save": "Séries à enregistrer",
+  "Save every unread chapter of the series you read last, on Wi-Fi.": "Enregistre chaque chapitre non lu des séries que vous avez lues en dernier, en Wi-Fi.",
+  "On Wi-Fi, every unread chapter of the {n} series you read last is saved.": {
+    "one": "En Wi-Fi, chaque chapitre non lu de la {n} série que vous avez lue en dernier est enregistré.",
+    "other": "En Wi-Fi, chaque chapitre non lu des {n} séries que vous avez lues en dernier est enregistré."
+  }
 }

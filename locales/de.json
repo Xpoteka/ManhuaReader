@@ -1818,5 +1818,12 @@
   "Your account: user name, role, whether you may see 18+ and whether you show it. Your password is kept only as a salted hash, never the password itself.": "Dein Konto: Benutzername, Rolle, ob du 18+ sehen darfst und ob du es zeigst. Dein Passwort wird nur als gesalzener Hash gespeichert, nie das Passwort selbst.",
   "Your reading: where you are in each chapter and book, your library, your statuses and ratings, the language you chose, and what you did with Discover’s picks, so it can pick better ones for you.": "Dein Lesen: wo du in jedem Kapitel und Buch bist, deine Bibliothek, deine Status und Bewertungen, die gewählte Sprache und was du mit den Vorschlägen unter Entdecken gemacht hast, damit es dir bessere vorschlagen kann.",
   "Your sign-in (in the device’s secure storage in the Android and iOS apps), your settings, the chapters you saved to read offline, and progress made offline until it is sent.": "Deine Anmeldung (in den Android- und iOS-Apps im sicheren Speicher des Geräts), deine Einstellungen, die offline gespeicherten Kapitel und offline gemachter Fortschritt, bis er gesendet ist.",
-  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Deine Anmeldungen: der Name jedes Geräts, seine Internetadresse (IP) und wann es zuletzt benutzt wurde, bis du es abmeldest oder es nach einem Jahr endet."
+  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Deine Anmeldungen: der Name jedes Geräts, seine Internetadresse (IP) und wann es zuletzt benutzt wurde, bis du es abmeldest oder es nach einem Jahr endet.",
+  "Smart downloads": "Intelligente Downloads",
+  "Series to save": "Zu speichernde Serien",
+  "Save every unread chapter of the series you read last, on Wi-Fi.": "Speichert jedes ungelesene Kapitel der Serien, die du zuletzt gelesen hast, im WLAN.",
+  "On Wi-Fi, every unread chapter of the {n} series you read last is saved.": {
+    "one": "Im WLAN wird jedes ungelesene Kapitel der {n} Serie gespeichert, die du zuletzt gelesen hast.",
+    "other": "Im WLAN wird jedes ungelesene Kapitel der {n} Serien gespeichert, die du zuletzt gelesen hast."
+  }
 }

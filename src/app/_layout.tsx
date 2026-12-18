@@ -17,6 +17,7 @@ import { ToastProvider } from '@/domains/shell/components/Toast';
 import { setPictureQuality, startConnection } from '@/shared/lib/connection';
 import { DownloadsProvider } from '@/domains/reader/hooks/downloads';
 import { KeepOnDeviceWatcher } from '@/domains/reader/services/keep';
+import { SmartDownloadsWatcher } from '@/domains/reader/services/smart';
 import { LanguageProvider, useAccountLanguage, useLanguage, useReturnAfterLanguage } from '@/shared/i18n/language';
 import { MeProvider } from '@/shared/session/me';
 import { startPictureCache } from '@/domains/reader/services/pictureCache';
@@ -150,6 +151,7 @@ export default function RootLayout() {
                     <DeviceSheetProvider>
                       <ToastProvider>
                         <KeepOnDeviceWatcher />
+                        <SmartDownloadsWatcher />
                         <Navigation />
                       </ToastProvider>
                     </DeviceSheetProvider>
