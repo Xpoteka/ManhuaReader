@@ -593,8 +593,8 @@ export class Client {
   }
 
   /** ManhuaScraper's release calendar, linked to the series here; `scope` mine: only my library (1.1.0). */
-  calendar(start?: string, end?: string, scope: Scope = 'server'): Promise<ReleaseCalendar> {
-    const q = [start ? `start=${start}` : '', end ? `end=${end}` : '', scope === 'mine' ? 'scope=mine' : ''].filter(Boolean).join('&');
+  calendar(start?: string, end?: string, scope: Scope = 'server', fresh = false): Promise<ReleaseCalendar> {
+    const q = [start ? `start=${start}` : '', end ? `end=${end}` : '', scope === 'mine' ? 'scope=mine' : '', fresh ? 'fresh=1' : ''].filter(Boolean).join('&');
     return this.request(`/api/calendar${q ? `?${q}` : ''}`);
   }
 
@@ -699,10 +699,11 @@ export class Client {
     return this.request(`/api/books/arrived?tz=${tz}&after=${after}${before ? `&before=${before}` : ''}`);
   }
 
-  upcomingBooks(start?: string, end?: string): Promise<{ connected: boolean; items: UpcomingBook[]; error?: string }> {
+  upcomingBooks(start?: string, end?: string, fresh = false): Promise<{ connected: boolean; items: UpcomingBook[]; error?: string }> {
     const q = new URLSearchParams();
     if (start) q.set('start', start);
     if (end) q.set('end', end);
+    if (fresh) q.set('fresh', '1');
     return this.request(`/api/books/upcoming${q.size ? `?${q}` : ''}`);
   }
 

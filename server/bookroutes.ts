@@ -10,7 +10,7 @@ import { alignText, readEpubText, type TextSection } from './booktext.ts';
 import type { Chaptarr } from './chaptarr.ts';
 import { type Db, nowIso } from './db.ts';
 import { ebookType } from './ebook.ts';
-import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, type Router } from './http.ts';
+import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, revalidate, type Router } from './http.ts';
 import { imageType } from './images.ts';
 import { audioType, readBytes } from './media.ts';
 import { readEntry, withZip } from './zip.ts';
@@ -205,6 +205,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
       if (d >= before || d < after) continue;
       out.set(d, [...(out.get(d) ?? []), bookCard(b, progress, shelf)]);
     }
+    revalidate(ctx.res);
     return [...out.entries()]
       .sort((a, b) => b[0].localeCompare(a[0]))
       .map(([d, items]) => ({ day: d, items: items.sort((x, y) => y.added_at.localeCompare(x.added_at)) }));
@@ -216,9 +217,12 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const start = ctx.url.searchParams.get('start') ?? today.toISOString().slice(0, 10);
     const end = ctx.url.searchParams.get('end') ?? new Date(today.getTime() + 120 * 86_400_000).toISOString().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) throw new HttpError(400, 'start and end are dates (YYYY-MM-DD)');
+    const fresh = ctx.url.searchParams.get('fresh') === '1';
     try {
       const hide = hides(ctx.user);
-      return { connected: true, items: (await chaptarr.upcoming(start, end)).filter((b) => !(hide && b.adult)) };
+      const items = (await chaptarr.upcoming(start, end, fresh)).filter((b) => !(hide && b.adult));
+      revalidate(ctx.res);
+      return { connected: true, items };
     } catch (e) {
       return { connected: true, items: [], error: (e as Error).message };
     }

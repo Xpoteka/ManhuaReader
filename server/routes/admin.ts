@@ -190,6 +190,7 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
     const ckey = str(body.chaptarr_api_key, 'chaptarr_api_key', { optional: true });
     if (ckey !== undefined && ckey.trim()) settings.set('chaptarr_api_key', ckey.trim());
     if (curl !== undefined && !curl.trim()) settings.set('chaptarr_api_key', null);
+    if (curl !== undefined || ckey !== undefined) chaptarr.forget();
     if ((curl !== undefined && curl.trim()) || (ckey !== undefined && ckey.trim())) void chaptarr.sync();
     const pub = str(body.public_url, 'public_url', { optional: true });
     if (pub !== undefined) settings.set('public_url', pub.trim() ? publicUrlSetting(pub) : null);
@@ -218,6 +219,7 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
   });
 
   router.post('/api/settings/chaptarr/test', 'admin', async () => {
+    chaptarr.forget();
     const info = await chaptarr.test();
     void chaptarr.sync();
     return { ok: true, app: info.app, version: info.version };

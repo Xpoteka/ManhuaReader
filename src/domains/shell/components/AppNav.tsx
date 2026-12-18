@@ -21,12 +21,14 @@ import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, w
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Update } from '@/domains/calendar/model/types';
+import { warmCalendar } from '@/domains/calendar/services/warm';
 import { cached, isFresh, load as loadOnce } from '@/shared/api/cache';
 import { type NavMode, useNavMode } from '@/shared/lib/screen';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { libraryHref } from '@/domains/library/model/links';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSearchBarOpen } from '@/domains/library/hooks/searchBar';
+import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 
@@ -119,10 +121,18 @@ export function Avatar({ name, size = 32 }: { name: string | null | undefined; s
 }
 
 export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTabBarProps & { mode: NavMode }) {
-  const { account } = useSession();
+  const { account, client } = useSession();
+  const { me } = useMe();
   const { prefs, update } = usePrefs();
   const current = state.routes[state.index]?.name;
   const fresh = useNewCount(current);
+  // Quietly warm the Calendar's data after landing on another tab so opening Calendar renders straight from cache.
+  useEffect(() => {
+    if (!client || !me || current === 'calendar') return;
+    const timer = setTimeout(() => warmCalendar(client, me), 600);
+    return () => clearTimeout(timer);
+  }, [client, me, current]);
+  const warmCalendarNow = () => warmCalendar(client, me, { pictures: true });
   const searching = useSearchBarOpen();
   // hold a place to show or hide 18+ (a press still just goes there)
   const adult = useAdultSwitch();
@@ -189,6 +199,8 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
           aria-selected={active}
           accessibilityLabel={i.label}
           onPress={() => press(i.name)}
+          onPressIn={i.name === 'calendar' ? warmCalendarNow : undefined}
+          onHoverIn={i.name === 'calendar' ? warmCalendarNow : undefined}
           onLongPress={hold}
           delayLongPress={HOLD_MS}
           className={cn(
@@ -368,6 +380,8 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
                   aria-selected={active}
                   accessibilityLabel={i.label}
                   onPress={() => press(i.name)}
+                  onPressIn={i.name === 'calendar' ? warmCalendarNow : undefined}
+                  onHoverIn={i.name === 'calendar' ? warmCalendarNow : undefined}
                   onLongPress={hold}
                   delayLongPress={HOLD_MS}
                   className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>

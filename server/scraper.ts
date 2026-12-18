@@ -68,14 +68,28 @@ export type ScraperFound = {
 export const INDEXER_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
 
 type Cached<T> = { at: number; value: Promise<T> };
+type CalendarEntryCache = { data: unknown; at: number; pending?: Promise<unknown> };
+
+const DAY_MS = 86_400_000;
+const CALENDAR_CACHE_MAX = 16;
 
 export class Scraper {
   config: () => ScraperConfig;
+  /** How long a cached calendar answers without a background refresh (ms). */
+  calendarFreshMs = 120_000;
+  /** How long a stale cached calendar still answers immediately while refreshing in the background (ms). */
+  calendarStaleMs = 900_000;
   private seriesCache = new Map<number, Cached<ScraperSeries | null>>();
   private indexerCache: Cached<ScraperIndexer[]> | null = null;
+  private calendarCache = new Map<string, CalendarEntryCache>();
 
   constructor(config: () => ScraperConfig) {
     this.config = config;
+  }
+
+  /** Standard date range the apps ask for (2 days back, 36 days ahead, UTC). */
+  static calendarWindow(now = Date.now()): [string, string] {
+    return [new Date(now - 2 * DAY_MS).toISOString().slice(0, 10), new Date(now + 36 * DAY_MS).toISOString().slice(0, 10)];
   }
 
   get configured(): boolean {
@@ -86,6 +100,7 @@ export class Scraper {
   forget(): void {
     this.seriesCache.clear();
     this.indexerCache = null;
+    this.calendarCache.clear();
   }
 
   private async fetch(path: string, init: { method?: string; body?: unknown; timeout?: number } = {}): Promise<Response> {
@@ -204,9 +219,13 @@ export class Scraper {
       method: 'POST',
       body: { indexer, indexer_id: indexerId, monitor: 'all' },
     });
-    if (status === 201 && typeof (body as { id?: number }).id === 'number') return { id: (body as { id: number }).id, existed: false };
+    if (status === 201 && typeof (body as { id?: number }).id === 'number') {
+      this.calendarCache.clear();
+      return { id: (body as { id: number }).id, existed: false };
+    }
     const detail = (body as { detail?: unknown })?.detail;
     if (status === 409 && detail && typeof detail === 'object' && typeof (detail as { series_id?: number }).series_id === 'number') {
+      this.calendarCache.clear();
       return { id: (detail as { series_id: number }).series_id, existed: true };
     }
     const msg = typeof detail === 'string' ? detail : ((detail as { message?: string })?.message ?? `ManhuaScraper answered ${status}`);
@@ -249,10 +268,60 @@ export class Scraper {
     return value;
   }
 
-  /** ManhuaScraper's release calendar between two dates. */
-  async calendar(start: string, end: string): Promise<unknown> {
-    const { status, body } = await this.json(`/api/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
-    if (status !== 200) throw new HttpError(502, msg('ManhuaScraper answered {status}', { status }));
-    return body;
+  /**
+   * ManhuaScraper's release calendar between two dates. Kept in memory with stale-while-revalidate so
+   * opening the Calendar answers immediately instead of waiting on ManhuaScraper; `fresh` forces a live fetch.
+   */
+  calendar(start: string, end: string, fresh = false): Promise<unknown> {
+    const key = `${start}:${end}`;
+    const load = (): Promise<unknown> => {
+      const existing = this.calendarCache.get(key);
+      if (existing?.pending) return existing.pending;
+      const pending = (async () => {
+        const { status, body } = await this.json(`/api/calendar?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`);
+        if (status !== 200) throw new HttpError(502, msg('ManhuaScraper answered {status}', { status }));
+        return body;
+      })();
+      const entry: CalendarEntryCache = existing ? { ...existing, pending } : { data: undefined, at: 0, pending };
+      this.calendarCache.delete(key);
+      this.calendarCache.set(key, entry);
+      while (this.calendarCache.size > CALENDAR_CACHE_MAX) {
+        const oldest = this.calendarCache.keys().next().value as string;
+        if (oldest === key) break;
+        this.calendarCache.delete(oldest);
+      }
+      pending.then(
+        (data) => {
+          if (this.calendarCache.get(key) === entry) this.calendarCache.set(key, { data, at: Date.now() });
+        },
+        () => {
+          if (this.calendarCache.get(key) === entry) {
+            if (entry.at > 0) this.calendarCache.set(key, { data: entry.data, at: entry.at });
+            else this.calendarCache.delete(key);
+          }
+        },
+      );
+      return pending;
+    };
+    const hit = this.calendarCache.get(key);
+    if (!fresh && hit && hit.at > 0) {
+      const age = Date.now() - hit.at;
+      if (age < this.calendarFreshMs) return Promise.resolve(hit.data);
+      if (age < this.calendarStaleMs) {
+        void load().catch(() => {});
+        return Promise.resolve(hit.data);
+      }
+    }
+    return load();
+  }
+
+  /** Keeps the standard calendar window warm in the background, failing soft. */
+  warmCalendar(now = Date.now(), fresh = false): Promise<void> {
+    if (!this.configured) return Promise.resolve();
+    const [start, end] = Scraper.calendarWindow(now);
+    return this.calendar(start, end, fresh).then(
+      () => undefined,
+      () => undefined,
+    );
   }
 }
