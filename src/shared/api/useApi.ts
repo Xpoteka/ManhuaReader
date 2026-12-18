@@ -15,7 +15,7 @@ const DEFAULT_STALE_MS = 15_000;
  * 1.11.0: what a key loaded is shared by every screen that asks for that key (cache.ts), so a screen opens
  * on it straight away, and an answer equal to the last one keeps the same objects: nothing draws again.
  */
-export function useApi<T>(key: string, load: (client: Client) => Promise<T>, staleMs = DEFAULT_STALE_MS) {
+export function useApi<T>(key: string, load: (client: Client, pull: boolean) => Promise<T>, staleMs = DEFAULT_STALE_MS) {
   const { client, handleError } = useSession();
   const [held, setHeld] = useState<{ key: string; data: T } | null>(() => {
     const c = cached<T>(client, key);
@@ -45,7 +45,7 @@ export function useApi<T>(key: string, load: (client: Client) => Promise<T>, sta
       const mine = ++seq.current;
       if (pull) setRefreshing(true);
       try {
-        const result = await loadOnce(client, key, () => load(client));
+        const result = await loadOnce(client, key, () => load(client, pull));
         if (mine === seq.current) {
           setHeld((h) => (h && h.key === key && h.data === result ? h : { key, data: result }));
           setError(null);

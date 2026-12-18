@@ -451,6 +451,27 @@ describe('reading progress and my library', () => {
     assert.equal(page.before, null);
     assert.equal((await get('before=2026-12-10&days=1&tz=0')).days[0].day, '2026-12-03');
     assert.equal((await r.call('GET', '/api/releases?before=yesterday', { token: reader })).status, 400);
+
+    // releases uses the lib_chapters_added index rather than scanning every chapter
+    const plan = db
+      .prepare(
+        `EXPLAIN QUERY PLAN SELECT c.added_at FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+         WHERE c.gone_at IS NULL AND s.gone_at IS NULL AND c.added_at < ? ORDER BY c.added_at DESC LIMIT 1`,
+      )
+      .all('2026-12-10T00:00:00.000Z') as { detail: string }[];
+    assert.ok(
+      plan.some((p) => p.detail.includes('lib_chapters_added')),
+      `expected lib_chapters_added index in plan: ${JSON.stringify(plan)}`,
+    );
+
+    // ETag revalidation returns 304 when unchanged
+    const firstRes = await r.call('GET', '/api/releases?before=2026-12-10&days=14&tz=0', { token: reader });
+    const etag = firstRes.headers.get('etag');
+    assert.ok(etag);
+    const cachedRes = await fetch(`${r.url}/api/releases?before=2026-12-10&days=14&tz=0`, {
+      headers: { Authorization: `Bearer ${reader}`, 'If-None-Match': etag! },
+    });
+    assert.equal(cachedRes.status, 304);
   });
 });
 

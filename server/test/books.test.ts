@@ -454,6 +454,54 @@ describe('Chaptarr (optional)', () => {
     assert.equal((await r.call('GET', '/api/me', { token: reader })).body.chaptarr, true);
   });
 
+  test('caches upcoming books (coalesced, SWR, fresh=1, warm, forget, 304)', async () => {
+    fake ??= await fakeChaptarr();
+    fake.calls.length = 0;
+    r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+    const { reader } = await twoUsers(r);
+    const calCalls = () => fake.calls.filter((c) => c.startsWith('/api/v1/calendar')).length;
+    assert.equal(calCalls(), 0);
+
+    // Concurrent requests coalesce into one Chaptarr call
+    const [a, b] = await Promise.all([
+      r.call('GET', '/api/books/upcoming?start=2027-01-01&end=2027-06-01', { token: reader }),
+      r.call('GET', '/api/books/upcoming?start=2027-01-01&end=2027-06-01', { token: reader }),
+    ]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    assert.equal(calCalls(), 1);
+
+    // Cached hit + ETag 304
+    const etag = a.headers.get('etag');
+    assert.ok(etag);
+    const notMod = await fetch(`${r.url}/api/books/upcoming?start=2027-01-01&end=2027-06-01`, {
+      headers: { Authorization: `Bearer ${reader}`, 'If-None-Match': etag! },
+    });
+    assert.equal(notMod.status, 304);
+    assert.equal(calCalls(), 1);
+
+    // fresh=1 bypasses cache
+    await r.call('GET', '/api/books/upcoming?start=2027-01-01&end=2027-06-01&fresh=1', { token: reader });
+    assert.equal(calCalls(), 2);
+
+    // SWR refreshes in background while returning immediately
+    r.app.chaptarr.upcomingFreshMs = 0;
+    const swr = await r.call('GET', '/api/books/upcoming?start=2027-01-01&end=2027-06-01', { token: reader });
+    assert.equal(swr.status, 200);
+    await new Promise((ok) => setTimeout(ok, 40));
+    assert.equal(calCalls(), 3);
+
+    // forget() clears cache; warmUpcoming() pre-warms the standard window
+    r.app.chaptarr.upcomingFreshMs = 300_000;
+    r.app.chaptarr.forget();
+    const now = Date.UTC(2026, 11, 18);
+    await r.app.chaptarr.warmUpcoming(now);
+    assert.equal(calCalls(), 4);
+    const warmed = await r.call('GET', '/api/books/upcoming?start=2026-12-16&end=2027-04-17', { token: reader });
+    assert.equal(warmed.status, 200);
+    assert.equal(calCalls(), 4);
+  });
+
   test('fails soft: a wrong key or no Chaptarr changes nothing', async () => {
     fake ??= await fakeChaptarr();
     r = await readerServer({ lib: null, books: makeBookLibrary() });

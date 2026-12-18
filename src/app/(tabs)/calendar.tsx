@@ -22,7 +22,7 @@ import { Icon } from '@/shared/ui/atoms/icon';
 import { Loader } from '@/shared/ui/atoms/loader';
 import { UnreadDot } from '@/shared/ui/atoms/stamp';
 import { Text } from '@/shared/ui/atoms/text';
-import type { ReleaseCalendar, ReleaseDay, ReleasePage } from '@/domains/calendar/model/types';
+import type { ReleaseDay, ReleasePage } from '@/domains/calendar/model/types';
 import { formatLabel, names } from '@/domains/books/model/books';
 import {
   type AgendaBooks,
@@ -34,6 +34,16 @@ import {
   lateLine,
   timeline,
 } from '@/domains/calendar/model/calendar';
+import {
+  type AgendaExtras,
+  type AgendaLocal,
+  agendaExtrasKey,
+  agendaLocalKey,
+  CALENDAR_FRESH_MS,
+  calendarFlags,
+  fetchAgendaExtras,
+  fetchAgendaLocal,
+} from '@/domains/calendar/services/warm';
 import { dayLabel } from '@/shared/lib/dates';
 import { WIDE_SCREEN } from '@/shared/lib/screen';
 import { useMe } from '@/shared/session/me';
@@ -42,8 +52,6 @@ import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
 
-const DAY = 86_400_000;
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 /** Scrolled this close to the top, the days before load. */
 const NEAR_TOP = 400;
 
@@ -88,41 +96,38 @@ function pieces(sections: AgendaSection[]): Item[] {
   return out;
 }
 
+const NO_EXTRAS: AgendaExtras = { cal: null, upcoming: [] };
+const keyOf = (it: Item) => it.key;
+
 export default function Calendar() {
   const { width, height } = useWindowDimensions();
   const wide = width >= WIDE_SCREEN;
   const barSpace = useTabBarSpace();
   const { client, handleError } = useSession();
   const { me, adultKey } = useMe();
-  const connected = !!me?.scraper;
-  const hasBooks = !!(me?.books && me.books.ebooks + me.books.audiobooks > 0);
-  const chaptarr = !!me?.chaptarr;
-  const key = `agenda-${adultKey}-${connected}-${hasBooks}-${chaptarr}`;
+  const { connected, hasBooks, chaptarr } = calendarFlags(me);
+  const localKey = agendaLocalKey(adultKey, hasBooks);
+  const extrasKey = agendaExtrasKey(adultKey, connected, chaptarr);
 
-  const { data, error, loading, refreshing, reload } = useApi(key, async (c) => {
-    const now = Date.now();
-    const [first, cal, arrived, upcoming] = await Promise.all([
-      c.releases(undefined, 14),
-      // the release calendar is an extra: the agenda goes on without it
-      connected ? c.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY))).catch(() => null) : Promise.resolve(null),
-      // books (1.6.0): what came in the last months, and what Chaptarr expects; extras too
-      hasBooks ? c.arrivedBooks(isoDay(new Date(now - 120 * DAY))).catch(() => []) : Promise.resolve([]),
-      chaptarr
-        ? c
-            .upcomingBooks(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 120 * DAY)))
-            .then((r) => r.items)
-            .catch(() => [])
-        : Promise.resolve([]),
-    ]);
-    return { first, cal: cal as ReleaseCalendar | null, books: { arrived, upcoming } as AgendaBooks };
-  });
+  // Local arrivals (fast SQLite / in-memory) load independently from ManhuaScraper and Chaptarr so slow
+  // or offline external services never block opening the calendar, and warming shares the same keys.
+  const local = useApi<AgendaLocal>(localKey, (c) => fetchAgendaLocal(c, hasBooks), CALENDAR_FRESH_MS);
+  const extras = useApi<AgendaExtras>(
+    extrasKey,
+    (c, pull) => (connected || chaptarr ? fetchAgendaExtras(c, connected, chaptarr, pull) : Promise.resolve(NO_EXTRAS)),
+    CALENDAR_FRESH_MS,
+  );
+  const { reload: reloadLocal } = local;
+  const { reload: reloadExtras } = extras;
+  const refreshing = local.refreshing || extras.refreshing;
+  const reload = useCallback((pull = false) => Promise.all([reloadLocal(pull), reloadExtras(pull)]), [reloadLocal, reloadExtras]);
 
-  // the days before the first page, loaded while scrolling up; they belong to `key`
-  const [olderOf, setOlderOf] = useState<{ key: string; pages: ReleasePage[] }>({ key, pages: [] });
-  const older = useMemo(() => (olderOf.key === key ? olderOf.pages : []), [olderOf, key]);
+  // the days before the first page, loaded while scrolling up; they belong to `localKey`
+  const [olderOf, setOlderOf] = useState<{ key: string; pages: ReleasePage[] }>({ key: localKey, pages: [] });
+  const older = useMemo(() => (olderOf.key === localKey ? olderOf.pages : []), [olderOf, localKey]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
-  const lastPage = older.length ? older[older.length - 1] : data?.first;
+  const lastPage = older.length ? older[older.length - 1] : local.data?.first;
   const cursor = lastPage?.more ? lastPage.before : null;
 
   const scroller = useRef<FlatList<Item>>(null);
@@ -130,13 +135,17 @@ export default function Calendar() {
   const keep = useRef<{ y: number; height: number } | null>(null); // where we were before older days were added above
   const placed = useRef<string | null>(null);
 
-  const days: ReleaseDay[] = useMemo(() => [...(data?.first.days ?? []), ...older.flatMap((p) => p.days)], [data, older]);
+  const days: ReleaseDay[] = useMemo(() => [...(local.data?.first.days ?? []), ...older.flatMap((p) => p.days)], [local.data, older]);
   const sections = useMemo(() => {
     // books that arrived before the oldest manhua day shown wait until those days load
     const oldest = cursor && days.length ? days.map((d) => d.day).sort()[0] : null;
-    const books = data ? { ...data.books, arrived: oldest ? data.books.arrived.filter((d) => d.day >= oldest) : data.books.arrived } : undefined;
-    return timeline(days, data?.cal ?? null, new Date(), books);
-  }, [days, data, cursor]);
+    const arrived = local.data?.arrived ?? [];
+    const books: AgendaBooks = {
+      arrived: oldest ? arrived.filter((d) => d.day >= oldest) : arrived,
+      upcoming: extras.data?.upcoming ?? [],
+    };
+    return timeline(days, extras.data?.cal ?? null, new Date(), books);
+  }, [days, local.data, extras.data, cursor]);
   const items = useMemo(() => pieces(sections), [sections]);
   const offsets = useMemo(() => {
     const o: number[] = [];
@@ -147,7 +156,7 @@ export default function Calendar() {
     }
     return o;
   }, [items]);
-  const todayIndex = items.findIndex((it) => it.type === 'part' && it.first && it.s.when === 'today');
+  const todayIndex = useMemo(() => items.findIndex((it) => it.type === 'part' && it.first && it.s.when === 'today'), [items]);
   const todayY = todayIndex >= 0 ? offsets[todayIndex] : null;
   const getItemLayout = useCallback(
     (_: ArrayLike<Item> | null | undefined, index: number) => ({ length: items[index]?.height ?? 0, offset: offsets[index] ?? 0, index }),
@@ -161,7 +170,7 @@ export default function Calendar() {
     try {
       const page = await client.releases(cursor, 14);
       keep.current = { y: at.current.y, height: at.current.height };
-      setOlderOf({ key, pages: [...older, page] });
+      setOlderOf({ key: localKey, pages: [...older, page] });
     } catch (e) {
       setOlderError(handleError(e));
     } finally {
@@ -171,25 +180,25 @@ export default function Calendar() {
 
   // open on Today, once per load of the page
   useEffect(() => {
-    if (todayY == null || !data || placed.current === key) return;
-    placed.current = key;
+    if (todayY == null || !local.data || placed.current === localKey) return;
+    placed.current = localKey;
     scroller.current?.scrollToOffset({ offset: Math.max(0, todayY - 8), animated: false });
-  }, [todayY, data, key]);
+  }, [todayY, local.data, localKey]);
 
   // not enough days above Today to scroll up to: get more straight away
   useEffect(() => {
-    if (todayY != null && placed.current === key && cursor && !loadingOlder && !olderError && todayY < at.current.viewport) void loadOlder();
+    if (todayY != null && placed.current === localKey && cursor && !loadingOlder && !olderError && todayY < at.current.viewport) void loadOlder();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [todayY, cursor, key]);
+  }, [todayY, cursor, localKey]);
 
-  if (loading && !data) return <Loading label={t('Opening the calendar')} />;
-  if (error && !data) return <ErrorView title={t('The calendar did not load')} message={error} onRetry={() => reload()} />;
+  if (local.loading && !local.data) return <Loading label={t('Opening the calendar')} />;
+  if (local.error && !local.data) return <ErrorView title={t('The calendar did not load')} message={local.error} onRetry={() => void reload()} />;
 
-  const empty = !days.length && sections.length === 1 && !sections[0].rows.length;
+  const empty = !days.length && sections.length === 1 && !sections[0].rows.length && !(extras.loading && (connected || chaptarr));
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     at.current.y = e.nativeEvent.contentOffset.y;
-    if (at.current.y < NEAR_TOP && placed.current === key && cursor) void loadOlder();
+    if (at.current.y < NEAR_TOP && placed.current === localKey && cursor) void loadOlder();
   };
   const onContentSizeChange = (_w: number, h: number) => {
     const was = keep.current;
@@ -231,7 +240,7 @@ export default function Calendar() {
           testID="calendar"
           className="flex-1"
           data={items}
-          keyExtractor={(it) => it.key}
+          keyExtractor={keyOf}
           getItemLayout={getItemLayout}
           initialScrollIndex={todayIndex > 0 ? todayIndex : undefined}
           initialNumToRender={8}

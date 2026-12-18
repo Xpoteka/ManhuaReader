@@ -1,7 +1,7 @@
 /** My library (the shelf and each series' status), and Home's rows: Continue, the week, updates and releases. */
 import type { User } from '../auth.ts';
 import type { Db } from '../db.ts';
-import { HttpError, int, readJson, type Router } from '../http.ts';
+import { HttpError, int, readJson, revalidate, type Router } from '../http.ts';
 import type { Library } from '../library.ts';
 import type { ListSync } from '../listsync.ts';
 import { brief, card, derivedStatus, finishedSince, isShelfStatus, progressMap, setShelfStatus, shelfIds } from '../reading.ts';
@@ -141,6 +141,7 @@ export function shelfRoutes(router: Router, deps: ShelfDeps): void {
       }))
       .filter((d) => d.items.length);
     const oldest = found.days.length ? found.days[found.days.length - 1].day : null;
+    revalidate(ctx.res);
     return { days: out, more: found.more, before: found.more ? oldest : null };
   });
 }

@@ -124,6 +124,11 @@ function namesOf(b: CBook): string[] {
   return (b.narrators ?? []).map((x) => (typeof x === 'string' ? x : (x?.name ?? ''))).filter(Boolean);
 }
 
+const DAY_MS = 86_400_000;
+const UPCOMING_CACHE_MAX = 16;
+
+type UpcomingCache = { data: Upcoming[]; at: number; pending?: Promise<Upcoming[]> };
+
 export class Chaptarr {
   private config: () => ChaptarrConfig;
   private books: Books;
@@ -131,11 +136,16 @@ export class Chaptarr {
   private fetchImpl: typeof fetch;
   /** The last sync: when, how many books matched, and the error if it failed. */
   last: { at: string | null; matched: number; error: string | null } = { at: null, matched: 0, error: null };
+  /** How long cached upcoming books answer without a background refresh (ms). */
+  upcomingFreshMs = 300_000;
+  /** How long stale upcoming books still answer immediately while refreshing in the background (ms). */
+  upcomingStaleMs = 1_800_000;
   private syncing: Promise<void> | null = null;
   /** Upcoming books seen: Chaptarr's id → 18+. Their covers are only passed on for ids seen here. */
   private seen = new Map<number, boolean>();
   /** Covers of upcoming books passed on lately (a calendar asks for the same few again and again). */
   private covers = new Map<number, { data: Buffer | null; at: number }>();
+  private upcomingCache = new Map<string, UpcomingCache>();
 
   constructor(opts: { config: () => ChaptarrConfig; books: Books; dataDir: string; fetchImpl?: typeof fetch }) {
     this.config = opts.config;
@@ -144,9 +154,19 @@ export class Chaptarr {
     this.fetchImpl = opts.fetchImpl ?? fetch;
   }
 
+  /** Standard date range the apps ask for (2 days back, 120 days ahead, UTC). */
+  static upcomingWindow(now = Date.now()): [string, string] {
+    return [new Date(now - 2 * DAY_MS).toISOString().slice(0, 10), new Date(now + 120 * DAY_MS).toISOString().slice(0, 10)];
+  }
+
   get configured(): boolean {
     const c = this.config();
     return !!c.url && !!c.apiKey;
+  }
+
+  forget(): void {
+    this.upcomingCache.clear();
+    this.covers.clear();
   }
 
   private get<T>(path: string, timeoutMs = 20_000): Promise<T> {
@@ -304,32 +324,82 @@ export class Chaptarr {
     }
   }
 
-  /** What Chaptarr expects to come out between two dates (YYYY-MM-DD). */
-  async upcoming(start: string, end: string): Promise<Upcoming[]> {
-    const items = await this.get<CBook[]>(`/api/v1/calendar?start=${start}&end=${end}&unmonitored=false&includeAuthor=true`);
-    return items
-      .filter((b) => b && typeof b.id === 'number' && b.releaseDate)
-      .map((b) => {
-        const s = seriesOf(b);
-        const adult = (b.genres ?? []).some((g) => typeof g === 'string' && ADULT_GENRE.test(g));
-        this.seen.delete(b.id);
-        this.seen.set(b.id, adult);
-        while (this.seen.size > 5_000) this.seen.delete(this.seen.keys().next().value as number);
-        return {
-          id: b.id,
-          title: asString(b.title) ?? 'Untitled',
-          author: b.author?.authorName ?? (b.authorTitle ? b.authorTitle.replace(/^(.*), (.*)$/, '$2 $1') : null),
-          series: s.series ? `${s.series}${s.index !== undefined ? ` #${s.index}` : ''}` : null,
-          kind: b.mediaType === 'audiobook' ? ('audiobook' as const) : ('ebook' as const),
-          release_date: b.releaseDate!,
-          overview: asString(b.overview) ?? null,
-          narrators: namesOf(b),
-          has_file: !!b.hasFiles,
-          cover: b.images?.length ? `/api/chaptarr/covers/${b.id}` : null,
-          adult,
-        };
-      })
-      .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.title.localeCompare(b.title));
+  /**
+   * What Chaptarr expects to come out between two dates (YYYY-MM-DD). Kept in memory with
+   * stale-while-revalidate so opening the Calendar answers immediately; `fresh` forces a live fetch.
+   */
+  upcoming(start: string, end: string, fresh = false): Promise<Upcoming[]> {
+    const key = `${start}:${end}`;
+    const load = (): Promise<Upcoming[]> => {
+      const existing = this.upcomingCache.get(key);
+      if (existing?.pending) return existing.pending;
+      const pending = (async () => {
+        const items = await this.get<CBook[]>(`/api/v1/calendar?start=${start}&end=${end}&unmonitored=false&includeAuthor=true`);
+        return items
+          .filter((b) => b && typeof b.id === 'number' && b.releaseDate)
+          .map((b) => {
+            const s = seriesOf(b);
+            const adult = (b.genres ?? []).some((g) => typeof g === 'string' && ADULT_GENRE.test(g));
+            this.seen.delete(b.id);
+            this.seen.set(b.id, adult);
+            while (this.seen.size > 5_000) this.seen.delete(this.seen.keys().next().value as number);
+            return {
+              id: b.id,
+              title: asString(b.title) ?? 'Untitled',
+              author: b.author?.authorName ?? (b.authorTitle ? b.authorTitle.replace(/^(.*), (.*)$/, '$2 $1') : null),
+              series: s.series ? `${s.series}${s.index !== undefined ? ` #${s.index}` : ''}` : null,
+              kind: b.mediaType === 'audiobook' ? ('audiobook' as const) : ('ebook' as const),
+              release_date: b.releaseDate!,
+              overview: asString(b.overview) ?? null,
+              narrators: namesOf(b),
+              has_file: !!b.hasFiles,
+              cover: b.images?.length ? `/api/chaptarr/covers/${b.id}` : null,
+              adult,
+            };
+          })
+          .sort((a, b) => a.release_date.localeCompare(b.release_date) || a.title.localeCompare(b.title));
+      })();
+      const entry: UpcomingCache = existing ? { ...existing, pending } : { data: [], at: 0, pending };
+      this.upcomingCache.delete(key);
+      this.upcomingCache.set(key, entry);
+      while (this.upcomingCache.size > UPCOMING_CACHE_MAX) {
+        const oldest = this.upcomingCache.keys().next().value as string;
+        if (oldest === key) break;
+        this.upcomingCache.delete(oldest);
+      }
+      pending.then(
+        (data) => {
+          if (this.upcomingCache.get(key) === entry) this.upcomingCache.set(key, { data, at: Date.now() });
+        },
+        () => {
+          if (this.upcomingCache.get(key) === entry) {
+            if (entry.at > 0) this.upcomingCache.set(key, { data: entry.data, at: entry.at });
+            else this.upcomingCache.delete(key);
+          }
+        },
+      );
+      return pending;
+    };
+    const hit = this.upcomingCache.get(key);
+    if (!fresh && hit && hit.at > 0) {
+      const age = Date.now() - hit.at;
+      if (age < this.upcomingFreshMs) return Promise.resolve(hit.data);
+      if (age < this.upcomingStaleMs) {
+        void load().catch(() => {});
+        return Promise.resolve(hit.data);
+      }
+    }
+    return load();
+  }
+
+  /** Keeps the standard upcoming-books window warm in the background, failing soft. */
+  warmUpcoming(now = Date.now(), fresh = false): Promise<void> {
+    if (!this.configured) return Promise.resolve();
+    const [start, end] = Chaptarr.upcomingWindow(now);
+    return this.upcoming(start, end, fresh).then(
+      () => undefined,
+      () => undefined,
+    );
   }
 
   // ---------------------------------------------------------------- asking for books (1.10.0)
@@ -383,6 +453,7 @@ export class Chaptarr {
     const row = await this.pickRow(authorId, ask);
     await this.call('PUT', '/api/v1/book/monitor', { bookIds: [row], monitored: true });
     await this.call('POST', '/api/v1/command', { name: 'BookSearch', bookIds: [row] });
+    this.upcomingCache.clear();
     return row;
   }
 

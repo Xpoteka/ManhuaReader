@@ -10,7 +10,7 @@ import type { Books } from '../books.ts';
 import type { Chaptarr } from '../chaptarr.ts';
 import { type Db, nowIso, type Settings } from '../db.ts';
 import { type FoundSeries, mergeFound } from '../discover.ts';
-import { bool, HttpError, int, readJson, type Router, str } from '../http.ts';
+import { bool, HttpError, int, readJson, revalidate, type Router, str } from '../http.ts';
 import { msg } from '../i18n.ts';
 import type { Library } from '../library.ts';
 import type { Metadata } from '../metadata.ts';
@@ -78,27 +78,9 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
 
   /**
    * Library series by their id on a metadata site (MangaUpdates, MangaDex, and whatever else manhua.json
-   * names: PornhwaDB), and by ManhuaScraper's id (from manhua.json).
+   * names: PornhwaDB), and by ManhuaScraper's id (from manhua.json) — cached on Library per generation.
    */
-  function libraryLookups() {
-    const bySite = new Map<string, number>();
-    for (const x of library.seriesIds()) {
-      if (x.ids.mangaupdates) bySite.set(siteKey('mangaupdates', x.ids.mangaupdates), x.id);
-      if (x.ids.mangadex) bySite.set(siteKey('mangadex', x.ids.mangadex), x.id);
-    }
-    const byScraper = new Map<number, number>();
-    for (const x of library.allSeries()) {
-      const side = library.seriesFiles(x.id)?.sidecar;
-      const sid = side?.scraper?.series_id;
-      if (typeof sid === 'number') byScraper.set(sid, x.id);
-      for (const [site, id] of Object.entries((side?.ids ?? {}) as Record<string, unknown>)) {
-        if ((typeof id !== 'string' && typeof id !== 'number') || id === '') continue;
-        const key = siteKey(site, id);
-        if (!bySite.has(key)) bySite.set(key, x.id);
-      }
-    }
-    return { bySite, byScraper };
-  }
+  const libraryLookups = () => ({ bySite: library.siteIds(), byScraper: library.scraperIds() });
   type Lookups = ReturnType<typeof libraryLookups>;
 
   function requestJson(r: RequestRow, user: User, look: Lookups, names: Map<number, string>) {
@@ -464,14 +446,15 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
     const start = ctx.url.searchParams.get('start') ?? new Date(today.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
     const end = ctx.url.searchParams.get('end') ?? new Date(today.getTime() + 28 * 86_400_000).toISOString().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}/.test(start) || !/^\d{4}-\d{2}-\d{2}/.test(end)) throw new HttpError(400, 'start and end are dates (YYYY-MM-DD)');
-    const cal = (await scraper.calendar(start, end)) as {
+    const fresh = ctx.url.searchParams.get('fresh') === '1';
+    const cal = (await scraper.calendar(start, end, fresh)) as {
       entries?: Record<string, unknown>[];
       watch?: Record<string, unknown>[];
       start?: string;
       end?: string;
       now?: string;
     };
-    const { byScraper } = libraryLookups();
+    const byScraper = library.scraperIds();
     const hide = hides(ctx.user);
     const link = (list: Record<string, unknown>[] | undefined) =>
       (list ?? []).flatMap((e) => {
@@ -482,6 +465,7 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
         const { series_id: scraperId, ...rest } = e;
         return [{ ...rest, scraper_series_id: scraperId, series_id: s?.id ?? null, cover: s ? s.cover : null }];
       });
+    revalidate(ctx.res);
     return { connected: true, start: cal.start ?? start, end: cal.end ?? end, now: cal.now ?? nowIso(), entries: link(cal.entries), watch: link(cal.watch) };
   });
 }

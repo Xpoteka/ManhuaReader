@@ -181,6 +181,7 @@ export function createApp(opts: AppOptions) {
       people.invalidate();
       people.backfill();
       people.index(ids.filter((id) => !metadata.data(id)));
+      if (opts.scanEveryMs) void scraper.warmCalendar(Date.now(), true);
     },
   });
   if (!settings.get('book_libraries_seeded')) {
@@ -191,7 +192,13 @@ export function createApp(opts: AppOptions) {
     url: settings.get('chaptarr_url') ?? normalizeUrl(opts.chaptarrUrl ?? ''),
     apiKey: settings.get('chaptarr_api_key') ?? (opts.chaptarrApiKey ?? '').trim(),
   });
-  const books: Books = new Books({ db, onChange: () => void chaptarr.sync() });
+  const books: Books = new Books({
+    db,
+    onChange: () => {
+      void chaptarr.sync();
+      if (opts.scanEveryMs) void chaptarr.warmUpcoming(Date.now(), true);
+    },
+  });
   const chaptarr = new Chaptarr({ config: chaptarrConfig, books, dataDir: opts.dataDir, fetchImpl: opts.chaptarrFetch });
   const metadata = new Metadata({
     db,
@@ -234,15 +241,28 @@ export function createApp(opts: AppOptions) {
   }
   const lists = new ListSync({ db, settings, library, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
   const timers: ReturnType<typeof setInterval>[] = [];
+  const timeouts: ReturnType<typeof setTimeout>[] = [];
   if (opts.listSyncEveryMs) timers.push(setInterval(() => void lists.syncAll(), opts.listSyncEveryMs));
   if (opts.scanEveryMs) timers.push(setInterval(() => void library.scan(), opts.scanEveryMs));
   // books: the same quick look; Chaptarr's details once an hour (new books also ask right after their scan)
   if (opts.scanEveryMs) timers.push(setInterval(() => void books.scan(), opts.scanEveryMs));
   if (opts.scanEveryMs) timers.push(setInterval(() => void chaptarr.sync(), 60 * 60_000));
+  // keep the optional release calendars warm so opening the Calendar never waits for ManhuaScraper or Chaptarr
+  if (opts.scanEveryMs) {
+    const warmCalendars = () => {
+      void scraper.warmCalendar();
+      void chaptarr.warmUpcoming();
+    };
+    const first = setTimeout(warmCalendars, 2_000);
+    first.unref?.();
+    timeouts.push(first);
+    timers.push(setInterval(warmCalendars, 10 * 60_000));
+  }
   // the smaller copies stay under their budget: a look a minute after a start, then every six hours
   if (opts.shrinkAhead) {
     const first = setTimeout(() => void shrinker.prune(), 60_000);
     first.unref?.();
+    timeouts.push(first);
     timers.push(setInterval(() => void shrinker.prune(), 6 * 3600_000));
   }
   for (const t of timers) t.unref?.();
@@ -452,6 +472,7 @@ export function createApp(opts: AppOptions) {
   }
 
   function close(): void {
+    for (const t of timeouts) clearTimeout(t);
     for (const t of timers) clearInterval(t);
     lists.stop();
     metadata.stop();
