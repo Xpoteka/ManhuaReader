@@ -16,7 +16,7 @@ const { mockClient, mockPrefs, mockPlayer, mockSetAudioMode, statusStore } = vi.
       imageUrl: (p: string) => `http://nas${p}`,
       saveBookProgress: vi.fn(async () => ({})),
     },
-    mockPrefs: { prefs: { audioRate: 1 }, loaded: true, update: vi.fn(), modeFor: () => 'vertical', setSeriesMode: () => {} },
+    mockPrefs: { prefs: { audioRate: 1 }, loaded: true, update: vi.fn(), setupFor: () => ({ mode: 'vertical', direction: 'ltr' }), setSeriesMode: () => {}, setSeriesDirection: () => {} },
     mockPlayer: {
       currentTime: 0,
       replace: vi.fn(),

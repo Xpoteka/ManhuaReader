@@ -1,15 +1,15 @@
-/** Reader settings, kept on this device. The reading mode can also be set per series. */
+/** Reader settings, kept on this device. The reader starts by the series' kind (readerStart.ts); a series can have its own mode and direction. */
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 import type { PictureQuality } from '@/shared/lib/connection';
 import { DEFAULT_VIEW, type LibraryView, savedView } from '@/domains/library/model/library';
 import { load, save } from '@/shared/lib/store';
+import { type Direction, type ReaderStarts, readerSetup, type ReadingMode, savedStarts, DEFAULT_STARTS } from '../model/readerStart';
 import { type ThemeChoice, ThemeChoiceContext } from '@/shared/lib/themeChoice';
 
 export type { ThemeChoice };
 
-export type ReadingMode = 'vertical' | 'paged';
-export type Direction = 'ltr' | 'rtl';
+export type { Direction, ReadingMode };
 /** The page of the book reader (1.6.0). */
 export type BookTheme = 'paper' | 'sepia' | 'night';
 /** How an EPUB is read: a page at a time, or one long scroll (1.6.1). */
@@ -18,10 +18,8 @@ export type BookFlow = 'pages' | 'scroll';
 export type LibraryKindPick = 'comics' | 'ebook' | 'audiobook';
 
 export type Prefs = {
-  /** Default mode: vertical (webtoon, most manhua and manhwa) or one page at a time (manga). */
-  mode: ReadingMode;
-  /** Paged mode: left to right, or right to left (Japanese manga). */
-  direction: Direction;
+  /** How the reader starts, by the series' kind: manga paged right to left, manhwa and manhua vertical (1.36.0). */
+  starts: ReaderStarts;
   /** Vertical mode: space between pages, in points. */
   gap: number;
   /** Vertical mode on wide screens: page width limit, in points (0 = full width). */
@@ -32,6 +30,8 @@ export type Prefs = {
   theme: ThemeChoice;
   /** Per-series reading mode, by series id. */
   seriesMode: Record<string, ReadingMode>;
+  /** Per-series page direction, by series id (1.36.0; before, one direction for every series). */
+  seriesDirection: Record<string, Direction>;
   /** Wide screens: the sidebar folded to a rail of icons. */
   railFolded: boolean;
   /** "Keep on this device", by series id: new chapters are saved as they arrive (apps only). */
@@ -54,14 +54,14 @@ export type Prefs = {
 };
 
 export const DEFAULT_PREFS: Prefs = {
-  mode: 'vertical',
-  direction: 'ltr',
+  starts: DEFAULT_STARTS,
   gap: 0,
   maxWidth: 800,
   tapToTurn: true,
   keepAwake: true,
   theme: 'system',
   seriesMode: {},
+  seriesDirection: {},
   railFolded: false,
   keep: {},
   tidyUp: false,
@@ -81,8 +81,10 @@ type PrefsValue = {
   prefs: Prefs;
   loaded: boolean;
   update: (patch: Partial<Prefs>) => void;
-  modeFor: (seriesId: number) => ReadingMode;
+  /** The reader's mode and direction for a series of this type ("Manga", "Manhwa" ...). */
+  setupFor: (seriesId: number, type: string | null | undefined) => { mode: ReadingMode; direction: Direction };
   setSeriesMode: (seriesId: number, mode: ReadingMode | null) => void;
+  setSeriesDirection: (seriesId: number, direction: Direction) => void;
 };
 
 const PrefsContext = createContext<PrefsValue | null>(null);
@@ -92,8 +94,9 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    load<Prefs>(KEY, DEFAULT_PREFS).then((p) => {
-      setPrefs({ ...DEFAULT_PREFS, ...p, libraryView: savedView(p.libraryView) });
+    // `mode` and `direction`: what an app before 1.36.0 saved, one for every series
+    load<Prefs & { mode?: unknown; direction?: unknown }>(KEY, DEFAULT_PREFS).then(({ mode, direction, ...p }) => {
+      setPrefs({ ...DEFAULT_PREFS, ...p, starts: savedStarts(p.starts, { mode, direction }), libraryView: savedView(p.libraryView) });
       setLoaded(true);
     });
   }, []);
@@ -106,7 +109,11 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const modeFor = useCallback((id: number) => prefs.seriesMode[String(id)] ?? prefs.mode, [prefs]);
+  const setupFor = useCallback(
+    (id: number, type: string | null | undefined) =>
+      readerSetup(prefs.starts, { mode: prefs.seriesMode[String(id)], direction: prefs.seriesDirection[String(id)] }, type),
+    [prefs],
+  );
 
   const setSeriesMode = useCallback((id: number, mode: ReadingMode | null) => {
     setPrefs((old) => {
@@ -119,7 +126,18 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const value = useMemo(() => ({ prefs, loaded, update, modeFor, setSeriesMode }), [prefs, loaded, update, modeFor, setSeriesMode]);
+  const setSeriesDirection = useCallback((id: number, direction: Direction) => {
+    setPrefs((old) => {
+      const next = { ...old, seriesDirection: { ...old.seriesDirection, [String(id)]: direction } };
+      void save(KEY, next);
+      return next;
+    });
+  }, []);
+
+  const value = useMemo(
+    () => ({ prefs, loaded, update, setupFor, setSeriesMode, setSeriesDirection }),
+    [prefs, loaded, update, setupFor, setSeriesMode, setSeriesDirection],
+  );
   return (
     <PrefsContext.Provider value={value}>
       <ThemeChoiceContext.Provider value={prefs.theme}>{children}</ThemeChoiceContext.Provider>
