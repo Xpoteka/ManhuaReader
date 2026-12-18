@@ -1926,5 +1926,14 @@
   "Your account: user name, role, whether you may see 18+ and whether you show it. Your password is kept only as a salted hash, never the password itself.": "Ваш аккаунт: имя пользователя, роль, можно ли вам видеть 18+ и показываете ли вы это. Пароль хранится только в виде хеша с солью, сам пароль — никогда.",
   "Your reading: where you are in each chapter and book, your library, your statuses and ratings, the language you chose, and what you did with Discover’s picks, so it can pick better ones for you.": "Ваше чтение: где вы остановились в каждой главе и книге, ваша библиотека, статусы и оценки, выбранный язык и что вы делали с подборками «Открыть», чтобы подбирать вам лучше.",
   "Your sign-in (in the device’s secure storage in the Android and iOS apps), your settings, the chapters you saved to read offline, and progress made offline until it is sent.": "Ваш вход (в защищённом хранилище устройства в приложениях для Android и iOS), ваши настройки, главы, сохранённые для чтения офлайн, и прогресс, сделанный офлайн, пока он не отправлен.",
-  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Ваши входы: название каждого устройства, его интернет-адрес (IP) и когда оно использовалось в последний раз, пока вы не выйдете с него или вход не истечёт через год."
+  "Your sign-ins: each device’s name, its internet address (IP) and when it was last used, until you sign it out or it ends after a year.": "Ваши входы: название каждого устройства, его интернет-адрес (IP) и когда оно использовалось в последний раз, пока вы не выйдете с него или вход не истечёт через год.",
+  "Smart downloads": "Умные загрузки",
+  "Series to save": "Сколько серий сохранять",
+  "Save every unread chapter of the series you read last, on Wi-Fi.": "Сохраняет каждую непрочитанную главу серий, которые вы читали последними, по Wi-Fi.",
+  "On Wi-Fi, every unread chapter of the {n} series you read last is saved.": {
+    "one": "По Wi-Fi сохраняется каждая непрочитанная глава {n} серии, которую вы читали последней.",
+    "few": "По Wi-Fi сохраняется каждая непрочитанная глава {n} серий, которые вы читали последними.",
+    "many": "По Wi-Fi сохраняется каждая непрочитанная глава {n} серий, которые вы читали последними.",
+    "other": "По Wi-Fi сохраняется каждая непрочитанная глава {n} серии, которые вы читали последними."
+  }
 }

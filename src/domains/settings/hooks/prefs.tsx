@@ -38,6 +38,8 @@ export type Prefs = {
   keep: Record<string, boolean>;
   /** "Tidy up after reading": a saved chapter leaves this device a week after it was finished. */
   tidyUp: boolean;
+  /** Smart downloads: every unread chapter of this many series from My library, the ones read last, is saved (0 = off; apps only). */
+  smartSeries: number;
   /** The Library's sort and filters. */
   libraryView: LibraryView;
   /** Books: text size in percent, the page's colours, and the line spacing (1.6.0). */
@@ -65,6 +67,7 @@ export const DEFAULT_PREFS: Prefs = {
   railFolded: false,
   keep: {},
   tidyUp: false,
+  smartSeries: 0,
   libraryView: DEFAULT_VIEW,
   bookFont: 100,
   bookTheme: 'paper',

@@ -1,6 +1,7 @@
 /**
  * "On this device": what is saved for reading without a connection (Android and iOS). A sheet opened from
- * Settings, the Library chip and the saving band, replacing the old Downloads tab.
+ * Settings, the Library chip and the saving band, replacing the old Downloads tab. Its settings: tidy up
+ * after reading, and smart downloads (services/smart.ts).
  */
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
@@ -8,6 +9,7 @@ import { Pressable, View } from 'react-native';
 
 import { useDownloads } from '../hooks/downloads';
 import { formatBytes, groupBySeries } from '../model/offline-types';
+import { SmartDownloads } from './SmartDownloads';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useColors } from '@/shared/lib/theme';
 
@@ -128,6 +130,7 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
         </View>
         <Switch label={t('Tidy up after reading')} value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
       </View>
+      <SmartDownloads value={prefs.smartSeries} onChange={(n) => update({ smartSeries: n })} />
     </View>
   );
 }
