@@ -196,6 +196,7 @@ describe('the library folder', () => {
     const c = await r.call('GET', '/api/chapters/21', { token: reader });
     assert.equal(c.status, 200);
     assert.equal(c.body.pages.length, 5);
+    assert.equal(typeof c.body.series_type, 'string'); // the app starts the reader by it (1.36.0)
     assert.match(c.body.pages[0].url, /^\/api\/chapters\/21\/pages\/0\?v=\w+$/);
     assert.deepEqual([c.body.pages[0].width, c.body.pages[0].height, c.body.pages[4].height], [100, 200, 900]);
     assert.equal(c.body.prev.id, 20);

@@ -77,7 +77,7 @@ In **Settings › Lists**, link your own AniList or MyAnimeList: you sign in on 
 
 The reader remembers the exact spot, not just the page: how far into a long page you were. Open the chapter again, on any device, and the same line is at the top of the screen. In paged mode, a page much longer than the screen (a webtoon strip) is shown wide and scrolls inside the page; turning first scrolls through it, then goes to the next page.
 
-**Vertical / Paged** in the menu switches the mode for this series only. The default for other series is in **Settings › Reading**, as are the page direction (right to left for Japanese manga), the space between pages and the page width on large screens.
+**Vertical / Paged** and the direction button in the menu switch the mode and the direction for this series only. How a series starts is chosen by its kind in **Settings › Reading › How the reader starts**: at first manga open paged right to left, and manhwa, manhua and other comics vertical; ebooks open as pages or as one scroll. The space between pages and the page width on large screens are there too.
 
 Reaching the last page marks a chapter read and shows what comes next: **To be continued** with the next chapter, or **You're caught up**. Your place is saved on the ManhuaReader server a moment after each page, and when you leave the reader or the app.
 

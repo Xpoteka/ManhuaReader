@@ -73,7 +73,7 @@ const SAVE_WAIT_MS = 2_000;
 
 function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapterId: number) => void }) {
   const { client, handleError } = useSession();
-  const { prefs, modeFor, setSeriesMode, update } = usePrefs();
+  const { prefs, setupFor, setSeriesMode, setSeriesDirection } = usePrefs();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [segs, setSegs] = useState<Seg[]>([]);
@@ -124,7 +124,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
           ?.chapter(chapterId)
           .then((remote) =>
             setSegs((s) =>
-              s.map((x, i) => (i === 0 ? { ...x, chapter: { ...x.chapter, progress: remote.progress, prev: remote.prev, next: remote.next } } : x)),
+              s.map((x, i) => (i === 0 ? { ...x, chapter: { ...x.chapter, series_type: remote.series_type ?? x.chapter.series_type, progress: remote.progress, prev: remote.prev, next: remote.next } } : x)),
             ),
           )
           .catch(() => {});
@@ -323,7 +323,8 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   const onEdge = useCallback(() => setChrome(true), []);
 
   const chapter = segs[curSeg]?.chapter ?? null;
-  const mode = chapter ? modeFor(chapter.series_id) : prefs.mode;
+  // the series' kind picks how the reader starts (Settings, Reading); the chapter says it (1.36.0), older servers don't
+  const { mode, direction } = chapter ? setupFor(chapter.series_id, chapter.series_type) : { mode: 'vertical' as const, direction: 'ltr' as const };
   useEffect(() => {
     trimRef.current = () => {
       const at = place.current;
@@ -348,16 +349,17 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   const closeNow = useCallback(() => void close(), [close]);
   const openNow = useCallback((target: number) => void openChapter(target), [openChapter]);
-  useReaderKeys({ reader, mode, direction: prefs.direction, chapter, onClose: closeNow, onToggleChrome: toggleChrome, onOpenChapter: openNow });
+  useReaderKeys({ reader, mode, direction, chapter, onClose: closeNow, onToggleChrome: toggleChrome, onOpenChapter: openNow });
   const toggleMode = useCallback(() => {
     if (!chapter) return;
     reopenHere();
     setSeriesMode(chapter.series_id, mode === 'vertical' ? 'paged' : 'vertical');
   }, [chapter, mode, reopenHere, setSeriesMode]);
   const toggleDirection = useCallback(() => {
+    if (!chapter) return;
     reopenHere();
-    update({ direction: prefs.direction === 'ltr' ? 'rtl' : 'ltr' });
-  }, [prefs.direction, reopenHere, update]);
+    setSeriesDirection(chapter.series_id, direction === 'ltr' ? 'rtl' : 'ltr');
+  }, [chapter, direction, reopenHere, setSeriesDirection]);
 
   const renderEnd = useCallback(
     (it: StripItem & { kind: 'end' }) => {
@@ -428,14 +430,14 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         />
       ) : (
         <PagedReader
-          key={`p-${prefs.direction}-${start.index}-${start.offset}`}
+          key={`p-${direction}-${start.index}-${start.offset}`}
           ref={reader}
           items={items}
           source={source}
           width={width}
           height={height}
           maxWidth={prefs.maxWidth}
-          rtl={prefs.direction === 'rtl'}
+          rtl={direction === 'rtl'}
           start={start}
           tapToTurn={prefs.tapToTurn}
           renderEnd={renderEnd}
@@ -452,7 +454,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         segs={segs}
         shown={chrome}
         mode={mode}
-        direction={prefs.direction}
+        direction={direction}
         wide={width >= 640}
         insets={insets}
         onClose={closeNow}

@@ -69,6 +69,8 @@ export type PageInfo = { index: number; width: number | null; height: number | n
 export type ChapterDetail = Chapter & {
   series_id: number;
   series_title: string;
+  /** "Manga", "Manhwa", "Manhua" ...: the app starts the reader by it (1.36.0). */
+  series_type: string | null;
   adult: boolean;
   version: string;
   page_list: PageInfo[];
@@ -1141,6 +1143,7 @@ export class Library {
       ...c,
       series_id: series.id,
       series_title: series.title,
+      series_type: series.type,
       adult: series.adult,
       version,
       page_list: pages.map(([, w, h], index) => ({ index, width: w, height: h, url: `/api/chapters/${id}/pages/${index}?v=${version}` })),

@@ -13,6 +13,7 @@ import { WIDE_SCREEN } from '@/shared/lib/screen';
 import { AUTO, useLanguage } from '@/shared/i18n/language';
 import { useMe } from '@/shared/session/me';
 import { usePrefs } from '../hooks/prefs';
+import type { ReaderStart, ReaderStarts } from '../model/readerStart';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 
@@ -91,6 +92,16 @@ export function MenuGroup({ title, items, active, wide, testID }: { title?: stri
   );
 }
 
+const START: Record<ReaderStart, string> = { vertical: N_('vertical'), paged: N_('paged'), 'paged-rtl': N_('right to left') };
+
+/** "Manga right to left, manhwa and manhua vertical": the Reading row's line. */
+function readingLine(starts: ReaderStarts): string {
+  const { manga, manhwa, manhua } = starts;
+  if (manga === manhwa && manhwa === manhua) return t('Every kind {how}', { how: t(START[manga]) });
+  if (manhwa === manhua) return t('Manga {manga}, manhwa and manhua {others}', { manga: t(START[manga]), others: t(START[manhwa]) });
+  return t('Manga {manga}, manhwa {manhwa}, manhua {manhua}', { manga: t(START[manga]), manhwa: t(START[manhwa]), manhua: t(START[manhua]) });
+}
+
 const THEME: Record<string, string> = { system: N_('Follows this device'), light: N_('Paper'), dark: N_('Night') };
 
 /** The main Settings menu. */
@@ -120,9 +131,7 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
       key: 'reading',
       href: '/settings/reading',
       label: t('Reading'),
-      line: prefs.mode === 'paged' ? prefs.direction === 'rtl'
-            ? t('Paged, right to left')
-            : t('Paged, left to right') : t('Vertical, one long strip'),
+      line: readingLine(prefs.starts),
       icon: 'rows',
     },
     { key: 'appearance', href: '/settings/appearance', label: t('Appearance'), line: t(THEME[prefs.theme]), icon: prefs.theme === 'dark' ? 'moon' : 'sun' },

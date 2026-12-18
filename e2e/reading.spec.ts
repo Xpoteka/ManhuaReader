@@ -221,3 +221,27 @@ test('a long read in the vertical strip: chapters read long ago leave it, the pl
   await page.getByTestId('reader-close').click();
   await expect(page.getByTestId('reader')).toHaveCount(0);
 });
+
+test('how the reader starts is chosen by kind in Settings, and a series keeps its own switch', async ({ page, app }) => {
+  await app.signIn();
+  const tower = (await api('/api/library')).find((s: { title: string }) => s.title === 'Tower of Tests');
+  const paged = (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga');
+  const towerCh = (await api(`/api/series/${tower.id}`)).chapter_list[0].id;
+  const pagedCh = (await api(`/api/series/${paged.id}`)).chapter_list[0].id;
+  // both seeded series are manhwa: vertical at first
+  await app.nav.go('settings');
+  await app.nav.go('settings');
+  await expect(page.getByTestId('settings-reading')).toContainText('Manga right to left, manhwa and manhua vertical');
+  await page.getByTestId('settings-reading').click();
+  await page.getByTestId('start-manhwa-rtl').click();
+  await page.goto(`/read/${towerCh}`);
+  await expect(page.getByTestId('paged-reader')).toBeVisible();
+  await expect(page.getByTestId('toggle-direction')).toHaveAttribute('aria-label', 'Right to left, change direction');
+  // switched in the reader: this series only
+  await page.getByTestId('toggle-direction').click();
+  await expect(page.getByTestId('toggle-direction')).toHaveAttribute('aria-label', 'Left to right, change direction');
+  await page.goto(`/read/${pagedCh}`);
+  await expect(page.getByTestId('toggle-direction')).toHaveAttribute('aria-label', 'Right to left, change direction');
+  await page.goto(`/read/${towerCh}`);
+  await expect(page.getByTestId('toggle-direction')).toHaveAttribute('aria-label', 'Left to right, change direction');
+});
