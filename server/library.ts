@@ -389,7 +389,15 @@ export class Library {
   meta: MetaSource | null = null;
   status: ScanStatus = { running: false, started_at: null, finished_at: null, error: null, folders: 0, changed: 0 };
   private onChange?: (ids: number[]) => void;
-  private cache: { key: string; series: Series[]; byId: Map<number, Series>; chapterSeries: Map<number, number> } | null = null;
+  private cache: {
+    key: string;
+    series: Series[];
+    byId: Map<number, Series>;
+    chapterSeries: Map<number, number>;
+    scraperIds: Map<number, number>;
+    siteIds: Map<string, number>;
+    seriesIds: SeriesIds[];
+  } | null = null;
   private generation = 0;
   private scanning: Promise<ScanStatus> | null = null;
   private again: Set<string> | 'all' | null = null;
@@ -876,8 +884,10 @@ export class Library {
       if (c.published_at && laterDate(c.published_at, released.get(c.series_id))) released.set(c.series_id, c.published_at);
       chapterSeries.set(c.id, c.series_id);
     }
+    const sideById = new Map<number, Sidecar | null>();
     const series: Series[] = rows.map((r) => {
       const side = json<Sidecar>(r.sidecar);
+      sideById.set(r.id, side);
       const comic = json<ComicInfo>(r.comic);
       const facts = this.meta?.facts(r.id) ?? null;
       const list = (bySeries.get(r.id) ?? []).sort((a, b) => a.number - b.number || naturalCompare(files.get(a.id)!, files.get(b.id)!));
@@ -911,7 +921,36 @@ export class Library {
       };
     });
     series.sort((a, b) => naturalCompare(a.title, b.title));
-    this.cache = { key, series, byId: new Map(series.map((s) => [s.id, s])), chapterSeries };
+    const siteIds = new Map<string, number>();
+    const scraperIds = new Map<number, number>();
+    const seriesIds: SeriesIds[] = series.map((s) => {
+      const side = sideById.get(s.id) ?? null;
+      const facts = this.meta?.facts(s.id) ?? null;
+      const fromSide = sidecarIds(side);
+      const ids = facts?.ids ?? BLANK_IDS;
+      const alt = new Set<string>([...(facts?.alt_titles ?? []), ...(side?.alt_titles ?? []).filter((x) => typeof x === 'string')]);
+      alt.delete(s.title);
+      const merged = {
+        anilist: ids.anilist ?? fromSide.anilist,
+        mal: ids.mal ?? fromSide.mal,
+        mangadex: ids.mangadex ?? fromSide.mangadex,
+        mangaupdates: ids.mangaupdates ?? fromSide.mangaupdates,
+      };
+      if (merged.mangaupdates) siteIds.set(`mangaupdates:${String(merged.mangaupdates).toLowerCase()}`, s.id);
+      if (merged.mangadex) siteIds.set(`mangadex:${String(merged.mangadex).toLowerCase()}`, s.id);
+      const sid = side?.scraper?.series_id;
+      if (typeof sid === 'number') scraperIds.set(sid, s.id);
+      return { id: s.id, title: s.title, alt_titles: [...alt], adult: s.adult, ids: merged };
+    });
+    for (const s of series) {
+      const side = sideById.get(s.id);
+      for (const [site, id] of Object.entries((side?.ids ?? {}) as Record<string, unknown>)) {
+        if ((typeof id !== 'string' && typeof id !== 'number') || id === '') continue;
+        const k = `${site}:${String(id).toLowerCase()}`;
+        if (!siteIds.has(k)) siteIds.set(k, s.id);
+      }
+    }
+    this.cache = { key, series, byId: new Map(series.map((s) => [s.id, s])), chapterSeries, scraperIds, siteIds, seriesIds };
     return this.cache;
   }
 
@@ -941,26 +980,17 @@ export class Library {
 
   /** Ids on the list sites, from metadata, else from manhua.json. */
   seriesIds(): SeriesIds[] {
-    return this.allSeries().map((s) => {
-      const files = this.seriesFiles(s.id);
-      const facts = this.meta?.facts(s.id) ?? null;
-      const side = sidecarIds(files?.sidecar ?? null);
-      const ids = facts?.ids ?? BLANK_IDS;
-      const alt = new Set<string>([...(facts?.alt_titles ?? []), ...(files?.sidecar?.alt_titles ?? []).filter((x) => typeof x === 'string')]);
-      alt.delete(s.title);
-      return {
-        id: s.id,
-        title: s.title,
-        alt_titles: [...alt],
-        adult: s.adult,
-        ids: {
-          anilist: ids.anilist ?? side.anilist,
-          mal: ids.mal ?? side.mal,
-          mangadex: ids.mangadex ?? side.mangadex,
-          mangaupdates: ids.mangaupdates ?? side.mangaupdates,
-        },
-      };
-    });
+    return this.build().seriesIds;
+  }
+
+  /** ManhuaScraper's series id → this library's series id (cached per library generation). */
+  scraperIds(): ReadonlyMap<number, number> {
+    return this.build().scraperIds;
+  }
+
+  /** "<site>:<id>" (metadata sites and manhua.json ids) → this library's series id (cached per library generation). */
+  siteIds(): ReadonlyMap<string, number> {
+    return this.build().siteIds;
   }
 
   /** Chapters added most recently, newest first. */
@@ -1014,31 +1044,53 @@ export class Library {
    * What arrived, day by day (in the reader's time zone, `tz` minutes east of UTC), one entry per series a
    * day however many chapters it got: the `days` days with chapters before `before` (YYYY-MM-DD), newest
    * first. `more` says whether there are older days.
+   *
+   * Uses UTC ISO bounds on `lib_chapters.added_at` so SQLite seeks `lib_chapters_added` directly instead of
+   * scanning every chapter with `date(c.added_at, ...)`.
    */
   releases(before: string, days: number, tz: number, seriesIds?: number[]): { days: ReleaseDay[]; more: boolean } {
-    const shift = `${tz >= 0 ? '+' : ''}${tz} minutes`;
-    const where = seriesIds ? `AND c.series_id IN (${seriesIds.map(() => '?').join(',') || 'NULL'})` : '';
+    if (seriesIds && !seriesIds.length) return { days: [], more: false };
+    const utcStartOfDay = (day: string): string => {
+      const [y, m, d] = day.split('-').map(Number);
+      return new Date(Date.UTC(y, m - 1, d) - tz * 60_000).toISOString();
+    };
+    const localDay = (iso: string): string | null => {
+      const ms = Date.parse(iso);
+      return Number.isNaN(ms) ? null : new Date(ms + tz * 60_000).toISOString().slice(0, 10);
+    };
+    const where = seriesIds ? `AND c.series_id IN (${seriesIds.map(() => '?').join(',')})` : '';
     const live = 'c.gone_at IS NULL AND s.gone_at IS NULL';
-    const picked = (
-      this.db
-        .prepare(
-          `SELECT DISTINCT date(c.added_at, ?) AS day FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
-           WHERE ${live} ${where} AND date(c.added_at, ?) < ? ORDER BY day DESC LIMIT ?`,
-        )
-        .all(shift, ...(seriesIds ?? []), shift, before, days) as { day: string }[]
-    ).map((r) => r.day);
+    const beforeUtc = utcStartOfDay(before);
+    const prevStmt = this.db.prepare(
+      `SELECT c.added_at FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+       WHERE ${live} ${where} AND c.added_at < ? ORDER BY c.added_at DESC LIMIT 1`,
+    );
+    const picked: string[] = [];
+    let cursorUtc = beforeUtc;
+    for (let i = 0; i < days; i++) {
+      const hit = prevStmt.get(...(seriesIds ?? []), cursorUtc) as { added_at: string } | undefined;
+      if (!hit) break;
+      const day = localDay(hit.added_at);
+      if (!day) break;
+      const nextUtc = utcStartOfDay(day);
+      if (nextUtc >= cursorUtc) break;
+      picked.push(day);
+      cursorUtc = nextUtc;
+    }
     if (!picked.length) return { days: [], more: false };
-    const oldest = picked[picked.length - 1];
+    const oldestUtc = cursorUtc;
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.series_id, c.added_at, date(c.added_at, ?) AS day FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
-         WHERE ${live} ${where} AND date(c.added_at, ?) >= ? AND date(c.added_at, ?) < ?`,
+        `SELECT c.id, c.series_id, c.added_at FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id
+         WHERE ${live} ${where} AND c.added_at >= ? AND c.added_at < ?`,
       )
-      .all(shift, ...(seriesIds ?? []), shift, oldest, shift, before) as { id: number; series_id: number; added_at: string; day: string }[];
+      .all(...(seriesIds ?? []), oldestUtc, beforeUtc) as { id: number; series_id: number; added_at: string }[];
     const byDay = new Map<string, Map<number, { ids: Set<number>; at: string }>>();
     for (const r of rows) {
-      const day = byDay.get(r.day) ?? new Map();
-      byDay.set(r.day, day);
+      const d = localDay(r.added_at);
+      if (!d) continue;
+      const day = byDay.get(d) ?? new Map();
+      byDay.set(d, day);
       const g = day.get(r.series_id) ?? { ids: new Set<number>(), at: r.added_at };
       g.ids.add(r.id);
       if (r.added_at > g.at) g.at = r.added_at;
@@ -1057,9 +1109,7 @@ export class Library {
       items.sort((a, b) => b.at.localeCompare(a.at) || a.series.title.localeCompare(b.series.title));
       out.push({ day, items });
     }
-    const more = !!this.db
-      .prepare(`SELECT 1 FROM lib_chapters c JOIN lib_series s ON s.id = c.series_id WHERE ${live} ${where} AND date(c.added_at, ?) < ? LIMIT 1`)
-      .get(...(seriesIds ?? []), shift, oldest);
+    const more = !!prevStmt.get(...(seriesIds ?? []), oldestUtc);
     return { days: out, more };
   }
 

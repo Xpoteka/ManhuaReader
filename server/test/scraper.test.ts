@@ -99,6 +99,56 @@ describe('the connection', () => {
     assert.equal(mine.body.watch.length, 1);
     assert.equal((await r.call('GET', '/api/calendar?scope=friends', { token: admin })).status, 400);
   });
+
+  test('the calendar caches ManhuaScraper answers (coalesced, SWR, fresh=1, warm, forget, 304)', async () => {
+    const calCalls = () => scraper.calls.filter((c) => c.startsWith('GET /api/calendar')).length;
+    assert.equal(calCalls(), 0);
+
+    // Concurrent requests coalesce into a single ManhuaScraper fetch
+    const [a, b] = await Promise.all([
+      r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31', { token: reader }),
+      r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31', { token: admin }),
+    ]);
+    assert.equal(a.status, 200);
+    assert.equal(b.status, 200);
+    assert.equal(calCalls(), 1);
+
+    // Subsequent request within fresh window answers from cache without hitting ManhuaScraper
+    const c = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31', { token: reader });
+    assert.equal(c.status, 200);
+    assert.equal(calCalls(), 1);
+
+    // ETag revalidation returns 304 when unchanged
+    const etag = c.headers.get('etag');
+    assert.ok(etag);
+    const notMod = await fetch(`${r.url}/api/calendar?start=2026-12-01&end=2026-12-31`, {
+      headers: { Authorization: `Bearer ${reader}`, 'If-None-Match': etag! },
+    });
+    assert.equal(notMod.status, 304);
+    assert.equal(calCalls(), 1);
+
+    // fresh=1 bypasses the cache
+    const fresh = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31&fresh=1', { token: reader });
+    assert.equal(fresh.status, 200);
+    assert.equal(calCalls(), 2);
+
+    // Stale-while-revalidate: past fresh window (still inside stale window) returns immediately and refreshes behind it
+    r.app.scraper.calendarFreshMs = 0;
+    const swr = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31', { token: reader });
+    assert.equal(swr.status, 200);
+    await new Promise((ok) => setTimeout(ok, 40));
+    assert.equal(calCalls(), 3);
+
+    // forget() clears the cache; warmCalendar() pre-warms the standard window
+    r.app.scraper.calendarFreshMs = 120_000;
+    r.app.scraper.forget();
+    const now = Date.UTC(2026, 11, 18);
+    await r.app.scraper.warmCalendar(now);
+    assert.equal(calCalls(), 4);
+    const warmed = await r.call('GET', '/api/calendar?start=2026-12-16&end=2027-01-23', { token: reader });
+    assert.equal(warmed.status, 200);
+    assert.equal(calCalls(), 4);
+  });
 });
 
 describe('requests', () => {
