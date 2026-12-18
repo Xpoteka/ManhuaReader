@@ -22,35 +22,53 @@ import { formatBytes } from '@/domains/reader/model/offline-types';
 import { DEFAULT_PREFS, usePrefs } from '../hooks/prefs';
 import { clearPictures, LIMIT_MB, storageUse } from '@/domains/reader/services/pictureCache';
 import { useSession } from '@/shared/session/session';
-import { t, tn } from '@/shared/i18n/i18n';
+import { N_, t, tn } from '@/shared/i18n/i18n';
+import { COMIC_KINDS, type ComicKind } from '../model/readerStart';
+
+const KIND_NAMES: Record<ComicKind, string> = { manga: N_('Manga'), manhwa: N_('Manhwa'), manhua: N_('Manhua'), other: N_('Other comics') };
+const KIND_LINES: Record<ComicKind, string | undefined> = { manga: undefined, manhwa: N_('Also webtoons'), manhua: undefined, other: N_('Series of no known kind') };
+
+/** How the reader starts, by the series' kind, and how ebooks open (1.36.0, readerStart.ts). */
+export function ReaderStartSettings() {
+  const { prefs, update } = usePrefs();
+  return (
+    <SettingsCard
+      title={t('How the reader starts')}
+      description={t('Each series opens by its kind. Switching the mode or the direction in the reader keeps it for that series.')}>
+      {COMIC_KINDS.map((kind) => (
+        <SettingRow key={kind} title={t(KIND_NAMES[kind])} description={KIND_LINES[kind] ? t(KIND_LINES[kind]) : undefined} below>
+          <Segmented
+            label={t('How {kind} starts', { kind: t(KIND_NAMES[kind]) })}
+            value={prefs.starts[kind]}
+            onChange={(v) => update({ starts: { ...prefs.starts, [kind]: v } })}
+            options={[
+              { value: 'vertical', label: t('Vertical'), icon: 'rows', testID: `start-${kind}-vertical` },
+              { value: 'paged', label: t('Paged'), icon: 'pages', testID: `start-${kind}-paged` },
+              { value: 'paged-rtl', label: t('Right to left'), testID: `start-${kind}-rtl` },
+            ]}
+          />
+        </SettingRow>
+      ))}
+      <SettingRow title={t('Ebooks')} description={t('Also set in the book reader.')} below last>
+        <Segmented
+          label={t('How ebooks start')}
+          value={prefs.bookFlow}
+          onChange={(bookFlow) => update({ bookFlow })}
+          options={[
+            { value: 'pages', label: t('Pages'), icon: 'pages', testID: 'start-ebook-pages' },
+            { value: 'scroll', label: t('Scroll'), icon: 'rows', testID: 'start-ebook-scroll' },
+          ]}
+        />
+      </SettingRow>
+    </SettingsCard>
+  );
+}
 
 export function ReadingSettings() {
   const { prefs, update } = usePrefs();
-  const own = Object.keys(prefs.seriesMode).length;
+  const own = new Set([...Object.keys(prefs.seriesMode), ...Object.keys(prefs.seriesDirection)]).size;
   return (
-    <SettingsCard title={t('Reading')} description={t('The reading mode can also be set for one series, from the reader.')}>
-      <SettingRow title={t('Reading mode')} below>
-        <Segmented
-          label={t('Reading mode')}
-          value={prefs.mode}
-          onChange={(mode) => update({ mode })}
-          options={[
-            { value: 'vertical', label: t('Vertical'), icon: 'rows', testID: 'pref-vertical' },
-            { value: 'paged', label: t('Paged'), icon: 'pages', testID: 'pref-paged' },
-          ]}
-        />
-      </SettingRow>
-      <SettingRow title={t('Page direction')} description={t('Paged mode')} below>
-        <Segmented
-          label={t('Page direction')}
-          value={prefs.direction}
-          onChange={(direction) => update({ direction })}
-          options={[
-            { value: 'ltr', label: t('Left to right') },
-            { value: 'rtl', label: t('Right to left') },
-          ]}
-        />
-      </SettingRow>
+    <SettingsCard title={t('Reading')}>
       <SettingRow title={t('Space between pages')} description={t('Vertical mode')} below>
         <Segmented
           label={t('Space between pages')}
@@ -81,7 +99,7 @@ export function ReadingSettings() {
         </SettingRow>
       ) : null}
       <SettingRow title={t('Reset per-series modes')} description={tn('{n} series have their own mode', own)} last>
-        <Button title={t('Reset')} variant="outline" size="sm" disabled={!own} onPress={() => update({ seriesMode: DEFAULT_PREFS.seriesMode })} />
+        <Button title={t('Reset')} variant="outline" size="sm" disabled={!own} onPress={() => update({ seriesMode: DEFAULT_PREFS.seriesMode, seriesDirection: DEFAULT_PREFS.seriesDirection })} />
       </SettingRow>
     </SettingsCard>
   );

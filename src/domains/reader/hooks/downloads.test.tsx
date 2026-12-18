@@ -16,7 +16,7 @@ let finishDownload: (() => void) | null = null;
 
 vi.mock('@/domains/settings/hooks/prefs', async (orig) => {
   const actual = await orig<typeof import('@/domains/settings/hooks/prefs')>();
-  return { ...actual, usePrefs: () => ({ prefs: actual.DEFAULT_PREFS, loaded: true, update: () => {}, modeFor: () => 'vertical', setSeriesMode: () => {} }) };
+  return { ...actual, usePrefs: () => ({ prefs: actual.DEFAULT_PREFS, loaded: true, update: () => {}, setupFor: () => ({ mode: 'vertical', direction: 'ltr' }), setSeriesMode: () => {}, setSeriesDirection: () => {} }) };
 });
 
 vi.mock('../services/offline', () => ({
@@ -105,7 +105,7 @@ describe('DownloadsProvider context isolation', () => {
       await Promise.resolve();
     });
     vi.useRealTimers();
-    expect(DEFAULT_PREFS.mode).toBe('vertical');
+    expect(DEFAULT_PREFS.starts.manhwa).toBe('vertical');
   });
 });
 

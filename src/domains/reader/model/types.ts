@@ -31,6 +31,8 @@ export type ChapterDetail = {
   id: number;
   series_id: number;
   series_title: string;
+  /** The series' kind ("Manga", "Manhwa", "Manhua" ...), which picks how the reader starts (1.36.0; missing on older servers and chapters saved before). */
+  series_type?: string | null;
   number: number;
   title: string | null;
   volume?: string | null;

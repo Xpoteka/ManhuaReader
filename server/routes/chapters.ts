@@ -37,6 +37,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       id: c.id,
       series_id: c.series_id,
       series_title: c.series_title,
+      series_type: c.series_type,
       number: c.number,
       title: c.title,
       volume: c.volume,

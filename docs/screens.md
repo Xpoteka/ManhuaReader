@@ -142,7 +142,7 @@ Since 1.2.0 Settings is a menu of pages. On phones the menu fills the screen and
 The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then **You**: the account (avatar, name, role), **Reading**, **Appearance**, **Lists**, **On this device** (apps); then **Server**: **Admin** (admins), **About** and **Privacy** (1.35.0). Each row has an icon, a line saying what is set now, and a chevron. Each page holds the hairline Cards it had before:
 
 - **Account**: who is signed in, Sign out, 18+ (Server default, Show, Hide) and changing the password.
-- **Reading**: reading mode, page direction, space between pages, page width on large screens, tapping the edges, keeping the screen on (apps), and resetting per-series modes.
+- **Reading**: how the reader starts for each kind (manga, manhwa, manhua, other comics: vertical, paged, or paged right to left; ebooks: pages or scroll), space between pages, page width on large screens, tapping the edges, keeping the screen on (apps), and resetting per-series modes and directions.
 - **Appearance**: System, Paper or Night.
 - **Lists**: the reader's AniList and MyAnimeList (or a line saying an admin sets them up first).
 - **On this device** (apps): saved chapters with **Manage**, and **Tidy up after reading**.
