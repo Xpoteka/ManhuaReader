@@ -349,6 +349,8 @@ const MIGRATIONS: string[] = [
    );`,
   // 14: 1.24.0. The language each reader chose for the apps (a locales/ code); null: each device's own.
   `ALTER TABLE users ADD COLUMN language TEXT;`,
+  // 15: 1.38.0. Whose asks are added at once, without an admin's yes; null follows the server's default.
+  `ALTER TABLE users ADD COLUMN can_download INTEGER;`,
 ];
 
 export type Db = DatabaseSync;

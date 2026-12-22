@@ -33,7 +33,7 @@ export async function api(path: string, init: { method?: string; body?: unknown 
  * My library (a test that needs otherwise says so). Runs before each test (fixtures.ts).
  */
 export async function resetState(): Promise<void> {
-  await api('/api/settings', { method: 'PUT', body: { show_adult_default: true } });
+  await api('/api/settings', { method: 'PUT', body: { show_adult_default: true, can_download_default: false } });
   await api('/api/me', { method: 'PUT', body: { reset_show_adult: true } });
   for (const s of await api('/api/library')) {
     await api('/api/progress', { method: 'POST', body: { series_id: s.id, read: false } });

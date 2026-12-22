@@ -42,7 +42,7 @@ When the server has book folders (1.6.0), Library gets a switch on top: **Manhua
 
 ## Asking for a series
 
-With ManhuaScraper connected, **Library › Ask for a series** searches every metadata site ManhuaScraper uses (MangaUpdates, MangaDex, PornhwaDB with its key; 1.18.0), as one list that says where each series was found. **Ask** sends the request to the admins; they see it on the same page and say **Yes, add it** (ManhuaScraper downloads it into the library) or **No**. An admin's own **Add** goes straight through. The page shows what happened to each request, and **In the library** once its chapters arrive.
+With ManhuaScraper connected, **Library › Ask for a series** searches every metadata site ManhuaScraper uses (MangaUpdates, MangaDex, PornhwaDB with its key; 1.18.0), as one list that says where each series was found. **Ask** sends the request to the admins; they see it on the same page and say **Yes, add it** (ManhuaScraper downloads it into the library) or **No**. An admin's own **Add** goes straight through, and so does that of readers who may download without asking: for everyone with **Settings › Admin › Users › Readers download without asking** (off at first), or per account with **Downloads without asking** under **Edit** (1.38.0). The page shows what happened to each request, and **In the library** once its chapters arrive.
 
 ## Updates
 
@@ -95,6 +95,6 @@ Saved chapters open without a connection. Save them from a chapter's menu, a ser
 
 ## Accounts
 
-Everyone signs in with their own ManhuaReader account; an admin adds them in **Settings › Users** (user name, password to pass on, reader or admin, may see 18+). There an admin can also set a new password, sign someone out on every device, or remove them with their progress and library. Reading progress, *Continue reading* and the next chapter are your own, shared by your own devices only. **Settings › Account** shows who is signed in and whether it is an admin or a reader account, and lets you change your password (your other devices are then signed out; this one stays signed in).
+Everyone signs in with their own ManhuaReader account; an admin adds them in **Settings › Users** (user name, password to pass on, reader or admin, may see 18+, downloads without asking). There an admin can also set a new password, sign someone out on every device, or remove them with their progress and library. Reading progress, *Continue reading* and the next chapter are your own, shared by your own devices only. **Settings › Account** shows who is signed in and whether it is an admin or a reader account, and lets you change your password (your other devices are then signed out; this one stays signed in).
 
 Several people can share one device: sign out and the next person signs in. Progress read offline and not yet sent stays with the account that read it and is sent the next time that account signs in. Downloaded chapters (apps) belong to the device and are shared by everyone who signs in on it.

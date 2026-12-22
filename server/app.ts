@@ -169,6 +169,8 @@ export function createApp(opts: AppOptions) {
   const scraper = new Scraper(scraperConfig);
   const router = new Router();
   const showAdultDefault = () => settings.get('show_adult_default') === '1';
+  /** Whether readers' asks are added without an admin's yes, for those without a choice of their own (1.38.0). */
+  const canDownloadDefault = () => settings.get('can_download_default') === '1';
   const hides = (u: User) => hidesAdult(u, showAdultDefault());
   const metadataOn = () => settings.get('metadata') !== '0';
   const library = new Library({
@@ -303,6 +305,7 @@ export function createApp(opts: AppOptions) {
     metadata,
     lists,
     showAdultDefault,
+    canDownloadDefault,
     metadataOn,
     adminRemote,
     adminHere,
@@ -341,7 +344,7 @@ export function createApp(opts: AppOptions) {
     metadataBackground: opts.metadataBackground,
   });
 
-  requestRoutes(router, { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides });
+  requestRoutes(router, { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault });
 
   forYouRoutes(router, { db, library, books, metadata, people, hides });
 

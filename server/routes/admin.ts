@@ -1,7 +1,7 @@
 /** Admin: the accounts, and the server's settings (ManhuaScraper, Chaptarr, 18+, metadata, the list sites, security). */
 import type { IncomingMessage } from 'node:http';
 
-import { type Accounts, publicUser, type Session, type User } from '../auth.ts';
+import { type Accounts, downloadsDirectly, publicUser, type Session, type User } from '../auth.ts';
 import type { Chaptarr } from '../chaptarr.ts';
 import type { Db, Settings } from '../db.ts';
 import { bool, HttpError, int, readJson, type Router, str } from '../http.ts';
@@ -41,6 +41,7 @@ export type AdminDeps = {
   metadata: Metadata;
   lists: ListSync;
   showAdultDefault: () => boolean;
+  canDownloadDefault: () => boolean;
   metadataOn: () => boolean;
   adminRemote: () => 'never' | 'two_factor';
   adminHere: (session: Session, home: boolean) => boolean;
@@ -50,12 +51,19 @@ export type AdminDeps = {
 
 export function adminRoutes(router: Router, deps: AdminDeps): void {
   const { db, settings, accounts, scraper, scraperConfig, chaptarr, chaptarrConfig, library, metadata, lists } = deps;
-  const { showAdultDefault, metadataOn, adminRemote, adminHere, libraryRoots } = deps;
+  const { showAdultDefault, canDownloadDefault, metadataOn, adminRemote, adminHere, libraryRoots } = deps;
   const { publicBase, redirectUrl } = serverAddresses(settings);
 
   // ------------------------------------------------------------------ admin: accounts and server settings
 
-  const userJson = (u: User, me: User) => ({ ...publicUser(u), you: u.id === me.id, ...readingStats(u.id), devices: accounts.sessionCount(u.id) });
+  const userJson = (u: User, me: User) => ({
+    ...publicUser(u),
+    can_download: downloadsDirectly(u, canDownloadDefault()),
+    can_download_choice: u.can_download,
+    you: u.id === me.id,
+    ...readingStats(u.id),
+    devices: accounts.sessionCount(u.id),
+  });
   function readingStats(userId: number) {
     const r = db.prepare('SELECT SUM(completed) AS done, MAX(updated_at) AS last FROM progress WHERE user_id = ?').get(userId) as {
       done: number | null;
@@ -70,7 +78,7 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
     const body = await readJson(ctx.req);
     const role = body.role === undefined ? 'reader' : body.role;
     if (role !== 'admin' && role !== 'reader') throw new HttpError(400, `Unknown role: ${String(role)}`);
-    const u = await accounts.create({ username: body.username, password: body.password, role, allow_adult: bool(body.allow_adult, 'allow_adult') ?? false });
+    const u = await accounts.create({ username: body.username, password: body.password, role, allow_adult: bool(body.allow_adult, 'allow_adult') ?? false, can_download: bool(body.can_download, 'can_download') });
     accounts.log('user_created', { user: ctx.user, ip: ctx.ip, detail: `${u.username} (${u.role}${u.allow_adult ? ', 18+' : ''})` });
     ctx.res.statusCode = 201;
     return userJson(u, ctx.user);
@@ -80,13 +88,16 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
     const id = int(ctx.params.id, 'id');
     const body = await readJson(ctx.req);
     const before = accounts.get(id);
-    const u = await accounts.update(id, { username: body.username, password: body.password, role: body.role, allow_adult: body.allow_adult });
+    const u = await accounts.update(id, { username: body.username, password: body.password, role: body.role, allow_adult: body.allow_adult, can_download: body.can_download });
     if (body.password) accounts.endSessions(id, id === ctx.user.id ? ctx.token : null);
     if (body.reset_two_factor === true && u.two_factor) accounts.disableTwoFactor(id);
     const changes = [
       before && before.username !== u.username ? `name ${before.username} → ${u.username}` : null,
       before && before.role !== u.role ? `role ${u.role}` : null,
       before && before.allow_adult !== u.allow_adult ? `18+ ${u.allow_adult ? 'allowed' : 'not allowed'}` : null,
+      before && before.can_download !== u.can_download
+        ? `downloads without asking: ${u.can_download === null ? 'server default' : u.can_download ? 'yes' : 'no'}`
+        : null,
       body.password ? 'new password' : null,
       body.reset_two_factor === true && before?.two_factor ? 'two-step sign-in turned off' : null,
     ].filter(Boolean);
@@ -133,6 +144,7 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
       scraper_api_key_set: !!c.apiKey,
       scraper_api_key_hint: c.apiKey ? `…${c.apiKey.slice(-4)}` : null,
       show_adult_default: showAdultDefault(),
+      can_download_default: canDownloadDefault(),
       metadata: metadataOn(),
       libraries: library.libraries(),
       chaptarr_url: chaptarrConfig().url,
@@ -179,6 +191,8 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
     if (key !== undefined && key.trim()) settings.set('scraper_api_key', key.trim());
     const show = bool(body.show_adult_default, 'show_adult_default');
     if (show !== undefined) settings.set('show_adult_default', show ? '1' : '0');
+    const download = bool(body.can_download_default, 'can_download_default');
+    if (download !== undefined) settings.set('can_download_default', download ? '1' : '0');
     const meta = bool(body.metadata, 'metadata');
     if (meta !== undefined) {
       settings.set('metadata', meta ? '1' : '0');

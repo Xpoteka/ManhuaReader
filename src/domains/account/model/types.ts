@@ -75,7 +75,16 @@ export type User = {
   two_factor?: boolean;
 };
 
-export type UserRow = User & { you: boolean; chapters_read: number; last_read_at: string | null; devices: number };
+export type UserRow = User & {
+  /** What they ask for is added at once, without an admin's yes (admins always; 1.38.0, missing on older servers). */
+  can_download?: boolean;
+  /** Set for this account, or null: follows the server's default. */
+  can_download_choice?: boolean | null;
+  you: boolean;
+  chapters_read: number;
+  last_read_at: string | null;
+  devices: number;
+};
 
 export type Me = Omit<User, 'show_adult'> & {
   version: string;

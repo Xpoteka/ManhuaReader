@@ -217,6 +217,54 @@ describe('asking for books (Chaptarr)', () => {
     assert.equal(fake.rows.find((x) => x.id === 7)!.monitored, true);
   });
 
+  test('a reader who downloads without asking: added at once, by the server default or their own switch', async () => {
+    await fake?.close();
+    fake = await fakeChaptarr();
+    r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+    r.app.chaptarr.pollMs = 0;
+    const { admin, reader, readerId } = await twoUsers(r);
+    const alice = async () => {
+      const u = ((await r!.call('GET', '/api/users', { token: admin })).body as any[]).find((x) => x.id === readerId);
+      return [u.can_download, u.can_download_choice];
+    };
+    const direct = async () => (await r!.call('GET', '/api/requests', { token: reader })).body.direct;
+    const ask = (kind: string) =>
+      r!.call('POST', '/api/requests', {
+        token: reader,
+        body: { indexer: `chaptarr-${kind}`, indexer_id: 'hc:900', title: 'Crocodile', author: 'Matt Dinniman', foreign_author_id: 'hc:55' },
+      });
+    // off until an admin says otherwise
+    assert.deepEqual([await direct(), await alice()], [false, [false, null]]);
+
+    // the server's default covers everyone without a choice of their own
+    const set = await r.call('PUT', '/api/settings', { token: admin, body: { can_download_default: true } });
+    assert.equal(set.body.can_download_default, true);
+    assert.deepEqual([await direct(), await alice()], [true, [true, null]]);
+    const added = await ask('audiobook');
+    assert.equal(added.status, 201, JSON.stringify(added.body));
+    assert.equal(added.body.status, 'approved');
+    assert.ok(fake.calls.some((c) => c.path === '/api/v1/command' && c.body.name === 'BookSearch'));
+
+    // their own switch wins over the default
+    await r.call('PUT', `/api/users/${readerId}`, { token: admin, body: { can_download: false } });
+    assert.deepEqual([await direct(), await alice()], [false, [false, false]]);
+    assert.equal((await ask('ebook')).body.status, 'pending');
+    await r.call('PUT', `/api/users/${readerId}`, { token: admin, body: { can_download: null } });
+    assert.deepEqual(await alice(), [true, null]);
+
+    // only admins change it, and it is yes or no
+    assert.equal((await r.call('PUT', `/api/users/${readerId}`, { token: admin, body: { can_download: 'yes' } })).status, 400);
+    assert.equal((await r.call('PUT', '/api/settings', { token: reader, body: { can_download_default: true } })).status, 403);
+    // and they still can't decide about anyone's asks
+    assert.equal((await r.call('PUT', `/api/requests/${added.body.id}`, { token: reader, body: { status: 'denied' } })).status, 403);
+    // 18+ stays its own permission
+    const adult = await r.call('POST', '/api/requests', { token: reader, body: { indexer: 'chaptarr-ebook', indexer_id: 'hc:9', title: 'X', adult: true } });
+    assert.equal(adult.status, 403);
+    // a new account can be made with it off
+    const bob = await r.call('POST', '/api/users', { token: admin, body: { username: 'bob', password: 'bob-password', can_download: false } });
+    assert.deepEqual([bob.body.can_download, bob.body.can_download_choice], [false, false]);
+  });
+
   test('without Chaptarr, book asks are refused and series asks still need ManhuaScraper', async () => {
     r = await readerServer({ lib: null, books: makeBookLibrary() });
     const { reader } = await twoUsers(r);

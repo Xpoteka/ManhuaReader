@@ -5,7 +5,7 @@
  */
 import { createHmac, randomBytes } from 'node:crypto';
 
-import { type Accounts, maySeeAdult, type User } from '../auth.ts';
+import { type Accounts, downloadsDirectly, maySeeAdult, type User } from '../auth.ts';
 import type { Books } from '../books.ts';
 import type { Chaptarr } from '../chaptarr.ts';
 import { type Db, nowIso, type Settings } from '../db.ts';
@@ -28,10 +28,11 @@ export type RequestDeps = {
   scraper: Scraper;
   chaptarr: Chaptarr;
   hides: (u: User) => boolean;
+  canDownloadDefault: () => boolean;
 };
 
 export function requestRoutes(router: Router, deps: RequestDeps): void {
-  const { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides } = deps;
+  const { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault } = deps;
 
   // ------------------------------------------------------------------ requests and the release calendar (ManhuaScraper, optional)
 
@@ -343,7 +344,8 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
   /**
    * The asks, and what can be asked for: series (`connected`: ManhuaScraper is there) and books (`books`:
    * Chaptarr is). `sources` (1.18.0): the metadata sites a series search looks on, as ManhuaScraper names
-   * them; empty when it doesn't answer within a moment (the page never waits long for it).
+   * them; empty when it doesn't answer within a moment (the page never waits long for it). `direct` (1.38.0):
+   * what this account asks for is added at once.
    */
   router.get('/api/requests', 'user', async (ctx) => {
     let sources: { key: string; name: string }[] = [];
@@ -353,7 +355,7 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
       sources = (await Promise.race([scraper.indexers().catch(() => null), late])) ?? [];
       clearTimeout(timer);
     }
-    return { connected: scraper.configured, books: chaptarr.configured, sources, requests: requestsFor(ctx.user) };
+    return { connected: scraper.configured, books: chaptarr.configured, sources, direct: downloadsDirectly(ctx.user, canDownloadDefault()), requests: requestsFor(ctx.user) };
   });
 
   router.post('/api/requests', 'user', async (ctx) => {
@@ -398,8 +400,8 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
         forBooks ? JSON.stringify({ author: text(body.author, 300), foreign_author_id: text(body.foreign_author_id, 100) }) : null,
       );
     const id = Number(res.lastInsertRowid);
-    if (ctx.user.role === 'admin') {
-      // An admin's own request needs nobody's yes.
+    if (downloadsDirectly(ctx.user, canDownloadDefault())) {
+      // Admins, and readers who may download without asking (1.38.0), need nobody's yes.
       try {
         await approve(db.prepare('SELECT * FROM requests WHERE id = ?').get(id) as RequestRow, ctx.user);
       } catch (e) {
