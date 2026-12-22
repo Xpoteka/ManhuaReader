@@ -3,16 +3,17 @@ import { View } from 'react-native';
 
 import { SettingRow, SettingsCard } from '../SettingsCard';
 import { Badge } from '@/shared/ui/atoms/badge';
+import { FilterChip } from '@/shared/ui/molecules/segmented';
 import { Button } from '@/shared/ui/molecules/button';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Input } from '@/shared/ui/molecules/input';
 import { Switch } from '@/shared/ui/atoms/switch';
 import { Text } from '@/shared/ui/atoms/text';
 import type { LibraryStatus } from '@/domains/library/model/types';
-import type { ServerSettings } from '../../model/types';
+import type { ServerSettings, SettingsUpdate } from '../../model/types';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
-import { locale, t, tn } from '@/shared/i18n/i18n';
+import { LANGUAGES, locale, t, tn } from '@/shared/i18n/i18n';
 import { NoteText, type Note } from './NoteText';
 
 /**
@@ -71,9 +72,9 @@ export function ChaptarrSettings() {
       return check();
     });
   const test = () => run('test', check);
-  const wholeAuthor = async (v: boolean) => {
+  const change = async (what: SettingsUpdate) => {
     try {
-      setS(await client!.updateSettings({ whole_author: v }));
+      setS(await client!.updateSettings(what));
     } catch (e) {
       setNote({ text: handleError(e), error: true });
     }
@@ -141,6 +142,21 @@ export function ChaptarrSettings() {
             {syncLine}
           </Text>
         ) : null}
+        {s?.chaptarr_url && s.book_language !== undefined ? (
+          <SettingRow
+            below
+            title={t('Language of books')}
+            description={
+              s.book_language
+                ? t('Books written in English are looked for in English, all others in the language chosen here. An author with one language set in Chaptarr keeps it.')
+                : t('Chaptarr picks the language. Choose one, and books written in English are looked for in English, all others in that language.')
+            }>
+            <FilterChip testID="book-language-any" label={t('Chaptarr picks')} active={!s.book_language} onPress={() => void change({ book_language: '' })} />
+            {LANGUAGES.map((l) => (
+              <FilterChip key={l.code} testID={`book-language-${l.code}`} label={l.name} active={s.book_language === l.code} onPress={() => void change({ book_language: l.code })} />
+            ))}
+          </SettingRow>
+        ) : null}
         {s?.chaptarr_url && s.whole_author !== undefined ? (
           <SettingRow
             title={t('Look for the whole author')}
@@ -149,7 +165,7 @@ export function ChaptarrSettings() {
                 ? tn('{n} books are waiting to be looked for, one every five minutes.', s.whole_author_waiting)
                 : t('When a book is asked for, all books and audiobooks by its author in the same language are looked for too. This can download a lot.')
             }>
-            <Switch testID="whole-author" label={t('Look for the whole author')} value={s.whole_author} onValueChange={(v) => void wholeAuthor(v)} />
+            <Switch testID="whole-author" label={t('Look for the whole author')} value={s.whole_author} onValueChange={(v) => void change({ whole_author: v })} />
           </SettingRow>
         ) : null}
         <NoteText note={note} testID="chaptarr-message" />

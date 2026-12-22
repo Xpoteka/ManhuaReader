@@ -2,7 +2,7 @@
 import type { IncomingMessage } from 'node:http';
 
 import { type Accounts, downloadsDirectly, publicUser, type Session, type User } from '../auth.ts';
-import type { Chaptarr } from '../chaptarr.ts';
+import { type Chaptarr, isBookLanguage } from '../chaptarr.ts';
 import type { Db, Settings } from '../db.ts';
 import { bool, HttpError, int, readJson, type Router, str } from '../http.ts';
 import { msg } from '../i18n.ts';
@@ -148,6 +148,7 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
       show_adult_default: showAdultDefault(),
       can_download_default: canDownloadDefault(),
       whole_author: wholeAuthor(),
+      book_language: settings.get('book_language') ?? '',
       whole_author_waiting: authorBooksWaiting(),
       metadata: metadataOn(),
       libraries: library.libraries(),
@@ -199,6 +200,11 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
     if (download !== undefined) settings.set('can_download_default', download ? '1' : '0');
     const whole = bool(body.whole_author, 'whole_author');
     if (whole !== undefined) settings.set('whole_author', whole ? '1' : '0');
+    const language = str(body.book_language, 'book_language', { optional: true });
+    if (language !== undefined) {
+      if (language && !isBookLanguage(language)) throw new HttpError(400, 'book_language: en, de, es, fr, it, pt, ru, or empty');
+      settings.set('book_language', language || null);
+    }
     const meta = bool(body.metadata, 'metadata');
     if (meta !== undefined) {
       settings.set('metadata', meta ? '1' : '0');

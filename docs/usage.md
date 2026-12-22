@@ -48,6 +48,8 @@ A book or audiobook Chaptarr finds no download for says **Nothing found yet** (1
 
 An admin can have the whole author looked for (1.40.0): **Settings › Admin › Chaptarr › Look for the whole author**. When a book is asked for, all books and audiobooks by its author in the same language follow, one every five minutes, the best known first. Box sets, comics and radio plays of a book are left out. Taking the request back, or turning the setting off, stops the ones not looked for yet.
 
+**Language of books** on the same page (1.41.0) decides which language is downloaded: books written in English in English, all others in the language chosen there. ManhuaReader tells by the oldest editions of an author's books, once per author. For a book translated from a third language that can be wrong; give the author a metadata profile with one language in Chaptarr, and it stays.
+
 ## Updates
 
 The newest chapters, by day, for your library or everything.

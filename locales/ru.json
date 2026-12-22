@@ -1958,5 +1958,9 @@
     "few": "{n} книги ждут поиска, по одной каждые пять минут.",
     "many": "{n} книг ждут поиска, по одной каждые пять минут.",
     "other": "{n} книги ждут поиска, по одной каждые пять минут."
-  }
+  },
+  "Language of books": "Язык книг",
+  "Books written in English are looked for in English, all others in the language chosen here. An author with one language set in Chaptarr keeps it.": "Книги, написанные на английском, ищутся на английском, все остальные — на выбранном здесь языке. Если автору в Chaptarr задан один язык, он сохраняется.",
+  "Chaptarr picks the language. Choose one, and books written in English are looked for in English, all others in that language.": "Язык выбирает Chaptarr. Выберите язык: книги, написанные на английском, будут искаться на английском, все остальные — на этом языке.",
+  "Chaptarr picks": "Выбирает Chaptarr"
 }
