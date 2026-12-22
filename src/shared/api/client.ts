@@ -469,11 +469,11 @@ export class Client {
     return this.request('/api/users');
   }
 
-  addUser(body: { username: string; password: string; role: Role; allow_adult: boolean }): Promise<UserRow> {
+  addUser(body: { username: string; password: string; role: Role; allow_adult: boolean; can_download?: boolean }): Promise<UserRow> {
     return this.request('/api/users', { method: 'POST', body });
   }
 
-  updateUser(id: number, body: { username?: string; password?: string; role?: Role; allow_adult?: boolean; reset_two_factor?: boolean }): Promise<UserRow> {
+  updateUser(id: number, body: { username?: string; password?: string; role?: Role; allow_adult?: boolean; can_download?: boolean | null; reset_two_factor?: boolean }): Promise<UserRow> {
     return this.request(`/api/users/${id}`, { method: 'PUT', body });
   }
 
@@ -560,7 +560,7 @@ export class Client {
    * `connected`: ManhuaScraper is there (series); `books`: Chaptarr is (1.10.0); `sources`: the metadata
    * sites a series search looks on (1.18.0; empty while ManhuaScraper doesn't say).
    */
-  requests(): Promise<{ connected: boolean; books?: boolean; sources?: { key: string; name: string }[]; requests: SeriesRequest[] }> {
+  requests(): Promise<{ connected: boolean; books?: boolean; sources?: { key: string; name: string }[]; direct?: boolean; requests: SeriesRequest[] }> {
     return this.request('/api/requests');
   }
 

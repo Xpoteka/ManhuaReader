@@ -1,6 +1,6 @@
 /** Accounts: signing in, several users with their own 18+ and progress, two-step sign-in. */
 import { expect, test } from './support/fixtures';
-import { api, freshReader, totp } from './support/api';
+import { API, api, freshReader, login, totp } from './support/api';
 
 test('a wrong password is refused with a message', async ({ page }) => {
   await page.goto('/');
@@ -47,6 +47,26 @@ test('a second user: own account, 18+ only when allowed, own password', async ({
   await app.nav.settings('account');
   await page.getByTestId('sign-out').click();
   await app.signIn('alice', 'alice-new-pass');
+});
+
+test('an admin lets readers download without asking, for everyone or one account', async ({ page, app }) => {
+  await freshReader();
+  const direct = async () => {
+    const res = await fetch(`${API}/api/requests`, { headers: { Authorization: `Bearer ${await login('alice', 'alice-pass')}` } });
+    return (await res.json()).direct;
+  };
+  await app.signIn();
+  await page.goto('/settings/admin/users');
+  await page.getByTestId('edit-alice').click();
+  await expect(page.getByTestId('download-alice')).not.toBeChecked();
+  await page.getByTestId('download-default').click();
+  await expect(page.getByTestId('download-default')).toBeChecked();
+  await expect(page.getByTestId('download-alice')).toBeChecked(); // follows the default
+  expect(await direct()).toBe(true);
+  await page.getByTestId('download-alice').click();
+  await expect(page.getByTestId('download-alice')).not.toBeChecked();
+  await expect(page.getByTestId('download-default')).toBeChecked();
+  expect(await direct()).toBe(false);
 });
 
 test('two-step sign-in, signed-in devices, and the admin security page', async ({ page, app }) => {

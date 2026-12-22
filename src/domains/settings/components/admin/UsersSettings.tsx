@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
-import { SettingsCard } from '../SettingsCard';
+import { SettingRow, SettingsCard } from '../SettingsCard';
 import { useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { Badge } from '@/shared/ui/atoms/badge';
 import { Button } from '@/shared/ui/molecules/button';
@@ -24,12 +24,19 @@ export function UsersSettings() {
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<Role>('reader');
   const [adult, setAdult] = useState(false);
+  // null: not chosen here, so the new account follows the server's default
+  const [download, setDownload] = useState<boolean | null>(null);
+  const [downloadDefault, setDownloadDefault] = useState<boolean | null>(null);
   const [adding, setAdding] = useState(false);
 
   const load = useCallback(() => {
     client
       ?.users()
       .then(setUsers)
+      .catch((e) => setNote({ text: handleError(e), error: true }));
+    client
+      ?.settings()
+      .then((s) => setDownloadDefault(s.can_download_default ?? null))
       .catch((e) => setNote({ text: handleError(e), error: true }));
   }, [client, handleError]);
   useEffect(load, [load]);
@@ -50,10 +57,11 @@ export function UsersSettings() {
     if (password.length < MIN_PASSWORD) return setNote({ text: t('Use at least {MIN_PASSWORD} characters.', { MIN_PASSWORD }), error: true });
     setAdding(true);
     await act(async () => {
-      await client!.addUser({ username: name.trim(), password, role, allow_adult: adult });
+      await client!.addUser({ username: name.trim(), password, role, allow_adult: adult, ...(download === null ? {} : { can_download: download }) });
       setName('');
       setPassword('');
       setAdult(false);
+      setDownload(null);
       setRole('reader');
     }, t('{name} can now sign in. Pass on the password, they can change it in Settings.', { name: name.trim() }));
     setAdding(false);
@@ -61,6 +69,18 @@ export function UsersSettings() {
 
   return (
     <SettingsCard title={t('Users')} testID="users-settings" description={t('Everyone who signs in to this ManhuaReader. Each has their own progress and library.')}>
+      {downloadDefault !== null ? (
+        <SettingRow
+          title={t('Readers download without asking')}
+          description={t('What they ask for is added at once, without your yes. For everyone you did not set differently below.')}>
+          <Switch
+            testID="download-default"
+            label={t('Readers download without asking')}
+            value={downloadDefault}
+            onValueChange={(v) => void act(() => client!.updateSettings({ can_download_default: v }))}
+          />
+        </SettingRow>
+      ) : null}
       {(users ?? []).map((u) => (
         <UserItem key={u.id} u={u} onAct={act} />
       ))}
@@ -90,6 +110,18 @@ export function UsersSettings() {
             <Switch testID="new-user-adult" label={t('May see 18+')} value={adult || role === 'admin'} disabled={role === 'admin'} onValueChange={setAdult} />
             <Text variant="ui">{t('May see 18+')}</Text>
           </View>
+          {downloadDefault !== null ? (
+            <View className="flex-row items-center gap-2">
+              <Switch
+                testID="new-user-download"
+                label={t('Downloads without asking')}
+                value={role === 'admin' || (download ?? downloadDefault)}
+                disabled={role === 'admin'}
+                onValueChange={setDownload}
+              />
+              <Text variant="ui">{t('Downloads without asking')}</Text>
+            </View>
+          ) : null}
         </View>
         <View className="flex-row">
           <Button testID="add-user" title={t('Add user')} icon="user-plus" variant="secondary" size="sm" busy={adding} onPress={() => void add()} />
@@ -147,6 +179,18 @@ function UserItem({ u, onAct }: { u: UserRow; onAct: (fn: () => Promise<unknown>
               />
               <Text variant="ui">{t('May see 18+')}</Text>
             </View>
+            {u.can_download !== undefined ? (
+              <View className="flex-row items-center gap-2">
+                <Switch
+                  testID={`download-${u.username}`}
+                  label={t('Downloads without asking')}
+                  value={u.can_download}
+                  disabled={u.admin}
+                  onValueChange={(v) => void onAct(() => client!.updateUser(u.id, { can_download: v }))}
+                />
+                <Text variant="ui">{t('Downloads without asking')}</Text>
+              </View>
+            ) : null}
           </View>
           <View className="flex-row flex-wrap items-center gap-2">
             <Input

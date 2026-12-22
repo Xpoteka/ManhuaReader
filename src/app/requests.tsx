@@ -1,6 +1,6 @@
 /**
- * Ask for a series (1.0.0): search, ask, and see what happened to the asks. Admins say yes or no;
- * ManhuaScraper then downloads it into the library. Only there when ManhuaScraper is connected.
+ * Ask for a series (1.0.0): search, ask, and see what happened to the asks. Admins say yes or no (or let
+ * a reader download without asking, 1.38.0); ManhuaScraper then downloads it into the library. Only there when ManhuaScraper is connected.
  * Books and audiobooks (1.8.0): the same, searched in and sent to Chaptarr when an admin connected it.
  *
  * A series is looked for on every metadata site ManhuaScraper uses (1.18.0: MangaUpdates, MangaDex,
@@ -84,6 +84,8 @@ export default function Requests() {
   const { client, account, handleError } = useSession();
   const admin = account?.role === 'admin';
   const { data, error, loading, refreshing, reload } = useApi('requests', (cl) => cl.requests());
+  // what this account asks for is added at once: admins, and readers an admin lets download without asking
+  const direct = admin || !!data?.direct;
   const say = useAppToast();
   const params = useLocalSearchParams<{ q?: string; kind?: AskKind }>();
   const [q, setQ] = useState(params.q ?? '');
@@ -167,7 +169,7 @@ export default function Requests() {
     const key = keyOf(d);
     setNote(null);
     setAsk(key, true);
-    mark(key, { id: -1, status: admin ? 'approved' : 'pending', mine: true });
+    mark(key, { id: -1, status: direct ? 'approved' : 'pending', mine: true });
     const body = f.book
       ? {
           indexer: d.indexer,
@@ -192,7 +194,7 @@ export default function Requests() {
       })
       .catch((e) => {
         mark(key, d.request);
-        say(`${admin ? t('{title} was not added.', { title: d.title }) : t('{title} was not asked for.', { title: d.title })} ${handleError(e)}`, { symbol: 'sweat', testID: 'request-toast', ms: 5000 });
+        say(`${direct ? t('{title} was not added.', { title: d.title }) : t('{title} was not asked for.', { title: d.title })} ${handleError(e)}`, { symbol: 'sweat', testID: 'request-toast', ms: 5000 });
       })
       .finally(() => setAsk(key, false));
   }
@@ -226,7 +228,13 @@ export default function Requests() {
           <PageHeader
             title={kinds.length > 1 ? t('Ask for something') : booksOn ? t('Ask for a book') : t('Ask for a series')}
             testID="requests-title"
-            description={admin ? t('Your own asks are added at once. Readers wait for a yes from you.') : t('An admin says yes, then it downloads into the library.')}
+            description={
+              admin
+                ? t('Your own asks are added at once. Readers wait for a yes from you, unless they download without asking (Settings, Users).')
+                : direct
+                  ? t('What you add downloads into the library at once.')
+                  : t('An admin says yes, then it downloads into the library.')
+            }
             right={<IconButton icon="back" label={t('Back')} onPress={back} variant="outline" testID="requests-back" />}
             className="pb-0"
           />
@@ -325,12 +333,12 @@ export default function Requests() {
                           <Badge
                             testID={`asked-${d.indexer_id}`}
                             variant={asking.has(key) ? 'wash' : STATUS[d.request.status].variant}
-                            label={asking.has(key) ? (admin ? t('Adding') : t('Asked')) : STATUS[d.request.status].label}
+                            label={asking.has(key) ? (direct ? t('Adding') : t('Asked')) : STATUS[d.request.status].label}
                           />
                         ) : s?.in_scraper ? (
                           <Badge testID={`coming-${d.indexer_id}`} variant="outline" label={t('Downloading')} />
                         ) : (
-                          <Button testID={`ask-${d.indexer_id}`} title={admin ? t('Add') : t('Ask')} icon="plus" size="sm" onPress={() => ask(f)} />
+                          <Button testID={`ask-${d.indexer_id}`} title={direct ? t('Add') : t('Ask')} icon="plus" size="sm" onPress={() => ask(f)} />
                         )}
                       </View>
                     );

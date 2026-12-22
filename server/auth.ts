@@ -54,9 +54,11 @@ export type User = {
   recovery_codes: string | null;
   /** The language chosen for the apps (1.24.0); null: each device's own. */
   language: string | null;
+  /** Their asks are added at once (1.38.0; admins' always are); null follows the server's default. */
+  can_download: boolean | null;
 };
 
-type Row = Omit<User, 'allow_adult' | 'show_adult' | 'two_factor'> & { allow_adult: number; show_adult: number | null };
+type Row = Omit<User, 'allow_adult' | 'show_adult' | 'two_factor' | 'can_download'> & { allow_adult: number; show_adult: number | null; can_download: number | null };
 
 function fromRow(r: Row | undefined): User | null {
   if (!r) return null;
@@ -65,6 +67,7 @@ function fromRow(r: Row | undefined): User | null {
     allow_adult: !!r.allow_adult || r.role === 'admin',
     show_adult: r.show_adult === null ? null : !!r.show_adult,
     two_factor: !!r.totp_secret,
+    can_download: r.can_download === null ? null : !!r.can_download,
   };
 }
 
@@ -129,6 +132,11 @@ export function maySeeAdult(u: User): boolean {
   return u.role === 'admin' || u.allow_adult;
 }
 
+/** Whether what this user asks for is added without an admin's yes, given the server's default (1.38.0). */
+export function downloadsDirectly(u: User, serverDefault: boolean): boolean {
+  return u.role === 'admin' || (u.can_download ?? serverDefault);
+}
+
 /** Whether 18+ series are hidden for this user, given the server's default. */
 export function hidesAdult(u: User, serverShows: boolean): boolean {
   if (!maySeeAdult(u)) return true;
@@ -190,7 +198,7 @@ export class Accounts {
     if (other && other.id !== exceptId) throw new HttpError(400, msg('There is already a user called {username}', { username: other.username }));
   }
 
-  async create(opts: { username: unknown; password: unknown; role?: Role; allow_adult?: boolean }): Promise<User> {
+  async create(opts: { username: unknown; password: unknown; role?: Role; allow_adult?: boolean; can_download?: boolean | null }): Promise<User> {
     const username = Accounts.checkName(opts.username);
     const password = Accounts.checkPassword(opts.password);
     const role = opts.role ?? 'reader';
@@ -199,8 +207,8 @@ export class Accounts {
     const hash = await hashPassword(password);
     this.unique(username); // again: hashing took a while
     const r = this.db
-      .prepare('INSERT INTO users (username, password_hash, role, allow_adult, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(username, hash, role, opts.allow_adult || role === 'admin' ? 1 : 0, nowIso());
+      .prepare('INSERT INTO users (username, password_hash, role, allow_adult, can_download, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(username, hash, role, opts.allow_adult || role === 'admin' ? 1 : 0, typeof opts.can_download === 'boolean' ? Number(opts.can_download) : null, nowIso());
     return this.get(Number(r.lastInsertRowid))!;
   }
 
@@ -216,7 +224,7 @@ export class Accounts {
     return Number((this.db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND password_hash IS NOT NULL AND id != ?").get(exceptId) as { n: number }).n);
   }
 
-  async update(id: number, changes: { username?: unknown; password?: unknown; role?: unknown; allow_adult?: unknown; show_adult?: boolean | null; language?: string | null }): Promise<User> {
+  async update(id: number, changes: { username?: unknown; password?: unknown; role?: unknown; allow_adult?: unknown; can_download?: unknown; show_adult?: boolean | null; language?: string | null }): Promise<User> {
     const user = this.get(id);
     if (!user) throw new HttpError(404, msg('No such user'));
     const sets: string[] = [];
@@ -245,6 +253,12 @@ export class Accounts {
       values.push(changes.allow_adult ? 1 : 0);
     }
     if (role === 'admin') sets.push('allow_adult = 1');
+    if (changes.can_download !== undefined) {
+      // null: back to the server's default
+      if (changes.can_download !== null && typeof changes.can_download !== 'boolean') throw new HttpError(400, 'can_download must be true, false or null');
+      sets.push('can_download = ?');
+      values.push(changes.can_download === null ? null : changes.can_download ? 1 : 0);
+    }
     if (changes.show_adult !== undefined) {
       sets.push('show_adult = ?');
       values.push(changes.show_adult === null ? null : changes.show_adult ? 1 : 0);
