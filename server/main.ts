@@ -64,6 +64,9 @@ void app.library.scan();
 void app.books.scan();
 
 const server = createServer((req, res) => void app.handle(req, res));
+// A tunnel or reverse proxy (cloudflared: 90 s) keeps its connections open and uses them again. Closed here
+// first (Node: 5 s), a request sent at that moment is lost, so the proxy has to be the one that closes them.
+server.keepAliveTimeout = 120_000;
 server.listen(port, process.env.HOST ?? '0.0.0.0', () => {
   console.log(`ManhuaReader ${version} on port ${port} (data in ${dataDir})`);
 });

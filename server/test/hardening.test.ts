@@ -496,6 +496,9 @@ describe('stopping', () => {
     try {
       await waitFor(() => /on port/.test(out));
       const port = await listeningPort(child.pid!);
+      // a tunnel keeps connections for 90 s: the server must not be the first to close one
+      const kept = await fetch(`http://127.0.0.1:${port}/healthz`);
+      assert.match(kept.headers.get('keep-alive') ?? '', /timeout=120/);
       const got = await new Promise<{ bytes: number; started: () => void; done: Promise<number> }>((ready) => {
         httpGet(`http://127.0.0.1:${port}/big.bin`, (res) => {
           res.pause();
