@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 
-import { SettingsCard } from '../SettingsCard';
+import { SettingRow, SettingsCard } from '../SettingsCard';
 import { Badge } from '@/shared/ui/atoms/badge';
 import { Button } from '@/shared/ui/molecules/button';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Input } from '@/shared/ui/molecules/input';
+import { Switch } from '@/shared/ui/atoms/switch';
 import { Text } from '@/shared/ui/atoms/text';
 import type { LibraryStatus } from '@/domains/library/model/types';
 import type { ServerSettings } from '../../model/types';
@@ -70,6 +71,13 @@ export function ChaptarrSettings() {
       return check();
     });
   const test = () => run('test', check);
+  const wholeAuthor = async (v: boolean) => {
+    try {
+      setS(await client!.updateSettings({ whole_author: v }));
+    } catch (e) {
+      setNote({ text: handleError(e), error: true });
+    }
+  };
 
   const sync = st?.chaptarr;
   const syncLine = sync?.error
@@ -132,6 +140,17 @@ export function ChaptarrSettings() {
           <Text testID="chaptarr-sync" variant="caption" className={cn(sync?.error ? 'text-destructive' : 'text-muted-foreground')}>
             {syncLine}
           </Text>
+        ) : null}
+        {s?.chaptarr_url && s.whole_author !== undefined ? (
+          <SettingRow
+            title={t('Look for the whole author')}
+            description={
+              s.whole_author && s.whole_author_waiting
+                ? tn('{n} books are waiting to be looked for, one every five minutes.', s.whole_author_waiting)
+                : t('When a book is asked for, all books and audiobooks by its author in the same language are looked for too. This can download a lot.')
+            }>
+            <Switch testID="whole-author" label={t('Look for the whole author')} value={s.whole_author} onValueChange={(v) => void wholeAuthor(v)} />
+          </SettingRow>
         ) : null}
         <NoteText note={note} testID="chaptarr-message" />
       </View>

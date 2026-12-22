@@ -51,6 +51,10 @@
     "one": "{n} book",
     "other": "{n} books"
   },
+  "{n} books are waiting to be looked for, one every five minutes.": {
+    "one": "{n} book are waiting to be looked for, one every five minutes.",
+    "other": "{n} books are waiting to be looked for, one every five minutes."
+  },
   "{n} chapters": {
     "one": "{n} chapter",
     "other": "{n} chapters"
@@ -900,6 +904,7 @@
   "Long Strip": "Long Strip",
   "Longest closed-door seclusion": "Longest closed-door seclusion",
   "Longest first": "Longest first",
+  "Look for the whole author": "Look for the whole author",
   "Look up details": "Look up details",
   "Looking for folders…": "Looking for folders…",
   "Looking for the text": "Looking for the text",
@@ -1769,6 +1774,7 @@
   "What they ask for is added at once, without your yes. For everyone you did not set differently below.": "What they ask for is added at once, without your yes. For everyone you did not set differently below.",
   "What to ask for": "What to ask for",
   "What you add downloads into the library at once.": "What you add downloads into the library at once.",
+  "When a book is asked for, all books and audiobooks by its author in the same language are looked for too. This can download a lot.": "When a book is asked for, all books and audiobooks by its author in the same language are looked for too. This can download a lot.",
   "When the newest chapter came out.": "When the newest chapter came out.",
   "When you link AniList or MyAnimeList, the server keeps that site’s sign-in and sends it your list there: what you read and your ratings. Unlink it in Settings › Lists to stop, and the server forgets it.": "When you link AniList or MyAnimeList, the server keeps that site’s sign-in and sends it your list there: what you read and your ratings. Unlink it in Settings › Lists to stop, and the server forgets it.",
   "When your admin connected ManhuaScraper or Chaptarr, asks for new series and books go to it, without your name.": "When your admin connected ManhuaScraper or Chaptarr, asks for new series and books go to it, without your name.",

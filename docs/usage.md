@@ -46,6 +46,8 @@ With ManhuaScraper connected, **Library › Ask for a series** searches every me
 
 A book or audiobook Chaptarr finds no download for says **Nothing found yet** (1.39.0). ManhuaReader then has other editions of the same book, in the same language, searched, and tries again every day. Pick single books rather than several in one ("A / B", box sets): those are found more often.
 
+An admin can have the whole author looked for (1.40.0): **Settings › Admin › Chaptarr › Look for the whole author**. When a book is asked for, all books and audiobooks by its author in the same language follow, one every five minutes, the best known first. Box sets, comics and radio plays of a book are left out. Taking the request back, or turning the setting off, stops the ones not looked for yet.
+
 ## Updates
 
 The newest chapters, by day, for your library or everything.

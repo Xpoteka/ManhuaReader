@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import type { EventEmitter } from 'node:events';
 import { createServer, get as httpGet, type IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -196,6 +197,32 @@ describe('files that go away, and broken addresses', () => {
       await half.arrayBuffer().catch(() => {});
       const whole = await fetch(`${url}/ok`);
       assert.equal((await whole.arrayBuffer()).byteLength, 4 * 1024 * 1024);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((go) => server.close(go));
+    }
+  });
+
+  test('a reader who leaves while the file is opened: it is closed too (1.40.0)', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'mr-left-')), 'cover.png');
+    writeFileSync(path, Buffer.alloc(1024, 7));
+    let closed: () => void = () => {};
+    const done = new Promise<void>((go) => (closed = go));
+    const server = createServer((req, res) => {
+      void (async () => {
+        const file = (await openFile(path))!;
+        (file.handle as unknown as EventEmitter).once('close', closed); // missing in Node's types
+        await new Promise((go) => res.once('close', go));
+        pipeFile(res, file);
+      })();
+    });
+    await new Promise<void>((go) => server.listen(0, '127.0.0.1', go));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      await assert.rejects(fetch(url, { signal: AbortSignal.timeout(50) }));
+      let late: NodeJS.Timeout | undefined;
+      await Promise.race([done, new Promise((_, no) => (late = setTimeout(() => no(new Error('left open')), 2_000)))]);
+      clearTimeout(late);
     } finally {
       server.closeAllConnections();
       await new Promise((go) => server.close(go));

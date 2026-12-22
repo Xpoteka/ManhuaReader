@@ -7,7 +7,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 
 import { type Accounts, downloadsDirectly, maySeeAdult, type User } from '../auth.ts';
 import type { Books } from '../books.ts';
-import { type BookAskExtra, BookSearches } from '../booksearches.ts';
+import { AUTHOR_LOOKS, type BookAskExtra, BookSearches } from '../booksearches.ts';
 import type { Chaptarr } from '../chaptarr.ts';
 import { type Db, nowIso, type Settings } from '../db.ts';
 import { type FoundSeries, mergeFound } from '../discover.ts';
@@ -30,10 +30,11 @@ export type RequestDeps = {
   chaptarr: Chaptarr;
   hides: (u: User) => boolean;
   canDownloadDefault: () => boolean;
+  wholeAuthor: () => boolean;
 };
 
 export function requestRoutes(router: Router, deps: RequestDeps): { searches: BookSearches } {
-  const { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault } = deps;
+  const { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault, wholeAuthor } = deps;
 
   // ------------------------------------------------------------------ requests and the release calendar (ManhuaScraper, optional)
 
@@ -85,6 +86,7 @@ export function requestRoutes(router: Router, deps: RequestDeps): { searches: Bo
     db,
     chaptarr,
     here: (x) => !!findBook(x.title, x.indexer === 'chaptarr-audiobook' ? 'audiobook' : 'ebook', x.author, x.chaptarrId),
+    wholeAuthor,
   });
 
   /** How an id on a metadata site is looked up: "mangadex:<id>". */
@@ -158,7 +160,7 @@ export function requestRoutes(router: Router, deps: RequestDeps): { searches: Bo
         bookId,
         by.id,
         nowIso(),
-        JSON.stringify({ author: extra.author, foreign_author_id: extra.foreign_author_id, tried: [bookId], searched_at: nowIso() } satisfies BookAskExtra),
+        JSON.stringify({ author: extra.author, foreign_author_id: extra.foreign_author_id, tried: [bookId], searched_at: nowIso(), ...(wholeAuthor() ? { author_looks: AUTHOR_LOOKS } : {}) } satisfies BookAskExtra),
         r.id,
       );
       return;

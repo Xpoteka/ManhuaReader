@@ -244,6 +244,12 @@ export function pipeFile(res: ServerResponse, file: OpenFile, range: { start?: n
     res.end();
     return;
   }
+  // the reader went away while the file was opened: a stream that never starts wouldn't close it, and newer
+  // Node versions stop the whole server over a file left open (1.40.0)
+  if (res.destroyed) {
+    void file.handle.close().catch(() => {});
+    return;
+  }
   let stream: ReturnType<FileHandle['createReadStream']>;
   try {
     stream = file.handle.createReadStream({ start: range.start, end: range.end, autoClose: true });

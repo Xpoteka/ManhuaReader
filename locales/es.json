@@ -1832,5 +1832,11 @@
   "On Wi-Fi, every unread chapter of the {n} series you read last is saved.": {
     "one": "Con wifi, se guarda cada capítulo sin leer de la {n} serie que leíste por última vez.",
     "other": "Con wifi, se guarda cada capítulo sin leer de las {n} series que leíste por última vez."
+  },
+  "Look for the whole author": "Buscar toda la obra del autor",
+  "When a book is asked for, all books and audiobooks by its author in the same language are looked for too. This can download a lot.": "Cuando se pide un libro, también se buscan todos los libros y audiolibros de su autor en el mismo idioma. Puede descargar mucho.",
+  "{n} books are waiting to be looked for, one every five minutes.": {
+    "one": "{n} libro espera a ser buscado, uno cada cinco minutos.",
+    "other": "{n} libros esperan a ser buscados, uno cada cinco minutos."
   }
 }

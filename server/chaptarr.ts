@@ -60,6 +60,9 @@ type CAuthor = {
   monitored?: boolean;
 };
 type CLookup = CBook & {
+  authorId?: number;
+  isOmnibus?: boolean;
+  ratings?: { votes?: number };
   foreignBookId?: string;
   foreignEditionId?: string;
   remoteCover?: string;
@@ -90,6 +93,50 @@ const JUNK = ['study guide', 'sparknotes', 'cliffsnotes', 'supersummary', 'summa
 const BUNDLE =
   /\S\s+\/\s+\S|\bbox(?:ed)?[ -]?sets?\b|\bcollection set\b|\bbooks? set\b|\bomnibus\b|\bpublisher['’]s pack\b|\bsammelb[aä]nd|\b\d+[ -]books?\b|\b(?:books?|vol(?:ume)?s?\.?|b[aä]nde?)\s*#?\d+\s*(?:-|–|to|bis|&)\s*(?:vol\.?\s*)?#?\d+/i;
 export const isBundle = (title: string) => BUNDLE.test(title);
+
+/** Not the author's books themselves: comics of them, radio plays, single parts, school and colouring books. */
+const SPIN_OFF =
+  /graphic novel|webtoon|\b(?:comics?|manga)\b|h[öo]rspiel|filmbuch|liederbuch|malbuch|sch[üu]lerbuch|lehrerbegleit|colou?ring book|activity book|workbook|study guide|teacher['’]s guide|cassette|\bcds?\b|h[íi]brida|\b(?:teil|folge|staffel|season|episode)\s*\d/i;
+
+/** A book by the author of one asked for, to look for too (1.40.0). `key`: the same for every edition of it. */
+export type AuthorBook = { id: number; authorId: number; kind: 'ebook' | 'audiobook'; title: string; key: string; votes: number };
+
+/** Fewer votes than this and a row is mostly a catalogue's mistake, unless nobody knows the author's books at all. */
+const MIN_VOTES = 5;
+const KNOWN_VOTES = 50;
+
+/**
+ * An author's books worth looking for, out of Chaptarr's rows (one per edition and format): one row per
+ * book and format in `language`, the best known first. "Momo: Ein Bilderbuch" or "Momo - Die Lesung" is an edition of "Momo" when
+ * there is a plain "Momo"; "Star Wars: Thrawn" stays its own book. Left out: several books in one, comics
+ * and radio plays of a book, what isn't out yet, and books Chaptarr has or looks for already.
+ */
+export function authorBooks(rows: CLookup[], languageOf: (id: number) => string, language: string, now: number): AuthorBook[] {
+  const plain = (r: CLookup) => (r.title ?? '').replace(/\([^)]*\)/g, ' ').trim();
+  const titles = new Set(rows.map((r) => fold(plain(r))));
+  const keyOf = (r: CLookup) => {
+    const main = fold(plain(r).split(/[:.]\s|\s[-–]\s/)[0]);
+    return main && titles.has(main) ? main : fold(plain(r));
+  };
+  const votes = (r: CLookup) => r.ratings?.votes ?? 0;
+  const least = Math.max(0, ...rows.map(votes)) >= KNOWN_VOTES ? MIN_VOTES : 0;
+  const wanted = rows.filter((r) => r.mediaType && fold(languageOf(r.id)) === language);
+  const taken = new Set(wanted.filter((r) => r.hasFiles || r.monitored).map((r) => `${r.mediaType} ${keyOf(r)}`));
+  const best = new Map<string, CLookup>();
+  for (const r of wanted) {
+    const title = r.title ?? '';
+    const key = keyOf(r);
+    const slot = `${r.mediaType} ${key}`;
+    if (!key || taken.has(slot) || votes(r) < least) continue;
+    if (r.isOmnibus || isBundle(title) || SPIN_OFF.test([title, r.seriesTitle, ...(r.seriesLabels ?? [])].join(' ')) || JUNK.some((j) => title.toLowerCase().includes(j))) continue;
+    if (!r.foreignEditionId || r.foreignEditionId.startsWith('default-') || Date.parse(r.releaseDate ?? '') > now) continue;
+    const old = best.get(slot);
+    if (!old || votes(r) > votes(old) || (votes(r) === votes(old) && title.length < (old.title ?? '').length)) best.set(slot, r);
+  }
+  return [...best.values()]
+    .map((r) => ({ id: r.id, authorId: r.authorId!, kind: r.mediaType as AuthorBook['kind'], title: r.title!, key: keyOf(r), votes: votes(r) }))
+    .sort((a, b) => b.votes - a.votes || a.id - b.id);
+}
 
 const fold = (s: string | null | undefined) =>
   (s ?? '')
@@ -515,6 +562,33 @@ export class Chaptarr {
       .filter((x) => mine && language(x.bookId) === mine)
       .sort((a, b) => (a.title ?? '').length - (b.title ?? '').length || a.bookId - b.bookId)
       .map((x) => x.bookId);
+  }
+
+  /** The other books of this book's author, in its language, as ebooks and audiobooks (1.40.0); see authorBooks(). */
+  async booksByAuthorOf(bookId: number, now = Date.now()): Promise<AuthorBook[]> {
+    const authorId = (await this.get<CLookup>(`/api/v1/book/${bookId}`)).authorId;
+    if (typeof authorId !== 'number') return [];
+    const rows = await this.get<CLookup[]>(`/api/v1/book?authorId=${authorId}`, 60_000);
+    const languages = new Map<number, { language: string; monitored: boolean }>();
+    for (let i = 0; i < rows.length; i += 40) {
+      const ids = rows.slice(i, i + 40).map((r) => `bookId=${r.id}`);
+      for (const e of await this.get<{ bookId?: number; language?: string; monitored?: boolean }[]>(`/api/v1/edition?${ids.join('&')}`))
+        if (typeof e.bookId === 'number' && (!languages.has(e.bookId) || (e.monitored && !languages.get(e.bookId)!.monitored)))
+          languages.set(e.bookId, { language: e.language ?? '', monitored: !!e.monitored });
+    }
+    const languageOf = (id: number) => languages.get(id)?.language ?? '';
+    const mine = fold(languageOf(bookId));
+    // a language nobody knows: better nothing than the author's books in every language
+    return mine ? authorBooks(rows.map((r) => ({ ...r, authorId })), languageOf, mine, now) : [];
+  }
+
+  /** Looks for one of an author's other books, unless Chaptarr has it or looks for it by now. */
+  async searchAuthorBook(book: Pick<AuthorBook, 'id' | 'authorId' | 'kind'>): Promise<boolean> {
+    const row = await this.get<CBook>(`/api/v1/book/${book.id}`);
+    if (row.hasFiles || row.monitored) return false;
+    await this.enableFormat(book.authorId, book.kind);
+    await this.searchEdition(book.id);
+    return true;
   }
 
   /** Turns on new books of this format for an author already in Chaptarr (or the book's monitor flag is dropped). */

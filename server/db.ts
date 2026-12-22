@@ -351,6 +351,19 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE users ADD COLUMN language TEXT;`,
   // 15: 1.38.0. Whose asks are added at once, without an admin's yes; null follows the server's default.
   `ALTER TABLE users ADD COLUMN can_download INTEGER;`,
+  // 16: 1.40.0. The other books of an author one book of was asked for: searched one by one (booksearches.ts).
+  `CREATE TABLE author_books (
+     author_id INTEGER NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('ebook', 'audiobook')),
+     key TEXT NOT NULL,
+     chaptarr_id INTEGER NOT NULL,
+     title TEXT NOT NULL,
+     votes INTEGER NOT NULL DEFAULT 0,
+     request_id INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
+     tries INTEGER NOT NULL DEFAULT 0,
+     searched_at TEXT,
+     PRIMARY KEY (author_id, kind, key)
+   );`,
 ];
 
 export type Db = DatabaseSync;
