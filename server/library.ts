@@ -385,6 +385,18 @@ export type LibraryOptions = {
   onChange?: (seriesIds: number[]) => void;
 };
 
+/** One series as its folder has it, before the looked up details are laid over it. */
+type BaseSeries = {
+  row: SeriesRow;
+  side: Sidecar | null;
+  comic: ComicInfo | null;
+  chapters: Chapter[];
+  updated_at: string | null;
+  released_at: string | null;
+  released_chapter: string | null;
+  arrived_chapter: string | null;
+};
+
 export class Library {
   db: Db;
   settings: Settings;
@@ -400,6 +412,8 @@ export class Library {
     siteIds: Map<string, number>;
     seriesIds: SeriesIds[];
   } | null = null;
+  /** What the folders say, kept until a scan changes it: details looked up for one series must not reread every chapter. */
+  private base: { generation: number; series: BaseSeries[]; chapterSeries: Map<number, number>; scraperIds: Map<number, number> } | null = null;
   private generation = 0;
   private scanning: Promise<ScanStatus> | null = null;
   private again: Set<string> | 'all' | null = null;
@@ -855,9 +869,14 @@ export class Library {
     this.generation++;
   }
 
-  private build() {
-    const key = `${this.generation}:${this.meta?.version() ?? 0}`;
-    if (this.cache?.key === key) return this.cache;
+  /** Goes up when a scan or an edit changed the folders' side. */
+  version(): number {
+    return this.generation;
+  }
+
+  /** The slow half: every chapter read and sorted (seconds for a big library on a NAS). Only after a scan or an edit. */
+  private readBase() {
+    if (this.base?.generation === this.generation) return this.base;
     const rows = this.db.prepare('SELECT * FROM lib_series WHERE gone_at IS NULL').all() as SeriesRow[];
     const chapters = this.db
       .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count, added_at FROM lib_chapters WHERE gone_at IS NULL')
@@ -886,18 +905,41 @@ export class Library {
       if (c.published_at && laterDate(c.published_at, released.get(c.series_id))) released.set(c.series_id, c.published_at);
       chapterSeries.set(c.id, c.series_id);
     }
-    const sideById = new Map<number, Sidecar | null>();
-    const series: Series[] = rows.map((r) => {
-      const side = json<Sidecar>(r.sidecar);
-      sideById.set(r.id, side);
-      const comic = json<ComicInfo>(r.comic);
-      const facts = this.meta?.facts(r.id) ?? null;
-      const list = (bySeries.get(r.id) ?? []).sort((a, b) => a.number - b.number || naturalCompare(files.get(a.id)!, files.get(b.id)!));
-      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || adultAge(comic?.age));
+    const scraperIds = new Map<number, number>();
+    const series: BaseSeries[] = rows.map((row) => {
+      const list = (bySeries.get(row.id) ?? []).sort((a, b) => a.number - b.number || naturalCompare(files.get(a.id)!, files.get(b.id)!));
       // the highest numbered of the chapters that came out, or arrived, last
-      const out = released.get(r.id);
-      const came = newest.get(r.id);
+      const out = released.get(row.id);
+      const came = newest.get(row.id);
       const last = (is: (c: Chapter) => boolean) => list.findLast(is)?.label ?? null;
+      return {
+        row,
+        side: json<Sidecar>(row.sidecar),
+        comic: json<ComicInfo>(row.comic),
+        chapters: list,
+        updated_at: came ?? null,
+        released_at: out ?? null,
+        released_chapter: out ? last((c) => c.published_at === out) : null,
+        arrived_chapter: came ? last((c) => arrivedAt.get(c.id) === came) : null,
+      };
+    });
+    series.sort((a, b) => naturalCompare(a.row.title, b.row.title));
+    for (const { row, side } of series) {
+      const sid = side?.scraper?.series_id;
+      if (typeof sid === 'number') scraperIds.set(sid, row.id);
+    }
+    this.base = { generation: this.generation, series, chapterSeries, scraperIds };
+    return this.base;
+  }
+
+  /** The quick half: the looked up details over what the folders say. Runs again each time a look-up is stored. */
+  private build() {
+    const key = `${this.generation}:${this.meta?.version() ?? 0}`;
+    if (this.cache?.key === key) return this.cache;
+    const base = this.readBase();
+    const series: Series[] = base.series.map(({ row: r, side, comic, ...b }) => {
+      const facts = this.meta?.facts(r.id) ?? null;
+      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || adultAge(comic?.age));
       return {
         id: r.id,
         title: r.title,
@@ -915,18 +957,16 @@ export class Library {
         adult,
         latest_chapter: facts?.latest_chapter ?? (typeof side?.latest_chapter === 'number' ? side.latest_chapter : null),
         added_at: r.added_at,
-        updated_at: newest.get(r.id) ?? null,
-        released_at: out ?? null,
-        released_chapter: out ? last((c) => c.published_at === out) : null,
-        arrived_chapter: came ? last((c) => arrivedAt.get(c.id) === came) : null,
-        chapter_list: list,
+        updated_at: b.updated_at,
+        released_at: b.released_at,
+        released_chapter: b.released_chapter,
+        arrived_chapter: b.arrived_chapter,
+        chapter_list: b.chapters,
       };
     });
-    series.sort((a, b) => naturalCompare(a.title, b.title));
     const siteIds = new Map<string, number>();
-    const scraperIds = new Map<number, number>();
-    const seriesIds: SeriesIds[] = series.map((s) => {
-      const side = sideById.get(s.id) ?? null;
+    const seriesIds: SeriesIds[] = series.map((s, i) => {
+      const side = base.series[i].side;
       const facts = this.meta?.facts(s.id) ?? null;
       const fromSide = sidecarIds(side);
       const ids = facts?.ids ?? BLANK_IDS;
@@ -940,19 +980,24 @@ export class Library {
       };
       if (merged.mangaupdates) siteIds.set(`mangaupdates:${String(merged.mangaupdates).toLowerCase()}`, s.id);
       if (merged.mangadex) siteIds.set(`mangadex:${String(merged.mangadex).toLowerCase()}`, s.id);
-      const sid = side?.scraper?.series_id;
-      if (typeof sid === 'number') scraperIds.set(sid, s.id);
       return { id: s.id, title: s.title, alt_titles: [...alt], adult: s.adult, ids: merged };
     });
-    for (const s of series) {
-      const side = sideById.get(s.id);
+    for (const { row: s, side } of base.series) {
       for (const [site, id] of Object.entries((side?.ids ?? {}) as Record<string, unknown>)) {
         if ((typeof id !== 'string' && typeof id !== 'number') || id === '') continue;
         const k = `${site}:${String(id).toLowerCase()}`;
         if (!siteIds.has(k)) siteIds.set(k, s.id);
       }
     }
-    this.cache = { key, series, byId: new Map(series.map((s) => [s.id, s])), chapterSeries, scraperIds, siteIds, seriesIds };
+    this.cache = {
+      key,
+      series,
+      byId: new Map(series.map((s) => [s.id, s])),
+      chapterSeries: base.chapterSeries,
+      scraperIds: base.scraperIds,
+      siteIds,
+      seriesIds,
+    };
     return this.cache;
   }
 

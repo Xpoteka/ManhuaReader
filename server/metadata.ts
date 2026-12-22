@@ -369,6 +369,8 @@ export class Metadata implements MetaSource {
   private slowed: Partial<Record<keyof MetadataUrls, number>> = {};
   private rows = new Map<number, MetaRow>();
   private parsed = new Map<number, MetaData | null>();
+  /** The library's version when every row was read last. */
+  private scanned = -1;
   private gen = 0;
   private wanted: number[] = [];
   private running: Promise<void> | null = null;
@@ -398,9 +400,19 @@ export class Metadata implements MetaSource {
     if (this.background) this.schedule(5_000);
   }
 
-  private reload(): void {
-    this.rows = new Map((this.db.prepare('SELECT * FROM series_meta').all() as MetaRow[]).map((r) => [r.series_id, r]));
-    this.parsed.clear();
+  /** Reads the stored rows again: only that of `seriesId`, unless a scan may have moved or removed others since. */
+  private reload(seriesId?: number): void {
+    const scanned = this.library.version();
+    if (seriesId === undefined || scanned !== this.scanned) {
+      this.rows = new Map((this.db.prepare('SELECT * FROM series_meta').all() as MetaRow[]).map((r) => [r.series_id, r]));
+      this.parsed.clear();
+      this.scanned = scanned;
+    } else {
+      const row = this.db.prepare('SELECT * FROM series_meta WHERE series_id = ?').get(seriesId) as MetaRow | undefined;
+      if (row) this.rows.set(seriesId, row);
+      else this.rows.delete(seriesId);
+      this.parsed.delete(seriesId);
+    }
     this.gen++;
   }
 
@@ -691,7 +703,7 @@ export class Metadata implements MetaSource {
         nowIso(),
         errors.join('; ').slice(0, 1000) || null,
       );
-    this.reload();
+    this.reload(seriesId);
     this.onStored?.(seriesId);
     if (this.background) this.keepPictures(seriesId, false);
   }
@@ -798,7 +810,7 @@ export class Metadata implements MetaSource {
         )
         .run(seriesId, v.anilist ?? null, v.mal ?? null, v.mangadex ?? null, v.mangaupdates ?? null);
     }
-    this.reload();
+    this.reload(seriesId);
     await this.refresh(seriesId);
   }
 
@@ -808,7 +820,7 @@ export class Metadata implements MetaSource {
         'INSERT INTO series_meta (series_id, adult_override) VALUES (?, ?) ON CONFLICT(series_id) DO UPDATE SET adult_override = excluded.adult_override',
       )
       .run(seriesId, adult === null ? null : adult ? 1 : 0);
-    this.reload();
+    this.reload(seriesId);
   }
 
   /** Series without a sure match, with what was found for them. */
@@ -897,7 +909,7 @@ export class Metadata implements MetaSource {
                 'INSERT INTO series_meta (series_id, fetched_at, error) VALUES (?, ?, ?) ON CONFLICT(series_id) DO UPDATE SET fetched_at = excluded.fetched_at, error = excluded.error',
               )
               .run(id, nowIso(), String((e as Error).message).slice(0, 1000));
-            this.reload();
+            this.reload(id);
           }
         }
       } finally {

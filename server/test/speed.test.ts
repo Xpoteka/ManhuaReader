@@ -305,3 +305,42 @@ describe("a person's page never waits for another site", () => {
     assert.equal(meta.calls.length, done);
   });
 });
+
+/** 1.41.1: a big library was read whole again after every single look-up, and nobody got an answer meanwhile. */
+describe('details stored for one series', () => {
+  test('change that series without reading every chapter, or every other series’ details, again', async () => {
+    const meta = await fakeMeta();
+    const r = await readerServer({ metadataUrls: meta.urls });
+    const { library, metadata, db } = r.app;
+    const prepare = db.prepare.bind(db);
+    try {
+      const other = library.allSeries().find((s) => s.id !== 3)!;
+      await metadata.refresh(other.id); // the first one after a scan reads them all, once
+      const before = library.allSeries();
+      const read: string[] = [];
+      db.prepare = (sql: string) => (read.push(sql), prepare(sql));
+      await metadata.refresh(3);
+      metadata.setAdult(other.id, true);
+      const after = library.allSeries();
+      assert.deepEqual(
+        read.filter((sql) => /^SELECT (?!1\b).* FROM (lib_chapters|lib_series|series_meta) *(WHERE gone_at IS NULL)?$/.test(sql)),
+        [],
+      );
+      // the new details are there, and the chapters as they were
+      assert.ok(library.seriesById(3)!.poster);
+      assert.equal(library.seriesById(other.id)!.adult, true);
+      assert.deepEqual(
+        after.map((s) => [s.id, s.chapter_list.map((c) => c.id), s.updated_at, s.arrived_chapter]),
+        before.map((s) => [s.id, s.chapter_list.map((c) => c.id), s.updated_at, s.arrived_chapter]),
+      );
+      // a scan's changes still count
+      library.touch();
+      library.allSeries();
+      assert.ok(read.some((sql) => /FROM lib_chapters WHERE gone_at IS NULL/.test(sql)));
+    } finally {
+      db.prepare = prepare;
+      await r.close();
+      await meta.close();
+    }
+  });
+});
