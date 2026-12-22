@@ -7,6 +7,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 
 import { type Accounts, downloadsDirectly, maySeeAdult, type User } from '../auth.ts';
 import type { Books } from '../books.ts';
+import { type BookAskExtra, BookSearches } from '../booksearches.ts';
 import type { Chaptarr } from '../chaptarr.ts';
 import { type Db, nowIso, type Settings } from '../db.ts';
 import { type FoundSeries, mergeFound } from '../discover.ts';
@@ -31,7 +32,7 @@ export type RequestDeps = {
   canDownloadDefault: () => boolean;
 };
 
-export function requestRoutes(router: Router, deps: RequestDeps): void {
+export function requestRoutes(router: Router, deps: RequestDeps): { searches: BookSearches } {
   const { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault } = deps;
 
   // ------------------------------------------------------------------ requests and the release calendar (ManhuaScraper, optional)
@@ -67,12 +68,24 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
       .replace(/[^\p{L}\p{N}]+/gu, ' ')
       .trim();
   /** A book here with this title and format (and author, when known), for book asks that came in. */
-  function bookHere(title: string, kind: 'ebook' | 'audiobook', author: string | null, user: User): number | null {
+  function findBook(title: string, kind: 'ebook' | 'audiobook', author: string | null, chaptarrId: number | null = null) {
     const t = foldTitle(title);
     const a = foldTitle(author);
-    const hit = books.all().find((b) => b.kind === kind && foldTitle(b.title) === t && (!a || !b.authors.length || b.authors.some((x) => foldTitle(x) === a)));
+    // another edition can have another title: Chaptarr's id says it is the one (1.39.0)
+    const known = chaptarrId !== null ? books.byChaptarrId().get(chaptarrId) : undefined;
+    const by = (b: { authors: string[] }) => !a || !b.authors.length || b.authors.some((x) => foldTitle(x) === a);
+    return books.all().find((b) => b.kind === kind && by(b) && (b.id === known || foldTitle(b.title) === t));
+  }
+  function bookHere(title: string, kind: 'ebook' | 'audiobook', author: string | null, user: User, chaptarrId: number | null = null): number | null {
+    const hit = findBook(title, kind, author, chaptarrId);
     return hit && !(hit.adult && hides(user)) ? hit.id : null;
   }
+
+  const searches = new BookSearches({
+    db,
+    chaptarr,
+    here: (x) => !!findBook(x.title, x.indexer === 'chaptarr-audiobook' ? 'audiobook' : 'ebook', x.author, x.chaptarrId),
+  });
 
   /** How an id on a metadata site is looked up: "mangadex:<id>". */
   const siteKey = (indexer: string, id: string | number) => `${indexer}:${String(id).toLowerCase()}`;
@@ -91,8 +104,8 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
       ? null
       : (look.bySite.get(siteKey(r.indexer, r.indexer_id)) ?? (r.scraper_series_id !== null ? look.byScraper.get(r.scraper_series_id) : undefined) ?? null);
     const s = sid !== null ? library.seriesById(sid) : null;
-    const extra = kind ? (JSON.parse(r.extra ?? '{}') as { author?: string | null }) : {};
-    const bookId = kind ? bookHere(r.title, kind, extra.author ?? null, user) : null;
+    const extra: BookAskExtra = kind ? JSON.parse(r.extra ?? '{}') : {};
+    const bookId = kind ? bookHere(r.title, kind, extra.author ?? null, user, r.scraper_series_id) : null;
     return {
       kind: kind ?? 'comics',
       author: extra.author ?? null,
@@ -106,6 +119,8 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
       type: r.type,
       adult: !!r.adult,
       status: (s && s.chapter_list.length) || bookId !== null ? 'available' : r.status,
+      /** Chaptarr looked for this book and found nothing; it is looked for again every day (1.39.0). */
+      missing: r.status === 'approved' && bookId === null && !!extra.missing,
       note: r.note,
       series_id: s && !(s.adult && hides(user)) ? s.id : null,
       requested_by: names.get(r.user_id) ?? null,
@@ -131,7 +146,7 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
   async function approve(r: RequestRow, by: User): Promise<void> {
     const kind = bookKindOf(r);
     if (kind) {
-      const extra = JSON.parse(r.extra ?? '{}') as { author?: string | null; foreign_author_id?: string | null };
+      const extra = JSON.parse(r.extra ?? '{}') as BookAskExtra;
       const bookId = await chaptarr.request({
         foreignBookId: r.indexer_id,
         title: r.title,
@@ -139,10 +154,11 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
         foreignAuthorId: extra.foreign_author_id ?? null,
         kind,
       });
-      db.prepare("UPDATE requests SET status = 'approved', scraper_series_id = ?, decided_by = ?, decided_at = ? WHERE id = ?").run(
+      db.prepare("UPDATE requests SET status = 'approved', scraper_series_id = ?, decided_by = ?, decided_at = ?, extra = ? WHERE id = ?").run(
         bookId,
         by.id,
         nowIso(),
+        JSON.stringify({ author: extra.author, foreign_author_id: extra.foreign_author_id, tried: [bookId], searched_at: nowIso() } satisfies BookAskExtra),
         r.id,
       );
       return;
@@ -333,10 +349,13 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
         type: kind === 'audiobook' ? 'Audiobook' : 'Book',
         cover: c.cover,
         overview: c.overview,
+        bundle: c.bundle,
         adult: false,
         series_id: null,
         book_id: bookHere(c.title, kind, c.author, ctx.user),
-        request: req ? { id: req.id, status: req.status, mine: req.user_id === ctx.user.id } : null,
+        request: req
+          ? { id: req.id, status: req.status, mine: req.user_id === ctx.user.id, missing: req.status === 'approved' && !!(JSON.parse(req.extra ?? '{}') as BookAskExtra).missing }
+          : null,
       };
     });
   });
@@ -470,4 +489,6 @@ export function requestRoutes(router: Router, deps: RequestDeps): void {
     revalidate(ctx.res);
     return { connected: true, start: cal.start ?? start, end: cal.end ?? end, now: cal.now ?? nowIso(), entries: link(cal.entries), watch: link(cal.watch) };
   });
+
+  return { searches };
 }

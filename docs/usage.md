@@ -44,6 +44,8 @@ When the server has book folders (1.6.0), Library gets a switch on top: **Manhua
 
 With ManhuaScraper connected, **Library › Ask for a series** searches every metadata site ManhuaScraper uses (MangaUpdates, MangaDex, PornhwaDB with its key; 1.18.0), as one list that says where each series was found. **Ask** sends the request to the admins; they see it on the same page and say **Yes, add it** (ManhuaScraper downloads it into the library) or **No**. An admin's own **Add** goes straight through, and so does that of readers who may download without asking: for everyone with **Settings › Admin › Users › Readers download without asking** (off at first), or per account with **Downloads without asking** under **Edit** (1.38.0). The page shows what happened to each request, and **In the library** once its chapters arrive.
 
+A book or audiobook Chaptarr finds no download for says **Nothing found yet** (1.39.0). ManhuaReader then has other editions of the same book, in the same language, searched, and tries again every day. Pick single books rather than several in one ("A / B", box sets): those are found more often.
+
 ## Updates
 
 The newest chapters, by day, for your library or everything.

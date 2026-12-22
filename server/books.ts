@@ -553,6 +553,12 @@ export class Books {
     this.touch();
   }
 
+  /** Our books by Chaptarr's id for them (matched by file path when it was synced). */
+  byChaptarrId(): Map<number, number> {
+    const rows = this.db.prepare("SELECT id, json_extract(extra, '$.chaptarr_id') AS cid FROM books WHERE json_extract(extra, '$.chaptarr_id') IS NOT NULL").all() as { id: number; cid: number }[];
+    return new Map(rows.map((r) => [Number(r.cid), r.id]));
+  }
+
   counts(): { ebooks: number; audiobooks: number } {
     const n = (kind: BookKind) => this.all().filter((b) => b.kind === kind).length;
     return { ebooks: n('ebook'), audiobooks: n('audiobook') };

@@ -344,7 +344,13 @@ export function createApp(opts: AppOptions) {
     metadataBackground: opts.metadataBackground,
   });
 
-  requestRoutes(router, { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault });
+  const { searches } = requestRoutes(router, { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault });
+  // books asked for that Chaptarr didn't find: other editions, then again every day (1.39.0)
+  if (opts.scanEveryMs) {
+    const t = setInterval(() => void searches.check().catch((e) => console.error(e)), 5 * 60_000);
+    t.unref?.();
+    timers.push(t);
+  }
 
   forYouRoutes(router, { db, library, books, metadata, people, hides });
 
@@ -483,5 +489,5 @@ export function createApp(opts: AppOptions) {
     void shrinker.close();
   }
 
-  return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, people, db, lists, shrinker, close, setupCode };
+  return { handle, accounts, settings, scraper, library, books, chaptarr, metadata, people, db, lists, shrinker, searches, close, setupCode };
 }

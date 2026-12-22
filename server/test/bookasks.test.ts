@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net';
 import { after, afterEach, describe, test } from 'node:test';
 
 import { makeBookLibrary } from './bookfixtures.ts';
+import { isBundle } from '../chaptarr.ts';
+import { RETRY_MS, SETTLE_MS } from '../booksearches.ts';
 import { CHAPTARR_KEY, type Reader, readerServer, twoUsers } from './helpers.ts';
 
 let r: Reader | null = null;
@@ -13,8 +15,10 @@ afterEach(async () => {
   r = null;
 });
 
-type Row = { id: number; authorId: number; title: string; mediaType: string; foreignBookId: string; foreignEditionId: string; monitored: boolean };
+type Row = { id: number; authorId: number; title: string; mediaType: string; foreignBookId: string; foreignEditionId: string; monitored: boolean; work?: string; language?: string; hasFiles?: boolean };
 type Fake = {
+  history: { bookId: number; eventType: string; date: string }[];
+  queue: number[];
   url: string;
   calls: { method: string; path: string; body: any }[];
   authors: any[];
@@ -29,6 +33,8 @@ async function fakeChaptarr(): Promise<Fake> {
     calls: [],
     authors: [{ id: 1, authorName: 'Pat Doc', foreignAuthorId: 'gr:1', ebookMonitorFuture: true, audiobookMonitorFuture: false }],
     rows: [],
+    history: [],
+    queue: [],
     close: async () => {},
   };
   let nextRow = 100;
@@ -64,6 +70,7 @@ async function fakeChaptarr(): Promise<Fake> {
           images: [{ url: '/MediaCoverProxy/x.jpg' }],
           author: { authorName: 'Pat Doc', foreignAuthorId: 'gr:1' },
         },
+        { id: 0, title: 'Croc / Manual', foreignBookId: 'gr:78', author: { authorName: 'Pat Doc', foreignAuthorId: 'gr:1' } },
         { id: 0, title: 'The Manual', foreignBookId: 'gr:7', author: { authorName: 'Pat Doc', foreignAuthorId: 'gr:1' } },
       ]);
     if (p === '/api/v1/author' && method === 'GET') return json(fake.authors);
@@ -117,6 +124,17 @@ async function fakeChaptarr(): Promise<Fake> {
       return json({ id: 100, authorId: id });
     }
     if (p === '/api/v1/book' && method === 'GET') return json(fake.rows.filter((x) => x.authorId === Number(url.searchParams.get('authorId'))));
+    if (p === '/api/v1/queue') return json({ records: fake.queue.map((bookId) => ({ id: bookId, bookId })) });
+    if (p === '/api/v1/history') return json({ records: fake.history.filter((h) => h.bookId === Number(url.searchParams.get('bookId'))) });
+    if (p === '/api/v1/edition')
+      return json(url.searchParams.getAll('bookId').flatMap((id) => fake.rows.filter((x) => x.id === Number(id)).map((x) => ({ bookId: x.id, language: x.language, monitored: true }))));
+    const sib = /^\/api\/v1\/book\/(\d+)\/siblings$/.exec(p);
+    if (sib) {
+      const me = fake.rows.find((x) => x.id === Number(sib[1]))!;
+      return json({ siblings: fake.rows.filter((x) => x !== me && me.work && x.work === me.work).map((x) => ({ bookId: x.id, mediaType: x.mediaType, title: x.title })) });
+    }
+    const one = /^\/api\/v1\/book\/(\d+)$/.exec(p);
+    if (one && method === 'GET') return json(fake.rows.find((x) => x.id === Number(one[1])));
     if (p === '/api/v1/book/monitor' && method === 'PUT') {
       for (const row of fake.rows) if (body.bookIds.includes(row.id)) row.monitored = body.monitored;
       return json({}, 202);
@@ -151,6 +169,7 @@ describe('asking for books (Chaptarr)', () => {
         ['Crocodile', 'Matt Dinniman', '2027', 'https://covers.example/croc.jpg', 'chaptarr-ebook'],
         ['Second Manual', 'Pat Doc', null, null, 'chaptarr-ebook'],
         ['The Manual', 'Pat Doc', null, null, 'chaptarr-ebook'],
+        ['Croc / Manual', 'Pat Doc', null, null, 'chaptarr-ebook'], // several books in one: last
       ],
     );
     assert.equal(found[0].overview, 'Book nine .');
@@ -263,6 +282,97 @@ describe('asking for books (Chaptarr)', () => {
     // a new account can be made with it off
     const bob = await r.call('POST', '/api/users', { token: admin, body: { username: 'bob', password: 'bob-password', can_download: false } });
     assert.deepEqual([bob.body.can_download, bob.body.can_download_choice], [false, false]);
+  });
+
+  describe('nothing found (1.39.0)', () => {
+    const MIN = 60_000;
+    const row = (id: number, title: string, more: Partial<Row> = {}): Row => ({
+      id, authorId: 1, title, mediaType: 'ebook', foreignBookId: `gr:${id}`, foreignEditionId: `gr:e${id}`, monitored: false, work: 'w', language: 'German', ...more,
+    });
+    async function asked() {
+      await fake?.close();
+      fake = await fakeChaptarr();
+      r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+      r.app.chaptarr.pollMs = 0;
+      fake.rows.push(
+        row(7, 'Momo: Ein Märchen-Roman'),
+        row(8, 'Momo'),
+        row(9, 'Momo', { mediaType: 'audiobook' }),
+        row(10, 'Momo', { language: 'English' }),
+        row(11, 'Momo', { language: undefined }),
+        row(12, 'Momo / Die unendliche Geschichte'),
+        row(13, 'Jim Knopf', { work: 'other' }),
+      );
+      const { admin } = await twoUsers(r);
+      const res = await r.call('POST', '/api/requests', {
+        token: admin,
+        body: { indexer: 'chaptarr-ebook', indexer_id: 'gr:7', title: 'Momo: Ein Märchen-Roman', author: 'Pat Doc', foreign_author_id: 'gr:1' },
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      fake.calls.length = 0;
+      const state = async () => (await r!.call('GET', '/api/requests', { token: admin })).body.requests[0];
+      const searched = () => fake.calls.filter((c) => c.path === '/api/v1/command').map((c) => c.body.bookIds[0]);
+      return { state, searched, start: Date.now() };
+    }
+
+    test('another edition of the same book, format and language is searched instead; then daily', async () => {
+      const { state, searched, start } = await asked();
+      const check = (ms: number) => r!.app.searches.check(start + ms);
+      await check(MIN); // Chaptarr may still be looking
+      assert.deepEqual([searched(), (await state()).missing], [[], false]);
+      await check(SETTLE_MS + MIN);
+      assert.deepEqual([searched(), (await state()).missing, (await state()).status], [[8], true, 'approved']);
+      // only one of them stays monitored, or both would download
+      assert.deepEqual(fake.rows.filter((x) => x.monitored).map((x) => x.id), [8]);
+      // no other edition fits: not the audiobook, another or unknown language, the bundle, another book
+      await check(2 * SETTLE_MS + 2 * MIN);
+      await check(4 * 60 * MIN);
+      assert.deepEqual(searched(), [8]);
+      // a day later from the start again
+      await check(RETRY_MS + 2 * 60 * MIN);
+      assert.deepEqual(searched(), [8, 7]);
+      assert.deepEqual(fake.rows.filter((x) => x.monitored).map((x) => x.id), [7]);
+    });
+
+    test('a download under way, in the queue or done is left alone, and says so again', async () => {
+      const { state, searched, start } = await asked();
+      await r!.app.searches.check(start + SETTLE_MS + MIN);
+      assert.equal((await state()).missing, true);
+      fake.history.push({ bookId: 8, eventType: 'grabbed', date: new Date(start).toISOString() });
+      await r!.app.searches.check(start + 2 * SETTLE_MS + 2 * MIN);
+      assert.deepEqual([(await state()).missing, searched()], [false, [8]]);
+      // it failed: once Chaptarr had its own try, it is missing again
+      const failed = start + 3 * 60 * MIN;
+      fake.history.unshift({ bookId: 8, eventType: 'downloadFailed', date: new Date(failed).toISOString() });
+      await r!.app.searches.check(failed + MIN);
+      assert.equal((await state()).missing, false);
+      fake.queue.push(8);
+      await r!.app.searches.check(failed + SETTLE_MS + MIN);
+      assert.equal((await state()).missing, false);
+      fake.queue.length = 0;
+      await r!.app.searches.check(failed + 90 * MIN);
+      assert.equal((await state()).missing, true);
+      // the history was cleaned up, the file is there
+      fake.history.length = 0;
+      fake.rows.find((x) => x.id === 8)!.hasFiles = true;
+      await r!.app.searches.check(failed + 3 * 60 * MIN);
+      assert.deepEqual([(await state()).missing, searched()], [false, [8]]);
+    });
+
+    test('Chaptarr away: nothing changes', async () => {
+      const { state, start } = await asked();
+      await fake.close();
+      await r!.app.searches.check(start + SETTLE_MS + MIN);
+      assert.deepEqual([(await state()).missing, (await state()).status], [false, 'approved']);
+      fake = await fakeChaptarr();
+    });
+
+    test('titles that are several books in one', () => {
+      for (const x of ['Die Unendliche Geschichte / Momo', 'Dune Box Set', 'The Shivered Sky: The Complete Series Omnibus', 'Carl Series 8-Book Collection Set', 'The Shivered Sky: Books 1-3', "The End: Publisher's Pack 2", 'Set Vol 1-6', 'Jim Knopf. Sammelband'])
+        assert.ok(isBundle(x), x);
+      for (const x of ['Momo', '9/11', 'Catch-22', 'Fahrenheit 451', 'Carl (Dungeon Crawler Carl 5) (German Edition)', 'The Book Thief', 'Horizon: The Beginning, Book 4', 'Die unendliche Geschichte: Band 1'])
+        assert.ok(!isBundle(x), x);
+    });
   });
 
   test('without Chaptarr, book asks are refused and series asks still need ManhuaScraper', async () => {
