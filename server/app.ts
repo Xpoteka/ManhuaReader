@@ -171,6 +171,7 @@ export function createApp(opts: AppOptions) {
   const showAdultDefault = () => settings.get('show_adult_default') === '1';
   /** Whether readers' asks are added without an admin's yes, for those without a choice of their own (1.38.0). */
   const canDownloadDefault = () => settings.get('can_download_default') === '1';
+  const wholeAuthor = () => settings.get('whole_author') === '1';
   const hides = (u: User) => hidesAdult(u, showAdultDefault());
   const metadataOn = () => settings.get('metadata') !== '0';
   const library = new Library({
@@ -306,6 +307,8 @@ export function createApp(opts: AppOptions) {
     lists,
     showAdultDefault,
     canDownloadDefault,
+    wholeAuthor,
+    authorBooksWaiting: () => searches.waiting(),
     metadataOn,
     adminRemote,
     adminHere,
@@ -344,7 +347,7 @@ export function createApp(opts: AppOptions) {
     metadataBackground: opts.metadataBackground,
   });
 
-  const { searches } = requestRoutes(router, { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault });
+  const { searches } = requestRoutes(router, { db, settings, accounts, library, books, metadata, scraper, chaptarr, hides, canDownloadDefault, wholeAuthor });
   // books asked for that Chaptarr didn't find: other editions, then again every day (1.39.0)
   if (opts.scanEveryMs) {
     const t = setInterval(() => void searches.check().catch((e) => console.error(e)), 5 * 60_000);

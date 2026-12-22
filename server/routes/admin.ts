@@ -42,6 +42,8 @@ export type AdminDeps = {
   lists: ListSync;
   showAdultDefault: () => boolean;
   canDownloadDefault: () => boolean;
+  wholeAuthor: () => boolean;
+  authorBooksWaiting: () => number;
   metadataOn: () => boolean;
   adminRemote: () => 'never' | 'two_factor';
   adminHere: (session: Session, home: boolean) => boolean;
@@ -51,7 +53,7 @@ export type AdminDeps = {
 
 export function adminRoutes(router: Router, deps: AdminDeps): void {
   const { db, settings, accounts, scraper, scraperConfig, chaptarr, chaptarrConfig, library, metadata, lists } = deps;
-  const { showAdultDefault, canDownloadDefault, metadataOn, adminRemote, adminHere, libraryRoots } = deps;
+  const { showAdultDefault, canDownloadDefault, wholeAuthor, authorBooksWaiting, metadataOn, adminRemote, adminHere, libraryRoots } = deps;
   const { publicBase, redirectUrl } = serverAddresses(settings);
 
   // ------------------------------------------------------------------ admin: accounts and server settings
@@ -145,6 +147,8 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
       scraper_api_key_hint: c.apiKey ? `…${c.apiKey.slice(-4)}` : null,
       show_adult_default: showAdultDefault(),
       can_download_default: canDownloadDefault(),
+      whole_author: wholeAuthor(),
+      whole_author_waiting: authorBooksWaiting(),
       metadata: metadataOn(),
       libraries: library.libraries(),
       chaptarr_url: chaptarrConfig().url,
@@ -193,6 +197,8 @@ export function adminRoutes(router: Router, deps: AdminDeps): void {
     if (show !== undefined) settings.set('show_adult_default', show ? '1' : '0');
     const download = bool(body.can_download_default, 'can_download_default');
     if (download !== undefined) settings.set('can_download_default', download ? '1' : '0');
+    const whole = bool(body.whole_author, 'whole_author');
+    if (whole !== undefined) settings.set('whole_author', whole ? '1' : '0');
     const meta = bool(body.metadata, 'metadata');
     if (meta !== undefined) {
       settings.set('metadata', meta ? '1' : '0');

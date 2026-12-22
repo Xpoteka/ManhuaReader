@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { after, afterEach, describe, test } from 'node:test';
 
 import { makeBookLibrary } from './bookfixtures.ts';
-import { isBundle } from '../chaptarr.ts';
+import { authorBooks, isBundle } from '../chaptarr.ts';
 import { RETRY_MS, SETTLE_MS } from '../booksearches.ts';
 import { CHAPTARR_KEY, type Reader, readerServer, twoUsers } from './helpers.ts';
 
@@ -15,7 +15,7 @@ afterEach(async () => {
   r = null;
 });
 
-type Row = { id: number; authorId: number; title: string; mediaType: string; foreignBookId: string; foreignEditionId: string; monitored: boolean; work?: string; language?: string; hasFiles?: boolean };
+type Row = { id: number; authorId: number; title: string; mediaType: string; foreignBookId: string; foreignEditionId: string; monitored: boolean; work?: string; language?: string; hasFiles?: boolean; ratings?: { votes: number }; isOmnibus?: boolean; seriesTitle?: string; releaseDate?: string };
 type Fake = {
   history: { bookId: number; eventType: string; date: string }[];
   queue: number[];
@@ -372,6 +372,111 @@ describe('asking for books (Chaptarr)', () => {
         assert.ok(isBundle(x), x);
       for (const x of ['Momo', '9/11', 'Catch-22', 'Fahrenheit 451', 'Carl (Dungeon Crawler Carl 5) (German Edition)', 'The Book Thief', 'Horizon: The Beginning, Book 4', 'Die unendliche Geschichte: Band 1'])
         assert.ok(!isBundle(x), x);
+    });
+  });
+
+  describe("the author's other books (1.40.0)", () => {
+    const MIN = 60_000;
+    const DAY = 24 * 60 * MIN;
+    const row = (id: number, title: string, votes: number, more: Partial<Row> = {}): Row => ({
+      id, authorId: 1, title, mediaType: 'ebook', foreignBookId: `gr:${id}`, foreignEditionId: `gr:e${id}`, monitored: false, language: 'German', ratings: { votes }, ...more,
+    });
+    const audio = { mediaType: 'audiobook' };
+    async function asked(on: boolean) {
+      await fake?.close();
+      fake = await fakeChaptarr();
+      r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+      r.app.chaptarr.pollMs = 0;
+      fake.rows.push(row(7, 'Momo', 900), row(8, 'Momo', 800, audio), row(9, 'Lenchen', 20), row(10, 'Momo', 5000, { language: 'English' }));
+      const { admin, reader } = await twoUsers(r);
+      assert.equal((await r.call('GET', '/api/settings', { token: admin })).body.whole_author, false);
+      if (on) assert.equal((await r.call('PUT', '/api/settings', { token: admin, body: { whole_author: true } })).body.whole_author, true);
+      const res = await r.call('POST', '/api/requests', { token: admin, body: { indexer: 'chaptarr-ebook', indexer_id: 'gr:7', title: 'Momo', author: 'Pat Doc', foreign_author_id: 'gr:1' } });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      // the asked one is on its way: only the others are searched below
+      fake.history.push({ bookId: 7, eventType: 'grabbed', date: new Date().toISOString() });
+      fake.calls.length = 0;
+      const searched = () => fake.calls.filter((c) => c.path === '/api/v1/command').map((c) => c.body.bookIds[0]);
+      const waiting = async () => (await r!.call('GET', '/api/settings', { token: admin })).body.whole_author_waiting;
+      return { admin, reader, id: res.body.id as number, searched, waiting, start: Date.now() };
+    }
+
+    test('off at first: only the book asked for', async () => {
+      const { searched, start, waiting } = await asked(false);
+      await r!.app.searches.check(start + SETTLE_MS + MIN);
+      assert.deepEqual([searched(), await waiting()], [[], 0]);
+    });
+
+    test('on: both formats in the same language, the best known first, one per look and only once', async () => {
+      const { searched, start, waiting } = await asked(true);
+      await r!.app.searches.check(start + MIN); // the catalogue may still be coming
+      assert.deepEqual(searched(), []);
+      await r!.app.searches.check(start + SETTLE_MS + MIN);
+      assert.deepEqual([searched(), await waiting()], [[8], 1]);
+      assert.equal(fake.authors[0].audiobookMonitorFuture, true);
+      await r!.app.searches.check(start + 2 * SETTLE_MS + MIN);
+      await r!.app.searches.check(start + 3 * SETTLE_MS + MIN);
+      assert.deepEqual([searched(), await waiting()], [[8, 9], 0]);
+      // they stay monitored: Chaptarr takes a release that comes later
+      assert.deepEqual(fake.rows.filter((x) => x.monitored).map((x) => x.id), [7, 8, 9]);
+      // a day later the catalogue is read once more, then never again
+      fake.rows.push(row(11, 'Jim Knopf', 300));
+      await r!.app.searches.check(start + DAY + 2 * SETTLE_MS);
+      fake.rows.push(row(12, 'Wunschpunsch', 300));
+      await r!.app.searches.check(start + 3 * DAY);
+      assert.deepEqual(searched(), [8, 9, 11]);
+    });
+
+    test('turning it off or taking the ask back stops the rest; readers can not change it', async () => {
+      const { admin, reader, id, searched, start, waiting } = await asked(true);
+      assert.equal((await r!.call('PUT', '/api/settings', { token: reader, body: { whole_author: false } })).status, 403);
+      await r!.app.searches.check(start + SETTLE_MS + MIN);
+      await r!.call('PUT', '/api/settings', { token: admin, body: { whole_author: false } });
+      await r!.app.searches.check(start + 2 * SETTLE_MS + MIN);
+      assert.deepEqual([searched(), await waiting()], [[8], 1]);
+      await r!.call('PUT', '/api/settings', { token: admin, body: { whole_author: true } });
+      assert.equal((await r!.call('DELETE', `/api/requests/${id}`, { token: admin })).status, 200);
+      await r!.app.searches.check(start + 3 * SETTLE_MS + MIN);
+      assert.deepEqual([searched(), await waiting()], [[8], 0]);
+    });
+
+    test('Chaptarr away: everything waits for it', async () => {
+      const { start, waiting } = await asked(true);
+      await r!.app.searches.check(start + SETTLE_MS + MIN);
+      await fake.close();
+      for (let i = 2; i < 8; i++) await r!.app.searches.check(start + i * SETTLE_MS + MIN);
+      assert.equal(await waiting(), 1);
+      fake = await fakeChaptarr();
+    });
+
+    test('one row per book: no box sets, comics, radio plays, unpublished or unknown ones', () => {
+      const pick = (rows: Row[]) => authorBooks(rows, (id) => rows.find((x) => x.id === id)!.language ?? '', 'german', Date.parse('2026-12-01')).map((b) => b.id);
+      assert.deepEqual(
+        pick([
+          row(1, 'Momo', 100),
+          row(2, 'Momo', 3000),
+          row(3, 'Momo: Ein Bilderbuch', 40),
+          row(18, 'Momo. Die Komplettlesung', 40),
+          row(4, 'Momo / Jim Knopf', 40),
+          row(5, 'Momo - Das Hörspiel', 250, audio),
+          row(6, 'Alles', 60, { isOmnibus: true }),
+          row(7, 'Carl', 60, { seriesTitle: 'Carl Graphic Novel #1' }),
+          row(8, 'Bald', 60, { releaseDate: '2027-03-01T00:00:00Z' }),
+          row(9, 'Das Mathebuch', 0),
+          row(10, 'Star Wars: Thrawn', 70),
+          row(11, 'Star Wars: Ahsoka', 65),
+          row(12, 'Platzhalter', 60, { foreignEditionId: 'default-1' }),
+          // here, or looked for, in another edition
+          row(13, 'Lenchens Geheimnis', 60),
+          row(14, 'Lenchens Geheimnis (German Edition)', 10, { hasFiles: true }),
+          row(15, 'Der Wunschpunsch', 60),
+          row(16, 'Der Wunschpunsch', 10, { monitored: true }),
+          row(17, 'Der Wunschpunsch', 50, audio),
+        ]),
+        [2, 10, 11, 17],
+      );
+      // an author hardly anyone knows: no votes needed
+      assert.deepEqual(pick([row(1, 'Erstling', 2), row(2, 'Zweitling', 0)]), [1, 2]);
     });
   });
 

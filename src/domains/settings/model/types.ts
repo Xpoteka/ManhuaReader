@@ -10,6 +10,9 @@ export type ServerSettings = {
   show_adult_default: boolean;
   /** Readers' asks are added without an admin's yes, unless set for the account (1.38.0). */
   can_download_default?: boolean;
+  /** A book asked for has the author's other books looked for too; how many still wait for it (1.40.0). */
+  whole_author?: boolean;
+  whole_author_waiting?: number;
   /** Metadata from AniList, MangaUpdates and MangaDex is looked up (1.0.0). */
   metadata?: boolean;
   libraries?: LibraryFolder[];
@@ -33,6 +36,7 @@ export type SettingsUpdate = {
   scraper_api_key?: string;
   show_adult_default?: boolean;
   can_download_default?: boolean;
+  whole_author?: boolean;
   metadata?: boolean;
   public_url?: string;
   admin_remote?: 'two_factor' | 'never';
