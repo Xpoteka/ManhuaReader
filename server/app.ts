@@ -202,7 +202,7 @@ export function createApp(opts: AppOptions) {
       if (opts.scanEveryMs) void chaptarr.warmUpcoming(Date.now(), true);
     },
   });
-  const chaptarr = new Chaptarr({ config: chaptarrConfig, books, dataDir: opts.dataDir, fetchImpl: opts.chaptarrFetch });
+  const chaptarr = new Chaptarr({ language: () => settings.get('book_language') ?? '', config: chaptarrConfig, books, dataDir: opts.dataDir, fetchImpl: opts.chaptarrFetch });
   const metadata = new Metadata({
     db,
     library,

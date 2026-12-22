@@ -50,6 +50,11 @@ test('asking: a series from every site ManhuaScraper uses, a book from Chaptarr 
     await page.getByTestId('chaptarr-key').fill('e2e-chaptarr-key');
     await page.getByTestId('chaptarr-save').click();
     await expect(page.getByTestId('chaptarr-message')).toContainText('Connected to Chaptarr');
+    const german = page.getByTestId('book-language-de');
+    await german.click();
+    await expect(german).toHaveAttribute('aria-checked', 'true');
+    await page.getByTestId('book-language-any').click();
+    await expect(german).toHaveAttribute('aria-checked', 'false');
     const whole = page.getByTestId('whole-author');
     await expect(whole).toHaveAttribute('aria-checked', 'false');
     await whole.click();

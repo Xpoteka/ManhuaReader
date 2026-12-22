@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { after, afterEach, describe, test } from 'node:test';
 
 import { makeBookLibrary } from './bookfixtures.ts';
-import { authorBooks, isBundle } from '../chaptarr.ts';
+import { authorBooks, englishOriginals, isBundle } from '../chaptarr.ts';
 import { RETRY_MS, SETTLE_MS } from '../booksearches.ts';
 import { CHAPTARR_KEY, type Reader, readerServer, twoUsers } from './helpers.ts';
 
@@ -15,7 +15,8 @@ afterEach(async () => {
   r = null;
 });
 
-type Row = { id: number; authorId: number; title: string; mediaType: string; foreignBookId: string; foreignEditionId: string; monitored: boolean; work?: string; language?: string; hasFiles?: boolean; ratings?: { votes: number }; isOmnibus?: boolean; seriesTitle?: string; releaseDate?: string };
+type Row = { id: number; authorId: number; title: string; mediaType: string; foreignBookId: string; foreignEditionId: string; monitored: boolean; work?: string; language?: string; hasFiles?: boolean; ratings?: { votes: number }; isOmnibus?: boolean; seriesTitle?: string; releaseDate?: string; editions?: Edition[] };
+type Edition = { id: number; language: string; monitored: boolean; releaseDate?: string; format?: string; ratings?: { votes: number } };
 type Fake = {
   history: { bookId: number; eventType: string; date: string }[];
   queue: number[];
@@ -23,6 +24,7 @@ type Fake = {
   calls: { method: string; path: string; body: any }[];
   authors: any[];
   rows: Row[];
+  profiles: { id: number; name: string; profileType: number; allowedLanguages?: string }[];
   close: () => Promise<void>;
 };
 
@@ -33,6 +35,10 @@ async function fakeChaptarr(): Promise<Fake> {
     calls: [],
     authors: [{ id: 1, authorName: 'Pat Doc', foreignAuthorId: 'gr:1', ebookMonitorFuture: true, audiobookMonitorFuture: false }],
     rows: [],
+    profiles: [
+      { id: 8, name: 'Ebook Default', profileType: 2 },
+      { id: 9, name: 'Audiobook Default', profileType: 1 },
+    ],
     history: [],
     queue: [],
     close: async () => {},
@@ -91,11 +97,16 @@ async function fakeChaptarr(): Promise<Fake> {
         { id: 5, name: 'Audio', profileType: 'audiobook' },
         { id: 4, name: 'E-Book', profileType: 'ebook' },
       ]);
-    if (p === '/api/v1/metadataprofile')
-      return json([
-        { id: 8, name: 'Ebook Default', profileType: 2 },
-        { id: 9, name: 'Audiobook Default', profileType: 1 },
-      ]);
+    if (p === '/api/v1/metadataprofile' && method === 'POST') {
+      fake.profiles.push({ id: 20 + fake.profiles.length, ...body });
+      return json(fake.profiles.at(-1), 201);
+    }
+    if (p === '/api/v1/metadataprofile') return json(fake.profiles);
+    if (p === '/api/v1/author/editor' && method === 'PUT') {
+      const { authorIds, ...set } = body;
+      for (const x of fake.authors) if (authorIds.includes(x.id)) Object.assign(x, set);
+      return json([], 202);
+    }
     if (p === '/api/v1/book' && method === 'POST') {
       // a new author, its catalogue unmonitored: rows per format, a placeholder and a resolved edition
       const id = 2;
@@ -127,13 +138,17 @@ async function fakeChaptarr(): Promise<Fake> {
     if (p === '/api/v1/queue') return json({ records: fake.queue.map((bookId) => ({ id: bookId, bookId })) });
     if (p === '/api/v1/history') return json({ records: fake.history.filter((h) => h.bookId === Number(url.searchParams.get('bookId'))) });
     if (p === '/api/v1/edition')
-      return json(url.searchParams.getAll('bookId').flatMap((id) => fake.rows.filter((x) => x.id === Number(id)).map((x) => ({ bookId: x.id, language: x.language, monitored: true }))));
+      return json(url.searchParams.getAll('bookId').flatMap((id) => fake.rows.filter((x) => x.id === Number(id)).flatMap((x) => (x.editions ?? [{ language: x.language, monitored: true }]).map((e) => ({ ...e, bookId: x.id })))));
     const sib = /^\/api\/v1\/book\/(\d+)\/siblings$/.exec(p);
     if (sib) {
       const me = fake.rows.find((x) => x.id === Number(sib[1]))!;
       return json({ siblings: fake.rows.filter((x) => x !== me && me.work && x.work === me.work).map((x) => ({ bookId: x.id, mediaType: x.mediaType, title: x.title })) });
     }
     const one = /^\/api\/v1\/book\/(\d+)$/.exec(p);
+    if (one && method === 'PUT') {
+      fake.rows.find((x) => x.id === Number(one[1]))!.editions = body.editions;
+      return json(body, 202);
+    }
     if (one && method === 'GET') return json(fake.rows.find((x) => x.id === Number(one[1])));
     if (p === '/api/v1/book/monitor' && method === 'PUT') {
       for (const row of fake.rows) if (body.bookIds.includes(row.id)) row.monitored = body.monitored;
@@ -372,6 +387,72 @@ describe('asking for books (Chaptarr)', () => {
         assert.ok(isBundle(x), x);
       for (const x of ['Momo', '9/11', 'Catch-22', 'Fahrenheit 451', 'Carl (Dungeon Crawler Carl 5) (German Edition)', 'The Book Thief', 'Horizon: The Beginning, Book 4', 'Die unendliche Geschichte: Band 1'])
         assert.ok(!isBundle(x), x);
+    });
+  });
+
+  describe('the language of books (1.41.0)', () => {
+    const ed = (id: number, language: string, year: number, more: Partial<Edition> = {}): Edition => ({ id, language, monitored: false, releaseDate: `${year}-01-01T00:00:00Z`, format: 'ebook', ratings: { votes: 1 }, ...more });
+    const row = (id: number, title: string, editions: Edition[]): Row => ({ id, authorId: 1, title, mediaType: 'ebook', foreignBookId: `gr:${id}`, foreignEditionId: `gr:e${id}`, monitored: false, editions });
+    /** Chaptarr picked the newest edition, a German one. */
+    const english = () => [
+      row(7, 'Der Anfang', [ed(70, 'deu', 2026, { monitored: true }), ed(71, 'eng', 2016, { format: 'audiobook', ratings: { votes: 90 } }), ed(72, 'eng', 2017, { ratings: { votes: 50 } }), ed(73, 'eng', 2018)]),
+      row(8, 'Second', [ed(80, 'eng', 2018, { monitored: true })]),
+      row(9, 'Nur deutsch', [ed(90, 'deu', 2020, { monitored: true })]),
+    ];
+    const german = () => [row(7, 'Momo', [ed(70, 'eng', 1985, { monitored: true }), ed(71, 'deu', 1973)]), row(8, 'Jim Knopf', [ed(80, 'deu', 1960, { monitored: true })])];
+    async function asked(rows: Row[], language: string, author: object = {}, profiles: Fake['profiles'] = []) {
+      await fake?.close();
+      fake = await fakeChaptarr();
+      Object.assign(fake.authors[0], { ebookMetadataProfileId: 8, audiobookMetadataProfileId: 9 }, author);
+      fake.rows.push(...rows);
+      fake.profiles.push(...profiles);
+      r = await readerServer({ lib: null, books: makeBookLibrary(), chaptarrUrl: fake.url });
+      r.app.chaptarr.pollMs = 0;
+      const { admin } = await twoUsers(r);
+      if (language) assert.equal((await r.call('PUT', '/api/settings', { token: admin, body: { book_language: language } })).body.book_language, language);
+      const ask = async (id: number) => {
+        const res = await r!.call('POST', '/api/requests', { token: admin, body: { indexer: 'chaptarr-ebook', indexer_id: `gr:${id}`, title: fake.rows.find((x) => x.id === id)!.title, author: 'Pat Doc', foreign_author_id: 'gr:1' } });
+        assert.equal(res.status, 201, JSON.stringify(res.body));
+      };
+      await ask(7);
+      return { admin, ask };
+    }
+    const picked = (id: number) => fake.rows.find((x) => x.id === id)!.editions!.filter((e) => e.monitored).map((e) => e.id);
+    const allows = () => [fake.authors[0].ebookMetadataProfileId, fake.authors[0].audiobookMetadataProfileId].map((id) => fake.profiles.find((p) => p.id === id)?.allowedLanguages);
+    const commands = () => fake.calls.filter((c) => c.path === '/api/v1/command').map((c) => c.body.name);
+
+    test('off at first: Chaptarr picks', async () => {
+      const { admin } = await asked(english(), '');
+      assert.deepEqual([picked(7), allows(), commands()], [[70], [undefined, undefined], ['BookSearch']]);
+      assert.equal((await r!.call('GET', '/api/settings', { token: admin })).body.book_language, '');
+      assert.equal((await r!.call('PUT', '/api/settings', { token: admin, body: { book_language: 'xx' } })).status, 400);
+    });
+
+    test('an author who writes in English: English editions and releases only, set once', async () => {
+      const { ask } = await asked(english(), 'de');
+      // the same format first, then the best known
+      assert.deepEqual([picked(7), allows()], [[72], ['English', 'English']]);
+      assert.deepEqual(commands(), ['BookSearch', 'RefreshAuthor']);
+      const profiles = fake.profiles.length;
+      await ask(8);
+      assert.deepEqual([commands(), fake.profiles.length], [['BookSearch', 'RefreshAuthor', 'BookSearch'], profiles]);
+    });
+
+    test('any other author: the language chosen', async () => {
+      await asked(german(), 'de');
+      assert.deepEqual([picked(7), allows()], [[71], ['German', 'German']]);
+    });
+
+    test('a language an admin chose for the author in Chaptarr stays', async () => {
+      await asked(english(), 'de', { ebookMetadataProfileId: 30 }, [{ id: 30, name: 'Deutsch', profileType: 2, allowedLanguages: 'German' }]);
+      assert.deepEqual([picked(7), allows(), commands()], [[70], ['German', undefined], ['BookSearch']]);
+    });
+
+    test('the oldest edition tells the original', () => {
+      const of = (rows: Row[]) => englishOriginals(rows.flatMap((x) => x.editions!.map((e) => ({ ...e, bookId: x.id }))));
+      assert.equal(of(english()), true);
+      assert.equal(of(german()), false);
+      assert.equal(englishOriginals([{ bookId: 1, language: 'eng' }]), null);
     });
   });
 

@@ -50,7 +50,8 @@ type CBook = {
 };
 type CFile = { id: number; bookId: number; path: string; mediaType?: string };
 type CRoot = { id: number; path: string; name?: string; mediaType?: string; defaultMediaType?: string };
-type CProfile = { id: number; name?: string; profileType?: string | number };
+type CProfile = { id: number; name?: string; profileType?: string | number; allowedLanguages?: string };
+type CEdition = { id?: number; bookId?: number; language?: string; monitored?: boolean; format?: string; releaseDate?: string; ratings?: { votes?: number } };
 type CAuthor = {
   id: number;
   authorName?: string;
@@ -146,6 +147,40 @@ const fold = (s: string | null | undefined) =>
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
+/** The languages books can be wanted in (1.41.0): our codes, and Chaptarr's names and codes for them. */
+const BOOK_LANGUAGES: Record<string, { name: string; codes: string[] }> = {
+  en: { name: 'English', codes: ['en', 'eng'] },
+  de: { name: 'German', codes: ['de', 'deu', 'ger'] },
+  es: { name: 'Spanish', codes: ['es', 'spa'] },
+  fr: { name: 'French', codes: ['fr', 'fra', 'fre'] },
+  it: { name: 'Italian', codes: ['it', 'ita'] },
+  pt: { name: 'Portuguese', codes: ['pt', 'por'] },
+  ru: { name: 'Russian', codes: ['ru', 'rus'] },
+};
+/** The languages a metadata profile allows; none: all of them. */
+const allowed = (p: CProfile | undefined) => (p?.allowedLanguages ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+export const isBookLanguage = (code: string) => Object.hasOwn(BOOK_LANGUAGES, code);
+const inLanguage = (language: string | undefined, code: string) => {
+  const l = fold(language);
+  return l === fold(BOOK_LANGUAGES[code].name) || BOOK_LANGUAGES[code].codes.includes(l);
+};
+
+/**
+ * Were an author's books first written in English? Chaptarr doesn't say; the oldest edition of a book is
+ * nearly always the original, and translations are few among them. Null: no edition has a date and language.
+ */
+export function englishOriginals(editions: CEdition[]): boolean | null {
+  const oldest = new Map<number, CEdition>();
+  for (const e of editions) {
+    if (typeof e.bookId !== 'number' || !e.language || !e.releaseDate) continue;
+    const old = oldest.get(e.bookId);
+    if (!old || e.releaseDate < old.releaseDate!) oldest.set(e.bookId, e);
+  }
+  if (!oldest.size) return null;
+  const english = [...oldest.values()].filter((e) => inLanguage(e.language, 'en')).length;
+  return english * 2 >= oldest.size;
+}
+
 export type Upcoming = {
   id: number;
   title: string;
@@ -186,6 +221,8 @@ type UpcomingCache = { data: Upcoming[]; at: number; pending?: Promise<Upcoming[
 
 export class Chaptarr {
   private config: () => ChaptarrConfig;
+  /** Books not written in English are wanted in this language (a code), English ones in English; '' leaves it to Chaptarr (1.41.0). */
+  private language: () => string;
   private books: Books;
   private coverDir: string;
   private fetchImpl: typeof fetch;
@@ -202,8 +239,9 @@ export class Chaptarr {
   private covers = new Map<number, { data: Buffer | null; at: number }>();
   private upcomingCache = new Map<string, UpcomingCache>();
 
-  constructor(opts: { config: () => ChaptarrConfig; books: Books; dataDir: string; fetchImpl?: typeof fetch }) {
+  constructor(opts: { config: () => ChaptarrConfig; language?: () => string; books: Books; dataDir: string; fetchImpl?: typeof fetch }) {
     this.config = opts.config;
+    this.language = opts.language ?? (() => '');
     this.books = opts.books;
     this.coverDir = join(opts.dataDir, 'book-covers');
     this.fetchImpl = opts.fetchImpl ?? fetch;
@@ -508,9 +546,65 @@ export class Chaptarr {
       authorId = await this.addAuthorWithBook(ask);
     }
     const row = await this.pickRow(authorId, ask);
+    // fails soft: without it Chaptarr picks the edition, as before
+    const changed = await this.setLanguage(authorId, row, ask.kind).catch((e: Error) => {
+      console.error(`Chaptarr: no language set for ${ask.author ?? 'an author'}: ${e.message}`);
+      return false;
+    });
     await this.searchEdition(row);
+    // the author's other books take an edition in that language too
+    if (changed) await this.call('POST', '/api/v1/command', { name: 'RefreshAuthor', authorId }).catch(() => undefined);
     this.upcomingCache.clear();
     return row;
+  }
+
+  private async editionsOf(bookIds: number[]): Promise<CEdition[]> {
+    const out: CEdition[] = [];
+    // 40 at a time, so the address stays short
+    for (let i = 0; i < bookIds.length; i += 40)
+      out.push(...((await this.get<CEdition[]>(`/api/v1/edition?${bookIds.slice(i, i + 40).map((x) => `bookId=${x}`).join('&')}`)) ?? []));
+    return out;
+  }
+
+  /**
+   * Gives an author the language their books are wanted in: metadata profiles that allow only that one, so
+   * Chaptarr takes no release in another, and an edition in it for the book asked for. An author whose
+   * profiles allow one language already keeps it: an admin's choice, or done before. True when it changed.
+   */
+  private async setLanguage(authorId: number, row: number, kind: 'ebook' | 'audiobook'): Promise<boolean> {
+    const other = this.language();
+    if (!isBookLanguage(other)) return false;
+    const [author, profiles, rows] = await Promise.all([
+      this.get<{ ebookMetadataProfileId?: number; audiobookMetadataProfileId?: number }>(`/api/v1/author/${authorId}`),
+      this.get<CProfile[]>('/api/v1/metadataprofile'),
+      this.get<CLookup[]>(`/api/v1/book?authorId=${authorId}`, 60_000),
+    ]);
+    const now = { ebook: profiles.find((p) => p.id === author.ebookMetadataProfileId), audiobook: profiles.find((p) => p.id === author.audiobookMetadataProfileId) };
+    if (allowed(now[kind]).length === 1) return false;
+    const editions = await this.editionsOf(rows.map((r) => r.id));
+    const english = englishOriginals(editions);
+    if (english === null) return false;
+    const code = english ? 'en' : other;
+    const { name } = BOOK_LANGUAGES[code];
+    const profileFor = async (k: 'ebook' | 'audiobook'): Promise<number | undefined> => {
+      const base = now[k];
+      if (!base || allowed(base).length === 1) return base?.id;
+      const same = profiles.find((p) => p.profileType === base.profileType && allowed(p).length === 1 && inLanguage(allowed(p)[0], code));
+      if (same) return same.id;
+      const { id: _id, ...copy } = base;
+      return (await this.call<CProfile>('POST', '/api/v1/metadataprofile', { ...copy, name: `${k === 'ebook' ? 'Ebook' : 'Audiobook'} ${name}`, allowedLanguages: name })).id;
+    };
+    await this.call('PUT', '/api/v1/author/editor', { authorIds: [authorId], ebookMetadataProfileId: await profileFor('ebook'), audiobookMetadataProfileId: await profileFor('audiobook') });
+
+    const mine = editions.filter((e) => e.bookId === row);
+    if (mine.some((e) => e.monitored && inLanguage(e.language, code))) return true;
+    const votes = (e: CEdition) => e.ratings?.votes ?? 0;
+    const best = mine.filter((e) => inLanguage(e.language, code)).sort((a, b) => Number(b.format === kind) - Number(a.format === kind) || votes(b) - votes(a))[0];
+    if (best) {
+      const book = await this.get<Record<string, unknown>>(`/api/v1/book/${row}`);
+      await this.call('PUT', `/api/v1/book/${row}`, { ...book, editions: mine.map((e) => ({ ...e, monitored: e.id === best.id })) });
+    }
+    return true;
   }
 
   /** Monitors this row and looks for a release now; the one it stands in for is let go, so only one is downloaded. */
@@ -570,12 +664,9 @@ export class Chaptarr {
     if (typeof authorId !== 'number') return [];
     const rows = await this.get<CLookup[]>(`/api/v1/book?authorId=${authorId}`, 60_000);
     const languages = new Map<number, { language: string; monitored: boolean }>();
-    for (let i = 0; i < rows.length; i += 40) {
-      const ids = rows.slice(i, i + 40).map((r) => `bookId=${r.id}`);
-      for (const e of await this.get<{ bookId?: number; language?: string; monitored?: boolean }[]>(`/api/v1/edition?${ids.join('&')}`))
-        if (typeof e.bookId === 'number' && (!languages.has(e.bookId) || (e.monitored && !languages.get(e.bookId)!.monitored)))
-          languages.set(e.bookId, { language: e.language ?? '', monitored: !!e.monitored });
-    }
+    for (const e of await this.editionsOf(rows.map((r) => r.id)))
+      if (typeof e.bookId === 'number' && (!languages.has(e.bookId) || (e.monitored && !languages.get(e.bookId)!.monitored)))
+        languages.set(e.bookId, { language: e.language ?? '', monitored: !!e.monitored });
     const languageOf = (id: number) => languages.get(id)?.language ?? '';
     const mine = fold(languageOf(bookId));
     // a language nobody knows: better nothing than the author's books in every language
@@ -618,8 +709,10 @@ export class Chaptarr {
     };
     const eq = pick(quality, 'ebook');
     const aq = pick(quality, 'audiobook');
-    const em = pick(meta, 'ebook');
-    const am = pick(meta, 'audiobook');
+    // a profile for one language is for authors it was chosen for (setLanguage)
+    const open = [...meta.filter((p) => allowed(p).length !== 1), ...meta.filter((p) => allowed(p).length === 1)];
+    const em = pick(open, 'ebook');
+    const am = pick(open, 'audiobook');
     if ([eq, aq, em, am].some((x) => typeof x !== 'number')) throw new HttpError(502, msg('Chaptarr has no quality or metadata profile yet'));
     return { ebookRoot, audioRoot, eq: eq!, aq: aq!, em: em!, am: am! };
   }

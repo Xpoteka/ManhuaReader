@@ -12,6 +12,8 @@ export type ServerSettings = {
   can_download_default?: boolean;
   /** A book asked for has the author's other books looked for too; how many still wait for it (1.40.0). */
   whole_author?: boolean;
+  /** Books not written in English are asked for in this language, English ones in English; '' leaves it to Chaptarr (1.41.0). */
+  book_language?: string;
   whole_author_waiting?: number;
   /** Metadata from AniList, MangaUpdates and MangaDex is looked up (1.0.0). */
   metadata?: boolean;
@@ -37,6 +39,7 @@ export type SettingsUpdate = {
   show_adult_default?: boolean;
   can_download_default?: boolean;
   whole_author?: boolean;
+  book_language?: string;
   metadata?: boolean;
   public_url?: string;
   admin_remote?: 'two_factor' | 'never';

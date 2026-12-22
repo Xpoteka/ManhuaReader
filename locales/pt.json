@@ -1838,5 +1838,9 @@
   "{n} books are waiting to be looked for, one every five minutes.": {
     "one": "{n} livro espera para ser procurado, um a cada cinco minutos.",
     "other": "{n} livros esperam para ser procurados, um a cada cinco minutos."
-  }
+  },
+  "Language of books": "Idioma dos livros",
+  "Books written in English are looked for in English, all others in the language chosen here. An author with one language set in Chaptarr keeps it.": "Livros escritos em inglês são procurados em inglês, todos os outros no idioma escolhido aqui. Um autor com um só idioma no Chaptarr fica com ele.",
+  "Chaptarr picks the language. Choose one, and books written in English are looked for in English, all others in that language.": "O Chaptarr escolhe o idioma. Escolha um: livros escritos em inglês serão procurados em inglês, todos os outros nesse idioma.",
+  "Chaptarr picks": "O Chaptarr escolhe"
 }
