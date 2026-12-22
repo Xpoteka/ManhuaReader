@@ -179,6 +179,7 @@ createServer(async (req, res) => {
         author: { authorName: 'Mira Vale', foreignAuthorId: 'hc:50' },
       },
       { title: 'The Glass Orchard: Study Guide', foreignBookId: 'hc:502', author: { authorName: 'Someone Else' } },
+      { title: 'The Glass Orchard / Orchard Songs', foreignBookId: 'hc:504', author: { authorName: 'Mira Vale', foreignAuthorId: 'hc:50' } },
       { title: 'Orchard Songs', foreignBookId: 'hc:503', releaseDate: '2019-01-01T00:00:00Z', author: { authorName: 'Mira Vale', foreignAuthorId: 'hc:50' } },
     ];
     return json(

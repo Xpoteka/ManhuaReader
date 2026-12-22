@@ -59,12 +59,29 @@ test('asking: a series from every site ManhuaScraper uses, a book from Chaptarr 
     await expect(page.getByTestId('found-hc:501')).toContainText('Mira Vale, 2024');
     await expect(page.getByTestId('found-hc:503')).toBeVisible();
     await expect(page.getByTestId('found-hc:502')).toHaveCount(0); // a study guide
+    // several books in one: last, and it says so
+    await expect(page.getByTestId('bundle-hc:504')).toContainText('Several books in one');
+    await expect(page.getByTestId('bundle-hc:501')).toHaveCount(0);
+    await expect(page.getByTestId('discover-results').locator('[data-testid^="found-"]').last()).toHaveAttribute('data-testid', 'found-hc:504');
     await page.getByTestId('ask-hc:501').click();
     await expect(page.getByTestId('request-toast').last()).toContainText('The Glass Orchard by Mira Vale is sent to Chaptarr');
     expect((await api('/api/requests')).requests.map((r: { indexer: string; status: string }) => [r.indexer, r.status])).toContainEqual([
       'chaptarr-audiobook',
       'approved',
     ]);
+
+    // when Chaptarr looked in vain, the page says so instead of "Downloading"
+    await page.route('**/api/requests', async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      for (const r of body.requests) if (r.kind === 'audiobook') r.missing = true;
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.reload();
+    const id = (await api('/api/requests')).requests.find((r: { kind: string }) => r.kind === 'audiobook').id;
+    await expect(page.getByTestId(`request-${id}`)).toContainText('Nothing found yet');
+    await expect(page.getByTestId(`missing-${id}`)).toContainText('every day');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   } finally {
     await clear();
   }

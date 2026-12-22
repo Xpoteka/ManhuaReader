@@ -96,5 +96,7 @@ export type DiscoveredBook = {
   adult: boolean;
   /** Already here. */
   book_id: number | null;
-  request: { id: number; status: RequestStatus; mine: boolean } | null;
+  request: { id: number; status: RequestStatus; mine: boolean; missing?: boolean } | null;
+  /** Several books in one (a box set, "A / B"): Chaptarr rarely finds one under that title (1.39.0). */
+  bundle?: boolean;
 };

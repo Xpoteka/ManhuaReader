@@ -78,6 +78,10 @@ const STATUS: Record<RequestStatus, { label: string; variant: 'outline' | 'succe
   available: { label: N_('In the library'), variant: 'success' },
 });
 
+/** How an ask stands; a book Chaptarr looked for in vain is not "Downloading" (1.39.0). */
+const standing = (r: { status: RequestStatus; missing?: boolean }) =>
+  r.status === 'approved' && r.missing ? { label: t('Nothing found yet'), variant: 'wash' as const } : STATUS[r.status];
+
 export default function Requests() {
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
@@ -309,6 +313,7 @@ export default function Requests() {
                       : [d.type, d.year, chapters ? tn('{n} chapters', chapters) : null, d.adult ? '18+' : null]
                           .filter(Boolean)
                           .join(', ');
+                    const bundle = f.book && (d as DiscoveredBook).bundle;
                     const from = s?.source ? t('On {listWords}', { listWords: listWords([s.source, ...(s.also ?? [])]) }) : null;
                     const key = keyOf(d);
                     return (
@@ -321,6 +326,11 @@ export default function Requests() {
                           <Text variant="caption" className="text-muted-foreground" numberOfLines={1}>
                             {line}
                           </Text>
+                          {bundle ? (
+                            <Text testID={`bundle-${d.indexer_id}`} variant="caption" className="text-muted-foreground" numberOfLines={2}>
+                              {t('Several books in one. The single books are found more often.')}
+                            </Text>
+                          ) : null}
                           {from ? (
                             <Text testID={`from-${d.indexer_id}`} variant="caption" className="text-muted-foreground" numberOfLines={1}>
                               {from}
@@ -332,8 +342,8 @@ export default function Requests() {
                         ) : d.request ? (
                           <Badge
                             testID={`asked-${d.indexer_id}`}
-                            variant={asking.has(key) ? 'wash' : STATUS[d.request.status].variant}
-                            label={asking.has(key) ? (direct ? t('Adding') : t('Asked')) : STATUS[d.request.status].label}
+                            variant={asking.has(key) ? 'wash' : standing(d.request).variant}
+                            label={asking.has(key) ? (direct ? t('Adding') : t('Asked')) : standing(d.request).label}
                           />
                         ) : s?.in_scraper ? (
                           <Badge testID={`coming-${d.indexer_id}`} variant="outline" label={t('Downloading')} />
@@ -396,7 +406,7 @@ function RequestRow({
   run: (key: string, fn: () => Promise<string | void>) => Promise<void>;
 }) {
   const { client } = useSession();
-  const st = STATUS[r.status];
+  const st = standing(r);
   const who = admin && !r.mine && r.requested_by ? t('asked by {requested_by}', { requested_by: r.requested_by }) : null;
   const book = r.kind === 'ebook' || r.kind === 'audiobook';
   return (
@@ -410,6 +420,11 @@ function RequestRow({
           <Text variant="caption" className="text-muted-foreground" numberOfLines={2}>
             {[who, r.type, book ? r.author : null, r.year, r.note].filter(Boolean).join(', ')}
           </Text>
+          {r.status === 'approved' && r.missing ? (
+            <Text testID={`missing-${r.id}`} variant="caption" className="text-muted-foreground">
+              {t('No download found so far. It is looked for again every day.')}
+            </Text>
+          ) : null}
         </View>
         <Badge variant={st.variant} label={st.label} />
       </View>

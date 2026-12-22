@@ -45,6 +45,8 @@ export type SeriesRequest = {
   /** Books: the author, and the book once it is here. */
   author?: string | null;
   book_id?: number | null;
+  /** Books: Chaptarr looked and found nothing yet; it is looked for again every day (1.39.0). */
+  missing?: boolean;
 };
 
 /** A series found on one of ManhuaScraper's metadata sites, to ask for. */

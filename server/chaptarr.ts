@@ -16,7 +16,8 @@
  * - The book rows come a moment after the POST, one per edition and format; placeholders (foreignEditionId
  *   "default-…") can't be monitored. The row's title is what Chaptarr searches for, so the best row has
  *   the requested title and no marketing around it.
- * Then a BookSearch command looks for a release at once.
+ * Then a BookSearch command looks for a release at once. What came of it is in the book's history and the
+ * queue; booksearches.ts follows up with other editions (1.39.0).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -73,6 +74,8 @@ export type BookCandidate = {
   foreign_author_id: string | null;
   year: string | null;
   overview: string | null;
+  /** Several books in one (a box set, "A / B"): rarely found under that title, so listed last (1.39.0). */
+  bundle: boolean;
   /** A picture on the web (Chaptarr's own proxy paths are left out: phones can't reach it). */
   cover: string | null;
 };
@@ -82,6 +85,11 @@ export type BookAsk = { foreignBookId: string; title: string; author: string | n
 
 /** Study guides and summaries that crowd the lookup (DoplarrChaptarr's list, the safest phrases). */
 const JUNK = ['study guide', 'sparknotes', 'cliffsnotes', 'supersummary', 'summary and analysis', 'summary of', 'conversation starters', 'unofficial summary'];
+
+/** Titles that are several books in one: "Momo / Die unendliche Geschichte", "Books 1-3", "8-Book Collection Set". */
+const BUNDLE =
+  /\S\s+\/\s+\S|\bbox(?:ed)?[ -]?sets?\b|\bcollection set\b|\bbooks? set\b|\bomnibus\b|\bpublisher['’]s pack\b|\bsammelb[aä]nd|\b\d+[ -]books?\b|\b(?:books?|vol(?:ume)?s?\.?|b[aä]nde?)\s*#?\d+\s*(?:-|–|to|bis|&)\s*(?:vol\.?\s*)?#?\d+/i;
+export const isBundle = (title: string) => BUNDLE.test(title);
 
 const fold = (s: string | null | undefined) =>
   (s ?? '')
@@ -429,9 +437,11 @@ export class Chaptarr {
         year: asString(b.releaseDate)?.slice(0, 4) ?? null,
         overview: asString(b.overview?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')) ?? null,
         cover: web ?? null,
+        bundle: isBundle(title),
       });
     }
-    return out.slice(0, 30);
+    // single books first: Chaptarr looks for a release under exactly this title
+    return [...out.filter((b) => !b.bundle), ...out.filter((b) => b.bundle)].slice(0, 30);
   }
 
   /** Adds a book in one format to Chaptarr, monitors it and starts a search. Returns Chaptarr's book id. */
@@ -451,10 +461,60 @@ export class Chaptarr {
       authorId = await this.addAuthorWithBook(ask);
     }
     const row = await this.pickRow(authorId, ask);
-    await this.call('PUT', '/api/v1/book/monitor', { bookIds: [row], monitored: true });
-    await this.call('POST', '/api/v1/command', { name: 'BookSearch', bookIds: [row] });
+    await this.searchEdition(row);
     this.upcomingCache.clear();
     return row;
+  }
+
+  /** Monitors this row and looks for a release now; the one it stands in for is let go, so only one is downloaded. */
+  async searchEdition(row: number, instead?: number): Promise<void> {
+    await this.call('PUT', '/api/v1/book/monitor', { bookIds: [row], monitored: true });
+    if (instead !== undefined && instead !== row) await this.call('PUT', '/api/v1/book/monitor', { bookIds: [instead], monitored: false });
+    await this.call('POST', '/api/v1/command', { name: 'BookSearch', bookIds: [row] });
+  }
+
+  /** The books Chaptarr is downloading, or about to. */
+  async queued(): Promise<Set<number>> {
+    const q = await this.get<{ records?: { bookId?: number }[] }>('/api/v1/queue?page=1&pageSize=1000');
+    return new Set((q?.records ?? []).flatMap((r) => (typeof r.bookId === 'number' ? [r.bookId] : [])));
+  }
+
+  /**
+   * What came of the search for a book: a download (`coming`: under way, done, or its file deleted by hand,
+   * which is not undone here), or none; `at`: when a download failed or was turned down.
+   */
+  async outcome(bookId: number): Promise<{ coming: boolean; at: number | null }> {
+    const h = await this.get<{ records?: { eventType?: string; date?: string }[] }>(`/api/v1/history?bookId=${bookId}&page=1&pageSize=50&sortKey=date&sortDirection=descending`);
+    const last = (h?.records ?? []).find((r) => /^(grabbed|download|bookFileImported|bookFileDeleted|bookImportIncomplete)/i.test(r.eventType ?? ''));
+    if (last) {
+      const failed = /^download(Failed|Ignored)$/i.test(last.eventType ?? '');
+      return { coming: !failed, at: failed ? Date.parse(last.date ?? '') || null : null };
+    }
+    // the history is cleaned up after a while; the file stays
+    return { coming: !!(await this.get<CBook>(`/api/v1/book/${bookId}`)).hasFiles, at: null };
+  }
+
+  /**
+   * Other rows of the same book (the same work, by Chaptarr's own ids) in the same format and language: a
+   * release may be named after another edition's title. Bundles are left out; plain titles come first.
+   */
+  async otherEditions(bookId: number, kind: 'ebook' | 'audiobook'): Promise<number[]> {
+    const s = await this.get<{ siblings?: { bookId?: number; mediaType?: string; title?: string }[] }>(`/api/v1/book/${bookId}/siblings`);
+    const rows = (s?.siblings ?? []).filter((x) => typeof x.bookId === 'number' && x.mediaType === kind && !isBundle(x.title ?? '')) as { bookId: number; title?: string }[];
+    if (!rows.length) return [];
+    // at most 40, so the address stays short
+    const ids = [bookId, ...rows.slice(0, 40).map((x) => x.bookId)];
+    const editions = await this.get<{ bookId?: number; language?: string; monitored?: boolean }[]>(`/api/v1/edition?${ids.map((x) => `bookId=${x}`).join('&')}`);
+    const language = (id: number) => {
+      const of = (editions ?? []).filter((e) => e.bookId === id);
+      return fold((of.find((e) => e.monitored) ?? of[0])?.language);
+    };
+    const mine = language(bookId);
+    // a language nobody knows is no match: better nothing than the wrong one
+    return rows
+      .filter((x) => mine && language(x.bookId) === mine)
+      .sort((a, b) => (a.title ?? '').length - (b.title ?? '').length || a.bookId - b.bookId)
+      .map((x) => x.bookId);
   }
 
   /** Turns on new books of this format for an author already in Chaptarr (or the book's monitor flag is dropped). */
