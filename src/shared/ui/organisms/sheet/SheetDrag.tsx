@@ -4,7 +4,7 @@
  * The web has its own version (SheetDrag.web.tsx) on plain touch events, so the browser keeps native scrolling.
  */
 import { type ComponentProps, createContext, type ReactNode, useContext, useMemo } from 'react';
-import type { LayoutChangeEvent, ScrollViewProps } from 'react-native';
+import type { LayoutChangeEvent, NativeScrollEvent, NativeSyntheticEvent, ScrollViewProps } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { type SharedValue, useAnimatedScrollHandler, useSharedValue, withSpring } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -81,13 +81,21 @@ export function useSheetScrollGesture() {
   return useContext(SheetScrollCtx)?.native ?? null;
 }
 
-/** The part of a sheet that scrolls. Use it instead of ScrollView inside a sheet, so swipe down works from the list too. */
-export function SheetScroll({ style, ...props }: ScrollViewProps) {
+/**
+ * The part of a sheet that scrolls. Use it instead of ScrollView inside a sheet, so swipe down works from the list too.
+ * A long list is a FlatList with this as its `renderScrollComponent`: its `onScroll` is told where the list is.
+ */
+export function SheetScroll({ style, onScroll: tell, ...props }: ScrollViewProps) {
   const ctx = useContext(SheetScrollCtx);
   const fallback = useSharedValue(0);
   const scrollY = ctx?.scrollY ?? fallback;
+  // (a plain call, made on the app's thread: FlatList reads the time and these from the event)
+  const pass = (nativeEvent: Pick<NativeScrollEvent, 'contentOffset' | 'contentSize' | 'layoutMeasurement' | 'zoomScale'>) =>
+    tell?.({ nativeEvent, timeStamp: Date.now() } as NativeSyntheticEvent<NativeScrollEvent>);
+  const told = !!tell;
   const onScroll = useAnimatedScrollHandler((e) => {
     scrollY.set(e.contentOffset.y);
+    if (told) scheduleOnRN(pass, { contentOffset: e.contentOffset, contentSize: e.contentSize, layoutMeasurement: e.layoutMeasurement, zoomScale: e.zoomScale });
   });
   const list = (
     <Animated.ScrollView {...props} style={[{ flexShrink: 1 }, style]} bounces={false} overScrollMode="never" scrollEventThrottle={16} onScroll={onScroll} />

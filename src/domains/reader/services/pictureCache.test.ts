@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** The phone's storage stays small (owner rule since 1.25.0): a ceiling, and pages of the last chapters only. */
-const { image, deleted } = vi.hoisted(() => ({
+const { image, deleted, info } = vi.hoisted(() => ({
+  info: vi.fn(async (_uri: string) => ({ exists: true, size: 1234 })),
   deleted: [] as string[],
   image: {
     configureCache: vi.fn(),
@@ -19,12 +20,9 @@ vi.mock('expo-file-system', () => {
       deleted.push(this.uri);
     }
   }
-  class Directory {
-    exists = true;
-    size = 1234;
-  }
-  return { File, Directory, Paths: { cache: '/cache', document: '/doc' } };
+  return { File, Paths: { cache: { uri: 'file:///cache/' }, document: { uri: 'file:///doc/' } } };
 });
+vi.mock('expo-file-system/legacy', () => ({ getInfoAsync: info }));
 
 const load = async () => {
   vi.resetModules();
@@ -65,6 +63,13 @@ describe('pictures kept on the phone', () => {
     const cache = await load();
     await cache.clearPictures();
     expect(image.clearDiskCache).toHaveBeenCalled();
-    expect(cache.storageUse()).toEqual({ kept: 1234, saved: 1234 });
+  });
+
+  it('counts only the kept pictures, never the files of saved chapters (thousands of them)', async () => {
+    const cache = await load();
+    expect(await cache.keptBytes()).toBe(1234);
+    expect(info.mock.calls).toEqual([['file:///cache/']]);
+    info.mockRejectedValueOnce(new Error('no such folder'));
+    expect(await cache.keptBytes()).toBe(0);
   });
 });
