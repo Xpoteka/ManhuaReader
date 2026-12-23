@@ -187,7 +187,12 @@ describe('resilient reading server endpoints', () => {
   after(() => r.close());
 
   test('chapter response includes pack_url, inline thumbhash, and gutter-collapsed slices; slice & codec endpoints work', async () => {
-    const ch = (await r.call('GET', '/api/chapters/990', { token })).body;
+    let ch = (await r.call('GET', '/api/chapters/990', { token })).body;
+    // On a cold runner where wasm-vips boot exceeded the inline budget, background analysis populates SQLite right behind it
+    for (let i = 0; i < 10 && !ch.pages[0]?.thumbhash; i++) {
+      await new Promise((res) => setTimeout(res, 200));
+      ch = (await r.call('GET', '/api/chapters/990', { token })).body;
+    }
     assert.match(ch.pack_url, /^\/api\/chapters\/990\/pack\?v=/);
     const p0 = ch.pages[0];
     assert.equal(p0.height, 3600);

@@ -160,7 +160,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         await Promise.race([
           quickWork,
           new Promise<void>((r) => {
-            t = setTimeout(r, 400);
+            t = setTimeout(r, 1_500);
           }),
         ]).finally(() => clearTimeout(t));
       }
