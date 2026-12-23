@@ -239,26 +239,23 @@ export async function openFile(path: string): Promise<OpenFile | null> {
  * closes the file: never an error left unhandled.
  */
 export function pipeFile(res: ServerResponse, file: OpenFile, range: { start?: number; end?: number } = {}): void {
-  if (res.req?.method === 'HEAD') {
-    void file.handle.close().catch(() => {});
-    res.end();
-    return;
-  }
-  // the reader went away while the file was opened: a stream that never starts wouldn't close it, and newer
-  // Node versions stop the whole server over a file left open (1.40.0)
-  if (res.destroyed) {
-    void file.handle.close().catch(() => {});
+  const close = () => void file.handle.close().catch(() => {});
+  if (res.destroyed || res.writableEnded || res.socket?.destroyed || res.req?.method === 'HEAD') {
+    close();
+    if (!res.destroyed && !res.writableEnded) res.end();
     return;
   }
   let stream: ReturnType<FileHandle['createReadStream']>;
   try {
     stream = file.handle.createReadStream({ start: range.start, end: range.end, autoClose: true });
   } catch {
-    void file.handle.close().catch(() => {});
+    close();
     res.destroy();
     return;
   }
+  stream.once('close', close);
   pipeline(stream, res, (err) => {
+    close();
     if (err) {
       stream.destroy();
       res.destroy();
@@ -266,12 +263,32 @@ export function pipeFile(res: ServerResponse, file: OpenFile, range: { start?: n
   });
 }
 
+/** Writes response headers and streams `file`, guaranteeing `file.handle` is closed even if `res` is gone. */
+export function sendOpenFile(
+  res: ServerResponse,
+  file: OpenFile,
+  status: number,
+  headers: Record<string, string | number>,
+  range: { start?: number; end?: number } = {},
+): void {
+  if (res.destroyed || res.writableEnded || res.socket?.destroyed) {
+    void file.handle.close().catch(() => {});
+    return;
+  }
+  try {
+    res.writeHead(status, headers);
+  } catch {
+    void file.handle.close().catch(() => {});
+    return;
+  }
+  pipeFile(res, file, range);
+}
+
 /** Opens and sends a whole file with these headers (Content-Length added); false when the file is gone. */
 export async function sendWholeFile(res: ServerResponse, path: string, status: number, headers: Record<string, string | number>): Promise<boolean> {
   const file = await openFile(path);
   if (!file) return false;
-  res.writeHead(status, { ...headers, 'Content-Length': file.size });
-  pipeFile(res, file);
+  sendOpenFile(res, file, status, { ...headers, 'Content-Length': file.size });
   return true;
 }
 

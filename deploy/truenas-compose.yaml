@@ -50,7 +50,7 @@ services:
   # cloudflared:
   #   image: cloudflare/cloudflared:latest
   #   restart: unless-stopped
-  #   command: tunnel --no-autoupdate run
+  #   command: tunnel --no-autoupdate --protocol quic run
   #   environment:
   #     TUNNEL_TOKEN: ""
   #   read_only: true

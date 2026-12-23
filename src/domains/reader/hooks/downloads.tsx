@@ -7,7 +7,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 
 import type { Client } from '@/shared/api/client';
 import { SessionContext } from '@/shared/session/session';
-import { cleanUpOffline, downloadChapter, loadIndex, offlineSupported, removeChapter, warmOfflineCovers } from '../services/offline';
+import { cleanUpOffline, downloadChapter, loadIndex, offlineSupported, promoteChapter, removeChapter, warmOfflineCovers } from '../services/offline';
 import { NoSpaceError, queueToResume, queueToSave, type OfflineIndex, type QueueItem, type SavedQueue } from '../model/offline-types';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { loadRaw, save } from '@/shared/lib/store';
@@ -36,9 +36,10 @@ type DownloadsValue = {
   error: string | null;
   enqueue: (client: Client, items: QueueItem[]) => void;
   remove: (chapterIds: number[]) => Promise<void>;
+  refreshIndex: () => Promise<void>;
   cancelAll: () => void;
   isOffline: (chapterId: number) => boolean;
-  /** The reader finished a chapter: remembered for "Tidy up after reading". */
+  /** The reader finished a chapter: remembered for "Tidy up after reading" and conveyor-belt ring eviction. */
   markFinished: (chapterId: number) => void;
   stateOf: (chapterId: number) => 'none' | 'queued' | 'downloading' | 'done';
 };
@@ -47,6 +48,7 @@ export type DownloadsActionsValue = {
   supported: boolean;
   enqueue: (client: Client, items: QueueItem[]) => void;
   remove: (chapterIds: number[]) => Promise<void>;
+  refreshIndex: () => Promise<void>;
   cancelAll: () => void;
   markFinished: (chapterId: number) => void;
   /** Reads the latest state of a chapter without subscribing the caller to 4 Hz progress updates. */
@@ -141,13 +143,30 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const markFinished = useCallback((chapterId: number) => {
     void (async () => {
       const finished = await loadRaw<Record<string, number>>(FINISHED_KEY, {});
-      if (finished[String(chapterId)]) return;
-      finished[String(chapterId)] = Date.now();
-      await save(FINISHED_KEY, finished);
+      if (!finished[String(chapterId)]) {
+        finished[String(chapterId)] = Date.now();
+        await save(FINISHED_KEY, finished);
+      }
+      // Conveyor-belt eviction: keep at most 1 completed Commute Ring Buffer chapter (N - 1) per series
+      const idx = await loadIndex();
+      const finishedEntry = idx[String(chapterId)];
+      if (!finishedEntry) return;
+      const completedRingSameSeries = Object.values(idx)
+        .filter((e) => e.seriesId === finishedEntry.seriesId && e.source === 'ring' && finished[String(e.chapterId)] !== undefined)
+        .sort((a, b) => a.number - b.number);
+      if (completedRingSameSeries.length > 1) {
+        for (const old of completedRingSameSeries.slice(0, -1)) await removeChapter(old.chapterId);
+        setIndex(await loadIndex());
+      }
     })();
   }, []);
 
+  const refreshIndex = useCallback(async () => {
+    setIndex(await loadIndex());
+  }, []);
+
   // Work through the queue one chapter at a time.
+  const offlineQuality = prefs.offlineQuality;
   useEffect(() => {
     const client = clientRef.current ?? sessionClient;
     if (!ready || active || queue.length === 0 || !client) return;
@@ -169,6 +188,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
             setActive({ ...item, done, total });
           },
           abort.signal,
+          { quality: offlineQuality, source: 'pinned' },
         );
         setError(null);
       } catch (e) {
@@ -183,15 +203,33 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         setActive(null);
       }
     })();
-  }, [queue, active, ready, sessionClient]);
+  }, [queue, active, ready, sessionClient, offlineQuality]);
 
-  const enqueue = useCallback((client: Client, items: QueueItem[]) => {
-    clientRef.current = client;
-    setQueue((q) => {
-      const have = new Set(q.map((x) => x.chapterId));
-      return [...q, ...items.filter((x) => !have.has(x.chapterId))];
-    });
-  }, []);
+  const enqueue = useCallback(
+    (client: Client, items: QueueItem[]) => {
+      clientRef.current = client;
+      const toQueue: QueueItem[] = [];
+      const toPromote: number[] = [];
+      for (const it of items) {
+        const existing = index[String(it.chapterId)];
+        if (existing?.source === 'ring') toPromote.push(it.chapterId);
+        else toQueue.push(it);
+      }
+      if (toPromote.length) {
+        void (async () => {
+          for (const id of toPromote) await promoteChapter(id);
+          setIndex(await loadIndex());
+        })();
+      }
+      if (toQueue.length) {
+        setQueue((q) => {
+          const have = new Set(q.map((x) => x.chapterId));
+          return [...q, ...toQueue.filter((x) => !have.has(x.chapterId))];
+        });
+      }
+    },
+    [index],
+  );
 
   const remove = useCallback(async (ids: number[]) => {
     for (const id of ids) await removeChapter(id);
@@ -224,14 +262,14 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const getStateOf = useCallback((id: number) => stateOfRef.current(id), []);
 
   const actionsValue = useMemo<DownloadsActionsValue>(
-    () => ({ supported: offlineSupported, enqueue, remove, cancelAll, markFinished, getStateOf }),
-    [enqueue, remove, cancelAll, markFinished, getStateOf],
+    () => ({ supported: offlineSupported, enqueue, remove, refreshIndex, cancelAll, markFinished, getStateOf }),
+    [enqueue, remove, refreshIndex, cancelAll, markFinished, getStateOf],
   );
   const indexValue = useMemo<DownloadsIndexValue>(() => ({ supported: offlineSupported, index, isOffline }), [index, isOffline]);
   const statusValue = useMemo<DownloadsStatusValue>(() => ({ supported: offlineSupported, index, isOffline, stateOf }), [index, isOffline, stateOf]);
   const value = useMemo(
-    () => ({ supported: offlineSupported, index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished }),
-    [index, queue, active, error, enqueue, remove, cancelAll, isOffline, stateOf, markFinished],
+    () => ({ supported: offlineSupported, index, queue, active, error, enqueue, remove, refreshIndex, cancelAll, isOffline, stateOf, markFinished }),
+    [index, queue, active, error, enqueue, remove, refreshIndex, cancelAll, isOffline, stateOf, markFinished],
   );
   return (
     <DownloadsActionsContext.Provider value={actionsValue}>

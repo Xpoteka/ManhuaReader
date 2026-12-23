@@ -730,7 +730,8 @@ export class Client {
   }
 
   /** A file of a book, with the token in the address (players and readers can't send headers). */
-  bookFileUrl(id: number, index: number, download = false): string {
-    return this.imageUrl(`/api/books/${id}/files/${index}${download ? '?download=1' : ''}`);
+  bookFileUrl(id: number, index: number, download = false, lite = false): string {
+    const q = [download ? 'download=1' : '', lite ? 'lite=1' : ''].filter(Boolean).join('&');
+    return this.imageUrl(`/api/books/${id}/files/${index}${q ? `?${q}` : ''}`);
   }
 }

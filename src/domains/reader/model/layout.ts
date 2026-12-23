@@ -1,4 +1,4 @@
-/** Reader geometry: page heights, which page is on screen, tap zones. Pure functions, unit tested. */
+/** Reader geometry: page & slice heights, virtual gutters, exact (page, offset) mapping, tap zones. Pure functions, unit tested. */
 import type { Page } from './types';
 
 /** Pages whose size is unknown are drawn this tall (height / width) until they load. */
@@ -9,15 +9,19 @@ export function pageHeight(page: Pick<Page, 'width' | 'height'>, width: number):
   return Math.max(1, Math.round(width * ratio));
 }
 
-/** Top of each page in a vertical strip, plus the total height as the last entry. */
-export function offsets(heights: number[], gap: number): number[] {
+/**
+ * Top of each item in a vertical strip, plus the total height as the last entry.
+ * `itemGaps`: optional per-item bottom gap (e.g. 0 between slices of the same source page).
+ */
+export function offsets(heights: number[], gap: number, itemGaps?: readonly number[]): number[] {
   const out: number[] = [];
   let y = 0;
-  for (const h of heights) {
+  for (let i = 0; i < heights.length; i++) {
     out.push(y);
-    y += h + gap;
+    const g = itemGaps ? itemGaps[i] : gap;
+    y += heights[i] + (i < heights.length - 1 ? g : 0);
   }
-  out.push(Math.max(0, y - gap));
+  out.push(Math.max(0, y));
   return out;
 }
 
@@ -56,25 +60,131 @@ export function gridColumns(width: number): number {
 
 // ---------------------------------------------------------------- the reading strip
 
-/**
- * What the reader shows, in order: the pages of each chapter it has open, each chapter followed by its
- * end (the EndCard). The next chapter is added after the end when the reader gets close, so reading goes
- * on without leaving the screen. Items are only ever added at the end, so an index stays valid.
- */
-export type StripItem = { kind: 'page'; key: string; seg: number; page: number; data: Page } | { kind: 'end'; key: string; seg: number };
+export type SliceMeta = {
+  index: number;
+  y: number;
+  h: number;
+  pageHeight: number;
+  url: string;
+  thumbhash?: string;
+  last: boolean;
+};
 
-export function stripItems(chapters: { id: number; pages: Page[] }[]): StripItem[] {
+/**
+ * What the reader shows, in order: the pages (or gutter-aligned slices + virtual gutters of tall pages)
+ * of each open chapter, each chapter followed by its end card.
+ */
+export type StripItem =
+  | { kind: 'page'; key: string; seg: number; page: number; data: Page; slice?: SliceMeta }
+  | { kind: 'gutter'; key: string; seg: number; page: number; y: number; h: number; pageWidth: number | null; pageHeight: number; color: string; last: boolean }
+  | { kind: 'end'; key: string; seg: number };
+
+/** Bottom gap after `item`: 0 between slices of the same source page so splits never show a seam. */
+export function itemGap(item: StripItem, gap: number): number {
+  if (item.kind === 'page' && item.slice && !item.slice.last) return 0;
+  if (item.kind === 'gutter' && !item.last) return 0;
+  return gap;
+}
+
+/** Height (points) of any strip item at `pageWidth`. */
+export function stripItemHeight(item: StripItem, pageWidth: number, loadedSize?: { w: number; h: number }): number {
+  if (item.kind === 'gutter') {
+    const ratio = item.pageWidth && item.pageWidth > 0 ? item.h / item.pageWidth : item.h / 800;
+    return Math.max(1, Math.round(pageWidth * ratio));
+  }
+  if (item.kind === 'page' && item.slice) {
+    const w = item.data.width ?? loadedSize?.w ?? null;
+    if (w && w > 0) return Math.max(1, Math.round((pageWidth * item.slice.h) / w));
+  }
+  if (item.kind === 'page') {
+    return pageHeight(loadedSize ? { width: loadedSize.w, height: loadedSize.h } : item.data, pageWidth);
+  }
+  return 0;
+}
+
+export function stripItems(chapters: { id: number; pages: Page[] }[], opts: { expandSlices?: boolean } = {}): StripItem[] {
+  const expand = opts.expandSlices ?? true;
   const out: StripItem[] = [];
   chapters.forEach((c, seg) => {
-    c.pages.forEach((p, page) => out.push({ kind: 'page', key: `${c.id}:${page}`, seg, page, data: p }));
+    c.pages.forEach((p, page) => {
+      if (expand && p.slices && p.slices.length > 1 && p.height && p.height > 0) {
+        p.slices.forEach((sl, k) => {
+          const last = k === p.slices!.length - 1;
+          if (sl.kind === 'gutter') {
+            out.push({
+              kind: 'gutter',
+              key: `${c.id}:${page}:g${k}`,
+              seg,
+              page,
+              y: sl.y,
+              h: sl.h,
+              pageWidth: p.width,
+              pageHeight: p.height!,
+              color: sl.color,
+              last,
+            });
+          } else {
+            out.push({
+              kind: 'page',
+              key: `${c.id}:${page}:s${sl.slice}`,
+              seg,
+              page,
+              data: p,
+              slice: { index: sl.slice, y: sl.y, h: sl.h, pageHeight: p.height!, url: sl.url, thumbhash: sl.thumbhash, last },
+            });
+          }
+        });
+      } else {
+        out.push({ kind: 'page', key: `${c.id}:${page}`, seg, page, data: p });
+      }
+    });
     out.push({ kind: 'end', key: `${c.id}:end`, seg });
   });
   return out;
 }
 
-/** The item of a chapter's page (the open chapters are `seg` 0, 1, ...). */
+/** Maps a scroll position `(item, localOffset)` back to source `(page, offset)` for server progress sync. */
+export function toPageProgress(item: StripItem, localOffset: number, chapterPages: number): { page: number; offset: number } {
+  const clamped = Math.min(1, Math.max(0, localOffset));
+  if (item.kind === 'end') return { page: Math.max(0, chapterPages - 1), offset: 1 };
+  if (item.kind === 'gutter') {
+    const off = item.pageHeight > 0 ? (item.y + clamped * item.h) / item.pageHeight : clamped;
+    return { page: item.page, offset: Math.min(1, Math.max(0, off)) };
+  }
+  if (item.slice && item.slice.pageHeight > 0) {
+    const off = (item.slice.y + clamped * item.slice.h) / item.slice.pageHeight;
+    return { page: item.page, offset: Math.min(1, Math.max(0, off)) };
+  }
+  return { page: item.page, offset: clamped };
+}
+
+/** Maps a saved source `(page, pageOffset)` into the exact strip item index and local offset inside that slice/gutter. */
+export function fromPageProgress(items: StripItem[], seg: number, page: number, pageOffset: number): { index: number; offset: number } {
+  const clamped = Math.min(1, Math.max(0, pageOffset));
+  let firstMatch = -1;
+  let lastMatch = -1;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.seg !== seg || it.kind === 'end' || it.page !== page) continue;
+    if (firstMatch < 0) firstMatch = i;
+    lastMatch = i;
+    if (it.kind === 'page' && !it.slice) return { index: i, offset: clamped };
+    const y = it.kind === 'gutter' ? it.y : it.slice!.y;
+    const h = it.kind === 'gutter' ? it.h : it.slice!.h;
+    const total = it.kind === 'gutter' ? it.pageHeight : it.slice!.pageHeight;
+    const targetY = clamped * total;
+    if (targetY >= y && targetY < y + h && h > 0) {
+      return { index: i, offset: Math.min(1, Math.max(0, (targetY - y) / h)) };
+    }
+  }
+  if (lastMatch >= 0 && clamped >= 1) return { index: lastMatch, offset: 1 };
+  if (firstMatch >= 0) return { index: firstMatch, offset: clamped };
+  return { index: itemOf(items, seg, page), offset: clamped };
+}
+
+/** The first strip item of a chapter's logical page (the open chapters are `seg` 0, 1, ...). */
 export function itemOf(items: StripItem[], seg: number, page: number): number {
-  const i = items.findIndex((it) => it.seg === seg && it.kind === 'page' && it.page === page);
+  const i = items.findIndex((it) => it.seg === seg && it.kind !== 'end' && it.page === page);
   return i < 0
     ? Math.max(
         0,

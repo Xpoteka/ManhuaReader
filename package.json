@@ -1,6 +1,6 @@
 {
   "name": "manhuareader",
-  "version": "1.42.0",
+  "version": "1.43.0",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/dom-webview": "~58.0.2",
@@ -12,6 +12,8 @@
     "epubjs": "^0.3.93",
     "expo": "~58.1.4",
     "expo-audio": "~58.0.12",
+    "expo-background-task": "~58.0.16",
+    "expo-battery": "~58.0.4",
     "expo-build-properties": "~58.0.12",
     "expo-constants": "~58.0.16",
     "expo-file-system": "~58.0.16",
@@ -28,6 +30,7 @@
     "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.6",
     "expo-system-ui": "~58.0.7",
+    "expo-task-manager": "~58.0.17",
     "nativewind": "^4.2.7",
     "pdfjs-dist": "^6.5.438",
     "qrcode-generator": "^2.0.4",

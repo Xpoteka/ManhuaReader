@@ -15,6 +15,7 @@ import { type Db, Settings } from './db.ts';
 import { type Ctx, HANDLED, HttpError, Router, sendJson, sendWholeFile } from './http.ts';
 import { imageType } from './images.ts';
 import { COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, Shrinker } from './shrink.ts';
+import { AudioTranscoder } from './audiotranscode.ts';
 import { bookRoutes } from './bookroutes.ts';
 import { accountRoutes } from './routes/accounts.ts';
 import { adminRoutes } from './routes/admin.ts';
@@ -93,7 +94,7 @@ export type AppOptions = {
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Range, X-MR-Codecs, Purpose',
   'Access-Control-Expose-Headers': 'Content-Range, Accept-Ranges, Content-Length',
   'Access-Control-Max-Age': '86400',
 };
@@ -146,7 +147,7 @@ export const WEB_CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' blob:",
   "media-src 'self' blob:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
@@ -215,6 +216,7 @@ export function createApp(opts: AppOptions) {
   const people = new People({ db, library, meta: metadata, dataDir: opts.dataDir, background: opts.metadataBackground });
   people.backfill();
   const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet, budgetBytes: opts.shrunkBudgetBytes });
+  const audioTranscoder = new AudioTranscoder(opts.dataDir);
 
   /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
   function coverSource(id: number): { key: string; type: string; read: () => Buffer | null } | null {
@@ -361,7 +363,7 @@ export function createApp(opts: AppOptions) {
 
   chapterRoutes(router, { db, library, lists, shrinker, hides });
 
-  bookRoutes(router, { db, books, chaptarr, hides });
+  bookRoutes(router, { db, books, chaptarr, hides, audio: audioTranscoder });
 
   // ------------------------------------------------------------------ requests
 

@@ -8,7 +8,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Kept, PictureSize } from '../artwork.ts';
 import type { User } from '../auth.ts';
 import type { Settings } from '../db.ts';
-import { type Ctx, HANDLED, HttpError, openFile, pipeFile } from '../http.ts';
+import { type Ctx, HANDLED, HttpError, openFile, sendOpenFile } from '../http.ts';
 import { msg } from '../i18n.ts';
 import type { Library, Series } from '../library.ts';
 import { originOf } from '../net.ts';
@@ -59,16 +59,22 @@ export function sendBytes(ctx: Ctx, data: Buffer, type: string, cache: string, e
 }
 
 /** Sends a picture file from the disk (a smaller copy, shrink.ts); null when it went away meanwhile. */
-export async function sendFile(ctx: Ctx, path: string, type: string, cache: string, etag: string): Promise<typeof HANDLED | null> {
+export async function sendFile(
+  ctx: Ctx,
+  path: string,
+  type: string,
+  cache: string,
+  etag: string,
+  extraHeaders: Record<string, string> = {},
+): Promise<typeof HANDLED | null> {
   if (ctx.req.headers['if-none-match'] === etag) {
-    ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache });
+    ctx.res.writeHead(304, { ETag: etag, 'Cache-Control': cache, ...extraHeaders });
     ctx.res.end();
     return HANDLED;
   }
   const file = await openFile(path);
   if (!file) return null;
-  ctx.res.writeHead(200, { 'Content-Type': type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
-  pipeFile(ctx.res, file);
+  sendOpenFile(ctx.res, file, 200, { 'Content-Type': type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag, ...extraHeaders });
   return HANDLED;
 }
 
@@ -97,8 +103,7 @@ export function keptSender(art: { forget(kept: Kept): void }) {
       art.forget(kept); // the file was taken away: fetched again the next time
       throw new HttpError(404, msg('No such picture'));
     }
-    ctx.res.writeHead(200, { 'Content-Type': kept.type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
-    pipeFile(ctx.res, file);
+    sendOpenFile(ctx.res, file, 200, { 'Content-Type': kept.type, 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
     return HANDLED;
   };
 }

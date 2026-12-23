@@ -25,6 +25,7 @@ vi.mock('../services/offline', () => ({
   cleanUpOffline: vi.fn(async () => {}),
   warmOfflineCovers: vi.fn(async () => {}),
   removeChapter: vi.fn(async () => {}),
+  promoteChapter: vi.fn(async () => null),
   downloadChapter: vi.fn(async (_c: Client, _id: number, onProgress?: (done: number, total: number) => void) => {
     emitProgress = onProgress ?? null;
     await new Promise<void>((resolve) => {

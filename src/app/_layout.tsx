@@ -15,8 +15,9 @@ import { DeviceSheetProvider } from '@/domains/reader/components/DeviceSheet';
 import { LanguageCover } from '@/domains/shell/components/LanguageCover';
 import { ToastProvider } from '@/domains/shell/components/Toast';
 import { setPictureQuality, startConnection } from '@/shared/lib/connection';
-import { DownloadsProvider } from '@/domains/reader/hooks/downloads';
+import { DownloadsProvider, useDownloadsActions } from '@/domains/reader/hooks/downloads';
 import { KeepOnDeviceWatcher } from '@/domains/reader/services/keep';
+import { CommuteBufferWatcher } from '@/domains/reader/services/ringBuffer';
 import { SmartDownloadsWatcher } from '@/domains/reader/services/smart';
 import { LanguageProvider, useAccountLanguage, useLanguage, useReturnAfterLanguage } from '@/shared/i18n/language';
 import { MeProvider } from '@/shared/session/me';
@@ -138,6 +139,11 @@ export function ErrorBoundary(props: ErrorBoundaryProps) {
   );
 }
 
+function CommuteWatcherBridge() {
+  const { refreshIndex } = useDownloadsActions();
+  return <CommuteBufferWatcher onIndexChanged={refreshIndex} />;
+}
+
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -152,6 +158,7 @@ export default function RootLayout() {
                       <ToastProvider>
                         <KeepOnDeviceWatcher />
                         <SmartDownloadsWatcher />
+                        <CommuteWatcherBridge />
                         <Navigation />
                       </ToastProvider>
                     </DeviceSheetProvider>

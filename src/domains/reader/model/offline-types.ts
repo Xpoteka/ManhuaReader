@@ -1,4 +1,6 @@
 import { t } from '@/shared/i18n/i18n';
+export type OfflineQualityLevel = 'compact' | 'balanced' | 'original';
+
 export type OfflineEntry = {
   chapterId: number;
   seriesId: number;
@@ -11,6 +13,10 @@ export type OfflineEntry = {
   at: number;
   /** ManhuaScraper's file version: differs when the chapter was downloaded again there. */
   version: string;
+  /** 'pinned' = explicit user offline save; 'ring' = automatic Commute Ring Buffer (auto-evicted after reading). */
+  source?: 'pinned' | 'ring';
+  /** Compression tier stored on disk. */
+  quality?: OfflineQualityLevel;
 };
 
 export type OfflineIndex = Record<string, OfflineEntry>;
@@ -61,13 +67,18 @@ export async function pool<T>(items: T[], limit: number, work: (item: T, i: numb
 
 /** Kept free on the device after a download, for the system and other apps. */
 export const RESERVE_BYTES = 50 * 1024 ** 2;
-/** What a page takes, roughly (a tall webtoon strip is more, a manga page less). */
+/** Estimated bytes per page by compression tier (compact 720px lite ~180 KB, balanced ~380 KB, original ~1 MB). */
 export const PAGE_BYTES = 1024 ** 2;
+export const PAGE_BYTES_BY_QUALITY: Record<OfflineQualityLevel, number> = {
+  compact: 180 * 1024,
+  balanced: 380 * 1024,
+  original: PAGE_BYTES,
+};
 
 /** Whether `pages` more pages fit in `available` bytes; unknown space (NaN, undefined) lets the download try. */
-export function hasRoomFor(pages: number, available: number | undefined): boolean {
+export function hasRoomFor(pages: number, available: number | undefined, quality: OfflineQualityLevel = 'original'): boolean {
   if (typeof available !== 'number' || !Number.isFinite(available)) return true;
-  return available >= pages * PAGE_BYTES + RESERVE_BYTES;
+  return available >= pages * PAGE_BYTES_BY_QUALITY[quality] + RESERVE_BYTES;
 }
 
 /** The device is full: the queue stops (another chapter would not fit either). */

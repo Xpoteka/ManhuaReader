@@ -19,6 +19,7 @@ import { Segmented } from '@/shared/ui/molecules/segmented';
 import { Text } from '@/shared/ui/atoms/text';
 import type { BookDetail, BookPosition } from '@/domains/books/model/types';
 import { useReportReaderBars } from '@/domains/books/hooks/playing';
+import { resolveEpubUrl } from '@/domains/books/services/epubCache';
 import { type BookTheme, usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 import { cached, keep } from '@/shared/api/cache';
@@ -54,6 +55,7 @@ export default function ReadBook() {
   const [pdfGoto, setPdfGoto] = useState<{ page: number; n: number } | null>(null);
   const [place, setPlace] = useState<{ fraction: number; label: string | null; position: BookPosition; done: boolean } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
+  const [cachedEpubUrl, setCachedEpubUrl] = useState<string | null>(null);
   const pendingSave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latest = useRef(place);
   useEffect(() => {
@@ -143,6 +145,31 @@ export default function ReadBook() {
     };
   }, [flush]);
 
+  // Cache active EPUB locally (LRU 3) so opening & page turns stay offline with zero radio wakeups
+  const epubFileIndex = data?.format === 'epub' ? data.files.findIndex((f) => f.format === 'epub') : -1;
+  const epubRemoteUrl = data && client && epubFileIndex >= 0 ? client.bookFileUrl(data.id, epubFileIndex) : null;
+  useEffect(() => {
+    if (!data || !epubRemoteUrl) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- clear when not an EPUB
+      setCachedEpubUrl(null);
+      return;
+    }
+    let live = true;
+    let release = () => {};
+    void resolveEpubUrl(data.id, epubRemoteUrl).then((resolved) => {
+      if (!live) {
+        resolved.release();
+        return;
+      }
+      release = resolved.release;
+      setCachedEpubUrl(resolved.url);
+    });
+    return () => {
+      live = false;
+      release();
+    };
+  }, [data, epubRemoteUrl]);
+
   if (loading || start === undefined) return <Loading label={t('Opening the book')} />;
   if (error && !data) return <ErrorView title={t('The book did not load')} message={error} onRetry={() => router.back()} />;
   if (!data || !client) return null;
@@ -172,21 +199,26 @@ export default function ReadBook() {
         ) : (
           <Suspense fallback={<Loading label={t('Opening the book')} />}>
             {b.format === 'epub' ? (
-              <LazyEpubView
-                url={url}
-                start={start?.cfi ?? null}
-                fontSize={prefs.bookFont}
-                theme={theme}
-                flow={prefs.bookFlow}
-                goto={goto}
-                turn={turn}
-                onPlace={onEpubPlace}
-                onToc={onToc}
-                onTap={onTap}
-                onBars={onBars}
-                onError={onReaderError}
-                dom={{ style: { flex: 1 }, scrollEnabled: false, bounces: false }}
-              />
+              cachedEpubUrl ? (
+                <LazyEpubView
+                  url={cachedEpubUrl}
+                  cacheKey={client.url(`/api/books/${b.id}/files/${fileIndex}`)}
+                  start={start?.cfi ?? null}
+                  fontSize={prefs.bookFont}
+                  theme={theme}
+                  flow={prefs.bookFlow}
+                  goto={goto}
+                  turn={turn}
+                  onPlace={onEpubPlace}
+                  onToc={onToc}
+                  onTap={onTap}
+                  onBars={onBars}
+                  onError={onReaderError}
+                  dom={{ style: { flex: 1 }, scrollEnabled: false, bounces: false }}
+                />
+              ) : (
+                <Loading label={t('Opening the book')} />
+              )
             ) : (
               <LazyPdfView
                 url={url}

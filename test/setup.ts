@@ -34,12 +34,39 @@ vi.mock('expo-router', () => ({
   useFocusEffect: () => {},
   useLocalSearchParams: () => ({}),
 }));
-vi.mock('expo-image', () => ({ Image: Object.assign(() => null, { prefetch: vi.fn(async () => true), clearDiskCache: vi.fn(), clearMemoryCache: vi.fn() }) }));
+vi.mock('expo-image', () => ({
+  Image: Object.assign(() => null, {
+    prefetch: vi.fn(async () => true),
+    clearDiskCache: vi.fn(async () => true),
+    clearMemoryCache: vi.fn(async () => true),
+    getCachePathAsync: vi.fn(async () => null),
+    configureCache: vi.fn(),
+  }),
+}));
 vi.mock('expo-localization', () => ({ getLocales: () => [{ languageTag: 'en-US', languageCode: 'en' }] }));
 vi.mock('expo-network', () => ({
-  getNetworkStateAsync: vi.fn(async () => ({})),
+  getNetworkStateAsync: vi.fn(async () => ({ isConnected: true, isInternetReachable: true, type: 'WIFI' })),
   addNetworkStateListener: vi.fn(() => ({ remove: () => {} })),
-  NetworkStateType: { CELLULAR: 'CELLULAR', WIFI: 'WIFI' },
+  NetworkStateType: { CELLULAR: 'CELLULAR', WIFI: 'WIFI', NONE: 'NONE', UNKNOWN: 'UNKNOWN' },
+}));
+vi.mock('expo-battery', () => ({
+  isAvailableAsync: vi.fn(async () => true),
+  getBatteryLevelAsync: vi.fn(async () => 0.85),
+  getBatteryStateAsync: vi.fn(async () => 2),
+  isLowPowerModeEnabledAsync: vi.fn(async () => false),
+  BatteryState: { UNKNOWN: 0, UNPLUGGED: 1, CHARGING: 2, FULL: 3, NOT_CHARGING: 4 },
+}));
+vi.mock('expo-task-manager', () => ({
+  defineTask: vi.fn(),
+  isTaskRegisteredAsync: vi.fn(async () => false),
+  unregisterTaskAsync: vi.fn(async () => {}),
+}));
+vi.mock('expo-background-task', () => ({
+  registerTaskAsync: vi.fn(async () => {}),
+  unregisterTaskAsync: vi.fn(async () => {}),
+  getStatusAsync: vi.fn(async () => 2),
+  BackgroundTaskStatus: { Restricted: 1, Available: 2 },
+  BackgroundTaskResult: { Success: 1, Failed: 2 },
 }));
 vi.mock('expo-secure-store', () => ({ getItemAsync: vi.fn(async () => null), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock('expo-file-system', () => {

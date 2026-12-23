@@ -1,16 +1,38 @@
 /**
- * Offline chapters on Android and iOS: the pages are saved as files in the app's documents folder,
- * with the chapter details next to them, so a chapter opens without the server.
- *
+ * Unified offline & Commute Ring Buffer storage on Android and iOS (docs/resilient-reading-paper.md §6 & §7.2):
  *   <documents>/chapters/<chapter id>/p0, p1 ... and chapter.json
  *   <documents>/chapters/covers/<series id>
+ *
+ * Key upgrades:
+ * - Downloads device-sized compressed variants (`compact` = 720 px lite, `balanced` = screen-sized WebP/AVIF,
+ *   or `original` raw scans) — 5×–10× smaller than raw scans.
+ * - Reuses pages already in `expo-image`'s disk cache (`Image.getCachePathAsync`) via local copy with
+ *   zero network transfer.
+ * - Uses the 1-RTT Range-resumable MRPK Chapter-Pack endpoint (`/pack`) when the server provides `pack_url`
+ *   and most pages are not yet cached locally, falling back transparently to per-page `File.downloadFileAsync`.
+ * - Supports instant zero-copy promotion (`promoteChapter`) from Commute Ring Buffer (`source: 'ring'`) to
+ *   explicit pinned offline storage (`source: 'pinned'`).
  */
 import { Directory, File, Paths } from 'expo-file-system';
+import { Image } from 'expo-image';
 
 import type { ChapterDetail } from '../model/types';
 import type { Client } from '@/shared/api/client';
-import { ChapterFolder, hasRoomFor, NoSpaceError, OfflineEntry, OfflineIndex, orphanFolders, pool, staleEntries } from '../model/offline-types';
+import {
+  type ChapterFolder,
+  hasRoomFor,
+  NoSpaceError,
+  type OfflineEntry,
+  type OfflineIndex,
+  type OfflineQualityLevel,
+  orphanFolders,
+  pool,
+  staleEntries,
+} from '../model/offline-types';
+import { pageSource, withVariant } from './pageSource';
+import { downloadChapterPack, type FetchLike } from './pack';
 import { createMutex, retry } from '@/shared/lib/async';
+import { clientCodecs } from '@/shared/lib/connection';
 import { loadRaw, save } from '@/shared/lib/store';
 import { t } from '@/shared/i18n/i18n';
 
@@ -22,17 +44,13 @@ const PARALLEL_PAGES = 3;
 const PAGE_ATTEMPTS = 3;
 const PAGE_RETRY_MS = 500;
 
-/** The index is read, changed and written by downloads, removals and the start-up tidy: one at a time. */
+/** The index is read, changed and written by downloads, promotions, removals and start-up tidy: one at a time. */
 const indexLock = createMutex();
 
 const root = () => new Directory(Paths.document, 'chapters');
 const chapterDir = (id: number) => new Directory(root(), String(id));
 const coversDir = () => new Directory(root(), 'covers');
 
-/**
- * In-memory map of series id -> local cover URI, populated once from coversDir().list() and kept in
- * step on download/remove so rendering hundreds of <Cover> tiles never triggers synchronous stat() syscalls.
- */
 let coverCache: Map<number, string> | null = null;
 
 function readCoverCache(): Map<number, string> {
@@ -98,8 +116,8 @@ function freeSpace(): number | undefined {
 }
 
 /** Fails when the device has no room for `pages` more pages (NoSpaceError: the queue stops). */
-export function checkSpace(pages: number): void {
-  if (!hasRoomFor(pages, freeSpace())) throw new NoSpaceError();
+export function checkSpace(pages: number, quality: OfflineQualityLevel = 'balanced'): void {
+  if (!hasRoomFor(pages, freeSpace(), quality)) throw new NoSpaceError();
 }
 
 function deleteDir(dir: Directory) {
@@ -110,50 +128,182 @@ function deleteDir(dir: Directory) {
   }
 }
 
+export type DownloadOptions = {
+  quality?: OfflineQualityLevel;
+  source?: 'pinned' | 'ring';
+  /** Screen width in points used for variant sizing (defaults to 390 phone width). */
+  shownPoints?: number;
+  /** Optional fetch override for MRPK Chapter Pack (tests). */
+  fetchImpl?: FetchLike;
+};
+
+const OFFLINE_STEPS = [480, 720, 1080, 1440];
+function capWidth(pageWidth: number | null | undefined, target: number): number {
+  if (!pageWidth || pageWidth <= 0) return target;
+  for (const w of OFFLINE_STEPS) if (w >= pageWidth) return Math.min(w, target);
+  return target;
+}
+
+/** Maps OfflineQualityLevel to server variant query string for one page (docs/resilient-reading-paper.md §6.1). */
+export function offlineVariant(pageWidth: number | null | undefined, quality: OfflineQualityLevel): string {
+  if (quality === 'original') return '';
+  if (quality === 'compact') return `w=${capWidth(pageWidth, 720)}&lite=1`;
+  return `w=${capWidth(pageWidth, 1080)}`;
+}
+
+/** Attempts to reuse a page already cached on disk by `expo-image` via local copy (zero network transfer). */
+async function copyFromImageCache(cacheKey: string, dest: File): Promise<boolean> {
+  try {
+    if (typeof Image.getCachePathAsync !== 'function') return false;
+    const cachedPath = await Image.getCachePathAsync(cacheKey);
+    if (!cachedPath) return false;
+    const src = new File(cachedPath.startsWith('file:') ? cachedPath : `file://${cachedPath}`);
+    if (!src.exists || src.size <= 0) return false;
+    if (typeof src.copy === 'function') {
+      if (dest.exists) dest.delete();
+      src.copy(dest);
+      return dest.exists && dest.size > 0;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Promotes an already-buffered Commute Ring chapter (`source: 'ring'`) to explicit pinned offline
+ * storage (`source: 'pinned'`) with zero network traffic and zero duplicate files.
+ * Returns the updated entry, or null if the chapter is not currently on disk.
+ */
+export async function promoteChapter(chapterId: number): Promise<OfflineEntry | null> {
+  let promoted: OfflineEntry | null = null;
+  await updateIndex((index) => {
+    const existing = index[String(chapterId)];
+    if (!existing) return;
+    if (existing.source !== 'pinned') {
+      index[String(chapterId)] = { ...existing, source: 'pinned' };
+    }
+    promoted = index[String(chapterId)];
+  });
+  return promoted;
+}
+
 export async function downloadChapter(
   client: Client,
   chapterId: number,
   onProgress?: (done: number, total: number) => void,
   signal?: AbortSignal,
+  opts: DownloadOptions = {},
 ): Promise<OfflineEntry> {
-  checkSpace(0); // a full device fails before asking the server
+  const quality: OfflineQualityLevel = opts.quality ?? 'balanced';
+  const source: 'pinned' | 'ring' = opts.source ?? 'pinned';
+
+  // Zero-copy promotion if the chapter is already staged in the Commute Ring Buffer and now being pinned
+  if (source === 'pinned') {
+    const existing = (await loadIndex())[String(chapterId)];
+    if (existing && (await offlineChapter(chapterId))) {
+      const p = await promoteChapter(chapterId);
+      if (p) return p;
+    }
+  }
+
+  checkSpace(0, quality); // a full device fails before asking the server
   const detail = await client.chapter(chapterId);
   if (signal?.aborted) throw new Error(t('Cancelled'));
-  checkSpace(detail.pages.length);
+  checkSpace(detail.pages.length, quality);
   const dir = chapterDir(chapterId);
   dir.create({ idempotent: true, intermediates: true });
   let done = 0;
   let bytes = 0;
   const local: string[] = [];
-  onProgress?.(0, detail.pages.length);
+  const total = detail.pages.length;
+  onProgress?.(0, total);
+
   try {
-    // a failed page or a cancel stops new pages and waits for those on their way (pool), so the folder
-    // is deleted after the last write; the signal cancels the downloads themselves
-    await pool(
-      detail.pages,
-      PARALLEL_PAGES,
-      async (page, i) => {
-        const file = await retry(
-          () => File.downloadFileAsync(client.imageUrl(page.url), new File(dir, `p${i}`), { idempotent: true, signal }),
-          { attempts: PAGE_ATTEMPTS, delayMs: PAGE_RETRY_MS, signal },
+    // Step 1: Reuse any pages already present in expo-image's disk cache (zero network!)
+    const missing: number[] = [];
+    for (let i = 0; i < total; i++) {
+      if (signal?.aborted) throw new Error(t('Cancelled'));
+      const p = detail.pages[i];
+      const variant = offlineVariant(p.width, quality);
+      const urlPath = withVariant(p.url, variant);
+      const srcObj = pageSource(client, urlPath);
+      const dest = new File(dir, `p${i}`);
+      if (await copyFromImageCache(srcObj.cacheKey ?? srcObj.uri, dest)) {
+        local[i] = dest.uri;
+        bytes += dest.size;
+        onProgress?.(++done, total);
+      } else {
+        missing.push(i);
+      }
+    }
+
+    // Step 2: Fast 1-RTT Range-resumable MRPK Chapter Pack when server supports it & most pages are missing
+    let usedPack = false;
+    if (detail.pack_url && missing.length > 0 && missing.length >= Math.ceil(total / 2)) {
+      const packVariant = offlineVariant(detail.pages[0]?.width, quality);
+      const packPath = withVariant(detail.pack_url, packVariant);
+      const packUrl = typeof client.url === 'function' && client.token ? client.url(packPath) : client.imageUrl(packPath);
+      const headers: Record<string, string> = { 'X-MR-Codecs': clientCodecs() };
+      if (client.token && typeof client.url === 'function') headers.Authorization = `Bearer ${client.token}`;
+      try {
+        const res = await downloadChapterPack(
+          packUrl,
+          headers,
+          (entry, data) => {
+            const idx = entry.pageIndex;
+            if (local[idx]) return;
+            const dest = new File(dir, `p${idx}`);
+            dest.write(data);
+            local[idx] = dest.uri;
+            bytes += data.byteLength;
+            onProgress?.(++done, total);
+          },
+          { signal, fetchImpl: opts.fetchImpl },
         );
-        local[i] = file.uri;
-        bytes += file.size;
-        onProgress?.(++done, detail.pages.length);
-      },
-      signal,
-    );
+        if (res && local.filter(Boolean).length === total) usedPack = true;
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        // Pack failed: fall back smoothly to per-page downloads for whatever pages remain
+      }
+    }
+
+    // Step 3: Per-page fallback for any pages not yet written
+    if (!usedPack) {
+      const stillMissing = detail.pages.map((p, i) => ({ page: p, i })).filter(({ i }) => !local[i]);
+      await pool(
+        stillMissing,
+        PARALLEL_PAGES,
+        async ({ page, i }) => {
+          const variant = offlineVariant(page.width, quality);
+          const urlPath = withVariant(page.url, variant);
+          const file = await retry(
+            () => File.downloadFileAsync(client.imageUrl(urlPath), new File(dir, `p${i}`), { idempotent: true, signal }),
+            { attempts: PAGE_ATTEMPTS, delayMs: PAGE_RETRY_MS, signal },
+          );
+          local[i] = file.uri;
+          bytes += file.size;
+          onProgress?.(++done, total);
+        },
+        signal,
+      );
+    }
   } catch (e) {
     deleteDir(dir);
     throw e;
   }
-  const offline: ChapterDetail = { ...detail, pages: detail.pages.map((p, i) => ({ ...p, url: local[i] })) };
+
+  // Offline chapters store single compressed local page files (drop remote slice URLs so reader loads local URIs directly)
+  const offline: ChapterDetail = {
+    ...detail,
+    pages: detail.pages.map((p, i) => ({ index: p.index, width: p.width, height: p.height, url: local[i], thumbhash: p.thumbhash })),
+  };
   new File(dir, 'chapter.json').write(JSON.stringify(offline));
   try {
     const covers = coversDir();
     covers.create({ idempotent: true, intermediates: true });
     const cover = new File(covers, String(detail.series_id));
-    if (!cover.exists) await File.downloadFileAsync(client.imageUrl(`/api/series/${detail.series_id}/cover`), cover);
+    if (!cover.exists) await File.downloadFileAsync(client.imageUrl(`/api/series/${detail.series_id}/cover?size=m`), cover);
     coverCache?.set(detail.series_id, cover.uri);
   } catch {
     // no cover yet: the downloads list shows a placeholder
@@ -168,6 +318,8 @@ export async function downloadChapter(
     bytes,
     at: Date.now(),
     version: detail.version,
+    source,
+    quality,
   };
   await updateIndex((index) => {
     index[String(chapterId)] = entry;
