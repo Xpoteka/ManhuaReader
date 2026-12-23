@@ -6,7 +6,7 @@ export function notePage(_chapterId: number, _key: string): void {}
 export async function forgetOldPages(): Promise<number> {
   return 0;
 }
-export function storageUse(): { kept: number; saved: number } {
-  return { kept: 0, saved: 0 };
+export async function keptBytes(): Promise<number> {
+  return 0;
 }
 export async function clearPictures(): Promise<void> {}

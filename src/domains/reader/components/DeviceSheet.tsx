@@ -4,8 +4,8 @@
  * after reading, and smart downloads (services/smart.ts).
  */
 import { router } from 'expo-router';
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { createContext, memo, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { FlatList, Pressable, type ScrollViewProps, View } from 'react-native';
 
 import { useDownloads } from '../hooks/downloads';
 import { formatBytes, groupBySeries } from '../model/offline-types';
@@ -47,6 +47,60 @@ export function SaveProgress({ value, className }: { value: number; className?: 
   );
 }
 
+type SavedSeries = ReturnType<typeof groupBySeries>[number];
+
+/** A row's height: the small cover (40 by 60) with 10 above and below, and the hairline. Fixed, so the list knows its length without drawing it. */
+const ROW = 81;
+const rowLayout = (_: unknown, index: number) => ({ length: ROW, offset: ROW * index, index });
+const rowKey = (g: SavedSeries) => String(g.seriesId);
+const sheetScroll = (props: ScrollViewProps) => <SheetScroll {...props} />;
+
+const SavedRow = memo(function SavedRow({ g, onOpen, onRemove }: { g: SavedSeries; onOpen: (seriesId: number) => void; onRemove: (g: SavedSeries) => void }) {
+  return (
+    <Pressable onPress={() => onOpen(g.seriesId)} className="flex-row items-center gap-3 border-b-hairline border-border" style={{ height: ROW }}>
+      <Cover seriesId={g.seriesId} style={{ width: 40 }} small />
+      <View className="min-w-0 flex-1">
+        <Text variant="ui-strong" numberOfLines={1}>
+          {g.seriesTitle}
+        </Text>
+        <Text variant="caption" numberOfLines={1} className="text-muted-foreground">
+          {tn('{n} chapters', g.chapters.length)}, {formatBytes(g.bytes)}
+        </Text>
+      </View>
+      <Pressable
+        role="button"
+        testID={`remove-series-${g.seriesId}`}
+        accessibilityLabel={t('Remove {seriesTitle} from this device', { seriesTitle: g.seriesTitle })}
+        onPress={() => onRemove(g)}
+        className="h-8 flex-row items-center gap-1.5 rounded-md px-3 active:bg-accent">
+        <Icon name="trash" size={16} className="text-destructive" />
+        <Text variant="ui-strong" className="text-destructive">{t('Remove')}</Text>
+      </Pressable>
+    </Pressable>
+  );
+});
+
+/**
+ * The saved series. Only the rows in view are drawn (1.42.0): before, the sheet waited for every one of them
+ * before it came up, and drew them all again four times a second while a chapter was being saved.
+ */
+export const SavedList = memo(function SavedList({ groups, onOpen, onRemove }: { groups: SavedSeries[]; onOpen: (seriesId: number) => void; onRemove: (g: SavedSeries) => void }) {
+  return (
+    <FlatList
+      testID="saved-series"
+      data={groups}
+      keyExtractor={rowKey}
+      getItemLayout={rowLayout}
+      renderItem={({ item }) => <SavedRow g={item} onOpen={onOpen} onRemove={onRemove} />}
+      renderScrollComponent={sheetScroll}
+      initialNumToRender={5}
+      maxToRenderPerBatch={5}
+      windowSize={5}
+      style={{ maxHeight: 320, flexGrow: 0 }}
+    />
+  );
+});
+
 function DeviceSheetBody({ onClose }: { onClose: () => void }) {
   const { index, active, queue, cancelAll, remove } = useDownloads();
   const { prefs, update } = usePrefs();
@@ -54,6 +108,14 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
   const chapters = Object.keys(index).length;
   const bytes = groups.reduce((n, g) => n + g.bytes, 0);
   const waiting = Math.max(0, queue.length - (active ? 1 : 0));
+  const onOpen = useCallback(
+    (seriesId: number) => {
+      onClose();
+      router.push(`/series/${seriesId}`);
+    },
+    [onClose],
+  );
+  const onRemove = useCallback((g: SavedSeries) => void remove(g.chapters.map((c) => c.chapterId)), [remove]);
   return (
     <View className="gap-2 px-2 pb-1" testID="device-sheet">
       <View className="flex-row items-center gap-3 py-1">
@@ -92,36 +154,7 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
           />
         </Empty>
       ) : (
-        <SheetScroll style={{ maxHeight: 320 }}>
-          {groups.map((g) => (
-            <Pressable
-              key={g.seriesId}
-              onPress={() => {
-                onClose();
-                router.push(`/series/${g.seriesId}`);
-              }}
-              className="flex-row items-center gap-3 border-b-hairline border-border py-2.5">
-              <Cover seriesId={g.seriesId} style={{ width: 40 }} small />
-              <View className="min-w-0 flex-1">
-                <Text variant="ui-strong" numberOfLines={1}>
-                  {g.seriesTitle}
-                </Text>
-                <Text variant="caption" className="text-muted-foreground">
-                  {tn('{n} chapters', g.chapters.length)}, {formatBytes(g.bytes)}
-                </Text>
-              </View>
-              <Pressable
-                role="button"
-                testID={`remove-series-${g.seriesId}`}
-                accessibilityLabel={t('Remove {seriesTitle} from this device', { seriesTitle: g.seriesTitle })}
-                onPress={() => void remove(g.chapters.map((c) => c.chapterId))}
-                className="h-8 flex-row items-center gap-1.5 rounded-md px-3 active:bg-accent">
-                <Icon name="trash" size={16} className="text-destructive" />
-                <Text variant="ui-strong" className="text-destructive">{t('Remove')}</Text>
-              </Pressable>
-            </Pressable>
-          ))}
-        </SheetScroll>
+        <SavedList groups={groups} onOpen={onOpen} onRemove={onRemove} />
       )}
       <View className="flex-row items-center gap-4 pt-2">
         <View className="min-w-0 flex-1 gap-0.5">
@@ -138,12 +171,13 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
 export function DeviceSheetProvider({ children }: { children: ReactNode }) {
   const [visible, setVisible] = useState(false);
   const open = useCallback(() => setVisible(true), []);
+  const close = useCallback(() => setVisible(false), []);
   const value = useMemo(() => ({ open }), [open]);
   return (
     <Ctx.Provider value={value}>
       {children}
-      <SheetFrame visible={visible} onClose={() => setVisible(false)}>
-        {visible ? <DeviceSheetBody onClose={() => setVisible(false)} /> : null}
+      <SheetFrame visible={visible} onClose={close}>
+        {visible ? <DeviceSheetBody onClose={close} /> : null}
       </SheetFrame>
     </Ctx.Provider>
   );

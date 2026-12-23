@@ -20,7 +20,7 @@ import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import { useMe } from '@/shared/session/me';
 import { formatBytes } from '@/domains/reader/model/offline-types';
 import { DEFAULT_PREFS, usePrefs } from '../hooks/prefs';
-import { clearPictures, LIMIT_MB, storageUse } from '@/domains/reader/services/pictureCache';
+import { clearPictures, keptBytes, LIMIT_MB } from '@/domains/reader/services/pictureCache';
 import { useSession } from '@/shared/session/session';
 import { N_, t, tn } from '@/shared/i18n/i18n';
 import { COMIC_KINDS, type ComicKind } from '../model/readerStart';
@@ -161,22 +161,17 @@ export function DeviceSettings() {
   const { prefs, update } = usePrefs();
   const downloads = useDownloadsIndex();
   const device = useDeviceSheet();
-  // walk the cache/chapters folders after the navigation transition settles so opening Settings never stutters
-  const [use, setUse] = useState<{ kept: number; saved: number } | null>(null);
+  // counted beside the app, not in its way (keptBytes)
+  const [kept, setKept] = useState<number | null>(null);
   const [clearing, setClearing] = useState(false);
   useEffect(() => {
     if (!downloads.supported) return;
     let live = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const raf = requestAnimationFrame(() => {
-      timer = setTimeout(() => {
-        if (live) setUse(storageUse());
-      }, 0);
+    void keptBytes().then((n) => {
+      if (live) setKept(n);
     });
     return () => {
       live = false;
-      cancelAnimationFrame(raf);
-      if (timer) clearTimeout(timer);
     };
   }, [downloads.supported]);
   if (!downloads.supported) return null;
@@ -186,11 +181,10 @@ export function DeviceSettings() {
     setClearing(true);
     void clearPictures()
       .catch(() => {})
-      .finally(() => {
-        setTimeout(() => {
-          setUse(storageUse());
-          setClearing(false);
-        }, 0);
+      .then(keptBytes)
+      .then((n) => {
+        setKept(n);
+        setClearing(false);
       });
   };
   return (
@@ -199,7 +193,7 @@ export function DeviceSettings() {
         <SettingRow
           title={t('Pictures kept for speed')}
           description={t('{used} of at most {limit} MB. Covers and the pages of the last few chapters you read, so they show at once. The oldest make room on their own.', {
-            used: use ? formatBytes(use.kept) : '…',
+            used: kept === null ? '…' : formatBytes(kept),
             limit: LIMIT_MB,
           })}>
           <Button title={clearing ? t('Clearing…') : t('Clear')} variant="outline" size="sm" disabled={clearing} onPress={clear} testID="clear-pictures" />

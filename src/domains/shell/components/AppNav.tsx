@@ -4,12 +4,12 @@
  * the website has the sidebar (folding to a rail of icons, remembered on this device), and in a window
  * narrower than WIDE_SCREEN a top bar with a burger button that slides the same sidebar out as a drawer.
  *
- * The tab bar floats over the page instead of closing it off: an inset capsule of translucent paper
- * with a hairline edge, so the page runs on underneath it. Screens leave room for it with useTabBarSpace().
+ * The tab bar floats over the page instead of closing it off: an inset capsule of glass (ui/atoms/glass.tsx),
+ * so the page runs on underneath it. Screens leave room for it with useTabBarSpace().
  *
  * Search (1.8.0) is there on every main screen: a round button beside the capsule on phones, a field-like
  * row at the top of the sidebar. It opens the Library with its search field ready (1.15.0; before, a page of
- * its own): on phones that field takes the tab bar's place, so the tab bar steps aside while it is out.
+ * its own): on phones the tab bar turns into that field (1.42.0, BarShape.tsx) and back.
  *
  * Holding any place (1.30.0) shows or hides 18+ series at once, for accounts an admin allows 18+ (AdultSwitch.tsx).
  */
@@ -17,7 +17,7 @@ import { router } from 'expo-router';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Modal, Platform, Pressable, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Update } from '@/domains/calendar/model/types';
@@ -27,13 +27,14 @@ import { type NavMode, useNavMode } from '@/shared/lib/screen';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { libraryHref } from '@/domains/library/model/links';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
-import { useSearchBarOpen } from '@/domains/library/hooks/searchBar';
+import { setSearchFrom, useSearchBarOpen } from '@/domains/library/hooks/searchBar';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 
 import { AdultRow, useAdultSwitch } from '@/domains/account/components/AdultSwitch';
 import { SavingBand } from '@/domains/reader/components/DeviceSheet';
+import { BAR_HEIGHT, BAR_INSET, BarShape, FLOW } from './BarShape';
 import { NavIcon, type NavIconName } from './NavIcon';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Mark } from '@/shared/ui/atoms/mark';
@@ -51,8 +52,7 @@ export const NAV_ITEMS: Item[] = translated([
 ]);
 const SETTINGS: Item = translated([{ name: 'settings', label: N_('Settings'), icon: 'settings' as NavIconName }])[0];
 
-export const BAR_HEIGHT = 56;
-export const BAR_INSET = 12;
+export { BAR_HEIGHT, BAR_INSET };
 /** The website's top bar in a narrow window (burger mode). */
 export const TOP_BAR_HEIGHT = 56;
 const DRAWER_WIDTH = 280;
@@ -137,31 +137,25 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
   // hold a place to show or hide 18+ (a press still just goes there)
   const adult = useAdultSwitch();
   const hold = adult.allowed ? () => void adult.toggle(!adult.value) : undefined;
-  // Phones (1.21.0): the search button's capsule grows out over the tab bar (LibrarySearch.tsx) while the
-  // tab bar fades away under it. `opening` is the place that was lit when the search button was pressed: it
-  // stays lit until the capsule is there, so the Library's place doesn't flash on the way.
+  // Phones (1.42.0): the tab bar turns into the Library's search field (BarShape.tsx). The field is drawn by
+  // the Library (it rides on the keyboard), so while it is out this one waits below the screen, already in the
+  // field's shape, and flows back from there when the search ends. It is moved away, not faded: glass can't be.
+  // `opening` is the place that was lit when the search button was pressed: it stays lit until the field is
+  // there, so the Library's place doesn't flash on the way.
   const hidden = searching && current === 'library';
   const [opening, setOpening] = useState<string | null>(null);
-  // ... and stays lit while the tab bar fades away
-  const [held, setHeld] = useState<string | null>(null);
-  if (opening && hidden) {
-    setHeld(opening);
-    setOpening(null);
-  }
-  const away = hidden;
+  if (opening && hidden) setOpening(null);
   const still = useReducedMotion();
-  const fade = useSharedValue(1);
+  const grow = useSharedValue(0);
   useEffect(() => {
-    const to = away ? 0 : 1;
-    fade.set(still ? to : withTiming(to, { duration: away ? 160 : 200, easing: Easing.out(Easing.quad) }));
-  }, [away, still, fade]);
+    grow.set(hidden ? 1 : still ? 0 : withSpring(0, FLOW));
+  }, [hidden, still, grow]);
   // the Library may still be loading (its bar comes with the list): then the Library's place lights up after all
   useEffect(() => {
     if (!opening) return;
     const back = setTimeout(() => setOpening(null), 900);
     return () => clearTimeout(back);
   }, [opening]);
-  const faded = useAnimatedStyle(() => ({ opacity: fade.get() }));
 
   // each press plays the icon's little move (NavIcon)
   const [played, setPlayed] = useState<Record<string, number>>({});
@@ -175,7 +169,10 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
   // the Library as it stands (its filters and sort), with the search field ready to type in
   const openSearch = () => {
     setMenu(false);
-    if (mode === 'bar') setOpening(current ?? 'index');
+    if (mode === 'bar') {
+      setOpening(current ?? 'index');
+      setSearchFrom(current ?? 'index');
+    }
     router.navigate(libraryHref({ focus: true }));
   };
   const go = (name: string) => {
@@ -352,69 +349,103 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
     );
   }
 
-  // while the Library's search field is in the tab bar's place, the tab bar is see-through and lets taps by
-  const lit = hidden ? (held ?? current) : (opening ?? current);
+  const lit = opening ?? current;
   return (
     <View
-      pointerEvents={away ? 'none' : 'box-none'}
-      aria-hidden={away}
-      className="absolute bottom-0 left-0 right-0"
-      style={{ paddingBottom: Math.max(insets.bottom, BAR_INSET), paddingLeft: insets.left + BAR_INSET, paddingRight: insets.right + BAR_INSET }}>
-      <Animated.View testID={hidden ? 'tab-bar-away' : undefined} style={[{ alignItems: 'center', gap: 8 }, faded]}>
-        <SavingBand className="w-full max-w-[520px] overflow-hidden rounded-xl border-hairline border-border" />
-        <View className="w-full max-w-[520px] flex-row items-center gap-2">
-          <View
-            role="tablist"
-            className={cn(
-              'min-w-0 flex-1 flex-row items-center rounded-full border-hairline border-border bg-background/90 px-1.5',
-              Platform.select({ web: 'backdrop-blur-md' }),
-            )}
-            style={{ height: BAR_HEIGHT }}>
-            {[...NAV_ITEMS, SETTINGS].map((i) => {
-              const active = lit === i.name;
-              return (
-                <Pressable
-                  key={i.name}
-                  testID={`nav-${i.name}`}
-                  role="tab"
-                  aria-selected={active}
-                  accessibilityLabel={i.label}
-                  onPress={() => press(i.name)}
-                  onPressIn={i.name === 'calendar' ? warmCalendarNow : undefined}
-                  onHoverIn={i.name === 'calendar' ? warmCalendarNow : undefined}
-                  onLongPress={hold}
-                  delayLongPress={HOLD_MS}
-                  className={cn('h-11 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
-                  <View>
-                    <NavIcon name={i.icon} play={played[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
-                    {i.name === 'calendar' && fresh ? (
-                      <View
-                        className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')}
-                      />
-                    ) : null}
-                  </View>
-                  <Text className={cn('font-strong text-[10px] leading-[13px]', active ? 'text-primary-foreground' : 'text-muted-foreground')}>{i.label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <Pressable
-            testID="nav-search"
-            role="button"
-            accessibilityLabel={t('Search')}
-            onPress={openSearch}
-            className={cn(
-              'items-center justify-center rounded-full border-hairline border-border bg-background/90 active:bg-accent',
-              Platform.select({ web: 'backdrop-blur-md' }),
-            )}
-            style={{ width: BAR_HEIGHT, height: BAR_HEIGHT }}>
-            <Icon name="search" size={21} className="text-foreground" />
-          </Pressable>
-        </View>
-      </Animated.View>
+      pointerEvents={hidden ? 'none' : 'box-none'}
+      aria-hidden={hidden}
+      testID={hidden ? 'tab-bar-away' : undefined}
+      className="absolute bottom-0 left-0 right-0 items-center gap-2"
+      style={{
+        paddingBottom: Math.max(insets.bottom, BAR_INSET),
+        paddingLeft: insets.left + BAR_INSET,
+        paddingRight: insets.right + BAR_INSET,
+        transform: [{ translateY: hidden ? AWAY : 0 }],
+      }}>
+      <SavingBand className="w-full max-w-[520px] overflow-hidden rounded-xl border-hairline border-border" />
+      <BarShape
+        grow={grow}
+        searching={hidden}
+        places={<TabPlaces lit={lit} fresh={fresh > 0} played={played} onPress={press} onLongPress={hold} onCalendar={warmCalendarNow} />}
+        corner={<TabCorner name={lit} />}>
+        <Pressable testID="nav-search" role="button" accessibilityLabel={t('Search')} onPress={openSearch} className="h-full w-full rounded-full active:bg-accent/50" />
+      </BarShape>
     </View>
   );
 }
+
+/** How far down the tab bar waits while the search field is out: past the screen's edge with all it carries. */
+const AWAY = 400;
+
+/** The places in the tab bar. Without `onPress` only their picture: what the search field draws together as it comes out. */
+export function TabPlaces({
+  lit,
+  fresh = false,
+  played,
+  onPress,
+  onLongPress,
+  onCalendar,
+}: {
+  lit: string | undefined;
+  /** Something new in the Calendar: a dot. */
+  fresh?: boolean;
+  played?: Record<string, number>;
+  onPress?: (name: string) => void;
+  onLongPress?: () => void;
+  /** A finger or a pointer on the Calendar: about to be opened. */
+  onCalendar?: () => void;
+}) {
+  return (
+    <View role={onPress ? 'tablist' : undefined} className="h-full flex-row items-center px-1.5">
+      {[...NAV_ITEMS, SETTINGS].map((i) => {
+        const active = lit === i.name;
+        const calendar = i.name === 'calendar';
+        return (
+          <Pressable
+            key={i.name}
+            testID={onPress ? `nav-${i.name}` : undefined}
+            role={onPress ? 'tab' : undefined}
+            aria-selected={onPress ? active : undefined}
+            accessibilityLabel={i.label}
+            disabled={!onPress}
+            onPress={() => onPress?.(i.name)}
+            onPressIn={calendar ? onCalendar : undefined}
+            onHoverIn={calendar ? onCalendar : undefined}
+            onLongPress={onLongPress}
+            delayLongPress={HOLD_MS}
+            className={cn('h-11 min-w-0 flex-1 items-center justify-center gap-0.5 rounded-full', active && 'bg-primary')}>
+            <View>
+              <NavIcon name={i.icon} play={played?.[i.name] ?? 0} size={19} className={active ? 'text-primary-foreground' : 'text-muted-foreground'} />
+              {calendar && fresh ? (
+                <View className={cn('absolute -right-1.5 -top-0.5 h-2 w-2 rounded-full border bg-seal', active ? 'border-primary' : 'border-background')} />
+              ) : null}
+            </View>
+            <Text numberOfLines={1} className={cn('font-strong text-[10px] leading-[13px]', active ? 'text-primary-foreground' : 'text-muted-foreground')}>
+              {i.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** One place alone, in the round button beside the search field: with `onPress`, the way back to it. */
+export function TabCorner({ name, onPress }: { name: string | undefined; onPress?: () => void }) {
+  const place = [...NAV_ITEMS, SETTINGS].find((i) => i.name === name) ?? NAV_ITEMS[1];
+  return (
+    <Pressable
+      testID={onPress ? 'search-back' : undefined}
+      role="button"
+      accessibilityLabel={place.label}
+      disabled={!onPress}
+      onPress={onPress}
+      className="h-full w-full items-center justify-center rounded-full active:bg-accent/50">
+      <NavIcon name={place.icon} play={0} size={LONE} className="text-foreground" />
+    </Pressable>
+  );
+}
+const LONE = 22;
 
 /** The website's drawer (burger mode): slides in from the left over a toned-back page; the scrim or Escape closes it. */
 function Drawer({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
