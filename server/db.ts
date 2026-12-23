@@ -364,6 +364,16 @@ const MIGRATIONS: string[] = [
      searched_at TEXT,
      PRIMARY KEY (author_id, kind, key)
    );`,
+  // 17: 1.43.0. Per-page ThumbHash placeholders and gutter-aligned vertical strip slices, keyed by
+  // chapter id, page index and chapter file version so edits automatically invalidate stale layouts.
+  `CREATE TABLE page_layouts (
+     chapter_id INTEGER NOT NULL,
+     page_index INTEGER NOT NULL,
+     version TEXT NOT NULL,
+     thumbhash TEXT NOT NULL,
+     slices TEXT,
+     PRIMARY KEY (chapter_id, page_index, version)
+   );`,
 ];
 
 export type Db = DatabaseSync;

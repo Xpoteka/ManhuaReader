@@ -12,7 +12,7 @@ const { mockClient, mockPrefs, mockPlayer, mockSetAudioMode, statusStore } = vi.
   const listeners = new Set<() => void>();
   return {
     mockClient: {
-      bookFileUrl: (id: number, idx: number) => `http://nas/book/${id}/${idx}`,
+      bookFileUrl: vi.fn((id: number, idx: number, _dl?: boolean, isLite?: boolean) => `http://nas/book/${id}/${idx}${isLite ? '?lite=1' : ''}`),
       imageUrl: (p: string) => `http://nas${p}`,
       saveBookProgress: vi.fn(async () => ({})),
     },
@@ -93,6 +93,8 @@ beforeEach(() => {
   statusStore.reset();
   mockPlayer.currentTime = 0;
   mockPlayer.replace.mockClear();
+  mockClient.bookFileUrl.mockClear();
+  mockClient.saveBookProgress.mockClear();
   mockSetAudioMode.mockClear();
 });
 
@@ -167,5 +169,26 @@ describe('PlayerProvider context isolation and lazy audio mode', () => {
       actionsRef!.close();
     });
     expect(mockPlayer.replace).toHaveBeenLastCalledWith(null);
+  });
+
+  it('requests lite=1 Opus stream when Data Saver is enabled', async () => {
+    const conn = await import('@/shared/lib/connection');
+    conn.setPictureQuality('saver');
+    let actionsRef: ReturnType<typeof usePlayerActions> | null = null;
+    function Grab() {
+      actionsRef = usePlayerActions();
+      return null;
+    }
+    render(
+      <PlayerProvider>
+        <Grab />
+      </PlayerProvider>,
+    );
+    act(() => {
+      actionsRef!.play(sampleBook);
+    });
+    expect(mockClient.bookFileUrl).toHaveBeenCalledWith(5, 0, false, true);
+    expect(mockPlayer.replace).toHaveBeenCalledWith({ uri: 'http://nas/book/5/0?lite=1', name: 'Audio Saga' });
+    conn.setPictureQuality('auto');
   });
 });

@@ -24,6 +24,11 @@ read.example.com {
 }
 ```
 
+**Recommended for trains & mobile networks — enable HTTP/3 (QUIC):** HTTP/3 eliminates TCP head-of-line blocking under packet loss and supports QUIC Connection Migration when a phone switches between Wi-Fi and cellular towers, cutting reconnect latency to 0-RTT while keeping the radio asleep longer:
+- **Cloudflare Tunnel**: run `cloudflared tunnel --no-autoupdate --protocol quic run` (UDP port 7844 outbound) and turn on **Network › HTTP/3 (with QUIC)** in the Cloudflare dashboard.
+- **Caddy**: HTTP/3 is on by default — just forward **both TCP and UDP port 443** to Caddy on your router.
+- **nginx (1.25+)**: forward TCP and UDP port 443 and add `listen 443 quic reuseport;` plus `add_header Alt-Svc 'h3=":443"; ma=86400';` to your HTTPS server block.
+
 **Only for you and a few people?** [Tailscale](https://tailscale.com) puts nothing on the internet at all: everyone installs the Tailscale app and uses the NAS's Tailscale address. ManhuaReader treats Tailscale addresses as the home network.
 
 ## 2. Set up ManhuaReader

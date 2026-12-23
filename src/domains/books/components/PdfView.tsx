@@ -57,8 +57,9 @@ export default function PdfView({
       try {
         let d: pdfjs.PDFDocumentProxy;
         try {
-          // Stream pages via HTTP Range requests (server/bookroutes.ts sendFile) instead of holding the entire PDF in RAM
-          d = await pdfjs.getDocument({ url, disableAutoFetch: true, disableStream: false }).promise;
+          // Stream pages via HTTP Range requests (server/bookroutes.ts sendFile) instead of holding the entire PDF in RAM.
+          // 256 KB Range chunks (4x pdf.js default 64 KB) cut high-RTT mobile round-trips by 4x (docs/resilient-reading-paper.md §7.3).
+          d = await pdfjs.getDocument({ url, disableAutoFetch: true, disableStream: false, disableRange: false, rangeChunkSize: 262144 }).promise;
         } catch {
           const res = await fetch(url);
           if (!res.ok) throw new Error(t('The server answered {status}', { status: res.status }));

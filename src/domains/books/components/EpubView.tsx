@@ -60,6 +60,7 @@ function saveLocationCache(key: string, value: string): void {
 
 export default function EpubView({
   url,
+  cacheKey,
   start,
   fontSize,
   theme,
@@ -73,6 +74,8 @@ export default function EpubView({
   onError,
 }: {
   url: string;
+  /** Stable book identity key (without volatile token / blob URL) for location caching. */
+  cacheKey?: string;
   /** Where to open (a CFI), or the start. */
   start: string | null;
   /** Percent. */
@@ -97,8 +100,9 @@ export default function EpubView({
   const book = useRef<Book | null>(null);
   // where the reader was, so that changing the way of reading stays at the same place
   const here = useRef<{ url: string; cfi: string } | null>(null);
+  const stableKey = cacheKey ?? url.split('?')[0];
   const [readyFor, setReadyFor] = useState<string | null>(null);
-  const ready = readyFor === `${url}|${flow}`;
+  const ready = readyFor === `${stableKey}|${flow}`;
   const colours = THEMES[theme] ?? THEMES.paper;
   // the look when the book opens (later changes are applied by the effect below)
   const look = useRef({ colours, fontSize });
@@ -148,9 +152,18 @@ export default function EpubView({
     if (!el) return;
     (async () => {
       try {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(t('The server answered {status}', { status: res.status }));
-        const data = await res.arrayBuffer();
+        let data: ArrayBuffer;
+        if (url.startsWith('data:')) {
+          const comma = url.indexOf(',');
+          const bin = atob(comma >= 0 ? url.slice(comma + 1) : '');
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          data = bytes.buffer;
+        } else {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error(t('The server answered {status}', { status: res.status }));
+          data = await res.arrayBuffer();
+        }
         if (gone) return;
         const b = ePub(data);
         book.current = b;
@@ -237,7 +250,7 @@ export default function EpubView({
         r.on('relocated', (loc: Location) => {
           if (settle && settle.seen === undefined) settle.seen = loc.start.cfi;
           const cfi = (flow === 'scroll' ? topLine() : null) ?? (settle && loc.start.cfi === settle.seen ? settle.target : loc.start.cfi);
-          here.current = { url, cfi };
+          here.current = { url: stableKey, cfi };
           const spine = (b.spine as unknown as { length: number }).length || 1;
           const displayed = loc.start.displayed;
           // how far: from the book's locations when they are ready, else from the chapter and its page
@@ -269,7 +282,7 @@ export default function EpubView({
         r.on('keyup', onKey);
         document.addEventListener('keyup', onKey);
         keys = onKey;
-        const target = (here.current?.url === url ? here.current.cfi : null) || start || undefined;
+        const target = (here.current?.url === stableKey ? here.current.cfi : null) || start || undefined;
         if (flow === 'scroll' && target) {
           // read as a scroll, the chapters around the place are added after it is shown, and one added above
           // pushes the text down; once they are there, go to the place again (1.6.2)
@@ -283,7 +296,7 @@ export default function EpubView({
         // epub.js says nothing when the place did not change: then the place it shows now is the one to keep
         const shownAt = (r as unknown as { location?: { start?: { cfi?: string } } }).location?.start?.cfi;
         if (settle && settle.seen === undefined) settle.seen = shownAt ?? '';
-        setReadyFor(`${url}|${flow}`);
+        setReadyFor(`${stableKey}|${flow}`);
         if (flow === 'scroll') {
           // scrolling back up shows the bars, reading on hides them; when the scrolling stops, the line at the top is the place
           const box = container();
@@ -296,7 +309,7 @@ export default function EpubView({
                 stillTimer = null;
                 const cfi = gone ? null : topLine();
                 if (!cfi || !last || cfi === here.current?.cfi) return;
-                here.current = { url, cfi };
+                here.current = { url: stableKey, cfi };
                 last = { ...last, cfi };
                 void onPlace(last);
               }, 300);
@@ -310,7 +323,7 @@ export default function EpubView({
           }
         }
         // the book's locations make "how far" exact; they take a moment for a long book, so they come after
-        const key = `manhuareader.epub-locations.${url.split('?')[0]}`;
+        const key = `manhuareader.epub-locations.${stableKey}`;
         const saved = (() => {
           try {
             return localStorage.getItem(key);

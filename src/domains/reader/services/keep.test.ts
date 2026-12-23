@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Update } from '@/domains/calendar/model/types';
-import { chaptersToKeep } from './keep';
+import { chaptersToKeep, shouldPollKeep } from './keep';
 
 const update = (id: number, seriesId: number, completed = false): Update => ({
   id,
@@ -24,5 +24,12 @@ describe('keep on this device', () => {
 
   it('keeps nothing when no series is kept', () => {
     expect(chaptersToKeep([update(1, 10)], {}, () => 'none')).toEqual([]);
+  });
+
+  it('gates background polling off on cellular when wifiOnly is enabled, and when offline', () => {
+    expect(shouldPollKeep(true, true, true)).toBe(false);
+    expect(shouldPollKeep(true, false, true)).toBe(true);
+    expect(shouldPollKeep(false, true, true)).toBe(true);
+    expect(shouldPollKeep(false, false, false)).toBe(false);
   });
 });

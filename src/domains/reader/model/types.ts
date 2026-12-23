@@ -20,11 +20,20 @@ export type ChapterBrief = {
   progress: Progress | null;
 };
 
+/** One piece of a tall vertical webtoon strip: either an image tile or a collapsed solid-color gutter. */
+export type PageSlice =
+  | { kind: 'img'; y: number; h: number; slice: number; url: string; thumbhash?: string }
+  | { kind: 'gutter'; y: number; h: number; color: string };
+
 export type Page = {
   index: number;
   width: number | null;
   height: number | null;
   url: string;
+  /** Inline ~25-byte base64 ThumbHash placeholder (computed by the server). */
+  thumbhash?: string;
+  /** Optional gutter-aligned vertical slices for tall webtoon pages (height > 2,200 px). */
+  slices?: PageSlice[];
 };
 
 export type ChapterDetail = {
@@ -38,6 +47,8 @@ export type ChapterDetail = {
   volume?: string | null;
   label: string;
   version: string;
+  /** Optional Range-resumable binary Chapter-Pack endpoint (`MRPK` v1). */
+  pack_url?: string;
   pages: Page[];
   prev: ChapterBrief | null;
   next: ChapterBrief | null;

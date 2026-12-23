@@ -3,11 +3,13 @@ import { expect, test } from 'vitest';
 import {
   endOf,
   fitContain,
+  fromPageProgress,
   chaptersToDrop,
   gridColumns,
   holdsPictures,
   isTall,
   itemAt,
+  itemGap,
   itemOf,
   offsets,
   pageHeight,
@@ -18,8 +20,10 @@ import {
   segEndsOf,
   startPage,
   startPlace,
+  stripItemHeight,
   stripItems,
   tapZone,
+  toPageProgress,
 } from './layout';
 
 test('page heights follow the image ratio, with a fallback', () => {
@@ -132,4 +136,42 @@ test('the place stays the same when chapters leave the top of the strip', () => 
   const kept = stripItems([{ id: 3, pages: [page(0), page(1), page(2)] }]);
   expect(kept[after.index].key).toBe('3:1');
   expect(after.offset).toBe(0.4);
+});
+
+test('sliced tall pages expand into image tiles + virtual gutters with zero intra-page gap and exact (page, offset) round-trip', () => {
+  const tallPage = {
+    index: 0,
+    width: 800,
+    height: 4500,
+    url: '/p/0',
+    slices: [
+      { kind: 'img' as const, y: 0, h: 1500, slice: 0, url: '/p/0?slice=0', thumbhash: 'AAA' },
+      { kind: 'gutter' as const, y: 1500, h: 500, color: '#000000' },
+      { kind: 'img' as const, y: 2000, h: 2500, slice: 1, url: '/p/0?slice=1', thumbhash: 'BBB' },
+    ],
+  };
+  const items = stripItems([{ id: 10, pages: [tallPage] }]);
+  expect(items.map((x) => x.kind)).toEqual(['page', 'gutter', 'page', 'end']);
+  // Gap is suppressed between slices of the same source page, applied only after the last slice
+  expect(itemGap(items[0], 12)).toBe(0);
+  expect(itemGap(items[1], 12)).toBe(0);
+  expect(itemGap(items[2], 12)).toBe(12);
+  // Heights scale proportionally from source pixels
+  expect(stripItemHeight(items[0], 400)).toBe(750);
+  expect(stripItemHeight(items[1], 400)).toBe(250);
+  expect(stripItemHeight(items[2], 400)).toBe(1250);
+
+  // Halfway through slice 1 (y=2000 + 0.5 * 2500 = 3250 / 4500 = 0.7222...)
+  const saved = toPageProgress(items[2], 0.5, 1);
+  expect(saved.page).toBe(0);
+  expect(saved.offset).toBeCloseTo(3250 / 4500, 5);
+
+  // Restoring that exact source (page, offset) lands back on slice 1 at 0.5
+  const restored = fromPageProgress(items, 0, saved.page, saved.offset);
+  expect(restored.index).toBe(2);
+  expect(restored.offset).toBeCloseTo(0.5, 5);
+
+  // Paged mode keeps 1 logical item per source page (`expandSlices: false`)
+  const paged = stripItems([{ id: 10, pages: [tallPage] }], { expandSlices: false });
+  expect(paged.map((x) => x.kind)).toEqual(['page', 'end']);
 });

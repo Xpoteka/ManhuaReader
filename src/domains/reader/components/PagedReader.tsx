@@ -28,6 +28,7 @@ import Animated, { Easing, type SharedValue, useAnimatedStyle, useReducedMotion,
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { isTall, pageHeight, Place, StripItem, tapZone } from '../model/layout';
+import type { PageSlice } from '../model/types';
 import type { PageSource } from '../services/pageSource';
 import { PageImage } from './PageImage';
 import type { ReaderHandle } from './VerticalReader';
@@ -39,11 +40,14 @@ type Props = {
   items: StripItem[];
   /** The page's picture: the same object every time for the same page. */
   source: (item: PageItem) => PageSource;
+  /** Optional slice source builder for tall sliced pages rendered inside SlotPage's ScrollView. */
+  sliceSource?: (item: PageItem, slice: Extract<PageSlice, { kind: 'img' }>) => PageSource;
   width: number;
   height: number;
   /** Long pages are at most this wide (0 = the screen width). */
   maxWidth: number;
   rtl: boolean;
+  darkPaper?: boolean;
   /** Where to open: an item and how far into it (0 to 1, for a long page). */
   start: { index: number; offset: number };
   tapToTurn: boolean;
@@ -106,10 +110,12 @@ const SlotFrame = memo(function SlotFrame({
 const SlotPage = memo(function SlotPage({
   item,
   src,
+  sliceSource,
   width,
   height,
   pageWidth,
   tall,
+  darkPaper,
   contentHeight,
   initialY,
   onPress,
@@ -120,10 +126,12 @@ const SlotPage = memo(function SlotPage({
 }: {
   item: PageItem;
   src: PageSource;
+  sliceSource?: (item: PageItem, slice: Extract<PageSlice, { kind: 'img' }>) => PageSource;
   width: number;
   height: number;
   pageWidth: number;
   tall: boolean;
+  darkPaper?: boolean;
   contentHeight: number;
   initialY: number;
   onPress: (pageX: number) => void;
@@ -164,10 +172,31 @@ const SlotPage = memo(function SlotPage({
   }, [tall, contentHeight, height]);
 
   // drawn on its own (PageImage): turning pages doesn't load the pictures of the pages beside again
-  const image = tall ? (
-    <PageImage itemKey={key} page={item.page} src={src} width={pageWidth} height={contentHeight} onLoaded={onPageLoaded} />
+  const slices = tall && sliceSource && item.data.slices && item.data.slices.length > 1 && item.data.width ? item.data.slices : null;
+  const image = slices ? (
+    <View style={{ width: pageWidth, alignSelf: 'center' }}>
+      {slices.map((sl, idx) => {
+        const sh = Math.max(1, Math.round((pageWidth * sl.h) / item.data.width!));
+        if (sl.kind === 'gutter') return <View key={`g-${idx}`} style={{ width: pageWidth, height: sh, backgroundColor: sl.color }} />;
+        return (
+          <PageImage
+            key={`s-${sl.slice}`}
+            itemKey={`${key}:s${sl.slice}`}
+            page={item.page}
+            src={sliceSource!(item, sl)}
+            thumbhash={sl.thumbhash}
+            darkPaper={darkPaper}
+            width={pageWidth}
+            height={sh}
+            onLoaded={onPageLoaded}
+          />
+        );
+      })}
+    </View>
+  ) : tall ? (
+    <PageImage itemKey={key} page={item.page} src={src} thumbhash={item.data.thumbhash} darkPaper={darkPaper} width={pageWidth} height={contentHeight} onLoaded={onPageLoaded} />
   ) : (
-    <PageImage itemKey={key} page={item.page} src={src} onLoaded={onPageLoaded} />
+    <PageImage itemKey={key} page={item.page} src={src} thumbhash={item.data.thumbhash} darkPaper={darkPaper} onLoaded={onPageLoaded} />
   );
   const testID = item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`;
 
@@ -209,7 +238,7 @@ const SlotPage = memo(function SlotPage({
 
 export const PagedReader = memo(
   forwardRef<ReaderHandle, Props>(function PagedReader(
-    { items, source, width, height, maxWidth, rtl, start, tapToTurn, renderEnd, onPlace, onTap, onEdge, onScrollStart, onPageLoaded },
+    { items, source, sliceSource, width, height, maxWidth, rtl, darkPaper, start, tapToTurn, renderEnd, onPlace, onTap, onEdge, onScrollStart, onPageLoaded },
     ref,
   ) {
     const [index, setIndex] = useState(() => Math.min(Math.max(start.index, 0), Math.max(0, items.length - 1)));
@@ -502,14 +531,16 @@ export const PagedReader = memo(
                 <Pressable testID={`end-slot-${it.seg}`} style={{ width, height, justifyContent: 'center' }} onPress={(e) => onPress(e.nativeEvent.pageX)}>
                   {renderEnd(it)}
                 </Pressable>
-              ) : (
+              ) : it.kind === 'page' ? (
                 <SlotPage
                   item={it}
                   src={source(it)}
+                  sliceSource={sliceSource}
                   width={width}
                   height={height}
                   pageWidth={pageWidth}
                   tall={tall}
+                  darkPaper={darkPaper}
                   contentHeight={contentHeight}
                   initialY={initialY}
                   onPress={onPress}
@@ -518,7 +549,7 @@ export const PagedReader = memo(
                   zoomed={zoomed}
                   onPageLoaded={onPageLoaded}
                 />
-              )}
+              ) : null}
             </SlotFrame>
           );
         })}

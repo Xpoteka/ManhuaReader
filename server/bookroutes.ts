@@ -10,7 +10,8 @@ import { alignText, readEpubText, type TextSection } from './booktext.ts';
 import type { Chaptarr } from './chaptarr.ts';
 import { type Db, nowIso } from './db.ts';
 import { ebookType } from './ebook.ts';
-import { bool, type Ctx, HANDLED, HttpError, int, openFile, pipeFile, readJson, revalidate, type Router } from './http.ts';
+import type { AudioTranscoder } from './audiotranscode.ts';
+import { bool, type Ctx, HANDLED, HttpError, int, openFile, readJson, revalidate, type Router, sendOpenFile } from './http.ts';
 import { imageType } from './images.ts';
 import { audioType, readBytes } from './media.ts';
 import { readEntry, withZip } from './zip.ts';
@@ -125,17 +126,15 @@ export async function sendFile(ctx: Ctx, path: string, type: string, opts: { dow
       return HANDLED;
     }
     start = Math.max(0, start);
-    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
-    pipeFile(res, file, { start, end });
+    sendOpenFile(res, file, 206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 }, { start, end });
     return HANDLED;
   }
-  res.writeHead(200, { ...headers, 'Content-Length': size });
-  pipeFile(res, file);
+  sendOpenFile(res, file, 200, { ...headers, 'Content-Length': size });
   return HANDLED;
 }
 
-export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptarr: Chaptarr; hides: (u: User) => boolean }) {
-  const { db, books, chaptarr, hides } = deps;
+export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptarr: Chaptarr; hides: (u: User) => boolean; audio?: AudioTranscoder }) {
+  const { db, books, chaptarr, hides, audio } = deps;
 
   const visible = (u: User) => (hides(u) ? books.all().filter((b) => !b.adult) : books.all());
 
@@ -327,14 +326,18 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     return { ebook: null, sections: [] };
   });
 
-  /** A file of the book: streamed with Range for players; ?download=1 to save it. */
-  router.get('/api/books/:id/files/:index', 'media', (ctx) => {
+  /** A file of the book: streamed with Range for players; ?download=1 to save it; ?lite=1 for 28 kbps Opus speech. */
+  router.get('/api/books/:id/files/:index', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const b = bookOr404(ctx.user, id);
     const f = books.filePath(id, int(ctx.params.index, 'index', { min: 0 }));
     if (!f) throw new HttpError(404, msg('No such file'));
-    const type = b.kind === 'audiobook' ? audioType(f.name) : ebookType(f.name);
     const download = ctx.url.searchParams.get('download') ? f.name.split('/').pop() : undefined;
+    if (b.kind === 'audiobook' && ctx.url.searchParams.get('lite') === '1' && audio && !download) {
+      const litePath = await audio.getLite(f.path);
+      if (litePath) return sendFile(ctx, litePath, 'audio/ogg', { cache: 'private, max-age=2592000, immutable' });
+    }
+    const type = b.kind === 'audiobook' ? audioType(f.name) : ebookType(f.name);
     return sendFile(ctx, f.path, type, { download });
   });
 

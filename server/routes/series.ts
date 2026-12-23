@@ -1,7 +1,7 @@
 /** A series' page: its details and chapters, its cover (and smaller copies), its pictures and what ManhuaScraper says about it. */
 import type { User } from '../auth.ts';
 import type { Db } from '../db.ts';
-import { HANDLED, HttpError, int, openFile, pipeFile, type Router } from '../http.ts';
+import { HANDLED, HttpError, int, openFile, type Router, sendOpenFile } from '../http.ts';
 import { msg, requestLanguage } from '../i18n.ts';
 import { imageType } from '../images.ts';
 import type { Library } from '../library.ts';
@@ -89,8 +89,7 @@ export function seriesRoutes(router: Router, deps: SeriesDeps): void {
         await file.handle.close();
         return sendBytes(ctx, Buffer.alloc(0), imageType(c.name), cache, etag);
       }
-      ctx.res.writeHead(200, { 'Content-Type': imageType(c.name), 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
-      pipeFile(ctx.res, file);
+      sendOpenFile(ctx.res, file, 200, { 'Content-Type': imageType(c.name), 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
       return HANDLED;
     }
     return sendBytes(ctx, c.data, imageType(c.name), cache);

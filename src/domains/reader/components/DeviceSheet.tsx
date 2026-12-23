@@ -51,7 +51,9 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
   const { index, active, queue, cancelAll, remove } = useDownloads();
   const { prefs, update } = usePrefs();
   const groups = useMemo(() => groupBySeries(index), [index]);
-  const chapters = Object.keys(index).length;
+  const entries = Object.values(index);
+  const chapters = entries.length;
+  const ringCount = entries.filter((e) => e.source === 'ring').length;
   const bytes = groups.reduce((n, g) => n + g.bytes, 0);
   const waiting = Math.max(0, queue.length - (active ? 1 : 0));
   return (
@@ -60,7 +62,11 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
         <View className="flex-1">
           <Text variant="subheading">{t('On this device')}</Text>
           <Text variant="caption" className="text-muted-foreground">
-            {chapters ? `${tn('{n} chapters', chapters)}, ${formatBytes(bytes)}` : t('Nothing saved yet')}
+            {chapters
+              ? ringCount
+                ? t('{chapters}, {size} ({buffered} in commute buffer)', { chapters: tn('{n} chapters', chapters), size: formatBytes(bytes), buffered: ringCount })
+                : `${tn('{n} chapters', chapters)}, ${formatBytes(bytes)}`
+              : t('Nothing saved yet')}
           </Text>
         </View>
         <IconButton icon="close" label={t('Close')} onPress={onClose} />
@@ -108,6 +114,7 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
                 </Text>
                 <Text variant="caption" className="text-muted-foreground">
                   {tn('{n} chapters', g.chapters.length)}, {formatBytes(g.bytes)}
+                  {g.chapters.length > 0 && g.chapters.every((c) => c.source === 'ring') ? ` · ${t('Commute buffer')}` : ''}
                 </Text>
               </View>
               <Pressable

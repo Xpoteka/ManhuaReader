@@ -16,6 +16,10 @@ export type BookTheme = 'paper' | 'sepia' | 'night';
 export type BookFlow = 'pages' | 'scroll';
 /** What the Library shows: manhua, ebooks or audiobooks (1.6.0). */
 export type LibraryKindPick = 'comics' | 'ebook' | 'audiobook';
+/** Compression level used for offline & Commute Ring Buffer downloads (docs/resilient-reading-paper.md §6.1). */
+export type OfflineQuality = 'compact' | 'balanced' | 'original';
+/** Maximum local storage budget (MB) reserved for the sliding-window Commute Ring Buffer (0 = off). */
+export type CommuteBufferMb = 0 | 50 | 100 | 200;
 
 export type Prefs = {
   /** How the reader starts, by the series' kind: manga paged right to left, manhwa and manhua vertical (1.36.0). */
@@ -53,6 +57,14 @@ export type Prefs = {
   playerText: boolean;
   /** Pages and covers: lighter on mobile data and slow connections (auto), always lighter, or always as they are (1.25.0). */
   pictureQuality: PictureQuality;
+  /** Offline saved-chapter quality: compact (720px lite), balanced (device-sized WebP/AVIF), or original scans. */
+  offlineQuality: OfflineQuality;
+  /** Sliding-window Commute Ring Buffer storage ceiling in MB (0 disables background pre-staging). */
+  commuteBufferMb: CommuteBufferMb;
+  /** Restrict opportunistic background pre-staging & keep-on-device sync to unmetered Wi-Fi. */
+  wifiOnlySync: boolean;
+  /** Optional OLED night dimming for bright comic pages to cut display power draw & glare. */
+  darkPaper: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -76,6 +88,10 @@ export const DEFAULT_PREFS: Prefs = {
   skipSeconds: 30,
   playerText: false,
   pictureQuality: 'auto',
+  offlineQuality: 'balanced',
+  commuteBufferMb: 100,
+  wifiOnlySync: true,
+  darkPaper: false,
 };
 
 const KEY = 'manhuareader.prefs';

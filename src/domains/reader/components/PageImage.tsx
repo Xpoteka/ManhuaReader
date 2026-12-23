@@ -1,16 +1,13 @@
 /**
- * One page picture in the readers (1.27.0).
+ * One page (or vertical slice) picture in the readers (1.27.0 + resilient-reading-paper).
  *
- * On iPhones and iPads the picture view loads its picture again (from the phone's storage, unpacked anew)
- * every time anything about it is drawn again, even when nothing changed. The readers drew their pages
- * again when the next chapter came in, when a page was turned and when the strip grew, so a tall webtoon
- * page was unpacked many times over. Unpacked pages are big (a long strip as wide as an iPad mini is
- * 60 to 90 MB) and the system process that puts them on screen holds a copy of each: on 2026-12-12 an
- * iPad mini's screen process reached 3 GB after half an hour of reading and iOS restarted it (the black
- * screen with a spinner). This view is only drawn again when its picture, size or place really change.
+ * - Memoized strictly so iOS never re-decodes an unchanged page/slice texture.
+ * - Renders inline 25-byte ThumbHash placeholders natively via `expo-image` with zero extra RTT.
+ * - Reports transport errors into `meter.error` so the ABR controller reacts immediately to dead zones.
+ * - Supports optional low-luminance OLED `darkPaper` night mode.
  */
 import { Image } from 'expo-image';
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useMemo } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 
 import { meter } from '@/shared/lib/connection';
@@ -23,6 +20,10 @@ type Props = {
   /** The page's number in its chapter, from 0 (for the label). */
   page: number;
   src: PageSource;
+  /** Inline base64 ThumbHash placeholder from `/api/chapters/:id`. */
+  thumbhash?: string;
+  /** Low-luminance OLED night mode for bright white pages. */
+  darkPaper?: boolean;
   /** Points; leave both out to fill the parent. */
   width?: number;
   height?: number;
@@ -33,14 +34,24 @@ type Props = {
   onLoaded?: (key: string) => void;
 };
 
-export const PageImage = memo(function PageImage({ itemKey, page, src, width, height, testID, onSize, onLoaded }: Props) {
+export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash, darkPaper, width, height, testID, onSize, onLoaded }: Props) {
   useEffect(() => () => meter.cancel(itemKey), [itemKey]);
+
+  const placeholder = useMemo(() => (thumbhash ? { thumbhash } : undefined), [thumbhash]);
+  const baseStyle = width !== undefined && height !== undefined ? { width, height, alignSelf: 'center' as const } : StyleSheet.absoluteFill;
+  const nightStyle = darkPaper
+    ? Platform.OS === 'web'
+      ? ({ filter: 'brightness(0.78) contrast(1.06)' } as Record<string, unknown>)
+      : { opacity: 0.78 }
+    : undefined;
 
   return (
     <Image
       testID={testID}
       source={src}
-      style={width !== undefined && height !== undefined ? { width, height, alignSelf: 'center' } : StyleSheet.absoluteFill}
+      placeholder={placeholder}
+      placeholderContentFit="contain"
+      style={nightStyle ? [baseStyle, nightStyle as never] : baseStyle}
       contentFit="contain"
       recyclingKey={itemKey}
       cachePolicy="disk"
@@ -53,7 +64,7 @@ export const PageImage = memo(function PageImage({ itemKey, page, src, width, he
         onLoaded?.(itemKey);
         if (onSize && e.source.width && e.source.height) onSize(itemKey, e.source.width, e.source.height);
       }}
-      onError={() => meter.cancel(itemKey)}
+      onError={() => meter.error(itemKey)}
       accessibilityLabel={t('Page {n}', { n: page + 1 })}
     />
   );

@@ -93,6 +93,9 @@ export function ReadingSettings() {
       <SettingRow title={t('Tap the edges to turn pages')} description={t('The middle of the screen still opens the menu.')}>
         <Switch testID="pref-tap" label={t('Tap the edges to turn pages')} value={prefs.tapToTurn} onValueChange={(v) => update({ tapToTurn: v })} />
       </SettingRow>
+      <SettingRow title={t('Dark paper at night')} description={t('Dims bright pages slightly to save battery on OLED screens and reduce glare.')}>
+        <Switch testID="pref-dark-paper" label={t('Dark paper at night')} value={prefs.darkPaper} onValueChange={(v) => update({ darkPaper: v })} />
+      </SettingRow>
       {Platform.OS !== 'web' ? (
         <SettingRow title={t('Keep the screen on while reading')}>
           <Switch label={t('Keep the screen on while reading')} value={prefs.keepAwake} onValueChange={(v) => update({ keepAwake: v })} />
@@ -181,7 +184,10 @@ export function DeviceSettings() {
   }, [downloads.supported]);
   if (!downloads.supported) return null;
   const saved = Object.values(downloads.index);
-  const savedBytes = saved.reduce((n, e) => n + e.bytes, 0);
+  const pinned = saved.filter((e) => e.source !== 'ring');
+  const ring = saved.filter((e) => e.source === 'ring');
+  const savedBytes = pinned.reduce((n, e) => n + e.bytes, 0);
+  const ringBytes = ring.reduce((n, e) => n + e.bytes, 0);
   const clear = () => {
     setClearing(true);
     void clearPictures()
@@ -207,9 +213,52 @@ export function DeviceSettings() {
         <SettingRow
           title={t('Saved chapters')}
           description={
-            saved.length ? t('{chapters}, {size}. Only these are kept for good.', { chapters: tn('{n} chapters', saved.length), size: formatBytes(savedBytes) }) : t('Nothing saved yet')
+            pinned.length ? t('{chapters}, {size}. Only these are kept for good.', { chapters: tn('{n} chapters', pinned.length), size: formatBytes(savedBytes) }) : t('Nothing saved yet')
           }>
           <Button title={t('Manage')} variant="outline" size="sm" onPress={device.open} testID="manage-saved" />
+        </SettingRow>
+        <SettingRow
+          title={t('Offline quality')}
+          description={t('Compact and Balanced keep chapters 5 to 10 times smaller on this device.')}
+          below>
+          <Segmented
+            label={t('Offline quality')}
+            value={prefs.offlineQuality}
+            onChange={(offlineQuality) => update({ offlineQuality })}
+            options={[
+              { value: 'compact', label: t('Compact'), testID: 'offline-quality-compact' },
+              { value: 'balanced', label: t('Balanced'), testID: 'offline-quality-balanced' },
+              { value: 'original', label: t('Original'), testID: 'offline-quality-original' },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow
+          title={t('Commute buffer')}
+          description={
+            prefs.commuteBufferMb === 0
+              ? t('Off. Turn on to keep the next chapters of active series ready for trains and tunnels.')
+              : t('{used} of {limit} MB used. Automatically stages the next chapters of active series and removes old ones once read.', {
+                  used: formatBytes(ringBytes),
+                  limit: prefs.commuteBufferMb,
+                })
+          }
+          below>
+          <Segmented
+            label={t('Commute buffer')}
+            value={prefs.commuteBufferMb}
+            onChange={(commuteBufferMb) => update({ commuteBufferMb })}
+            options={[
+              { value: 0, label: t('Off'), testID: 'commute-buffer-0' },
+              { value: 50, label: '50 MB', testID: 'commute-buffer-50' },
+              { value: 100, label: '100 MB', testID: 'commute-buffer-100' },
+              { value: 200, label: '200 MB', testID: 'commute-buffer-200' },
+            ]}
+          />
+        </SettingRow>
+        <SettingRow
+          title={t('Wi-Fi only auto-save')}
+          description={t('Pre-stages commute chapters only on Wi-Fi so mobile battery and data stay untouched.')}>
+          <Switch testID="pref-wifi-only-sync" label={t('Wi-Fi only auto-save')} value={prefs.wifiOnlySync} onValueChange={(v) => update({ wifiOnlySync: v })} />
         </SettingRow>
         <SettingRow title={t('Tidy up after reading')} description={t('A chapter leaves this device a week after you finish it.')} last>
           <Switch label={t('Tidy up after reading')} value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />

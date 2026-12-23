@@ -71,7 +71,10 @@ describe('PdfView memory safety', () => {
       await Promise.resolve();
     });
 
-    // Only page 1 was probed upfront (not all 100 pages!)
+    // Only page 1 was probed upfront (not all 100 pages!) and 256 KB Range chunks were requested for high-RTT mobile links
+    expect(getDocumentMock).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'http://nas/book.pdf', disableAutoFetch: true, disableStream: false, disableRange: false, rangeChunkSize: 262144 }),
+    );
     expect(getPageMock).toHaveBeenCalledTimes(1);
     expect(cleanupMock).toHaveBeenCalledTimes(1);
 

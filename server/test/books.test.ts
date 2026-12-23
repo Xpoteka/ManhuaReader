@@ -205,6 +205,11 @@ describe('book library', () => {
     const dl = await fetch(`${r.url}/api/books/${doom.id}/files/0?download=1&token=${reader}`);
     assert.match(dl.headers.get('content-disposition') ?? '', /attachment; filename\*=UTF-8''Carl/);
     await dl.arrayBuffer();
+    const liteAudio = await fetch(`${r.url}/api/books/${doom.id}/files/1?lite=1&token=${reader}`);
+    assert.equal(liteAudio.status, 200);
+    assert.equal(liteAudio.headers.get('accept-ranges'), 'bytes');
+    assert.match(liteAudio.headers.get('content-type') ?? '', /^audio\/(ogg|mpeg)$/);
+    await liteAudio.arrayBuffer();
     assert.equal((await fetch(`${r.url}/api/books/${doom.id}/files/9?token=${reader}`)).status, 404);
   });
 

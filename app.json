@@ -2,7 +2,7 @@
   "expo": {
     "name": "ManhuaReader",
     "slug": "manhuareader",
-    "version": "1.41.1",
+    "version": "1.43.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "manhuareader",
@@ -83,7 +83,8 @@
         }
       ],
       "expo-localization",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-background-task"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -1,8 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Image } from 'expo-image';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Client } from '@/shared/api/client';
-import { cleanUpOffline, downloadChapter, loadIndex, removeChapter } from './offline';
+import { cleanUpOffline, downloadChapter, loadIndex, promoteChapter, removeChapter } from './offline';
+import { PACK_ENTRY_BYTES, PACK_HEADER_BYTES, WHOLE_PAGE_SLICE } from './pack';
 
 /** A small file system in memory: paths of folders and files. */
 const fs = vi.hoisted(() => ({
@@ -13,7 +15,10 @@ const fs = vi.hoisted(() => ({
 }));
 
 vi.mock('expo-file-system', () => {
-  const join = (parent: unknown, name: string) => `${typeof parent === 'string' ? parent : (parent as { uri: string }).uri}/${name}`;
+  const join = (parent: unknown, name?: string) => {
+    const base = typeof parent === 'string' ? parent : (parent as { uri: string }).uri;
+    return name === undefined ? base : `${base}/${name}`;
+  };
   class Directory {
     uri: string;
     name: string;
@@ -40,9 +45,9 @@ vi.mock('expo-file-system', () => {
   class File {
     uri: string;
     name: string;
-    constructor(parent: unknown, name: string) {
+    constructor(parent: unknown, name?: string) {
       this.uri = join(parent, name);
-      this.name = name;
+      this.name = name ?? this.uri.split('/').pop() ?? '';
     }
     get exists() {
       return fs.files.has(this.uri);
@@ -50,8 +55,12 @@ vi.mock('expo-file-system', () => {
     get size() {
       return fs.files.get(this.uri) ?? 0;
     }
-    write(text: string) {
-      fs.files.set(this.uri, text.length);
+    write(content: string | Uint8Array) {
+      fs.files.set(this.uri, typeof content === 'string' ? content.length : content.byteLength);
+    }
+    copy(dest: File) {
+      const sz = fs.files.get(this.uri);
+      if (sz !== undefined) fs.files.set(dest.uri, sz);
     }
     delete() {
       fs.files.delete(this.uri);
@@ -78,7 +87,7 @@ vi.mock('expo-file-system', () => {
   };
 });
 
-const detail = (id: number, pages: number) => ({
+const detail = (id: number, pages: number, extra: Record<string, unknown> = {}) => ({
   id,
   series_id: 1,
   series_title: 'Solo Saga',
@@ -86,32 +95,150 @@ const detail = (id: number, pages: number) => ({
   title: null,
   label: `Ch ${id}`,
   version: 'v1',
-  pages: Array.from({ length: pages }, (_, i) => ({ url: `/api/chapters/${id}/pages/${i}` })),
+  pages: Array.from({ length: pages }, (_, i) => ({ index: i, url: `/api/chapters/${id}/pages/${i}`, width: 1600, height: 2400 })),
   prev: null,
   next: null,
   progress: null,
+  ...extra,
 });
 
-const client = (pages = 4) =>
+const client = (pages = 4, extra: Record<string, unknown> = {}) =>
   ({
-    chapter: async (id: number) => detail(id, pages),
+    token: 'tok',
+    chapter: async (id: number) => detail(id, pages, extra),
+    url: (u: string) => `http://nas${u}`,
     imageUrl: (u: string) => `http://nas${u}`,
   }) as unknown as Client;
+
+function makePack(items: { pageIndex: number; bytes: Uint8Array }[]): Uint8Array {
+  const headerAndTable = PACK_HEADER_BYTES + items.length * PACK_ENTRY_BYTES;
+  const total = headerAndTable + items.reduce((s, it) => s + it.bytes.byteLength, 0);
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  out.set([0x4d, 0x52, 0x50, 0x4b], 0);
+  view.setUint16(4, 1, true);
+  view.setUint16(6, items.length, true);
+  view.setUint32(12, total, true);
+  let off = headerAndTable;
+  items.forEach((it, i) => {
+    const r = PACK_HEADER_BYTES + i * PACK_ENTRY_BYTES;
+    view.setUint16(r, it.pageIndex, true);
+    view.setUint16(r + 2, WHOLE_PAGE_SLICE, true);
+    view.setUint16(r + 4, 2, true); // webp
+    view.setUint32(r + 8, off, true);
+    view.setUint32(r + 12, it.bytes.byteLength, true);
+    out.set(it.bytes, off);
+    off += it.bytes.byteLength;
+  });
+  return out;
+}
 
 beforeEach(async () => {
   fs.dirs.clear();
   fs.files.clear();
   fs.free = Number.NaN;
   fs.download = null;
+  vi.mocked(Image.getCachePathAsync).mockResolvedValue(null);
   await AsyncStorage.clear();
 });
 
 describe('downloadChapter', () => {
-  it('saves the pages and the chapter, and adds it to the index', async () => {
+  it('saves compressed balanced pages by default and adds the chapter to the index', async () => {
+    const urls: string[] = [];
+    fs.download = async (url) => {
+      urls.push(url);
+    };
     const entry = await downloadChapter(client(), 7);
-    expect(entry).toMatchObject({ chapterId: 7, pages: 4, bytes: 400 });
+    expect(entry).toMatchObject({ chapterId: 7, pages: 4, bytes: 400, source: 'pinned', quality: 'balanced' });
+    expect(urls.filter((u) => u.includes('/pages/'))).toEqual([
+      'http://nas/api/chapters/7/pages/0?w=1080',
+      'http://nas/api/chapters/7/pages/1?w=1080',
+      'http://nas/api/chapters/7/pages/2?w=1080',
+      'http://nas/api/chapters/7/pages/3?w=1080',
+    ]);
     expect(fs.files.has('/doc/chapters/7/chapter.json')).toBe(true);
     expect(Object.keys(await loadIndex())).toEqual(['7']);
+  });
+
+  it('requests compact (?w=720&lite=1) or original (no variant) quality according to options', async () => {
+    const compactUrls: string[] = [];
+    fs.download = async (url) => {
+      compactUrls.push(url);
+    };
+    const cEntry = await downloadChapter(client(2), 11, undefined, undefined, { quality: 'compact', source: 'ring' });
+    expect(cEntry).toMatchObject({ source: 'ring', quality: 'compact' });
+    expect(compactUrls.filter((u) => u.includes('/pages/'))).toEqual([
+      'http://nas/api/chapters/11/pages/0?w=720&lite=1',
+      'http://nas/api/chapters/11/pages/1?w=720&lite=1',
+    ]);
+
+    const origUrls: string[] = [];
+    fs.download = async (url) => {
+      origUrls.push(url);
+    };
+    await downloadChapter(client(2), 12, undefined, undefined, { quality: 'original' });
+    expect(origUrls.filter((u) => u.includes('/pages/'))).toEqual([
+      'http://nas/api/chapters/12/pages/0',
+      'http://nas/api/chapters/12/pages/1',
+    ]);
+  });
+
+  it('reuses pages already present in expo-image disk cache with zero network downloads', async () => {
+    fs.files.set('file:///cache/img/p0', 777);
+    fs.files.set('file:///cache/img/p1', 888);
+    vi.mocked(Image.getCachePathAsync).mockImplementation(async (key: string) => {
+      if (key.includes('/pages/0')) return '/cache/img/p0';
+      if (key.includes('/pages/1')) return '/cache/img/p1';
+      return null;
+    });
+    const downloaded: string[] = [];
+    fs.download = async (url) => {
+      downloaded.push(url);
+    };
+    const entry = await downloadChapter(client(2), 9);
+    expect(entry.bytes).toBe(777 + 888);
+    expect(downloaded.filter((u) => u.includes('/pages/'))).toEqual([]);
+  });
+
+  it('downloads chapters in 1 RTT via MRPK chapter pack when pack_url is available, falling back on 404', async () => {
+    const pack = makePack([
+      { pageIndex: 0, bytes: new Uint8Array(50) },
+      { pageIndex: 1, bytes: new Uint8Array(60) },
+    ]);
+    const pageDownloads: string[] = [];
+    fs.download = async (url) => {
+      if (url.includes('/pages/')) pageDownloads.push(url);
+    };
+    const packCalls: string[] = [];
+    const fetchImpl = async (url: string) => {
+      packCalls.push(url);
+      return new Response(new Uint8Array(pack), { status: 200, headers: { 'Content-Type': 'application/x-manhua-pack' } });
+    };
+    const entry = await downloadChapter(client(2, { pack_url: '/api/chapters/21/pack' }), 21, undefined, undefined, { fetchImpl });
+    expect(packCalls).toEqual(['http://nas/api/chapters/21/pack?w=1080']);
+    expect(pageDownloads).toEqual([]);
+    expect(entry.bytes).toBe(110);
+
+    // Older server returning 404 on /pack falls back to per-page downloads smoothly
+    const fallback = await downloadChapter(client(2, { pack_url: '/api/chapters/22/pack' }), 22, undefined, undefined, {
+      fetchImpl: async () => new Response('missing', { status: 404 }),
+    });
+    expect(pageDownloads).toHaveLength(2);
+    expect(fallback.bytes).toBe(200);
+  });
+
+  it('promotes a ring-buffered chapter to pinned with zero network traffic', async () => {
+    await downloadChapter(client(2), 30, undefined, undefined, { quality: 'compact', source: 'ring' });
+    expect((await loadIndex())['30'].source).toBe('ring');
+
+    const downloads: string[] = [];
+    fs.download = async (url) => {
+      downloads.push(url);
+    };
+    const promoted = await downloadChapter(client(2), 30, undefined, undefined, { source: 'pinned' });
+    expect(promoted.source).toBe('pinned');
+    expect(downloads).toEqual([]);
+    expect((await promoteChapter(30))?.source).toBe('pinned');
   });
 
   it('tries a page that failed again before the chapter fails', async () => {
@@ -119,17 +246,17 @@ describe('downloadChapter', () => {
     fs.download = async (url) => {
       const n = (tries.get(url) ?? 0) + 1;
       tries.set(url, n);
-      if (url.endsWith('/pages/1') && n < 3) throw new Error('network');
+      if (url.includes('/pages/1') && n < 3) throw new Error('network');
     };
     await expect(downloadChapter(client(), 7)).resolves.toMatchObject({ chapterId: 7 });
-    expect(tries.get('http://nas/api/chapters/7/pages/1')).toBe(3);
+    expect(tries.get('http://nas/api/chapters/7/pages/1?w=1080')).toBe(3);
   });
 
   it('fails after the last try, once every page on its way is done, and leaves no folder', async () => {
     let writesAfterFailure = 0;
     let failedAt = 0;
     fs.download = async (url) => {
-      if (url.endsWith('/pages/0')) {
+      if (url.includes('/pages/0')) {
         failedAt = Date.now();
         throw new Error('gone');
       }

@@ -12,6 +12,7 @@ import type { BookDetail } from '../model/types';
 import { chapterAt, fileStarts, locate } from '../model/books';
 import { type PlayerActions, PlayerActionsContext, PlayingBookContext, PlayingChapterContext } from './playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
+import { isCellular, lite } from '@/shared/lib/connection';
 import { useSession } from '@/shared/session/session';
 
 export { chapterAt, clock, fileStarts, lengthText, locate } from '../model/books';
@@ -43,7 +44,8 @@ type PlayerValue = {
 
 const PlayerContext = createContext<PlayerValue | null>(null);
 
-const SAVE_EVERY_MS = 15_000;
+const SAVE_EVERY_WIFI_MS = 15_000;
+const SAVE_EVERY_CELLULAR_MS = 60_000;
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const { client } = useSession();
@@ -99,7 +101,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setFinished(false);
       setError(null);
       pending.current = { offset, play, tries: 0 };
-      player.replace({ uri: client.bookFileUrl(b.id, index), name: b.title });
+      player.replace({ uri: client.bookFileUrl(b.id, index, false, lite()), name: b.title });
       if (offset > 0) void player.seekTo(offset).catch(() => {});
       if (play) player.play();
       player.setPlaybackRate(rate);
@@ -187,10 +189,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     }
   }, [atEnd, book, file, finished, load, save]);
 
-  // the place, every 15 seconds while playing, and when playing stops
+  // the place: every 15s on Wi-Fi, coalesced to 60s on cellular to avoid unnecessary radio tail wakes, plus immediate on pause/stop
   const wasPlaying = useRef(false);
   useEffect(() => {
-    if (status.playing && Date.now() - lastSaved.current > SAVE_EVERY_MS) save();
+    const every = isCellular() ? SAVE_EVERY_CELLULAR_MS : SAVE_EVERY_WIFI_MS;
+    if (status.playing && Date.now() - lastSaved.current > every) save();
     if (wasPlaying.current && !status.playing && !atEnd) save();
     wasPlaying.current = status.playing;
   }, [status.playing, status.currentTime, save, atEnd]);
