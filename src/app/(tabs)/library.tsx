@@ -24,7 +24,7 @@ import { useDeviceSheet } from '@/domains/reader/components/DeviceSheet';
 import { FilterSheet, Group } from '@/domains/library/components/LibraryFilters';
 import { ActiveFilters } from '@/domains/library/components/ActiveFilters';
 import { SortSheet } from '@/domains/library/components/SortSheet';
-import { SearchBar, SearchField } from '@/domains/library/components/LibrarySearch';
+import { SearchBar, SearchField, useSearchBarKeyboardOffset, useSearchBarSpace } from '@/domains/library/components/LibrarySearch';
 import { PageHeader } from '@/shared/ui/organisms/PageHeader';
 import { PeopleStrip } from '@/domains/people/components/People';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
@@ -73,6 +73,8 @@ export default function Library() {
   const params = useLocalSearchParams<LibraryParams>();
   const [toast, say] = useToast();
   const barSpace = useTabBarSpace();
+  const searchSpace = useSearchBarSpace();
+  const keyboardOffset = useSearchBarKeyboardOffset();
   const [pendingBook, setPendingBook] = useState<number | null>(null);
 
   const { text, setText, query, searchOut, setSearchOut, field, stamp, extra, found } = useLibrarySearch({
@@ -275,10 +277,10 @@ export default function Library() {
   );
 
   const nothingOnShelf = scope === 'mine' && shelfCount === 0 && !offline;
-    // what the list leaves free at its end: the floating tab bar, or nothing while the search bar is there
-  const under = searchBar ? 0 : barSpace;
+  // what the list leaves free at its end: the floating tab bar, or the search field in its place
+  const under = searchBar ? searchSpace : barSpace;
   return (
-    <KeyboardAvoidingView className="flex-1 bg-background" behavior={Platform.OS === 'web' ? undefined : 'padding'} enabled={searchBar}>
+    <KeyboardAvoidingView className="flex-1 bg-background" behavior={Platform.OS === 'web' ? undefined : 'padding'} keyboardVerticalOffset={keyboardOffset} enabled={searchBar}>
       <View className="flex-1">
         <PullToRefresh refreshing={refreshing} onRefresh={() => reload(true)}>
           <FlatList
@@ -359,16 +361,17 @@ export default function Library() {
             <Balloon toast symbol="asleep" testID="offline-balloon">{t('You are offline. Showing what is on this device.')}</Balloon>
           </View>
         ) : null}
+        {/* over the list, which runs on under it (1.42.0; before, a band of its own below) */}
+        {searchBar ? (
+          <SearchBar
+            ref={field}
+            value={text}
+            onChangeText={setText}
+            onClose={closeSearch}
+            placeholder={hasBooks ? t('Search titles, authors, people') : t('Search titles, people, tags')}
+          />
+        ) : null}
       </View>
-      {searchBar ? (
-        <SearchBar
-          ref={field}
-          value={text}
-          onChangeText={setText}
-          onClose={closeSearch}
-          placeholder={hasBooks ? t('Search titles, authors, people') : t('Search titles, people, tags')}
-        />
-      ) : null}
       <SortSheet visible={sheet === 'sort'} view={view} onChange={(sort, reverse) => setView({ sort, reverse })} onClose={() => setSheet(null)} />
       <FilterSheet
         visible={sheet === 'filters'}

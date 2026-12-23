@@ -12,7 +12,8 @@
  *   saved for reading offline are files of their own (offline.ts) and are never touched here.
  * - Settings > On this device shows what is kept and clears it.
  */
-import { Directory, File, Paths } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
+import { getInfoAsync } from 'expo-file-system/legacy';
 import { Image } from 'expo-image';
 
 import { loadRaw, save } from '@/shared/lib/store';
@@ -124,17 +125,18 @@ export async function forgetOldPages(): Promise<number> {
   return gone;
 }
 
-function sizeOf(d: Directory): number {
+/**
+ * Bytes on the phone of the pictures kept for speed (and other passing files). Counted off the app's own
+ * thread: `Directory.size` walks every file while the app stands still, and with many chapters saved that
+ * held up Settings and its sheet for seconds (1.42.0). What saved chapters take is in their index.
+ */
+export async function keptBytes(): Promise<number> {
   try {
-    return d.exists ? (d.size ?? 0) : 0;
+    const info = await getInfoAsync(Paths.cache.uri);
+    return info.exists ? info.size : 0;
   } catch {
     return 0;
   }
-}
-
-/** Bytes on the phone: pictures kept for speed (and other passing files), and chapters saved offline. */
-export function storageUse(): { kept: number; saved: number } {
-  return { kept: sizeOf(new Directory(Paths.cache)), saved: sizeOf(new Directory(Paths.document, 'chapters')) };
 }
 
 /** Clears the pictures kept for speed. Saved chapters stay. */
