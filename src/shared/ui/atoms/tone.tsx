@@ -113,4 +113,28 @@ export function ToneFade({ color, style }: { color: string; style?: ViewStyle })
   );
 }
 
+/**
+ * Screentone that rises from the bottom of a panel (1.44.0): the 6px screen of Tone, its dots growing downward
+ * from nothing. `height` is the panel's. Lies in a `relative overflow-hidden` parent, behind the words.
+ */
+export function ToneRise({ color, height }: { color: string; height: number }) {
+  const id = `rise-${safeId(useId())}`;
+  const from = height * 0.25;
+  const rows = Math.max(0, Math.floor((height - from) / 3));
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Svg width="100%" height={height}>
+        <Defs>
+          <Pattern id={id} width={6} height={height} patternUnits="userSpaceOnUse">
+            {Array.from({ length: rows }, (_, i) => (
+              <Circle key={i} cx={i % 2 ? 4.5 : 1.5} cy={from + i * 3 + 1.5} r={0.2 + (1.1 * (i + 1)) / rows} fill={color} />
+            ))}
+          </Pattern>
+        </Defs>
+        <Rect width="100%" height={height} fill={`url(#${id})`} />
+      </Svg>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({ clip: { overflow: 'hidden' }, center: { justifyContent: 'center' } });

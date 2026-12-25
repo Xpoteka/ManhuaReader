@@ -52,6 +52,7 @@ src/domains/<domain>/    one folder per part of the app: model/ (its data types 
   requests/              asking ManhuaScraper and Chaptarr for a series or a book (types; the page is src/app/requests.tsx)
   series/                a series: covers, cards (tiles, Bookmark, ContinueCard, update rows), About, extras, the admin line
   settings/              this device's settings (prefs.tsx), Settings' pages and the admin pages (library folders, ManhuaScraper, users)
+  taste/                 Your taste (Settings): what Discover goes by for this reader, as a page of panels (taste.ts: its layout and words)
   shell/                 the app's frame: the navigation (sidebar, rail, burger drawer, tab bar), the toast, the language-change cover
 locales/                 one JSON file per language (en.json is made by `npm run i18n`), read by the app and the server
 scripts/i18n.mts         finds the texts in the code, writes en.json, checks every language (`npm run i18n [-- --check]`)

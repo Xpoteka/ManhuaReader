@@ -2,7 +2,7 @@
   "expo": {
     "name": "ManhuaReader",
     "slug": "manhuareader",
-    "version": "1.43.2",
+    "version": "1.44.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "manhuareader",

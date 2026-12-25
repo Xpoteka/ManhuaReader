@@ -166,8 +166,8 @@ export function touchWeight(t: Touch, today: Date): number {
   return w;
 }
 
-/** The mood that fits the last weeks of reading best, when one clearly does. */
-export function guessMood(items: Map<string, Item>, touches: Touch[], today: Date, moods: Mood[]): Mood | null {
+/** How much of the last weeks of reading each mood fits (0 to 1), the best first; moods nothing fits are left out. */
+export function moodShares(items: Map<string, Item>, touches: Touch[], today: Date, moods: Mood[]): { mood: Mood; share: number }[] {
   const score = new Map<string, number>();
   let total = 0;
   for (const t of touches) {
@@ -183,14 +183,40 @@ export function guessMood(items: Map<string, Item>, touches: Touch[], today: Dat
       if (n) score.set(m.key, (score.get(m.key) ?? 0) + w * Math.min(1, n / 2));
     }
   }
-  if (!total) return null;
-  let best: Mood | null = null;
-  let top = 0;
-  for (const m of moods) {
-    const s = score.get(m.key) ?? 0;
-    if (s > top) [best, top] = [m, s];
+  return moods
+    .filter((m) => score.has(m.key))
+    .map((mood) => ({ mood, share: score.get(mood.key)! / total }))
+    .sort((a, b) => b.share - a.share);
+}
+
+/** The mood that fits the last weeks of reading best, when one clearly does. */
+export function guessMood(items: Map<string, Item>, touches: Touch[], today: Date, moods: Mood[]): Mood | null {
+  return clearMood(moodShares(items, touches, today, moods));
+}
+const clearMood = (shares: { mood: Mood; share: number }[]): Mood | null => (shares.length && shares[0].share >= 0.25 ? shares[0].mood : null);
+
+const itemKey = (d: Domain, id: number) => `${d}:${id}`;
+
+/** How rare each trait is on the server: a trait on everything says little. */
+function rarity(items: Item[]): (key: string) => number {
+  const df = new Map<string, number>();
+  for (const i of items) for (const t of i.traits) df.set(t.key, (df.get(t.key) ?? 0) + 1);
+  return (k) => Math.log(1 + items.length / (df.get(k) ?? 1));
+}
+
+/** One thing a reader did with an item, and what it adds to (or takes from) each of the item's traits. */
+type Lesson = { touch: Touch; item: Item; w: number; adds: { trait: Trait; v: number }[] };
+
+/** What each touch says about the reader's taste: Discover's picks and Your taste both go by this. */
+function lessons(items: Map<string, Item>, touches: Touch[], today: Date, idf: (key: string) => number): Lesson[] {
+  const out: Lesson[] = [];
+  for (const touch of touches) {
+    const item = items.get(itemKey(touch.domain, touch.id));
+    if (!item) continue;
+    const w = touchWeight(touch, today);
+    if (w) out.push({ touch, item, w, adds: item.traits.map((trait) => ({ trait, v: w * trait.w * idf(trait.key) })) });
   }
-  return best && top / total >= 0.25 ? best : null;
+  return out;
 }
 
 export type ForYouInput = {
@@ -219,27 +245,20 @@ export function forYou(input: ForYouInput): ForYou {
   const tr: Say = input.say ?? sayIn('en');
   const today = new Date(`${input.today}T12:00:00Z`);
   const year = Number(input.today.slice(0, 4));
-  const key = (d: Domain, id: number) => `${d}:${id}`;
+  const key = itemKey;
   const items = new Map(input.items.map((i) => [key(i.domain, i.id), i]));
   const signals = new Map(input.signals.map((s) => [key(s.domain, s.id), s]));
   const touched = new Set(input.touches.filter((t) => t.read > 0 || t.saved || t.finished || t.dropped).map((t) => key(t.domain, t.id)));
 
-  // How rare each trait is on the server: a trait on everything says little
-  const df = new Map<string, number>();
-  for (const i of input.items) for (const t of i.traits) df.set(t.key, (df.get(t.key) ?? 0) + 1);
-  const idf = (k: string) => Math.log(1 + input.items.length / (df.get(k) ?? 1));
+  const idf = rarity(input.items);
 
   // The reader's taste: each trait's weight, from what they touched (and a little against what they hid)
   const taste = new Map<string, number>();
   type Anchor = { item: Item; w: number; lastYear: boolean };
   const anchors: Anchor[] = [];
-  for (const t of input.touches) {
-    const item = items.get(key(t.domain, t.id));
-    if (!item) continue;
-    const w = touchWeight(t, today);
-    if (!w) continue;
-    for (const tr of item.traits) taste.set(tr.key, (taste.get(tr.key) ?? 0) + w * tr.w * idf(tr.key));
-    const days = t.last_at ? (today.getTime() - Date.parse(t.last_at)) / DAY : Infinity;
+  for (const { touch, item, w, adds } of lessons(items, input.touches, today, idf)) {
+    for (const { trait, v } of adds) taste.set(trait.key, (taste.get(trait.key) ?? 0) + v);
+    const days = touch.last_at ? (today.getTime() - Date.parse(touch.last_at)) / DAY : Infinity;
     if (w > 0) anchors.push({ item, w, lastYear: Math.abs(days - 365) <= 20 });
   }
   const most = Math.max(1e-9, ...[...taste.values()].map(Math.abs));
@@ -388,5 +407,109 @@ export function forYou(input: ForYouInput): ForYou {
     audiobooks: rank(fresh.filter((i) => i.domain === 'book' && i.kind === 'audiobook')),
     mood: mood ? { key: mood.key, label: tr(mood.label) } : null,
     season: activeSeason ? { key: activeSeason.key, label: tr(activeSeason.label) } : null,
+  };
+}
+
+// ------------------------------------------------------------------ Your taste (1.44.0): the same weights, said back to the reader
+
+/** A series or book a trait comes from: how much it adds (1: the most of them; below 0: it takes away), and what the reader did with it. */
+export type TasteSource = Omit<Touch, 'finished' | 'opens'> & { title: string; weight: number };
+
+/** A genre or tag: `weight` against the strongest one (1), `recent` when most of it is from the last two weeks. */
+export type TasteTrait = { key: string; label: string; weight: number; recent: boolean; from: TasteSource[] };
+
+export type Taste = {
+  /** The mood the last weeks show, as Discover goes by it; null: nothing clear. */
+  mood: { key: string; label: string } | null;
+  /** Every mood that fits some of the last 30 days, the best first. */
+  moods: { key: string; label: string; share: number }[];
+  likes: TasteTrait[];
+  against: TasteTrait[];
+  /** Authors, artists and staff. Apart from the genres: they count for so much that they would crowd them out. */
+  people: { key: string; name: string; titles: string[] }[];
+};
+
+export type TasteInput = Omit<ForYouInput, 'signals' | 'limit'>;
+
+const LIKES = 10;
+const AGAINST = 4;
+const PEOPLE = 6;
+const SOURCES = 5;
+/** Below this share of the strongest genre, one says too little to show. */
+const FAINT = 0.2;
+const RECENT_DAYS = 14;
+
+/** What Discover goes by for this reader: what they like, what counts against, and which series and books say so. */
+export function readerTaste(input: TasteInput): Taste {
+  const tr: Say = input.say ?? sayIn('en');
+  const today = new Date(`${input.today}T12:00:00Z`);
+  const items = new Map(input.items.map((i) => [itemKey(i.domain, i.id), i]));
+
+  type Sum = { trait: Trait; total: number; up: number; lately: number; from: { lesson: Lesson; v: number }[] };
+  const sums = new Map<string, Sum>();
+  for (const lesson of lessons(items, input.touches, today, rarity(input.items))) {
+    const at = lesson.touch.last_at;
+    const lately = !!at && today.getTime() - Date.parse(at) <= RECENT_DAYS * DAY;
+    for (const { trait, v } of lesson.adds) {
+      let s = sums.get(trait.key);
+      if (!s) sums.set(trait.key, (s = { trait, total: 0, up: 0, lately: 0, from: [] }));
+      s.total += v;
+      if (v > 0) s.up += v;
+      if (v > 0 && lately) s.lately += v;
+      s.from.push({ lesson, v });
+    }
+  }
+
+  const all = [...sums.values()].sort((a, b) => b.total - a.total || a.trait.key.localeCompare(b.trait.key));
+  const genres = all.filter((s) => s.trait.kind === 'genre' || s.trait.kind === 'tag');
+  const most = Math.max(1e-9, ...genres.map((s) => Math.abs(s.total)));
+  const describe = (s: Sum): TasteTrait => {
+    const from = s.from.sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, SOURCES);
+    const top = Math.abs(from[0].v);
+    return {
+      key: s.trait.key,
+      label: s.trait.label,
+      weight: s.total / most,
+      recent: s.up > 0 && s.lately / s.up >= 0.5,
+      from: from.map(({ lesson: { touch: t, item }, v }) => ({
+        domain: t.domain,
+        id: t.id,
+        title: item.title,
+        weight: v / top,
+        read: t.read,
+        last_at: t.last_at,
+        rating: t.rating,
+        saved: t.saved,
+        dropped: t.dropped,
+      })),
+    };
+  };
+
+  const shares = moodShares(items, input.touches, today, input.moods);
+  const mood = clearMood(shares);
+  return {
+    mood: mood ? { key: mood.key, label: tr(mood.label) } : null,
+    moods: shares.map((m) => ({ key: m.mood.key, label: tr(m.mood.label), share: m.share })),
+    likes: genres
+      .filter((s) => s.total > 0 && s.total >= FAINT * genres[0].total)
+      .slice(0, LIKES)
+      .map(describe),
+    against: genres
+      .filter((s) => s.total < 0)
+      .slice(-AGAINST)
+      .reverse()
+      .map(describe),
+    people: all
+      .filter((s) => (s.trait.kind === 'person' || s.trait.kind === 'author') && s.total > 0)
+      .slice(0, PEOPLE)
+      .map((s) => ({
+        key: s.trait.key,
+        name: s.trait.label,
+        titles: s.from
+          .filter((f) => f.v > 0)
+          .sort((a, b) => b.v - a.v)
+          .slice(0, 3)
+          .map((f) => f.lesson.item.title),
+      })),
   };
 }

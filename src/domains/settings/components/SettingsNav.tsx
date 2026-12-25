@@ -136,6 +136,7 @@ export function SettingsMenu({ wide }: { wide: boolean }) {
     },
     { key: 'appearance', href: '/settings/appearance', label: t('Appearance'), line: t(THEME[prefs.theme]), icon: prefs.theme === 'dark' ? 'moon' : 'sun' },
     { key: 'language', href: '/settings/language', label: t('Language'), line: choice === AUTO ? t('Same as this device ({language})', { language: nameOf(language) }) : nameOf(language), icon: 'text' },
+    { key: 'taste', href: '/settings/taste', label: t('Your taste'), line: t('What the app picked up, and why'), icon: 'eye' },
     { key: 'lists', href: '/settings/lists', label: t('Lists'), line: t('AniList and MyAnimeList'), icon: 'link' },
   ];
   if (downloads.supported)

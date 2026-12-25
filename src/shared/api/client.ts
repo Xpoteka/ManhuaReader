@@ -48,6 +48,13 @@ import type { ChapterDetail, Progress } from '@/domains/reader/model/types';
 import type { DiscoverAnswer, Discovered, ScraperSeries, SeriesRequest } from '@/domains/requests/model/types';
 import type { MetaIds, SeriesCard, SeriesDetail, SeriesMatch, Unmatched } from '@/domains/series/model/types';
 import type { ServerSettings, SettingsUpdate } from '@/domains/settings/model/types';
+import type { Taste } from '@/domains/taste/model/types';
+
+/** The reader's own day: "2026-12-11". */
+function localDay(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 export class ApiError extends Error {
   constructor(
@@ -391,9 +398,12 @@ export class Client {
    * reads show. Servers before 1.23.0 answer 404: Home then falls back on its own picks.
    */
   forYou(limit = 20): Promise<ForYouAnswer> {
-    const d = new Date();
-    const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    return this.request(`/api/for-you?limit=${limit}&today=${today}`);
+    return this.request(`/api/for-you?limit=${limit}&today=${localDay()}`);
+  }
+
+  /** What those picks go by for this reader, and which series and books say so (1.44.0; older servers answer 404). */
+  taste(): Promise<Taste> {
+    return this.request(`/api/taste?today=${localDay()}`);
   }
 
   /** What the apps saw (DiscoverEvent), for the picks to learn from. */

@@ -71,6 +71,10 @@ The red band across the page starts or continues where you are: the chapter in p
 
 In **Settings › Lists**, link your own AniList or MyAnimeList: you sign in on the site itself. Series saved there come into your library with their status, and chapters read, statuses and ratings sync both ways: what you do here goes there a few seconds later, changes there come here every 15 minutes. Choose which statuses to bring over, and switch progress, ratings, 18+ series or adding your library to the list on or off. See [AniList and MyAnimeList](lists.md); an admin sets the sites up once.
 
+## Your taste
+
+**Settings › Your taste** shows what the app picked up from your reading and uses to pick for you in Discover. The bigger a genre's panel, the more it counts; dots mean it is mostly from the last two weeks. Tap a panel to see which series and books it comes from. Only you see this page.
+
 ## Reader
 
 | Action | How |
