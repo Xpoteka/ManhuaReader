@@ -264,7 +264,7 @@ const WORKS_AHEAD = 24;
 /** The warm-up looks again this often for details that got old. */
 const WARM_EVERY_MS = 6 * 3_600_000;
 /** Details kept parsed in memory: the pages somebody looked at lately. */
-const PARSED_MAX = 400;
+const PARSED_MAX = 64;
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.());
 const pause = () => new Promise<void>((r) => setImmediate(r));

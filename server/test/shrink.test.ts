@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { imageSize } from '../images.ts';
-import { pageWidth, Shrinker } from '../shrink.ts';
+import { canAvif, pageWidth, Shrinker } from '../shrink.ts';
 import { crc32, deflateSync } from 'node:zlib';
 
 import { makeLibrary } from './fixtures.ts';
@@ -142,5 +142,48 @@ describe('Shrinker', () => {
     assert.notEqual(await s.get('b', 'image/png', { width: 100, quality: 80 }, read, 'page'), 'original');
     assert.equal(reads, 1);
     await s.close();
+  });
+
+  test('canAvif allows regular pages and slices but guards oversized un-sliced mega-strips', () => {
+    assert.equal(canAvif(1440, 2100, 1440), true);
+    assert.equal(canAvif(1080, 15000, 1080, { y: 3000, h: 1500 }), true);
+    assert.equal(canAvif(1080, 15000, 1080), false);
+    assert.equal(canAvif(1440, 20000, 1440), false);
+    assert.equal(canAvif(null, null, 1080), true);
+  });
+
+  test('isolated child worker shuts down on idle and reuses a single process across codec switches', async () => {
+    const s = new Shrinker({ dataDir: dir(), quiet: true, idleMs: 150 });
+    try {
+      assert.equal(s.workerState(), null);
+      const webp = await s.get('idle-1', 'image/png', { width: 200, quality: 80 }, () => big, 'page');
+      assert.notEqual(webp, 'original');
+      const fast = s.workerState();
+      assert.ok(fast && fast.mode === 'fast' && typeof fast.pid === 'number' && fast.rss > 0);
+
+      // Switching to AVIF reaps the fast child first and runs a single heif child
+      const avif = await s.get('idle-2', 'image/png', { width: 200, quality: 75, format: 'avif' }, () => big, 'page', true);
+      assert.ok(avif !== 'original' && avif.type === 'image/avif');
+      const heif = s.workerState();
+      assert.ok(heif && heif.mode === 'heif' && heif.pid !== fast.pid);
+
+      // Urgent WebP reuses the already-warm heif child without respawning
+      const webp2 = await s.get('idle-3', 'image/png', { width: 200, quality: 80 }, () => big, 'page');
+      assert.ok(webp2 !== 'original' && webp2.type === 'image/webp');
+      assert.equal(s.workerState()?.pid, heif.pid);
+
+      // After idle timeout, the child exits so idle image-worker RAM drops to 0 MB
+      const end = Date.now() + 3_000;
+      while (s.workerState() !== null && Date.now() < end) await new Promise((r) => setTimeout(r, 30));
+      assert.equal(s.workerState(), null);
+
+      // Next job transparently spawns a fresh fast child
+      const afterIdle = await s.get('idle-4', 'image/png', { width: 200, quality: 80 }, () => big, 'page');
+      assert.notEqual(afterIdle, 'original');
+      assert.equal(s.workerState()?.mode, 'fast');
+    } finally {
+      await s.close();
+      assert.equal(s.workerState(), null);
+    }
   });
 });

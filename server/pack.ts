@@ -67,6 +67,28 @@ export type PackEntry = {
   length: number;
 };
 
+/** Encodes the 16-byte header + N*16-byte entry table for an MRPK v1 pack (used by streaming writers). */
+export function buildPackHeader(entries: readonly PackEntry[], totalBytes: number): Buffer {
+  const headerAndTable = PACK_HEADER_BYTES + entries.length * PACK_ENTRY_BYTES;
+  const out = Buffer.allocUnsafe(headerAndTable);
+  out.write(PACK_MAGIC, 0, 'latin1');
+  out.writeUInt16LE(PACK_VERSION, 4);
+  out.writeUInt16LE(entries.length, 6);
+  out.writeUInt32LE(0, 8);
+  out.writeUInt32LE(totalBytes, 12);
+  for (let i = 0; i < entries.length; i++) {
+    const it = entries[i];
+    const row = PACK_HEADER_BYTES + i * PACK_ENTRY_BYTES;
+    out.writeUInt16LE(it.pageIndex, row);
+    out.writeUInt16LE(it.sliceIndex, row + 2);
+    out.writeUInt16LE(mimeToCodec(it.mime), row + 4);
+    out.writeUInt16LE(0, row + 6);
+    out.writeUInt32LE(it.offset, row + 8);
+    out.writeUInt32LE(it.length, row + 12);
+  }
+  return out;
+}
+
 /** Encodes `items` into one contiguous MRPK v1 Buffer. */
 export function buildPack(items: readonly PackItemInput[]): Buffer {
   const count = items.length;
@@ -74,26 +96,15 @@ export function buildPack(items: readonly PackItemInput[]): Buffer {
   let total = headerAndTable;
   for (const it of items) total += it.data.byteLength;
 
-  const out = Buffer.allocUnsafe(total);
-  out.write(PACK_MAGIC, 0, 'latin1');
-  out.writeUInt16LE(PACK_VERSION, 4);
-  out.writeUInt16LE(count, 6);
-  out.writeUInt32LE(0, 8);
-  out.writeUInt32LE(total, 12);
-
+  const entries: PackEntry[] = [];
   let dataOffset = headerAndTable;
-  for (let i = 0; i < count; i++) {
-    const it = items[i];
-    const row = PACK_HEADER_BYTES + i * PACK_ENTRY_BYTES;
-    out.writeUInt16LE(it.pageIndex, row);
-    out.writeUInt16LE(it.sliceIndex ?? WHOLE_PAGE_SLICE, row + 2);
-    out.writeUInt16LE(mimeToCodec(it.mime), row + 4);
-    out.writeUInt16LE(0, row + 6);
-    out.writeUInt32LE(dataOffset, row + 8);
-    out.writeUInt32LE(it.data.byteLength, row + 12);
-    out.set(it.data, dataOffset);
+  for (const it of items) {
+    entries.push({ pageIndex: it.pageIndex, sliceIndex: it.sliceIndex ?? WHOLE_PAGE_SLICE, mime: it.mime, offset: dataOffset, length: it.data.byteLength });
     dataOffset += it.data.byteLength;
   }
+  const out = Buffer.allocUnsafe(total);
+  buildPackHeader(entries, total).copy(out, 0);
+  for (let i = 0; i < items.length; i++) out.set(items[i].data, entries[i].offset);
   return out;
 }
 

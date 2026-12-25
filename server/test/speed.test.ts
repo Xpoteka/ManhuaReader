@@ -337,6 +337,13 @@ describe('details stored for one series', () => {
       library.touch();
       library.allSeries();
       assert.ok(read.some((sql) => /FROM lib_chapters WHERE gone_at IS NULL/.test(sql)));
+
+      // list/tag/For-You lookups use compact in-memory summaries without hitting SQLite for full metadata blobs
+      const beforeSummaryReads = read.length;
+      assert.ok(metadata.summary(3));
+      assert.ok(metadata.hasData(3));
+      assert.ok(metadata.facts(3));
+      assert.equal(read.length, beforeSummaryReads);
     } finally {
       db.prepare = prepare;
       await r.close();

@@ -1,23 +1,30 @@
 /**
  * Smaller copies of pictures, made by the server and kept on its disk (1.25.0 + resilient-reading-paper).
  *
- * Dual-pipeline wasm-vips architecture:
- * - Fast worker (`dynamicLibraries: []`): low-RSS WebP/VP8L conversion & gutter-aligned slice/ThumbHash analysis
- *   so live requests finish well under 150 ms.
- * - Extended codec worker (`vips-heif.wasm`, `vips-jxl.wasm`): lazily spawned for AVIF/JXL pre-warming and
- *   automatically recycled every RECYCLE_EXTENDED_AFTER encodes so WebAssembly linear memory stays strictly
- *   bounded inside a 1 GB NAS container.
+ * Memory-bounded child-process wasm-vips architecture:
+ * - Image processing runs in at most ONE short-lived child process (`child_process.fork` with binary
+ *   `advanced` serialization, `--max-old-space-size=64`), never two concurrent `worker_threads`.
+ * - Because WebAssembly linear memory can grow up to 2 GB and never shrink, isolating `wasm-vips` in a
+ *   child process lets the OS reclaim 100% of WASM memory the moment the child recycles or goes idle.
+ * - Idle shutdown: after `IDLE_EXIT_MS` (30 s) with no work, the child exits cleanly (0 MB image RAM on idle).
+ * - RSS & job recycling: after each job, if the child's RSS crosses its budget (240 MB fast / 280 MB ext)
+ *   or job cap, it exits cleanly before the next job runs.
+ * - Codec modes: `fast` (`dynamicLibraries: []`), `heif` (`vips-heif.wasm`), `jxl` (`vips-jxl.wasm`).
+ *   While `heif` or `jxl` is warm, urgent WebP/analyze jobs reuse it directly (no respawn penalty); switching
+ *   codec modes reaps the old child before spawning the new one so two WASM heaps never coexist.
  */
+import { type ChildProcess, fork } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
 
-import type { OutputFormat } from './shrinkworker.ts';
+import { MAX_AVIF_PIXELS, type OutputFormat, type WorkerMode } from './shrinkworker.ts';
 import type { PageSlice } from './slice.ts';
 
-export type { OutputFormat };
+export { MAX_AVIF_PIXELS };
+export type { OutputFormat, WorkerMode };
 
 /** What a copy should be: at most this many pixels wide, quality (1-100), optional vertical slice crop & format. */
 export type Want = {
@@ -55,14 +62,27 @@ export function pageWidth(px: number): number {
   return PAGE_WIDTHS[PAGE_WIDTHS.length - 1];
 }
 
+/** Whether a page/slice of these dimensions fits inside the WASM AVIF pixel budget. */
+export function canAvif(width: number | null | undefined, height: number | null | undefined, targetWidth: number, crop?: { y: number; h: number }): boolean {
+  if (!width || !height || width <= 0 || height <= 0) return true;
+  const outW = targetWidth > 0 ? Math.min(width, targetWidth) : width;
+  const scale = outW / width;
+  const outH = Math.round((crop ? crop.h : height) * scale);
+  return outW * outH <= MAX_AVIF_PIXELS;
+}
+
 /** How long a request waits for its copy before the picture itself is sent instead (ms). */
 const WAIT_MS = { cover: 1_500, page: 4_000 };
 /** The same for a page a phone loads ahead: nobody looks at it yet. */
 const WAIT_AHEAD_MS = 20_000;
 /** A copy made ahead of time leaves the line free this long after it, so a request never queues behind many. */
 const IDLE_GAP_MS = 30;
-/** Recycle extended AVIF/JXL worker periodically so WASM linear memory never grows without bound on NAS. */
-const RECYCLE_EXTENDED_AFTER = 400;
+/** Shut down the idle image child process after this long so WASM memory drops to 0 MB on idle. */
+export const DEFAULT_IDLE_EXIT_MS = 30_000;
+/** Recycle the child process once its RSS crosses this budget (bytes) so peak container memory stays under 500 MB. */
+const MAX_CHILD_RSS = { fast: 240 * 1024 * 1024, ext: 280 * 1024 * 1024 };
+/** Also recycle after this many encodes to bound allocator fragmentation. */
+const RECYCLE_AFTER = { fast: 250, ext: 100 };
 
 /**
  * The line is bounded (1.34.0): past this many waiting copies, copies made ahead of time are skipped,
@@ -86,25 +106,158 @@ export type ConvertResult = Uint8Array | { out: Uint8Array; type: string };
 export type Convert = ((data: Buffer, want: Want) => Promise<ConvertResult>) & {
   analyze?: (data: Buffer) => Promise<PageLayout | null>;
   close?: () => Promise<void>;
+  /** Diagnostic hook for tests: active child process info, or null when exited/idle. */
+  workerState?: () => { pid: number | undefined; mode: WorkerMode; rss: number; jobsDone: number } | null;
 };
 
 /** Ranks in the line: somebody looks at it now; a phone loads it ahead; the server makes it ahead. */
 export type Rank = 'now' | 'soon' | 'idle';
 const ORDER: Record<Rank, number> = { now: 0, soon: 1, idle: 2 };
 
-function spawnWorkerPool(extended: boolean) {
-  let ready: Promise<Worker> | null = null;
-  let next = 0;
-  let jobsDone = 0;
-  const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+type ActiveChild = {
+  child: ChildProcess;
+  mode: WorkerMode;
+  jobsDone: number;
+  rss: number;
+  pending: Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>;
+  exitPromise: Promise<void>;
+};
 
-  const start = () =>
-    new Promise<Worker>((resolve, reject) => {
-      const w = new Worker(new URL('./shrinkworker.ts', import.meta.url), { workerData: { extended } });
-      w.unref();
-      w.on('message', (m: { ready?: boolean; failed?: string; id?: number; out?: Uint8Array; type?: string; layout?: PageLayout; error?: string }) => {
-        if (m.ready) return resolve(w);
-        if (m.failed) return reject(new Error(m.failed));
+type WorkerMessage = {
+  ready?: boolean;
+  failed?: string;
+  id?: number;
+  out?: Uint8Array;
+  type?: string;
+  layout?: PageLayout;
+  error?: string;
+  rss?: number;
+};
+
+export type ChildPoolOptions = {
+  idleMs?: number;
+  maxRssBytes?: { fast: number; ext: number };
+  recycleAfter?: { fast: number; ext: number };
+};
+
+function modeFor(format?: OutputFormat): WorkerMode {
+  if (format === 'avif') return 'heif';
+  if (format === 'jxl') return 'jxl';
+  return 'fast';
+}
+
+/** Can a child already booted in `have` serve a job needing `need` without respawning? */
+function modeHandles(have: WorkerMode, need: WorkerMode): boolean {
+  return need === 'fast' || have === need;
+}
+
+/**
+ * Single-active-child wasm-vips adapter: spawns at most one isolated child process at a time, reaps it
+ * cleanly before switching codec modes or recycling on RSS pressure, and exits it when idle.
+ */
+export function childConvert(opts: ChildPoolOptions = {}): Convert {
+  const idleMs = opts.idleMs ?? DEFAULT_IDLE_EXIT_MS;
+  const maxRss = opts.maxRssBytes ?? MAX_CHILD_RSS;
+  const recycleAfter = opts.recycleAfter ?? RECYCLE_AFTER;
+  const workerScript = fileURLToPath(new URL('./shrinkworker.ts', import.meta.url));
+
+  let active: ActiveChild | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
+  let nextId = 0;
+  let closed = false;
+  let chain: Promise<unknown> = Promise.resolve();
+
+  function clearIdle(): void {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
+  }
+
+  function armIdle(): void {
+    clearIdle();
+    if (!active || closed || idleMs <= 0) return;
+    active.child.unref();
+    (active.child as unknown as { channel?: { unref?: () => void } }).channel?.unref?.();
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (active && active.pending.size === 0) {
+        chain = chain.then(() => stopActive()).catch(() => {});
+      }
+    }, idleMs);
+    idleTimer.unref?.();
+  }
+
+  async function stopActive(): Promise<void> {
+    clearIdle();
+    const cur = active;
+    if (!cur) return;
+    active = null;
+    for (const p of cur.pending.values()) p.reject(new Error('worker stopped'));
+    cur.pending.clear();
+    if (cur.child.exitCode !== null || cur.child.signalCode !== null) return;
+    try {
+      if (cur.child.connected) cur.child.send({ kind: 'shutdown' });
+    } catch {
+      // ignore send errors on closing child
+    }
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const force = new Promise<void>((resolve) => {
+      killTimer = setTimeout(() => {
+        try {
+          cur.child.kill('SIGKILL');
+        } catch {
+          // already gone
+        }
+        resolve();
+      }, 2_000);
+      killTimer.unref?.();
+    });
+    await Promise.race([cur.exitPromise, force]);
+    clearTimeout(killTimer);
+  }
+
+  function spawnChild(mode: WorkerMode): Promise<ActiveChild> {
+    return new Promise<ActiveChild>((resolve, reject) => {
+      let settled = false;
+      const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+      let stderr = '';
+      const child = fork(workerScript, [mode], {
+        serialization: 'advanced',
+        execArgv: ['--disable-warning=ExperimentalWarning', '--max-old-space-size=64'],
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        if (stderr.length < 1024) stderr += chunk.toString('utf8');
+      });
+
+      let resolveExit!: () => void;
+      const exitPromise = new Promise<void>((r) => (resolveExit = r));
+      const entry: ActiveChild = { child, mode, jobsDone: 0, rss: 0, pending, exitPromise };
+
+      const failAll = (err: Error) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+        for (const p of pending.values()) p.reject(err);
+        pending.clear();
+        if (active === entry) active = null;
+      };
+
+      child.on('message', (m: WorkerMessage) => {
+        if (typeof m.rss === 'number') entry.rss = m.rss;
+        if (m.ready) {
+          if (!settled) {
+            settled = true;
+            resolve(entry);
+          }
+          return;
+        }
+        if (m.failed) {
+          failAll(new Error(`wasm-vips could not be loaded: ${m.failed}`));
+          return;
+        }
         const p = pending.get(m.id!);
         if (!p) return;
         pending.delete(m.id!);
@@ -112,54 +265,67 @@ function spawnWorkerPool(extended: boolean) {
         else if (m.out) p.resolve({ out: m.out, type: m.type ?? 'image/webp' });
         else p.reject(new Error(m.error ?? 'failed'));
       });
-      w.on('error', (e) => {
-        reject(e);
-        for (const p of pending.values()) p.reject(e);
-        pending.clear();
-        ready = null;
+
+      child.on('error', (e) => failAll(new Error(`wasm-vips could not be loaded: ${e.message}`)));
+      child.on('exit', (code, signal) => {
+        resolveExit();
+        const detail = stderr.trim();
+        failAll(new Error(`image worker exited (${signal ?? code ?? 'unknown'})${detail ? `: ${detail.slice(0, 200)}` : ''}`));
       });
     });
+  }
 
-  const send = async <T>(msg: Record<string, unknown>): Promise<T> => {
-    ready ??= start();
-    const w = await ready.catch((e: Error) => {
-      ready = null;
-      throw new Error(`wasm-vips could not be loaded: ${e.message}`);
+  function runSerialized<T>(need: WorkerMode, msg: Record<string, unknown>): Promise<T> {
+    const task = chain.then(async (): Promise<T> => {
+      if (closed) throw new Error('closed');
+      clearIdle();
+      if (active && !modeHandles(active.mode, need)) {
+        await stopActive();
+      }
+      if (!active) {
+        active = await spawnChild(need);
+      }
+      const cur = active;
+      cur.child.ref();
+      (cur.child as unknown as { channel?: { ref?: () => void } }).channel?.ref?.();
+      const id = ++nextId;
+      try {
+        const result = await new Promise<T>((resolve, reject) => {
+          cur.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
+          cur.child.send({ ...msg, id }, (err) => {
+            if (err) {
+              cur.pending.delete(id);
+              reject(err);
+            }
+          });
+        });
+        cur.jobsDone++;
+        const limit = cur.mode === 'fast' ? maxRss.fast : maxRss.ext;
+        const cap = cur.mode === 'fast' ? recycleAfter.fast : recycleAfter.ext;
+        if (cur.rss >= limit || cur.jobsDone >= cap) {
+          await stopActive();
+        } else {
+          armIdle();
+        }
+        return result;
+      } catch (e) {
+        if (active === cur && (cur.child.exitCode !== null || cur.child.signalCode !== null || !cur.child.connected)) {
+          active = null;
+        } else if (active === cur) {
+          armIdle();
+        }
+        throw e;
+      }
     });
-    const id = ++next;
-    const res = await new Promise<T>((resolve, reject) => {
-      pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
-      w.postMessage({ ...msg, id });
-    });
-    jobsDone++;
-    if (extended && jobsDone >= RECYCLE_EXTENDED_AFTER && pending.size === 0) {
-      jobsDone = 0;
-      const old = ready;
-      ready = null;
-      void old?.then((worker) => worker.terminate()).catch(() => {});
-    }
-    return res;
-  };
+    chain = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
+  }
 
-  const close = async () => {
-    const was = ready;
-    ready = null;
-    for (const p of pending.values()) p.reject(new Error('closed'));
-    pending.clear();
-    if (was) await was.then((w) => w.terminate()).catch(() => {});
-  };
-
-  return { send, close };
-}
-
-/** Dual wasm-vips worker adapter: fast WebP/analyze worker + lazily spawned recycled AVIF/JXL worker. */
-function workerConvert(): Convert {
-  const fast = spawnWorkerPool(false);
-  const ext = spawnWorkerPool(true);
-  const convert: Convert = async (data, want) => {
-    const needsExtended = want.format === 'avif' || want.format === 'jxl';
-    const pool = needsExtended ? ext : fast;
-    return pool.send<{ out: Uint8Array; type: string }>({
+  const convert: Convert = (data, want) =>
+    runSerialized<{ out: Uint8Array; type: string }>(modeFor(want.format), {
       kind: 'convert',
       data,
       width: want.width,
@@ -168,25 +334,56 @@ function workerConvert(): Convert {
       crop: want.crop,
       format: want.format ?? 'webp',
     });
-  };
-  convert.analyze = (data) => fast.send<PageLayout>({ kind: 'analyze', data });
+
+  convert.analyze = (data) => runSerialized<PageLayout>('fast', { kind: 'analyze', data });
+
   convert.close = async () => {
-    await Promise.all([fast.close(), ext.close()]);
+    closed = true;
+    clearIdle();
+    const wait = chain.then(() => stopActive());
+    chain = wait.catch(() => undefined);
+    await wait;
   };
+
+  convert.workerState = () => (active ? { pid: active.child.pid, mode: active.mode, rss: active.rss, jobsDone: active.jobsDone } : null);
+
   return convert;
 }
 
-type Job = { key: string; want: Want; source: () => Buffer | null; rank: Rank; done: (r: Shrunk) => void };
+type ConvertQueueJob = {
+  kind: 'convert';
+  key: string;
+  want: Want;
+  source: () => Buffer | null;
+  rank: Rank;
+  ext: boolean;
+  done: (r: Shrunk) => void;
+};
+
+type AnalyzeQueueJob = {
+  kind: 'analyze';
+  key: string;
+  source: () => Buffer | null;
+  rank: Rank;
+  ext: false;
+  done: (r: PageLayout | null) => void;
+};
+
+type Job = ConvertQueueJob | AnalyzeQueueJob;
+
+/** Lower priority number runs first: now > soon > idle fast (WebP/analyze) > idle ext (background AVIF). */
+function priorityOf(j: Pick<Job, 'rank' | 'ext'>): number {
+  if (j.rank === 'idle' && j.ext) return 5;
+  return ORDER[j.rank] * 2 + (j.ext ? 1 : 0);
+}
 
 export class Shrinker {
   readonly dir: string;
   /** Turned off (no wasm-vips, or the tests that check the pictures themselves). */
   enabled: boolean;
-  /** Separate fast (WebP/VP8L) and extended (AVIF/JXL) lines so background AVIF never stalls live WebP. */
-  private fastLine: Job[] = [];
-  private extLine: Job[] = [];
-  private fastWorking = false;
-  private extWorking = false;
+  /** Single priority-ordered queue so only one wasm-vips child runs at a time and urgent WebP always beats idle AVIF. */
+  private line: Job[] = [];
+  private working = false;
   private waiting = new Map<string, Promise<Shrunk>>();
   private analyzing = new Map<string, Promise<PageLayout | null>>();
   private quiet: boolean;
@@ -201,12 +398,17 @@ export class Shrinker {
   private pruning: Promise<number> | null = null;
 
   /** `convert` stands in for wasm-vips (tests). */
-  constructor(opts: { dataDir: string; enabled?: boolean; quiet?: boolean; convert?: Convert; budgetBytes?: number }) {
+  constructor(opts: { dataDir: string; enabled?: boolean; quiet?: boolean; convert?: Convert; budgetBytes?: number; idleMs?: number }) {
     this.dir = join(opts.dataDir, 'shrunk');
     this.enabled = opts.enabled ?? true;
     this.quiet = !!opts.quiet;
-    this.convert = opts.convert ?? workerConvert();
+    this.convert = opts.convert ?? childConvert({ idleMs: opts.idleMs });
     this.budget = opts.budgetBytes ?? DEFAULT_BUDGET_BYTES;
+  }
+
+  /** Diagnostic hook for tests: active image worker process state, or null when idle/exited. */
+  workerState() {
+    return this.convert.workerState?.() ?? null;
   }
 
   /**
@@ -318,35 +520,44 @@ export class Shrinker {
     void this.make(key, want, source, 'idle');
   }
 
-  /** Computes ThumbHash and optional gutter-aligned slice plan for a page (deduplicated per key). */
-  async analyze(key: string, type: string, source: () => Buffer | null): Promise<PageLayout | null> {
-    if (!this.enabled || !READS.test(type) || !this.convert.analyze) return null;
+  /** Computes ThumbHash and optional gutter-aligned slice plan for a page (deduplicated per key, priority-queued). */
+  analyze(key: string, type: string, source: () => Buffer | null, rank: Rank = 'now'): Promise<PageLayout | null> {
+    if (!this.enabled || !READS.test(type) || !this.convert.analyze) return Promise.resolve(null);
     const existing = this.analyzing.get(key);
-    if (existing) return existing;
-    const run = (async () => {
-      try {
-        const data = source();
-        if (!data?.length) return null;
-        return await this.convert.analyze!(data);
-      } catch {
-        return null;
+    if (existing) {
+      const queued = this.line.find((j): j is AnalyzeQueueJob => j.kind === 'analyze' && j.key === key);
+      if (queued && ORDER[rank] < ORDER[queued.rank]) {
+        this.line.splice(this.line.indexOf(queued), 1);
+        queued.rank = rank;
+        this.enqueue(queued);
       }
-    })().finally(() => this.analyzing.delete(key));
-    this.analyzing.set(key, run);
-    return run;
+      return existing;
+    }
+    if (this.line.length >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
+      this.skipped++;
+      return Promise.resolve(null);
+    }
+    const p = new Promise<PageLayout | null>((done) => this.enqueue({ kind: 'analyze', key, source, rank, ext: false, done })).finally(() =>
+      this.analyzing.delete(key),
+    );
+    this.analyzing.set(key, p);
+    void this.work();
+    return p;
   }
 
-  /** Stops the workers (the server stops). */
+  /** Stops the worker (the server stops). */
   async close(): Promise<void> {
     this.enabled = false;
-    for (const j of this.fastLine.splice(0)) j.done('original');
-    for (const j of this.extLine.splice(0)) j.done('original');
+    for (const j of this.line.splice(0)) {
+      if (j.kind === 'analyze') j.done(null);
+      else j.done('original');
+    }
     await this.convert.close?.();
   }
 
-  /** How many copies wait to be made. */
+  /** How many jobs wait to be made. */
   get pending(): number {
-    return this.fastLine.length + this.extLine.length;
+    return this.line.length;
   }
 
   private isExtended(want: Want): boolean {
@@ -356,11 +567,11 @@ export class Shrinker {
   private make(key: string, want: Want, source: () => Buffer | null, rank: Rank): Promise<Shrunk> {
     const f = this.file(key, want);
     const ext = this.isExtended(want);
-    const line = ext ? this.extLine : this.fastLine;
     const had = this.waiting.get(f.id);
     if (had) {
-      const job = line.find(
-        (j) =>
+      const job = this.line.find(
+        (j): j is ConvertQueueJob =>
+          j.kind === 'convert' &&
           j.key === key &&
           j.want.width === want.width &&
           j.want.quality === want.quality &&
@@ -370,70 +581,88 @@ export class Shrinker {
           j.want.crop?.h === want.crop?.h,
       );
       if (job && ORDER[rank] < ORDER[job.rank]) {
-        line.splice(line.indexOf(job), 1);
+        this.line.splice(this.line.indexOf(job), 1);
         job.rank = rank;
-        this.enqueue(line, job);
+        this.enqueue(job);
       }
       return had;
     }
-    if (line.length >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
+    if (this.line.length >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
       this.skipped++;
       return Promise.resolve('original');
     }
-    const p = new Promise<Shrunk>((done) => this.enqueue(line, { key, want, source, rank, done })).finally(() => this.waiting.delete(f.id));
+    const p = new Promise<Shrunk>((done) => this.enqueue({ kind: 'convert', key, want, source, rank, ext, done })).finally(() => this.waiting.delete(f.id));
     this.waiting.set(f.id, p);
-    void this.work(ext);
+    void this.work();
     return p;
   }
 
-  /** In the line after those of the same rank or before it. */
-  private enqueue(line: Job[], job: Job): void {
-    const at = line.findIndex((j) => ORDER[j.rank] > ORDER[job.rank]);
-    line.splice(at < 0 ? line.length : at, 0, job);
+  /** In the line after those of the same priority or higher. */
+  private enqueue(job: Job): void {
+    const prio = priorityOf(job);
+    const at = this.line.findIndex((j) => priorityOf(j) > prio);
+    this.line.splice(at < 0 ? this.line.length : at, 0, job);
   }
 
-  private async work(ext: boolean): Promise<void> {
-    if (ext ? this.extWorking : this.fastWorking) return;
-    if (ext) this.extWorking = true;
-    else this.fastWorking = true;
-    const line = ext ? this.extLine : this.fastLine;
+  private async work(): Promise<void> {
+    if (this.working) return;
+    this.working = true;
     try {
-      while (line.length) {
-        const job = line.shift()!;
-        let result: Shrunk = 'original';
-        try {
-          result = await this.run(job);
-        } catch (e) {
-          const message = (e as Error).message;
-          if (message.startsWith('wasm-vips')) {
-            if (!this.quiet) console.error(`Smaller pictures are off: ${message}`);
-            if (!ext) this.off();
-          } else if (!this.quiet) console.error(`Could not make a smaller copy of ${job.key}:`, message);
+      while (this.line.length) {
+        const job = this.line.shift()!;
+        if (job.kind === 'analyze') {
+          let layout: PageLayout | null = null;
+          try {
+            const data = job.source();
+            if (data?.length && this.convert.analyze) layout = await this.convert.analyze(data);
+          } catch (e) {
+            const message = (e as Error).message;
+            if (message.startsWith('wasm-vips')) {
+              if (!this.quiet) console.error(`Smaller pictures are off: ${message}`);
+              this.off();
+            }
+          }
+          job.done(layout);
+        } else {
+          let result: Shrunk = 'original';
+          try {
+            result = await this.run(job);
+          } catch (e) {
+            const message = (e as Error).message;
+            if (message.startsWith('wasm-vips')) {
+              if (!this.quiet) console.error(`Smaller pictures are off: ${message}`);
+              if (!job.ext) this.off();
+            } else if (!this.quiet) console.error(`Could not make a smaller copy of ${job.key}:`, message);
+          }
+          job.done(result);
         }
-        job.done(result);
-        if (job.rank === 'idle' && line.length && line[0].rank === 'idle') await new Promise((r) => setTimeout(r, IDLE_GAP_MS));
+        if (job.rank === 'idle' && this.line.length && this.line[0].rank === 'idle') await new Promise((r) => setTimeout(r, IDLE_GAP_MS));
       }
     } finally {
-      if (ext) this.extWorking = false;
-      else this.fastWorking = false;
+      this.working = false;
     }
   }
 
   /** wasm-vips can't be loaded: every picture goes as it is from now on. */
   private off(): void {
     this.enabled = false;
-    for (const j of this.fastLine.splice(0)) j.done('original');
-    for (const j of this.extLine.splice(0)) j.done('original');
+    for (const j of this.line.splice(0)) {
+      if (j.kind === 'analyze') j.done(null);
+      else j.done('original');
+    }
   }
 
-  private async run(job: Job): Promise<Shrunk> {
+  private async run(job: ConvertQueueJob): Promise<Shrunk> {
     const data = job.source();
     if (!data?.length) return 'original';
-    const f = this.file(job.key, job.want);
-    mkdirSync(join(f.path, '..'), { recursive: true });
     const raw = await this.convert(data, job.want);
     const out = raw instanceof Uint8Array ? raw : raw.out;
-    const mime = raw instanceof Uint8Array ? f.mime : raw.type;
+    const requested = this.file(job.key, job.want);
+    const mime = raw instanceof Uint8Array ? requested.mime : raw.type;
+    // If the worker downgraded an oversized AVIF to WebP to stay under RAM budget, store under the actual format.
+    const actualFmt: OutputFormat = mime === 'image/avif' ? 'avif' : mime === 'image/jxl' ? 'jxl' : 'webp';
+    const f = mime === requested.mime ? requested : this.file(job.key, { ...job.want, format: actualFmt });
+    mkdirSync(join(f.path, '..'), { recursive: true });
     // a copy that saves less than a tenth isn't worth a second file — EXCEPT for slices, where crop output is always needed!
     if (!job.want.crop && out.length >= data.length * 0.9) {
       writeFileSync(f.mark, '');

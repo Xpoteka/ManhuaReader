@@ -385,11 +385,64 @@ export type LibraryOptions = {
   onChange?: (seriesIds: number[]) => void;
 };
 
+/** Minimal sidecar fields retained in memory (drops bulky chapters[] list after scan). */
+type SidecarLite = {
+  adult: boolean;
+  type: string | null;
+  status: string | null;
+  year: string | null;
+  latest_chapter: number | null;
+  alt_titles: string[];
+  ids: Record<string, string | number>;
+  parsedIds: SeriesIds['ids'];
+  scraper_series_id: number | null;
+};
+
+/** Minimal ComicInfo fields retained in memory (drops summary/writer/penciller/web). */
+type ComicLite = {
+  adult: boolean;
+  year: string | null;
+  genres: string[];
+};
+
+function compactSidecar(s: Sidecar | null): SidecarLite | null {
+  if (!s) return null;
+  const rawIds: Record<string, string | number> = {};
+  for (const [site, id] of Object.entries((s.ids ?? {}) as Record<string, unknown>)) {
+    if ((typeof id === 'string' && id !== '') || typeof id === 'number') rawIds[site] = id;
+  }
+  return {
+    adult: !!s.adult,
+    type: typeof s.type === 'string' ? s.type : null,
+    status: typeof s.status === 'string' ? s.status : null,
+    year: s.year ? String(s.year) : null,
+    latest_chapter: typeof s.latest_chapter === 'number' ? s.latest_chapter : null,
+    alt_titles: (s.alt_titles ?? []).filter((x): x is string => typeof x === 'string'),
+    ids: rawIds,
+    parsedIds: sidecarIds(s),
+    scraper_series_id: typeof s.scraper?.series_id === 'number' ? s.scraper.series_id : null,
+  };
+}
+
+function compactComic(c: ComicInfo | null): ComicLite | null {
+  if (!c) return null;
+  return {
+    adult: adultAge(c.age),
+    year: c.year ?? null,
+    genres: (c.genre ?? '')
+      .split(',')
+      .map((g) => g.trim())
+      .filter(Boolean),
+  };
+}
+
 /** One series as its folder has it, before the looked up details are laid over it. */
 type BaseSeries = {
-  row: SeriesRow;
-  side: Sidecar | null;
-  comic: ComicInfo | null;
+  id: number;
+  title: string;
+  added_at: string;
+  side: SidecarLite | null;
+  comic: ComicLite | null;
   chapters: Chapter[];
   updated_at: string | null;
   released_at: string | null;
@@ -877,19 +930,62 @@ export class Library {
   /** The slow half: every chapter read and sorted (seconds for a big library on a NAS). Only after a scan or an edit. */
   private readBase() {
     if (this.base?.generation === this.generation) return this.base;
-    const rows = this.db.prepare('SELECT * FROM lib_series WHERE gone_at IS NULL').all() as SeriesRow[];
-    const chapters = this.db
-      .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count, added_at FROM lib_chapters WHERE gone_at IS NULL')
-      .all() as Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count' | 'added_at'>[];
-    const bySeries = new Map<number, Chapter[]>();
-    const newest = new Map<number, string>();
-    const released = new Map<number, string>();
+    type SeriesChapters = {
+      chapters: Chapter[];
+      updated_at: string | null;
+      released_at: string | null;
+      released_chapter: string | null;
+      arrived_chapter: string | null;
+    };
+    const bySeries = new Map<number, SeriesChapters>();
     const chapterSeries = new Map<number, number>();
-    const files = new Map<number, string>();
-    const arrivedAt = new Map<number, string>();
-    for (const c of chapters) {
-      const list = bySeries.get(c.series_id) ?? [];
-      list.push({
+    // Uses the UNIQUE(series_id, file) index so chapters stream grouped by series without allocating
+    // library-wide temporary Maps for file names and arrival timestamps.
+    const chapIter = this.db
+      .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count, added_at FROM lib_chapters WHERE gone_at IS NULL ORDER BY series_id')
+      .iterate() as Iterable<Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count' | 'added_at'>>;
+    let curSid: number | null = null;
+    let curRows: { chapter: Chapter; file: string; added_at: string }[] = [];
+    let curNewest: string | null = null;
+    let curReleased: string | null = null;
+    const flushSeries = () => {
+      if (curSid === null) return;
+      curRows.sort((a, b) => a.chapter.number - b.chapter.number || naturalCompare(a.file, b.file));
+      let releasedChapter: string | null = null;
+      let arrivedChapter: string | null = null;
+      if (curReleased) {
+        for (let i = curRows.length - 1; i >= 0; i--) {
+          if (curRows[i].chapter.published_at === curReleased) {
+            releasedChapter = curRows[i].chapter.label;
+            break;
+          }
+        }
+      }
+      if (curNewest) {
+        for (let i = curRows.length - 1; i >= 0; i--) {
+          if (curRows[i].added_at === curNewest) {
+            arrivedChapter = curRows[i].chapter.label;
+            break;
+          }
+        }
+      }
+      bySeries.set(curSid, {
+        chapters: curRows.map((x) => x.chapter),
+        updated_at: curNewest,
+        released_at: curReleased,
+        released_chapter: releasedChapter,
+        arrived_chapter: arrivedChapter,
+      });
+      curRows = [];
+      curNewest = null;
+      curReleased = null;
+    };
+    for (const c of chapIter) {
+      if (c.series_id !== curSid) {
+        flushSeries();
+        curSid = c.series_id;
+      }
+      const chapter: Chapter = {
         id: c.id,
         number: c.number ?? 0,
         title: c.title,
@@ -897,37 +993,36 @@ export class Library {
         label: c.number !== null ? `Chapter ${formatNumber(c.number)}` : c.file.replace(/\.[a-z0-9]+$/i, ''),
         pages: c.page_count,
         published_at: c.published_at,
-      });
-      files.set(c.id, c.file);
-      arrivedAt.set(c.id, c.added_at);
-      bySeries.set(c.series_id, list);
-      if (c.added_at > (newest.get(c.series_id) ?? '')) newest.set(c.series_id, c.added_at);
-      if (c.published_at && laterDate(c.published_at, released.get(c.series_id))) released.set(c.series_id, c.published_at);
+      };
+      curRows.push({ chapter, file: c.file, added_at: c.added_at });
+      if (!curNewest || c.added_at > curNewest) curNewest = c.added_at;
+      if (c.published_at && laterDate(c.published_at, curReleased ?? undefined)) curReleased = c.published_at;
       chapterSeries.set(c.id, c.series_id);
     }
+    flushSeries();
     const scraperIds = new Map<number, number>();
-    const series: BaseSeries[] = rows.map((row) => {
-      const list = (bySeries.get(row.id) ?? []).sort((a, b) => a.number - b.number || naturalCompare(files.get(a.id)!, files.get(b.id)!));
-      // the highest numbered of the chapters that came out, or arrived, last
-      const out = released.get(row.id);
-      const came = newest.get(row.id);
-      const last = (is: (c: Chapter) => boolean) => list.findLast(is)?.label ?? null;
-      return {
-        row,
-        side: json<Sidecar>(row.sidecar),
-        comic: json<ComicInfo>(row.comic),
-        chapters: list,
-        updated_at: came ?? null,
-        released_at: out ?? null,
-        released_chapter: out ? last((c) => c.published_at === out) : null,
-        arrived_chapter: came ? last((c) => arrivedAt.get(c.id) === came) : null,
-      };
-    });
-    series.sort((a, b) => naturalCompare(a.row.title, b.row.title));
-    for (const { row, side } of series) {
-      const sid = side?.scraper?.series_id;
-      if (typeof sid === 'number') scraperIds.set(sid, row.id);
+    const series: BaseSeries[] = [];
+    const seriesIter = this.db
+      .prepare('SELECT id, title, sidecar, comic, added_at FROM lib_series WHERE gone_at IS NULL')
+      .iterate() as Iterable<Pick<SeriesRow, 'id' | 'title' | 'sidecar' | 'comic' | 'added_at'>>;
+    for (const row of seriesIter) {
+      const ch = bySeries.get(row.id);
+      const side = compactSidecar(json<Sidecar>(row.sidecar));
+      if (side?.scraper_series_id !== null && side?.scraper_series_id !== undefined) scraperIds.set(side.scraper_series_id, row.id);
+      series.push({
+        id: row.id,
+        title: row.title,
+        added_at: row.added_at,
+        side,
+        comic: compactComic(json<ComicInfo>(row.comic)),
+        chapters: ch?.chapters ?? [],
+        updated_at: ch?.updated_at ?? null,
+        released_at: ch?.released_at ?? null,
+        released_chapter: ch?.released_chapter ?? null,
+        arrived_chapter: ch?.arrived_chapter ?? null,
+      });
     }
+    series.sort((a, b) => naturalCompare(a.title, b.title));
     this.base = { generation: this.generation, series, chapterSeries, scraperIds };
     return this.base;
   }
@@ -937,26 +1032,21 @@ export class Library {
     const key = `${this.generation}:${this.meta?.version() ?? 0}`;
     if (this.cache?.key === key) return this.cache;
     const base = this.readBase();
-    const series: Series[] = base.series.map(({ row: r, side, comic, ...b }) => {
-      const facts = this.meta?.facts(r.id) ?? null;
-      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || adultAge(comic?.age));
+    const series: Series[] = base.series.map(({ side, comic, ...b }) => {
+      const facts = this.meta?.facts(b.id) ?? null;
+      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || !!comic?.adult);
       return {
-        id: r.id,
-        title: r.title,
-        cover: `/api/series/${r.id}/cover`,
+        id: b.id,
+        title: b.title,
+        cover: `/api/series/${b.id}/cover`,
         poster: facts?.poster ?? null,
-        type: facts?.type ?? (typeof side?.type === 'string' ? side.type : null),
-        status: facts?.status ?? (typeof side?.status === 'string' ? side.status : 'unknown'),
-        year: facts?.year ?? (side?.year ? String(side.year) : (comic?.year ?? null)),
-        genres: facts?.genres?.length
-          ? facts.genres
-          : (comic?.genre ?? '')
-              .split(',')
-              .map((g) => g.trim())
-              .filter(Boolean),
+        type: facts?.type ?? side?.type ?? null,
+        status: facts?.status ?? side?.status ?? 'unknown',
+        year: facts?.year ?? side?.year ?? comic?.year ?? null,
+        genres: facts?.genres?.length ? facts.genres : (comic?.genres ?? []),
         adult,
-        latest_chapter: facts?.latest_chapter ?? (typeof side?.latest_chapter === 'number' ? side.latest_chapter : null),
-        added_at: r.added_at,
+        latest_chapter: facts?.latest_chapter ?? side?.latest_chapter ?? null,
+        added_at: b.added_at,
         updated_at: b.updated_at,
         released_at: b.released_at,
         released_chapter: b.released_chapter,
@@ -968,9 +1058,9 @@ export class Library {
     const seriesIds: SeriesIds[] = series.map((s, i) => {
       const side = base.series[i].side;
       const facts = this.meta?.facts(s.id) ?? null;
-      const fromSide = sidecarIds(side);
+      const fromSide = side?.parsedIds ?? BLANK_IDS;
       const ids = facts?.ids ?? BLANK_IDS;
-      const alt = new Set<string>([...(facts?.alt_titles ?? []), ...(side?.alt_titles ?? []).filter((x) => typeof x === 'string')]);
+      const alt = new Set<string>([...(facts?.alt_titles ?? []), ...(side?.alt_titles ?? [])]);
       alt.delete(s.title);
       const merged = {
         anilist: ids.anilist ?? fromSide.anilist,
@@ -982,11 +1072,11 @@ export class Library {
       if (merged.mangadex) siteIds.set(`mangadex:${String(merged.mangadex).toLowerCase()}`, s.id);
       return { id: s.id, title: s.title, alt_titles: [...alt], adult: s.adult, ids: merged };
     });
-    for (const { row: s, side } of base.series) {
-      for (const [site, id] of Object.entries((side?.ids ?? {}) as Record<string, unknown>)) {
-        if ((typeof id !== 'string' && typeof id !== 'number') || id === '') continue;
+    for (const { id: sid, side } of base.series) {
+      if (!side) continue;
+      for (const [site, id] of Object.entries(side.ids)) {
         const k = `${site}:${String(id).toLowerCase()}`;
-        if (!siteIds.has(k)) siteIds.set(k, s.id);
+        if (!siteIds.has(k)) siteIds.set(k, sid);
       }
     }
     this.cache = {
@@ -1230,6 +1320,13 @@ export class Library {
   chapterVersion(id: number): string | null {
     const row = this.chapterRow(id);
     return row ? Library.versionOf(row) : null;
+  }
+
+  /** Version and parsed `[name, width, height]` tuples for a chapter in one DB read. */
+  chapterPages(id: number): { version: string; pages: [string, number | null, number | null][] } | null {
+    const row = this.chapterRow(id);
+    if (!row) return null;
+    return { version: Library.versionOf(row), pages: JSON.parse(row.pages) as [string, number | null, number | null][] };
   }
 
   /** One page's bytes and its file name (for the content type). */

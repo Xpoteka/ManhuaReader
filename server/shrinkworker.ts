@@ -1,20 +1,23 @@
 /**
- * Off-main-thread image processor powered by wasm-vips (shrink.ts, docs/resilient-reading-paper.md §4–5).
+ * Isolated child-process image processor powered by wasm-vips (shrink.ts, docs/resilient-reading-paper.md §4–5).
  *
- * Supports two worker modes configured via `workerData.codecs`:
+ * Runs in a short-lived child process (not a worker_thread) so when idle or recycled, the OS immediately
+ * reclaims 100% of WebAssembly's monotonic linear memory, Emscripten pthreads and allocator arenas.
+ *
+ * Modes (process.argv[2]):
  * - fast (default, `dynamicLibraries: []`): minimal WASM RSS for live WebP/VP8L conversion & layout analysis.
- * - extended (`dynamicLibraries: ['vips-heif.wasm', 'vips-jxl.wasm']`): spawned lazily for AVIF/JXL encoding
- *   and recycled periodically by Shrinker so WebAssembly linear memory never grows unbounded on a 1 GB NAS.
+ * - heif (`dynamicLibraries: ['vips-heif.wasm']`): AVIF encoding (plus WebP/analyze while warm).
+ * - jxl  (`dynamicLibraries: ['vips-jxl.wasm']`): JPEG XL encoding (plus WebP/analyze while warm).
  *
  * Operations:
- * - `kind: 'convert'`: crop (for sliced tall strips), downscale, <2 ms content classifier (clean digital B&W
- *   -> VP8L lossless; scanned B&W -> 1-band grayscale + conservative levels clamping [18..238] -> [0..255];
- *   color -> smart_subsample on high-contrast/text pages, or AVIF/JXL when requested).
+ * - `kind: 'convert'`: streaming crop/downscale (never materializes full un-cropped tall strips in RAM),
+ *   <2 ms content classifier on a <= 96 px shrink-on-load thumbnail (clean digital B&W -> VP8L lossless;
+ *   scanned B&W -> 1-band grayscale + conservative levels clamping [18..238] -> [0..255]; color ->
+ *   smart_subsample on high-contrast/text pages, or AVIF/JXL when requested).
  * - `kind: 'analyze'`: computes per-page or per-slice 25-byte ThumbHash + gutter-aligned vertical slices &
- *   virtual collapsed gutters for tall strips (`height > SLICE_MIN_HEIGHT`).
+ *   virtual collapsed gutters from a <= 160x1500 shrink-on-load preview (~700 KB instead of 100+ MB).
  */
-import { parentPort, workerData } from 'node:worker_threads';
-
+import { imageSize } from './images.ts';
 import { computeRowStats, type PageSlice, planSlices, SLICE_MIN_HEIGHT } from './slice.ts';
 import { rgbaToThumbHashBase64 } from './thumbhash.ts';
 
@@ -41,15 +44,23 @@ type Img = {
 type Vips = {
   Image: {
     thumbnailBuffer(d: Uint8Array, w: number, o?: Record<string, unknown>): Img;
-    newFromBuffer(d: Uint8Array): Img;
+    newFromBuffer(d: Uint8Array, strOptions?: string, o?: Record<string, unknown>): Img;
   };
   concurrency(n?: number): number;
   Cache: { max(n: number): void };
 };
 
 export type OutputFormat = 'webp' | 'avif' | 'jxl';
+export type WorkerMode = 'fast' | 'heif' | 'jxl';
 
-type ConvertJob = {
+/**
+ * Maximum output pixel count for WASM libaom AVIF encoding (~4.5 MP, e.g. 1440x3100 or any 1500 px webtoon
+ * slice). Larger un-sliced monoliths (e.g. 1080x15000 = 16.2 MP) cause libaom to grow WASM linear memory
+ * past 500 MB; those stay on fast WebP while their individual slices still get full AVIF.
+ */
+export const MAX_AVIF_PIXELS = 4_500_000;
+
+export type ConvertJob = {
   kind?: 'convert';
   id: number;
   data: Uint8Array;
@@ -60,13 +71,14 @@ type ConvertJob = {
   format?: OutputFormat;
 };
 
-type AnalyzeJob = {
+export type AnalyzeJob = {
   kind: 'analyze';
   id: number;
   data: Uint8Array;
 };
 
-type WorkerJob = ConvertJob | AnalyzeJob;
+export type ShutdownJob = { kind: 'shutdown' };
+export type WorkerJob = ConvertJob | AnalyzeJob | ShutdownJob;
 
 type ImageStats = {
   isMono: boolean;
@@ -76,8 +88,24 @@ type ImageStats = {
   highContrastEdges: number;
 };
 
-const port = parentPort!;
-const extended = !!(workerData as { extended?: boolean } | null)?.extended;
+const rawMode = process.argv[2];
+const mode: WorkerMode = rawMode === 'heif' || rawMode === 'jxl' ? rawMode : 'fast';
+
+function toBuffer(d: Uint8Array): Buffer {
+  return Buffer.isBuffer(d) ? d : Buffer.from(d.buffer, d.byteOffset, d.byteLength);
+}
+
+/** Image dimensions without decoding pixels (fast JS header parse, lazy libvips fallback for TIFF/etc.). */
+function dimensionsOf(vips: Vips, data: Uint8Array): { width: number; height: number } {
+  const fast = imageSize(toBuffer(data));
+  if (fast && fast.width > 0 && fast.height > 0) return fast;
+  const head = vips.Image.newFromBuffer(data);
+  try {
+    return { width: head.width, height: head.height };
+  } finally {
+    head.delete();
+  }
+}
 
 function toRgba(img: Img): { rgba: Uint8Array; w: number; h: number } {
   const srgb = img.bands < 3 ? img.colourspace('srgb') : img;
@@ -92,7 +120,7 @@ function toRgba(img: Img): { rgba: Uint8Array; w: number; h: number } {
   }
 }
 
-/** Computes a 25-byte base64 ThumbHash for an image (downscaled to <= 64 px max side). */
+/** Computes a 25-byte base64 ThumbHash for an image (downscaled to <= 48 px max side). */
 function thumbHashOf(img: Img): string {
   const maxSide = Math.max(img.width, img.height);
   const scale = maxSide > 48 ? 48 / maxSide : 1;
@@ -105,10 +133,8 @@ function thumbHashOf(img: Img): string {
   }
 }
 
-/** Fast (< 2 ms) content probe on a <= 96 px wide preview to route compression intelligently. */
-function analyzeContent(img: Img): ImageStats {
-  const scale = img.width > 96 ? 96 / img.width : 1;
-  const small = scale < 1 ? img.resize(scale) : img;
+/** Fast (< 2 ms) content probe on an already-small (<= 96 px wide) preview to route compression intelligently. */
+function measureContent(small: Img, origBands: number): ImageStats {
   const srgb = small.bands < 3 ? small.colourspace('srgb') : small;
   try {
     const px = srgb.writeToMemory();
@@ -150,7 +176,7 @@ function analyzeContent(img: Img): ImageStats {
     const paperMean = whiteCount ? whiteSum / whiteCount : 255;
     const paperNoise = whiteCount > 16 ? Math.sqrt(Math.max(0, whiteSum2 / whiteCount - paperMean * paperMean)) : 0;
     return {
-      isMono: img.bands === 1 || chromatic / total < 0.01,
+      isMono: origBands === 1 || chromatic / total < 0.01,
       paperWhiteFrac,
       paperNoise,
       uniqueTones,
@@ -158,23 +184,36 @@ function analyzeContent(img: Img): ImageStats {
     };
   } finally {
     if (srgb !== small) srgb.delete();
+  }
+}
+
+function analyzeContentFromImg(img: Img): ImageStats {
+  const scale = img.width > 96 ? 96 / img.width : 1;
+  const small = scale < 1 ? img.resize(scale) : img;
+  try {
+    return measureContent(small, img.bands);
+  } finally {
     if (small !== img) small.delete();
   }
 }
 
-function encodeContentAdaptive(img: Img, job: ConvertJob): { out: Uint8Array; type: string } {
-  const fmt: OutputFormat = job.format ?? 'webp';
-  const stats = job.cover ? null : analyzeContent(img);
-
-  // 1. Clean digital B&W manga -> try VP8L lossless (up to 45x smaller + 3x faster decode + zero artifacts)
-  if (stats?.isMono && stats.paperNoise < 1.8 && stats.uniqueTones <= 48 && fmt === 'webp') {
-    const lossless = img.webpsaveBuffer({ lossless: true, effort: 4, strip: true });
-    if (lossless.length < job.data.length * 0.65) {
-      return { out: lossless, type: 'image/webp' };
-    }
+function analyzeContentFromBuffer(vips: Vips, data: Uint8Array): ImageStats {
+  const small = vips.Image.thumbnailBuffer(data, 96, { height: 2000, size: 'down' });
+  try {
+    return measureContent(small, small.bands);
+  } finally {
+    small.delete();
   }
+}
 
-  // 2. Scanned B&W manga with noisy off-white paper -> 1-band grayscale + conservative levels clamp [18..238] -> [0..255]
+function effectiveFormat(fmt: OutputFormat, outW: number, outH: number): OutputFormat {
+  if (fmt === 'avif' && (mode !== 'heif' || outW * outH > MAX_AVIF_PIXELS)) return 'webp';
+  if (fmt === 'jxl' && mode !== 'jxl') return 'webp';
+  return fmt;
+}
+
+function encodeTarget(img: Img, job: ConvertJob, stats: ImageStats | null, fmt: OutputFormat): { out: Uint8Array; type: string } {
+  // Scanned B&W manga with noisy off-white paper -> 1-band grayscale + conservative levels clamp [18..238] -> [0..255]
   let target = img;
   let ownedTarget = false;
   if (stats?.isMono && stats.paperWhiteFrac >= 0.12 && stats.paperNoise >= 1.8) {
@@ -188,11 +227,11 @@ function encodeContentAdaptive(img: Img, job: ConvertJob): { out: Uint8Array; ty
   }
 
   try {
-    if (fmt === 'avif' && extended) {
+    if (fmt === 'avif' && mode === 'heif') {
       const avifQ = stats?.isMono ? (job.quality <= 50 ? 40 : 55) : job.quality <= 50 ? 45 : job.quality <= 65 ? 55 : 65;
       return { out: target.heifsaveBuffer({ Q: avifQ, compression: 'av1', effort: 2, strip: true }), type: 'image/avif' };
     }
-    if (fmt === 'jxl' && extended) {
+    if (fmt === 'jxl' && mode === 'jxl') {
       const distance = job.quality <= 50 ? 3.0 : job.quality <= 65 ? 2.2 : 1.5;
       return { out: target.jxlsaveBuffer({ distance, effort: 4, strip: true }), type: 'image/jxl' };
     }
@@ -208,79 +247,112 @@ function encodeContentAdaptive(img: Img, job: ConvertJob): { out: Uint8Array; ty
 }
 
 function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
+  const requestedFmt: OutputFormat = job.format ?? 'webp';
+
   if (job.crop) {
-    const raw = vips.Image.newFromBuffer(job.data);
-    const full = raw.copyMemory();
-    raw.delete();
+    // Stream-crop directly from source buffer so a 20,000 px strip is NEVER materialized whole in RAM.
+    let raw: Img;
+    try {
+      raw = vips.Image.newFromBuffer(job.data, '', { access: 'sequential' });
+    } catch {
+      raw = vips.Image.newFromBuffer(job.data);
+    }
     let cropped: Img | null = null;
     let resized: Img | null = null;
     let mat: Img | null = null;
     try {
-      const y = Math.max(0, Math.min(job.crop.y, full.height - 1));
-      const h = Math.max(1, Math.min(job.crop.h, full.height - y));
-      cropped = full.crop(0, y, full.width, h);
+      const y = Math.max(0, Math.min(job.crop.y, raw.height - 1));
+      const h = Math.max(1, Math.min(job.crop.h, raw.height - y));
+      cropped = raw.crop(0, y, raw.width, h);
       if (job.width > 0 && cropped.width > job.width) {
         resized = cropped.resize(job.width / cropped.width);
       }
       mat = (resized ?? cropped).copyMemory();
-      return encodeContentAdaptive(mat, job);
     } finally {
-      mat?.delete();
       resized?.delete();
       cropped?.delete();
-      full.delete();
+      raw.delete();
+    }
+    try {
+      const fmt = effectiveFormat(requestedFmt, mat.width, mat.height);
+      const stats = job.cover ? null : analyzeContentFromImg(mat);
+      if (stats?.isMono && stats.paperNoise < 1.8 && stats.uniqueTones <= 48 && fmt === 'webp') {
+        const lossless = mat.webpsaveBuffer({ lossless: true, effort: 4, strip: true });
+        if (lossless.length < job.data.length * 0.65) return { out: lossless, type: 'image/webp' };
+      }
+      return encodeTarget(mat, job, stats, fmt);
+    } finally {
+      mat.delete();
     }
   }
 
-  // as wide as asked at most (a tall strip stays as tall as it needs: the height doesn't limit it)
+  // Non-crop: inspect dimensions without decoding pixels, probe content on a tiny <= 96 px thumbnail,
+  // then stream thumbnailBuffer straight into the encoder without materializing a full uncompressed copy.
+  const dim = dimensionsOf(vips, job.data);
   let options: Record<string, unknown> = { height: 10_000_000, size: 'down' };
-  if (job.cover) {
-    // a cover taken from a webtoon's first page is a strip many times taller than wide: its top, as a cover
-    const head = vips.Image.newFromBuffer(job.data);
-    const tall = head.height > head.width * 1.8;
-    head.delete();
-    if (tall) options = { height: Math.round(job.width * 1.5), crop: 'low', size: 'down' };
+  let outW = Math.min(dim.width, job.width);
+  let outH = dim.width > 0 ? Math.round(dim.height * (outW / dim.width)) : dim.height;
+  if (job.cover && dim.height > dim.width * 1.8) {
+    outH = Math.round(job.width * 1.5);
+    options = { height: outH, crop: 'low', size: 'down' };
   }
+
+  const fmt = effectiveFormat(requestedFmt, outW, outH);
+  const stats = job.cover ? null : analyzeContentFromBuffer(vips, job.data);
+
+  // Clean digital B&W manga -> try VP8L lossless streaming; fall back to lossy on a fresh stream if larger.
+  if (stats?.isMono && stats.paperNoise < 1.8 && stats.uniqueTones <= 48 && fmt === 'webp') {
+    const thumb = vips.Image.thumbnailBuffer(job.data, job.width, options);
+    let lossless: Uint8Array;
+    try {
+      lossless = thumb.webpsaveBuffer({ lossless: true, effort: 4, strip: true });
+    } finally {
+      thumb.delete();
+    }
+    if (lossless.length < job.data.length * 0.65) return { out: lossless, type: 'image/webp' };
+  }
+
   const thumb = vips.Image.thumbnailBuffer(job.data, job.width, options);
-  // Materialize in RAM so content classification + multi-pass encoding never exhaust libvips's sequential stream
-  const img = thumb.copyMemory();
-  thumb.delete();
   try {
-    return encodeContentAdaptive(img, job);
+    return encodeTarget(thumb, job, stats, fmt);
   } finally {
-    img.delete();
+    thumb.delete();
   }
 }
 
 function analyze(vips: Vips, job: AnalyzeJob): { thumbhash: string; slices: PageSlice[] | null } {
-  const raw = vips.Image.newFromBuffer(job.data);
-  const full = raw.copyMemory();
-  raw.delete();
-  try {
-    const w = full.width;
-    const h = full.height;
-    const thumbhash = thumbHashOf(full);
-    if (h <= SLICE_MIN_HEIGHT) {
-      return { thumbhash, slices: null };
+  const dim = dimensionsOf(vips, job.data);
+  if (dim.height <= SLICE_MIN_HEIGHT) {
+    // Short page: only needs a <= 48 px shrink-on-load thumbnail for its ThumbHash
+    const tiny = vips.Image.thumbnailBuffer(job.data, 48, { height: 48, size: 'down', no_rotate: true });
+    try {
+      return { thumbhash: thumbHashOf(tiny), slices: null };
+    } finally {
+      tiny.delete();
     }
-    // Downscale horizontally to <= 160 px (and vertically keeping ~1:4 precision) for ultra-fast row variance scan
-    const scaleX = w > 160 ? 160 / w : 1;
-    const scaleY = h > 3000 ? 1500 / h : Math.min(0.5, scaleX);
-    const scan = full.resize(scaleX, { vscale: scaleY });
+  }
+
+  // Tall strip: shrink-on-load to <= 160x1500 (~700 KB in RAM) for row variance, page ThumbHash, and slice ThumbHashes.
+  const rawScan = vips.Image.thumbnailBuffer(job.data, 160, { height: 1500, size: 'down', no_rotate: true });
+  const scan = rawScan.copyMemory();
+  rawScan.delete();
+  try {
+    const thumbhash = thumbHashOf(scan);
     const srgb = scan.bands < 3 ? scan.colourspace('srgb') : scan;
     let slices: PageSlice[] | null = null;
     try {
       const px = srgb.writeToMemory();
       const stats = computeRowStats(px, srgb.width, srgb.height, srgb.bands);
-      slices = planSlices(h, stats);
+      slices = planSlices(dim.height, stats);
     } finally {
       if (srgb !== scan) srgb.delete();
-      scan.delete();
     }
     if (slices) {
       for (const s of slices) {
         if (s.kind !== 'img') continue;
-        const part = full.crop(0, s.y, w, s.h);
+        const sy = Math.max(0, Math.min(scan.height - 1, Math.floor((s.y * scan.height) / dim.height)));
+        const sh = Math.max(1, Math.min(scan.height - sy, Math.round((s.h * scan.height) / dim.height)));
+        const part = scan.crop(0, sy, scan.width, sh);
         try {
           s.thumbhash = thumbHashOf(part);
         } finally {
@@ -290,32 +362,43 @@ function analyze(vips: Vips, job: AnalyzeJob): { thumbhash: string; slices: Page
     }
     return { thumbhash, slices };
   } finally {
-    full.delete();
+    scan.delete();
   }
 }
 
-try {
-  const mod = (await import('wasm-vips')) as unknown as { default: (o?: Record<string, unknown>) => Promise<Vips> };
-  const vips = await mod.default({
-    dynamicLibraries: extended ? ['vips-heif.wasm', 'vips-jxl.wasm'] : [],
-  });
-  // two threads for one picture, nothing kept in memory between pictures: a NAS has other things to do
-  vips.concurrency(2);
-  vips.Cache.max(0);
-  port.on('message', (job: WorkerJob) => {
-    try {
-      if (job.kind === 'analyze') {
-        const result = analyze(vips, job);
-        port.postMessage({ id: job.id, layout: result });
-      } else {
-        const { out, type } = make(vips, job);
-        port.postMessage({ id: job.id, out, type }, [out.buffer as ArrayBuffer]);
+const send = (msg: Record<string, unknown>) => {
+  if (process.connected && typeof process.send === 'function') process.send(msg);
+};
+
+// Only boot the IPC loop when spawned as a forked child process (safe to import types/constants from).
+if (typeof process.send === 'function') {
+  process.on('disconnect', () => process.exit(0));
+  const dynamicLibraries = mode === 'heif' ? ['vips-heif.wasm'] : mode === 'jxl' ? ['vips-jxl.wasm'] : [];
+  try {
+    const mod = (await import('wasm-vips')) as unknown as { default: (o?: Record<string, unknown>) => Promise<Vips> };
+    const vips = await mod.default({ dynamicLibraries });
+    // Single-threaded inside the child process: eliminates extra Emscripten pthread V8 isolates & keeps peak RSS tight
+    vips.concurrency(1);
+    vips.Cache.max(0);
+    process.on('message', (job: WorkerJob) => {
+      if (job.kind === 'shutdown') {
+        process.exit(0);
       }
-    } catch (e) {
-      port.postMessage({ id: job.id, error: (e as Error).message });
-    }
-  });
-  port.postMessage({ ready: true });
-} catch (e) {
-  port.postMessage({ failed: (e as Error).message });
+      try {
+        if (job.kind === 'analyze') {
+          const layout = analyze(vips, job);
+          send({ id: job.id, layout, rss: process.memoryUsage().rss });
+        } else {
+          const { out, type } = make(vips, job);
+          send({ id: job.id, out, type, rss: process.memoryUsage().rss });
+        }
+      } catch (e) {
+        send({ id: job.id, error: (e as Error).message, rss: process.memoryUsage().rss });
+      }
+    });
+    send({ ready: true, rss: process.memoryUsage().rss });
+  } catch (e) {
+    send({ failed: (e as Error).message });
+    process.exit(1);
+  }
 }

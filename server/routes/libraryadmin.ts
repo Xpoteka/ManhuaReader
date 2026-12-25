@@ -179,33 +179,35 @@ export function libraryAdminRoutes(router: Router, deps: LibraryAdminDeps): void
    * not matched on any site (nothing to go by) or with mature genres or tags.
    */
   router.get('/api/admin/adult-check', 'admin', () => {
-    const rows = new Map(
-      (
-        db.prepare('SELECT series_id, data, matched_by, adult_override FROM series_meta').all() as {
-          series_id: number;
-          data: string | null;
-          matched_by: string | null;
-          adult_override: number | null;
-        }[]
-      ).map((r) => [r.series_id, r]),
-    );
     const out: { series_id: number; title: string; reasons: string[] }[] = [];
-    for (const s of library.allSeries()) {
-      if (s.adult) continue;
-      const row = rows.get(s.id);
-      if (row && row.adult_override !== null) continue; // an admin said "not 18+"
-      const reasons: string[] = [];
+    const checked = new Map<number, { matched_by: string | null; adult_override: number | null; genres: string[]; tags: string[]; hasData: boolean }>();
+    // Stream row by row so large series_meta.data blobs are never buffered all at once in memory.
+    const iter = db
+      .prepare('SELECT series_id, data, matched_by, adult_override FROM series_meta')
+      .iterate() as Iterable<{ series_id: number; data: string | null; matched_by: string | null; adult_override: number | null }>;
+    for (const r of iter) {
       let data: { genres?: string[]; tags?: { name: string; adult?: boolean }[] } | null = null;
       try {
-        data = row?.data ? JSON.parse(row.data) : null;
+        data = r.data ? JSON.parse(r.data) : null;
       } catch {
         data = null;
       }
-      if (!data) reasons.push(row?.matched_by === 'none' ? 'No match on AniList, MangaUpdates or MangaDex' : 'No details looked up yet');
-      const genres = (data?.genres ?? []).filter((g) => MATURE_GENRES.has(g.toLowerCase()));
-      if (genres.length) reasons.push(`Genres: ${genres.join(', ')}`);
-      const tags = (data?.tags ?? []).filter((t) => t.adult || MATURE_GENRES.has(t.name.toLowerCase())).map((t) => t.name);
-      if (tags.length) reasons.push(`Tags: ${tags.slice(0, 5).join(', ')}`);
+      checked.set(r.series_id, {
+        matched_by: r.matched_by,
+        adult_override: r.adult_override,
+        hasData: !!data,
+        genres: (data?.genres ?? []).filter((g) => MATURE_GENRES.has(g.toLowerCase())),
+        tags: (data?.tags ?? []).filter((t) => t.adult || MATURE_GENRES.has(t.name.toLowerCase())).map((t) => t.name).slice(0, 5),
+      });
+    }
+    for (const s of library.allSeries()) {
+      if (s.adult) continue;
+      const row = checked.get(s.id);
+      if (row && row.adult_override !== null) continue; // an admin said "not 18+"
+      const reasons: string[] = [];
+      if (!row?.hasData) reasons.push(row?.matched_by === 'none' ? 'No match on AniList, MangaUpdates or MangaDex' : 'No details looked up yet');
+      if (row?.genres.length) reasons.push(`Genres: ${row.genres.join(', ')}`);
+      if (row?.tags.length) reasons.push(`Tags: ${row.tags.join(', ')}`);
       if (reasons.length) out.push({ series_id: s.id, title: s.title, reasons });
     }
     return { series: out.sort((a, b) => a.title.localeCompare(b.title)), checked: library.allSeries().length };

@@ -216,6 +216,8 @@ function namesOf(b: CBook): string[] {
 
 const DAY_MS = 86_400_000;
 const UPCOMING_CACHE_MAX = 16;
+const COVER_CACHE_MAX_ENTRIES = 40;
+const COVER_CACHE_MAX_BYTES = 12 * 1024 * 1024;
 
 type UpcomingCache = { data: Upcoming[]; at: number; pending?: Promise<Upcoming[]> };
 
@@ -237,6 +239,7 @@ export class Chaptarr {
   private seen = new Map<number, boolean>();
   /** Covers of upcoming books passed on lately (a calendar asks for the same few again and again). */
   private covers = new Map<number, { data: Buffer | null; at: number }>();
+  private coversBytes = 0;
   private upcomingCache = new Map<string, UpcomingCache>();
 
   constructor(opts: { config: () => ChaptarrConfig; language?: () => string; books: Books; dataDir: string; fetchImpl?: typeof fetch }) {
@@ -260,6 +263,7 @@ export class Chaptarr {
   forget(): void {
     this.upcomingCache.clear();
     this.covers.clear();
+    this.coversBytes = 0;
   }
 
   private get<T>(path: string, timeoutMs = 20_000): Promise<T> {
@@ -388,15 +392,21 @@ export class Chaptarr {
     return this.seen.get(chaptarrId) ?? null;
   }
 
-  /** An upcoming book's cover, kept a while in memory. */
+  /** An upcoming book's cover, kept a while in memory (bounded by count and total bytes). */
   async upcomingCover(chaptarrId: number): Promise<Buffer | null> {
     const hit = this.covers.get(chaptarrId);
     if (hit && Date.now() - hit.at < (hit.data ? 6 * 3600_000 : 5 * 60_000)) return hit.data;
     const data = await this.coverBytes(chaptarrId);
+    if (hit?.data) this.coversBytes -= hit.data.length;
     this.covers.delete(chaptarrId);
     this.covers.set(chaptarrId, { data, at: Date.now() });
-    // at most 100 covers, a few megabytes
-    while (this.covers.size > 100) this.covers.delete(this.covers.keys().next().value as number);
+    if (data) this.coversBytes += data.length;
+    while (this.covers.size > COVER_CACHE_MAX_ENTRIES || (this.coversBytes > COVER_CACHE_MAX_BYTES && this.covers.size > 1)) {
+      const oldestKey = this.covers.keys().next().value as number;
+      const oldest = this.covers.get(oldestKey);
+      if (oldest?.data) this.coversBytes -= oldest.data.length;
+      this.covers.delete(oldestKey);
+    }
     return data;
   }
 
