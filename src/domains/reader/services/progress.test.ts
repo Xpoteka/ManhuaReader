@@ -2,31 +2,32 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import type { KeptPlace } from '../model/place';
+import { mutationsSettled } from '@/shared/api/cache';
 import type { Client } from '@/shared/api/client';
 import { resetConnection, setNetworkForTest } from '@/shared/lib/connection';
 import { PENDING_KEY, PENDING_OWNER_KEY, switchPendingOwner } from '@/shared/session/pendingProgress';
 
-import { LOCAL_CHECKPOINT_MS, ProgressSaver, type SyncMode, WIFI_HEARTBEAT_MS } from './progress';
+import { KEPT_SENT, LOCAL_SAVE_MS, MAX_WAIT_MS, ProgressSaver, SETTLE_MS } from './progress';
 
-function setup(fail: (id: number) => number | null | 'hang' = () => null, delay: number | null = 1000, mode: SyncMode = 'auto') {
-  const saved: [number, number, number | null, boolean | undefined][] = [];
+type Saved = [number, number, number | null, boolean | undefined];
+
+function setup(answer: (id: number, page: number) => number | null | Promise<unknown> = () => null, stored: Record<string, KeptPlace> = {}) {
+  const saved: Saved[] = [];
   const client = {
     saveProgress: vi.fn(async (id: number, page: number, pages: number | null, completed?: boolean) => {
-      const status = fail(id);
-      if (status === 'hang') return new Promise(() => {});
-      if (status !== null) throw Object.assign(new Error('x'), { status });
+      const a = answer(id, page);
+      if (typeof a === 'number') throw Object.assign(new Error('x'), { status: a });
+      await a;
       saved.push([id, page, pages, completed]);
-      return { page, pages, completed: !!completed, updated_at: null };
     }),
   } as unknown as Client;
-  let stored: Record<string, unknown> = {};
+  const disk = { now: stored };
   const storage = {
-    load: async () => stored as never,
-    save: async (p: Record<string, unknown>) => {
-      stored = p;
-    },
+    load: async () => structuredClone(disk.now),
+    save: async (p: Record<string, KeptPlace>) => void (disk.now = structuredClone(p)),
   };
-  return { saver: new ProgressSaver(client, delay, storage, mode), saved, client, stored: () => stored, put: (id: string, p: unknown) => (stored = { ...stored, [id]: p }) };
+  return { saver: new ProgressSaver(client, storage), saved, client, disk, storage };
 }
 
 beforeEach(() => {
@@ -35,146 +36,162 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-test('saves the latest page once after the explicit delay', async () => {
-  const { saver, saved } = setup();
+test('on Wi-Fi a place is on the device and on the server within half a second', async () => {
+  const { saver, saved, disk } = setup();
   saver.record(1, 0, 10);
-  saver.record(1, 1, 10);
   saver.record(1, 2, 10);
   expect(saved).toEqual([]);
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(Math.max(LOCAL_SAVE_MS, SETTLE_MS));
   expect(saved).toEqual([[1, 2, 10, undefined]]);
+  expect(disk.now['1']).toMatchObject({ page: 2, sent: true });
+  expect(Math.max(LOCAL_SAVE_MS, SETTLE_MS)).toBeLessThan(500);
 });
 
-test('on native Wi-Fi, persists locally after 2 s and coalesces network heartbeat to 60 s', async () => {
-  const { saver, saved, stored } = setup(undefined, null, 'wifi');
-  saver.record(1, 2, 10);
-  await vi.advanceTimersByTimeAsync(LOCAL_CHECKPOINT_MS);
-  expect(stored()).toHaveProperty('1');
-  expect(saved).toEqual([]);
-  await vi.advanceTimersByTimeAsync(WIFI_HEARTBEAT_MS - LOCAL_CHECKPOINT_MS - 1);
-  expect(saved).toEqual([]);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(saved).toEqual([[1, 2, 10, undefined]]);
+test('while the reader keeps moving, one save every few seconds', async () => {
+  const { saver, saved } = setup();
+  for (let i = 0; i < 60; i++) {
+    saver.record(1, i, 100);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(saved.length).toBeGreaterThanOrEqual(1);
+  expect(saved.length).toBeLessThanOrEqual(6_000 / MAX_WAIT_MS);
 });
 
-test('on cellular or offline chapters, never wakes the radio periodically; piggybacks on bursts or chapter finish', async () => {
-  setNetworkForTest({ cellular: true, online: true });
-  const { saver, saved, stored } = setup(undefined, null, 'auto');
+test('on mobile data the place stays on the device and rides along with a page download; a finished chapter goes at once', async () => {
+  setNetworkForTest({ cellular: true });
+  const { saver, saved, disk } = setup();
   saver.record(1, 2, 10);
+  await vi.advanceTimersByTimeAsync(LOCAL_SAVE_MS);
+  expect(disk.now['1']).toMatchObject({ page: 2 });
   await vi.advanceTimersByTimeAsync(120_000);
-  // Persisted safely on device, zero periodic cellular wakes
-  expect(stored()).toHaveProperty('1');
   expect(saved).toEqual([]);
-
-  // Piggyback onto an active network burst
   saver.flushIfPending();
-  await vi.advanceTimersByTimeAsync(10);
+  await vi.advanceTimersByTimeAsync(0);
   expect(saved).toEqual([[1, 2, 10, undefined]]);
-
-  // Completing a chapter flushes promptly even on cellular
   saver.record(1, 9, 10, true, 1);
-  await vi.advanceTimersByTimeAsync(300);
-  expect(saved).toEqual([
-    [1, 2, 10, undefined],
-    [1, 9, 10, true],
-  ]);
-
-  // Reading an offline chapter suppresses periodic sync even on Wi-Fi
-  setNetworkForTest({ cellular: false, online: true });
-  const off = setup(undefined, null, 'auto');
-  off.saver.setOffline(true);
-  off.saver.record(2, 3, 10);
-  await vi.advanceTimersByTimeAsync(120_000);
-  expect(off.saved).toEqual([]);
-  expect(off.stored()).toHaveProperty('2');
+  saver.record(2, 0, 7); // scrolling on does not put it off
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saved).toContainEqual([1, 9, 10, true]);
 });
 
-test('flushWithin stops waiting for a server that does not answer, and the save stays queued', async () => {
-  let hang = true;
-  const { saver, saved, stored } = setup(() => (hang ? 'hang' : null));
-  saver.record(4, 7, 9);
-  let done = false;
-  void saver.flushWithin(2000).then(() => (done = true));
-  await vi.advanceTimersByTimeAsync(1999);
-  expect(done).toBe(false);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(done).toBe(true);
-  expect(stored()).toHaveProperty('4');
-  // a later reader sends it
-  hang = false;
-  const later = new ProgressSaver(
-    { saveProgress: vi.fn(async (id: number, page: number) => void saved.push([id, page, 9, undefined])) } as unknown as Client,
-    1000,
-    { load: async () => stored() as never, save: async () => {} },
-  );
-  await later.flush();
-  expect(saved).toEqual([[4, 7, 9, undefined]]);
+test('a save the server does not answer does not hold up another chapter', async () => {
+  const { saver, saved } = setup((id) => (id === 1 ? new Promise(() => {}) : null));
+  saver.record(1, 5, 9);
+  void saver.flush();
+  saver.record(2, 8, 9, true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saved).toEqual([[2, 8, 9, true]]);
 });
 
-test('flushWithin returns as soon as the save is done', async () => {
-  const { saver, saved } = setup();
-  saver.record(1, 1, 2);
-  await saver.flushWithin(2000);
-  expect(saved).toEqual([[1, 1, 2, undefined]]);
+test('places of one chapter arrive in order: a newer one waits for the answer to the older', async () => {
+  let answer = () => {};
+  const { saver, saved, client } = setup((_, page) => (page === 1 ? new Promise<void>((r) => (answer = r)) : null));
+  saver.record(1, 1, 9);
+  void saver.flush();
+  saver.record(1, 2, 9);
+  void saver.flush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.saveProgress).toHaveBeenCalledTimes(1);
+  answer();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saved.map((s) => s[1])).toEqual([1, 2]);
 });
 
-test('what another saver stored meanwhile is kept', async () => {
-  let other: (() => void) | null = null;
-  const { saver, saved, stored, put } = setup(() => {
-    other?.();
-    return null;
-  });
-  other = () => put('9', { page: 1, pages: 2, at: 1 });
-  saver.record(1, 1, 2);
-  await saver.flush();
-  expect(saved).toEqual([[1, 1, 2, undefined]]);
-  expect(Object.keys(stored())).toEqual(['9']);
-});
-
-test('the place within the page goes along, rounded', async () => {
+test('screens wait for a save on its way from the moment flush is called', async () => {
   const { saver, client } = setup();
-  saver.record(1, 2, 10, undefined, 0.123456);
-  await saver.flush();
-  expect(client.saveProgress).toHaveBeenCalledWith(1, 2, 10, undefined, 0.1235);
+  saver.record(1, 1, 9);
+  expect(mutationsSettled(client)).toBeNull();
+  const done = saver.flush();
+  expect(mutationsSettled(client)).not.toBeNull();
+  await done;
+  expect(mutationsSettled(client)).toBeNull();
 });
 
-test('flush sends right away, several chapters', async () => {
-  const { saver, saved } = setup();
-  saver.record(1, 4, 5);
-  saver.record(2, 0, 7, true);
-  await saver.flush();
-  expect(saved).toEqual([
-    [1, 4, 5, undefined],
-    [2, 0, 7, true],
-  ]);
-});
-
-test('offline saves wait and go out with the next flush', async () => {
+test('what could not be sent stays on the device, for retry and for the next session', async () => {
   let offline = true;
-  const { saver, saved, stored } = setup(() => (offline ? 0 : null));
+  const { saver, saved, disk, client, storage } = setup(() => (offline ? 0 : null));
   saver.record(3, 6, 9);
   await saver.flush();
-  expect(saved).toEqual([]);
-  expect(stored()).toHaveProperty('3');
+  expect(disk.now['3'].sent).toBeUndefined();
   offline = false;
-  await saver.flush();
+  await new ProgressSaver(client, storage).flush();
   expect(saved).toEqual([[3, 6, 9, undefined]]);
-  expect(stored()).toEqual({});
+  saver.retry();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(disk.now['3'].sent).toBe(true);
 });
 
 test('chapters that are gone are dropped', async () => {
-  const { saver, stored } = setup(() => 404);
+  const { saver, disk } = setup(() => 404);
   saver.record(8, 1, 2);
   await saver.flush();
-  expect(stored()).toEqual({});
+  expect(disk.now).toEqual({});
 });
 
-test('a completed mark survives a later page change before the save', async () => {
-  const { saver, saved } = setup();
+test('the place in the page goes along, rounded, and a finished chapter stays finished', async () => {
+  const { saver, client } = setup();
   saver.record(1, 9, 10, true);
-  saver.record(1, 3, 10);
+  saver.record(1, 2, 10, undefined, 0.123456);
   await saver.flush();
-  expect(saved).toEqual([[1, 3, 10, true]]);
+  expect(client.saveProgress).toHaveBeenCalledWith(1, 2, 10, true, 0.1235, expect.anything());
+});
+
+test('the last place of a chapter is still known after the app was closed, sent or not', async () => {
+  const { saver, client, storage } = setup();
+  saver.record(5, 7, 20, undefined, 0.5);
+  await saver.flush();
+  expect(await new ProgressSaver(client, storage).place(5)).toMatchObject({ page: 7, offset: 0.5, sent: true });
+  expect(await saver.place(6)).toBeNull();
+});
+
+test('only the latest places the server has stay on the device; unsent ones all do', async () => {
+  const old = Object.fromEntries(Array.from({ length: KEPT_SENT + 20 }, (_, i) => [String(i + 1), { page: 1, pages: 2, at: i + 1, sent: true }]));
+  const { saver, disk } = setup(() => 0, { ...old, 999: { page: 1, pages: 2, at: 0 } });
+  saver.record(500, 1, 2);
+  await saver.flush();
+  expect(Object.values(disk.now).filter((p) => p.sent)).toHaveLength(KEPT_SENT);
+  expect(disk.now['1']).toBeUndefined();
+  expect(disk.now['999']).toBeDefined();
+});
+
+test('recent: places until a load that began after they were sent', async () => {
+  const { saver } = setup();
+  const told = vi.fn();
+  saver.subscribe(told);
+  const before = saver.stamp();
+  saver.record(1, 9, 10, true);
+  expect(told).toHaveBeenCalled(); // a finished chapter shows at once
+  expect(saver.recent().get(1)?.completed).toBe(true);
+  await saver.flush();
+  saver.confirm([1], before); // that answer was asked for before the save
+  expect(saver.recent().has(1)).toBe(true);
+  saver.confirm([1], saver.stamp());
+  expect(saver.recent().has(1)).toBe(false);
+});
+
+test('marked unread by hand: the place kept here goes, also from the device', async () => {
+  const { saver, disk } = setup();
+  saver.record(1, 9, 10, true);
+  await saver.flush();
+  saver.forget([1]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saver.recent().size).toBe(0);
+  expect(disk.now).toEqual({});
+});
+
+test("another account signed in meanwhile: the old account's saver leaves its storage alone", async () => {
+  vi.useRealTimers();
+  await AsyncStorage.clear();
+  await switchPendingOwner('nas|alice');
+  const alice = new ProgressSaver(setup(() => 0).client);
+  alice.record(1, 3, 9);
+  await alice.flush();
+  await switchPendingOwner('nas|bob');
+  alice.record(1, 4, 9);
+  await alice.flush();
+  expect(await AsyncStorage.getItem(PENDING_KEY)).toBeNull();
+  await switchPendingOwner('nas|alice');
+  expect(JSON.parse((await AsyncStorage.getItem(PENDING_KEY))!)['1'].page).toBe(3);
 });
 
 describe('switchPendingOwner', () => {

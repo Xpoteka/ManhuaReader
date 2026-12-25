@@ -263,6 +263,11 @@ describe('reading progress and my library', () => {
     assert.deepEqual([p.body.page, p.body.offset, p.body.completed], [1, 0.4568, false]);
     const ch = await r.call('GET', '/api/chapters/30', { token: reader });
     assert.deepEqual([ch.body.progress.page, ch.body.progress.offset], [1, 0.4568]);
+    // the place alone (1.43.2)
+    const alone = await r.call('GET', '/api/progress/30', { token: reader });
+    assert.deepEqual([alone.body.progress.page, alone.body.progress.offset], [1, 0.4568]);
+    assert.deepEqual((await r.call('GET', '/api/progress/31', { token: reader })).body, { progress: null });
+    assert.equal((await r.call('GET', '/api/progress/10', { token: reader })).status, 404); // 18+
     // the top of a long last page is not its end
     p = await r.call('PUT', '/api/progress/30', { token: reader, body: { page: 3, offset: 0.1 } });
     assert.equal(p.body.completed, false);

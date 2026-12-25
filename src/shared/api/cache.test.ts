@@ -42,6 +42,23 @@ describe('sameAs', () => {
 });
 
 describe('the shared cache', () => {
+  it('a load asked for before a change was answered is neither joined nor kept as fresh', async () => {
+    const c = client();
+    let answer = (_: string) => {};
+    const old = load(c, 'k', () => new Promise<string>((r) => (answer = r)));
+    invalidate(c); // a chapter was saved as read meanwhile
+    const next = load(c, 'k', async () => 'after');
+    expect(await next).toBe('after');
+    answer('before');
+    expect(await old).toBe('before');
+    expect(cached(c, 'k')?.data).toBe('after');
+    const late = load(c, 'other', () => new Promise<string>((r) => (answer = r)));
+    invalidate(c);
+    answer('before');
+    await late;
+    expect(isFresh(c, 'other', 60_000)).toBe(false);
+  });
+
   it('keeps by client and key, and an equal answer keeps the first objects', () => {
     const c = client();
     expect(cached(c, 'k')).toBeUndefined();

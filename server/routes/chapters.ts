@@ -411,6 +411,14 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     return HANDLED;
   });
 
+  // the place alone (1.43.2): a chapter saved on the device asks where it was left without waiting for the pages
+  router.get('/api/progress/:id', 'user', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    const series = library.seriesOfChapter(id);
+    if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
+    return { progress: progressJson(progressMap(db, ctx.user.id, [series.id]).get(id)) };
+  });
+
   router.put('/api/progress/:id', 'user', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const body = await readJson(ctx.req);

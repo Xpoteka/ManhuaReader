@@ -9,7 +9,7 @@
  */
 import type { Client } from './client';
 
-type Entry = { data: unknown; at: number; version: number; pending?: Promise<unknown> };
+type Entry = { data: unknown; at: number; version: number; pending?: Promise<unknown>; pendingSince?: number };
 
 /** Maximum total cached API keys per signed-in client. */
 export const MAX_CACHE_ENTRIES = 64;
@@ -130,13 +130,16 @@ export function cached<T>(client: Client | null, key: string): { data: T; at: nu
   return { data: e.data as T, at: e.at };
 }
 
-/** Keeps `data` for `key`, reusing whatever in it is the same as what was kept; returns what it kept. */
-export function keep<T>(client: Client, key: string, data: T): T {
+/**
+ * Keeps `data` for `key`, reusing whatever in it is the same as what was kept; returns what it kept.
+ * `asOf`: when it was asked for (a change answered since then makes it stale).
+ */
+export function keep<T>(client: Client, key: string, data: T, asOf?: number): T {
   const m = entries(client);
   const old = m.get(key);
   const next = old && old.at > 0 ? sameAs(old.data as T, data) : data;
-  const version = ++seq;
-  const entry: Entry = old?.pending ? { data: next, at: Date.now(), version, pending: old.pending } : { data: next, at: Date.now(), version };
+  const version = asOf ?? ++seq;
+  const entry: Entry = old?.pending ? { data: next, at: Date.now(), version, pending: old.pending, pendingSince: old.pendingSince } : { data: next, at: Date.now(), version };
   touch(m, key, entry);
   evict(m, key);
   return next;
@@ -144,17 +147,21 @@ export function keep<T>(client: Client, key: string, data: T): T {
 
 /**
  * Loads `key` once at a time: a screen that asks while the same list is on its way gets that answer.
+ * One asked for before a change was answered may not have the change in it, so it is not joined (1.43.2).
  * The answer is kept (see `keep`).
  */
 export function load<T>(client: Client, key: string, fetch: () => Promise<T>): Promise<T> {
   const m = entries(client);
   const e = m.get(key);
-  if (e?.pending) return e.pending as Promise<T>;
+  if (e?.pending && (e.pendingSince ?? 0) > (invalidatedAt.get(client) ?? 0)) return e.pending as Promise<T>;
+  const since = ++seq;
   const pending = fetch().then(
     (data) => {
       const cur = m.get(key);
-      if (cur?.pending === pending) delete cur.pending;
-      return keep(client, key, data);
+      // a newer load of the same key is on its way, or has answered already: its answer is the one to keep
+      if (cur && cur.pending !== pending && (cur.pending || cur.version > since)) return data;
+      if (cur) delete cur.pending;
+      return keep(client, key, data, since);
     },
     (err) => {
       const cur = m.get(key);
@@ -162,7 +169,7 @@ export function load<T>(client: Client, key: string, fetch: () => Promise<T>): P
       throw err;
     },
   );
-  touch(m, key, { data: e?.data, at: e?.at ?? 0, version: e?.version ?? 0, pending });
+  touch(m, key, { data: e?.data, at: e?.at ?? 0, version: e?.version ?? 0, pending, pendingSince: since });
   return pending;
 }
 

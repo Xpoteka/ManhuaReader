@@ -38,7 +38,7 @@ test('read a webtoon chapter to the end, go on to the next, progress syncs', asy
   await expect(page.getByTestId('read-next')).toContainText('Chapter 2');
 });
 
-/** Progress is saved five seconds after the last page turn while reading (progress.ts): polls wait longer. */
+/** Progress is saved a moment after the last movement (progress.ts; e2e/saving.spec.ts measures it): polls wait longer. */
 const SAVED = { timeout: 10_000 };
 
 test('vertical mode: the exact place is kept, the edges do not turn, and scrolling goes on into the next chapter', async ({ page, app }) => {

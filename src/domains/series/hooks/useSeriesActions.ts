@@ -8,6 +8,7 @@ import type { SeriesDetail } from '../model/types';
 import type { Client } from '@/shared/api/client';
 import type { ListStatus } from '@/domains/lists/model/types';
 import { myStatusLabel } from '@/domains/library/model/library';
+import { useForgetPlaces } from '@/domains/reader/hooks/usePlaces';
 import type { useShelf } from '@/domains/library/hooks/shelf';
 import { useSession } from '@/shared/session/session';
 import { t } from '@/shared/i18n/i18n';
@@ -28,6 +29,7 @@ export function useSeriesActions({
   say: (text: string) => void;
 }) {
   const { client, handleError } = useSession();
+  const forget = useForgetPlaces();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -35,6 +37,8 @@ export function useSeriesActions({
     setBusy(true);
     try {
       await client!.mark(body);
+      const all = data?.chapter_list ?? [];
+      forget(body.chapter_ids ?? all.filter((c) => body.up_to === undefined || c.number <= body.up_to).map((c) => c.id));
       await reload();
     } catch (e) {
       setNotice(handleError(e));

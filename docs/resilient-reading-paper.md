@@ -352,6 +352,8 @@ Content-Type: application/x-manhua-pack
 
 ### 7.3 Coalescing `ProgressSaver` (`B1` Fix)
 
+> **Changed in 1.43.2.** The place is on the device within 300 ms. On Wi-Fi and the web it goes to the server 300 ms after the last movement (every 3 s at least while moving) instead of every 60 s. A finished chapter, leaving the reader and going to the background send at once on every connection, also for chapters read from the device. The rule for mobile data below stands: mid-chapter places never wake the radio.
+
 To break the 5-second cellular radio-pinning pathology:
 1. **Immediate Local Persistence:** Write `(chapterId, page, offset, completed, updatedAt)` locally to fast device storage (SQLite / AsyncStorage) on every throttled scroll checkpoint (`~2 s`)—zero network traffic, zero risk of losing place on crash.
 2. **Coalesced Network Sync:** Flush pending progress to `PUT /api/progress/:id` **only** when:
