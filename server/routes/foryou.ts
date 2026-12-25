@@ -2,7 +2,7 @@
 import type { User } from '../auth.ts';
 import type { Books } from '../books.ts';
 import { type Db, nowIso, tx } from '../db.ts';
-import { forYou, type Item, MOODS, type Signal, type Touch, type Trait } from '../foryou.ts';
+import { forYou, type Item, MOODS, readerTaste, type Signal, type Touch, type Trait } from '../foryou.ts';
 import { HttpError, int, readJson, type Router } from '../http.ts';
 import { requestLanguage, sayIn } from '../i18n.ts';
 import type { Library } from '../library.ts';
@@ -18,6 +18,12 @@ export type ForYouDeps = {
   people: People;
   hides: (u: User) => boolean;
 };
+
+/** The reader's own day (`today=2026-12-11`), else the server's. */
+function readersDay(url: URL): string {
+  const raw = url.searchParams.get('today') ?? '';
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : new Date().toISOString().slice(0, 10);
+}
 
 export function forYouRoutes(router: Router, deps: ForYouDeps): void {
   const { db, library, books, metadata, people, hides } = deps;
@@ -141,10 +147,41 @@ export function forYouRoutes(router: Router, deps: ForYouDeps): void {
    */
   router.get('/api/for-you', 'user', (ctx) => {
     const limit = int(ctx.url.searchParams.get('limit'), 'limit', { min: 1, max: 1000, fallback: 20 });
-    const raw = ctx.url.searchParams.get('today') ?? '';
-    const today = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : new Date().toISOString().slice(0, 10);
+    const today = readersDay(ctx.url);
     const { touches, signals } = forYouTouches(ctx.user);
     return forYou({ items: forYouItems(ctx.user), touches, signals, moods: moodsFor(ctx.user), today, limit, say: sayIn(requestLanguage(ctx.req)) });
+  });
+
+  /**
+   * Your taste (1.44.0): what the picks above go by for this reader, and which of their series and books say so.
+   * Their own only (admins too), and nothing 18+ for those who hide it.
+   */
+  router.get('/api/taste', 'user', (ctx) => {
+    const visible = new Set(visibleSeries(ctx.user).map((s) => s.id));
+    const taste = readerTaste({
+      items: forYouItems(ctx.user),
+      touches: forYouTouches(ctx.user).touches,
+      moods: moodsFor(ctx.user),
+      today: readersDay(ctx.url),
+      say: sayIn(requestLanguage(ctx.req)),
+    });
+    const withCover = (t: (typeof taste.likes)[number]) => ({
+      ...t,
+      from: t.from.map((f) => {
+        const book = f.domain === 'book' ? books.byId(f.id) : null;
+        return { ...f, kind: book?.kind ?? null, cover: book ? book.cover : `/api/series/${f.id}/cover` };
+      }),
+    });
+    return {
+      ...taste,
+      likes: taste.likes.map(withCover),
+      against: taste.against.map(withCover),
+      // people behind series have a page and a picture; a book's author is only a name
+      people: taste.people.map(({ key, ...p }) => ({
+        ...p,
+        person: key.startsWith('p:') ? people.briefOf(Number(key.slice(2)), (id) => visible.has(id)) : null,
+      })),
+    };
   });
 
   /**

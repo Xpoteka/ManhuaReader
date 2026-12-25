@@ -36,7 +36,7 @@ The fonts are not copied twice: `tokens.css` points at `assets/fonts/` in the re
 | Type styles | `<Text variant>` in `src/shared/ui/atoms/text.tsx`, one variant per type style below |
 | Fonts | `assets/fonts/` (with `OFL.txt`), loaded in `src/app/_layout.tsx` before the splash screen hides |
 | Icons, logo, Symbols | `src/shared/ui/atoms/icons.json`, `mark-paths.ts`, `symbol-paths.ts`, drawn with react-native-svg |
-| Screentone | `src/shared/ui/atoms/tone.tsx`: `Tone` (the `mr-tone-1` to `mr-tone-3` patterns), `DotRow`, `ToneFade` (`mr-tonefade`) |
+| Screentone | `src/shared/ui/atoms/tone.tsx`: `Tone` (the `mr-tone-1` to `mr-tone-3` patterns), `DotRow`, `ToneFade` (`mr-tonefade`), `ToneRise` (dots rising from the foot of a panel, 1.44.0) |
 | App icons, splash | `assets/images/` (the same files as `assets/AppIcons`), `app.json` |
 | Browser tab icon, home screen icon, web manifest | `public/icon.svg` (the mark), `public/apple-touch-icon.png`, `public/icon-192.png`, `public/icon-512.png`, `public/manifest.webmanifest`, linked from `public/index.html` |
 | Components | `src/shared/ui/` (atoms, molecules, organisms) and `src/domains/*/components/` (pieces of screens) |

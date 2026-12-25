@@ -139,11 +139,12 @@ Design: [Settings](design/Settings.png), [SettingsWide](design/SettingsWide.png)
 
 Since 1.2.0 Settings is a menu of pages. On phones the menu fills the screen and a page opens over it with Back; tapping Settings in the tab bar again goes back to the menu. On wide screens the menu stays in a 340px column and the page shows beside it (Account first).
 
-The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then **You**: the account (avatar, name, role), **Reading**, **Appearance**, **Lists**, **On this device** (apps); then **Server**: **Admin** (admins), **About** and **Privacy** (1.35.0). Each row has an icon, a line saying what is set now, and a chevron. Each page holds the hairline Cards it had before:
+The menu: the **Show 18+ series** switch at the top (accounts allowed 18+), then **You**: the account (avatar, name, role), **Reading**, **Appearance**, **Language**, **Your taste** (1.44.0), **Lists**, **On this device** (apps); then **Server**: **Admin** (admins), **About** and **Privacy** (1.35.0). Each row has an icon, a line saying what is set now, and a chevron. Each page holds the hairline Cards it had before:
 
 - **Account**: who is signed in, Sign out, 18+ (Server default, Show, Hide) and changing the password.
 - **Reading**: how the reader starts for each kind (manga, manhwa, manhua, other comics: vertical, paged, or paged right to left; ebooks: pages or scroll), space between pages, page width on large screens, tapping the edges, keeping the screen on (apps), and resetting per-series modes and directions.
 - **Appearance**: System, Paper or Night.
+- **Your taste** (1.44.0, `src/domains/taste/`): what Discover goes by for this reader, as a comic page. Each genre is a panel as big as it counts, with screentone rising in the ones mostly from the last two weeks and the covers it comes from; a tap opens a Sheet with those series and books and how much each adds. Below: what counts against (dashed), the mood of the last 30 days as dots, the names they come back to (apart, because they count for so much that they would crowd out the genres), and where it all comes from. Nothing to set, and no totals: the app does not keep score.
 - **Lists**: the reader's AniList and MyAnimeList (or a line saying an admin sets them up first).
 - **On this device** (apps): saved chapters with **Manage**, and **Tidy up after reading**.
 - **About**: the ManhuaReader server and its version, clearing the image cache (apps), the app's version.
