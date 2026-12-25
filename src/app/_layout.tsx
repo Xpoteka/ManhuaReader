@@ -15,6 +15,7 @@ import { DeviceSheetProvider } from '@/domains/reader/components/DeviceSheet';
 import { LanguageCover } from '@/domains/shell/components/LanguageCover';
 import { ToastProvider } from '@/domains/shell/components/Toast';
 import { setPictureQuality, startConnection } from '@/shared/lib/connection';
+import { ProgressWatcher } from '@/domains/reader/hooks/usePlaces';
 import { DownloadsProvider, useDownloadsActions } from '@/domains/reader/hooks/downloads';
 import { KeepOnDeviceWatcher } from '@/domains/reader/services/keep';
 import { CommuteBufferWatcher } from '@/domains/reader/services/ringBuffer';
@@ -156,6 +157,7 @@ export default function RootLayout() {
                   <DownloadsProvider>
                     <DeviceSheetProvider>
                       <ToastProvider>
+                        <ProgressWatcher />
                         <KeepOnDeviceWatcher />
                         <SmartDownloadsWatcher />
                         <CommuteWatcherBridge />

@@ -26,6 +26,7 @@ import { Text } from '@/shared/ui/atoms/text';
 import { ToneFade } from '@/shared/ui/atoms/tone';
 import type { ChapterItem, SeriesDetail } from '@/domains/series/model/types';
 import { useDownloadsActions, useDownloadsStatus } from '@/domains/reader/hooks/downloads';
+import { loadSeries, useWithPlaces } from '@/domains/reader/hooks/usePlaces';
 import { MY_STATUSES } from '@/domains/library/model/library';
 import { volumeLabel } from '@/domains/series/model/metadata';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
@@ -64,7 +65,9 @@ export default function SeriesScreen() {
   const shelf = useShelf();
   const [toast, say] = useToast();
   const [ask, dialog] = useConfirm();
-  const { data, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => cl.series(seriesId));
+  const { data: loaded, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => loadSeries(cl, seriesId));
+  // a chapter just read shows as read at once, before the server has answered (1.43.2)
+  const data = useWithPlaces(loaded);
   const art = useCoverUri(seriesId, data?.poster, width < 768 ? 'l' : null);
   const [newestFirst, setNewestFirst] = useState(true);
   const [tab, setTab] = useState<Tab>('chapters');

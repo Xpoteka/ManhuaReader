@@ -13,7 +13,7 @@ import { ReaderHandle, VerticalReader } from '@/domains/reader/components/Vertic
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
 import { Button } from '@/shared/ui/molecules/button';
 import { Text } from '@/shared/ui/atoms/text';
-import type { ChapterDetail } from '@/domains/reader/model/types';
+import type { ChapterDetail, Progress } from '@/domains/reader/model/types';
 import type { SeriesDetail } from '@/domains/series/model/types';
 import { useDownloadsActions } from '@/domains/reader/hooks/downloads';
 import { createReadingPlace } from '@/domains/reader/hooks/readingPlace';
@@ -32,12 +32,14 @@ import {
   stripItems,
   toPageProgress,
 } from '@/domains/reader/model/layout';
+import { openingPlace } from '@/domains/reader/model/place';
 import { offlineChapter } from '@/domains/reader/services/offline';
 import { forgetOldPages } from '@/domains/reader/services/pictureCache';
-import { ProgressSaver } from '@/domains/reader/services/progress';
+import { progressSaver } from '@/domains/reader/services/progress';
 import { useReportReaderBars } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { subscribeReachability } from '@/shared/lib/connection';
+import { withTimeout } from '@/shared/lib/async';
 import { useSession } from '@/shared/session/session';
 import { readerColors } from '@/shared/lib/theme';
 import { t } from '@/shared/i18n/i18n';
@@ -81,8 +83,8 @@ const LET_GO_MS = 150;
 
 /** The height of an end card in the vertical strip (it is drawn at this size, so the strip knows it in advance). */
 const END_HEIGHT = 420;
-/** Closing or changing chapter waits this long at most for the progress to reach the server (ms); the rest is kept on the device. */
-const SAVE_WAIT_MS = 2_000;
+/** A chapter on this device waits this long at most for the server to say where it was left elsewhere (ms). */
+const PLACE_WAIT_MS = 500;
 
 function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapterId: number) => void }) {
   const { client, handleError } = useSession();
@@ -105,7 +107,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   const [nextState, setNextState] = useState<'idle' | 'loading' | 'failed'>('idle');
   const downloads = useDownloadsActions();
   const reader = useRef<ReaderHandle>(null);
-  const saver = useMemo(() => (client ? new ProgressSaver(client) : null), [client]);
+  const saver = useMemo(() => (client ? progressSaver(client) : null), [client]);
 
   const chapter = segs[curSeg]?.chapter ?? null;
   const { mode, direction } = chapter ? setupFor(chapter.series_id, chapter.series_type) : { mode: 'vertical' as const, direction: 'ltr' as const };
@@ -113,12 +115,6 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   const segEnds = useMemo(() => segEndsOf(items, segs.length), [items, segs.length]);
   const place = useRef<Place | null>(null);
   const done = useRef(new Set<number>());
-
-  // Tell ProgressSaver whether the active chapter is offline so it never wakes a sleeping cellular modem
-  const curOffline = Boolean(segs[curSeg]?.offline);
-  useEffect(() => {
-    saver?.setOffline(curOffline);
-  }, [saver, curOffline]);
 
   // Activity-reset screen wake lock (4-minute inactivity release, docs/resilient-reading-paper.md §3.5)
   const wakeRef = useRef<IdleWakeController | null>(null);
@@ -148,11 +144,34 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     [client],
   );
 
+  // read when a chapter opens, not followed: a setting changed while reading must not open the chapter again
+  const setupRef = useRef(setupFor);
+  useEffect(() => {
+    setupRef.current = setupFor;
+  }, [setupFor]);
+  const isOpen = useRef(false);
+  /** Opened from this device before the server said where it was left elsewhere: where that was, until the reader moves. */
+  const unsure = useRef<{ page: number; offset: number } | null>(null);
+
   const load = useCallback(async () => {
+    // a new client (a renewed sign-in) while reading: the chapter stays open where it is
+    if (isOpen.current) return;
     try {
+      // read before the server is asked, so a place on its way there is not taken for an old one
+      const kept = saver ? await saver.place(chapterId) : null;
       const seg = await fetchChapter(chapterId);
-      const at = startPlace(seg.chapter.progress, seg.chapter.pages.length);
-      const initialMode = setupFor(seg.chapter.series_id, seg.chapter.series_type).mode;
+      let server: Progress | null | undefined = seg.offline ? undefined : seg.chapter.progress;
+      if (seg.offline && client && (!kept || kept.sent)) {
+        server = await withTimeout(client.progress(chapterId), PLACE_WAIT_MS).then(
+          (r) => r.progress,
+          () => undefined,
+        );
+      }
+      if (server !== undefined) saver?.adopt(chapterId, server);
+      const at = startPlace(openingPlace(kept, server, seg.offline ? seg.chapter.progress : null), seg.chapter.pages.length);
+      isOpen.current = true;
+      unsure.current = seg.offline && server === undefined && (!kept || kept.sent) ? at : null;
+      const initialMode = setupRef.current(seg.chapter.series_id, seg.chapter.series_type).mode;
       const initialItems = stripItems([seg.chapter], { expandSlices: initialMode === 'vertical' });
       const mapped = fromPageProgress(initialItems, 0, at.page, at.offset);
       setSegs([seg]);
@@ -163,21 +182,33 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         // fresher neighbours from the server when it is reachable
         client
           ?.chapter(chapterId)
-          .then((remote) =>
+          .then((remote) => {
+            // the server answered late: go to its place, unless reading has begun
+            if (unsure.current) {
+              unsure.current = null;
+              saver?.adopt(chapterId, remote.progress);
+              const later = startPlace(remote.progress, seg.chapter.pages.length);
+              if (remote.progress && (later.page !== at.page || later.offset !== at.offset)) {
+                const now = stripItems([seg.chapter], { expandSlices: setupRef.current(seg.chapter.series_id, seg.chapter.series_type).mode === 'vertical' });
+                setStart(fromPageProgress(now, 0, later.page, later.offset));
+              }
+            }
             setSegs((s) =>
               s.map((x, i) =>
                 i === 0
                   ? { ...x, chapter: { ...x.chapter, series_type: remote.series_type ?? x.chapter.series_type, progress: remote.progress, prev: remote.prev, next: remote.next } }
                   : x,
               ),
-            ),
-          )
-          .catch(() => {});
+            );
+          })
+          .catch(() => {
+            unsure.current = null;
+          });
       }
     } catch (e) {
       setError(handleError(e));
     }
-  }, [chapterId, client, fetchChapter, handleError, readingPlace, setupFor]);
+  }, [chapterId, client, saver, fetchChapter, handleError, readingPlace]);
 
   useEffect(() => {
     // load() only sets state after awaiting the chapter (from storage or the server)
@@ -263,7 +294,13 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       const seg = segs[it.seg];
       const n = seg.chapter.pages.length;
       const mapped = toPageProgress(it, p.offset, n);
-      saver?.record(seg.chapter.id, mapped.page, n, undefined, mapped.offset);
+      const opened = unsure.current;
+      // not moved yet: the server may still know a later place, which this one must not replace
+      const still = opened && it.seg === 0 && mapped.page === opened.page && Math.abs(mapped.offset - opened.offset) < 0.01;
+      if (!still) {
+        unsure.current = null;
+        saver?.record(seg.chapter.id, mapped.page, n, undefined, mapped.offset);
+      }
       // every chapter whose last item was seen to its end is finished (O(1) lookup via precomputed segEnds)
       for (let i = 0; i < segs.length; i++) {
         const end = segEnds[i];
@@ -302,7 +339,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     return () => {
       sub.remove();
       if (Platform.OS === 'web') globalThis.removeEventListener?.('pagehide', onHide);
-      void saver.flush().finally(() => saver.dispose());
+      void saver.flush();
     };
   }, [saver]);
 
@@ -334,7 +371,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   const openChapter = useCallback(
     async (target: number) => {
-      await saver?.flushWithin(SAVE_WAIT_MS);
+      void saver?.flush();
       await letGo();
       router.replace(`/read/${target}`);
     },
@@ -342,7 +379,8 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   );
 
   const close = useCallback(async () => {
-    await saver?.flushWithin(SAVE_WAIT_MS);
+    // not waited for: the screens below already have the place (usePlaces.tsx), and load again once it is answered
+    void saver?.flush();
     await letGo();
     const ch = segs[curSeg]?.chapter ?? segs[0]?.chapter;
     if (router.canGoBack()) router.back();

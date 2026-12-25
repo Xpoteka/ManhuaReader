@@ -106,7 +106,7 @@ export const LONG_REQUEST_MS = 120_000;
 
 export type ClientOptions = { timeoutMs?: number; retryDelayMs?: number };
 
-type RequestInit_ = { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number };
+type RequestInit_ = { method?: string; body?: unknown; signal?: AbortSignal; timeoutMs?: number; keepalive?: boolean };
 
 /** Answers worth one more try: the server or a proxy in front of it was busy or restarting. */
 const RETRY_STATUS = new Set([502, 503, 504]);
@@ -210,6 +210,8 @@ export class Client {
             method: init.method ?? 'GET',
             headers: this.headers(init.body !== undefined),
             body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+            // web: the request outlives a page that is closing
+            ...(init.keepalive ? { keepalive: true } : {}),
             signal: clock.signal,
           });
         } catch (e) {
@@ -451,9 +453,22 @@ export class Client {
     return this.request(`/api/chapters/${id}`);
   }
 
+  /** Only the place in a chapter, which answers faster than the chapter (1.43.2; a 404 on older servers). */
+  progress(chapterId: number): Promise<{ progress: Progress | null }> {
+    return this.request(`/api/progress/${chapterId}`);
+  }
+
   /** With `offset`, the server finishes a chapter only when `completed` says so (a long last page is not read at its top). */
-  saveProgress(chapterId: number, page: number, pages?: number | null, completed?: boolean, offset?: number | null): Promise<Progress> {
+  saveProgress(
+    chapterId: number,
+    page: number,
+    pages?: number | null,
+    completed?: boolean,
+    offset?: number | null,
+    opts: { timeoutMs?: number; keepalive?: boolean } = {},
+  ): Promise<Progress> {
     return this.request(`/api/progress/${chapterId}`, {
+      ...opts,
       method: 'PUT',
       body: { page, pages: pages ?? null, completed: completed ?? null, ...(offset === undefined || offset === null ? {} : { offset }) },
     });
