@@ -149,7 +149,9 @@ export function revalidate(res: ServerResponse): void {
 const ASYNC_GZIP_FROM = 64 * 1024;
 /** The last few big answers gzipped, by their content: the library list is asked for often and changes rarely. */
 const gzipped = new Map<string, Buffer>();
+let gzippedBytes = 0;
 const GZIP_CACHE_ENTRIES = 8;
+const GZIP_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Whether an If-None-Match header names this ETag. */
 export function etagMatches(req: IncomingMessage | undefined, etag: string): boolean {
@@ -206,8 +208,16 @@ export function sendJson(res: ServerResponse, status: number, data: unknown, hea
   }
   gzip(text, { level: 6 }, (err, out) => {
     if (err) return finish(text, false);
+    const prev = gzipped.get(key);
+    if (prev) gzippedBytes -= prev.length;
+    gzipped.delete(key);
     gzipped.set(key, out);
-    while (gzipped.size > GZIP_CACHE_ENTRIES) gzipped.delete(gzipped.keys().next().value as string);
+    gzippedBytes += out.length;
+    while (gzipped.size > GZIP_CACHE_ENTRIES || (gzippedBytes > GZIP_CACHE_MAX_BYTES && gzipped.size > 1)) {
+      const oldestKey = gzipped.keys().next().value as string;
+      gzippedBytes -= gzipped.get(oldestKey)?.length ?? 0;
+      gzipped.delete(oldestKey);
+    }
     finish(out, true);
   });
 }

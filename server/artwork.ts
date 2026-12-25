@@ -27,6 +27,8 @@ const TYPE: Record<string, string> = { png: 'image/png', webp: 'image/webp', gif
 const QUIET_MS = 400;
 const GONE_MS = 24 * 3_600_000;
 const RETRY_MS = 2 * 60_000;
+const MAX_FOLDER_CACHE = 512;
+const MAX_FAILED_CACHE = 1_000;
 
 export function artVersion(url: string): string {
   return createHash('sha1').update(url).digest('hex').slice(0, 10);
@@ -93,7 +95,11 @@ export class ArtStore {
 
   private listing(folder: string): Map<string, string> {
     let m = this.folders.get(folder);
-    if (m) return m;
+    if (m) {
+      this.folders.delete(folder);
+      this.folders.set(folder, m);
+      return m;
+    }
     m = new Map();
     const dir = join(this.dir, folder);
     if (existsSync(dir)) {
@@ -102,9 +108,15 @@ export class ArtStore {
         if (dot > 0 && !f.endsWith('.part')) m.set(f.slice(0, dot), f);
       }
     }
-    // (a server with a thousand series keeps a few thousand small maps: nothing next to the pictures)
     this.folders.set(folder, m);
+    while (this.folders.size > MAX_FOLDER_CACHE) this.folders.delete(this.folders.keys().next().value!);
     return m;
+  }
+
+  private markFailed(url: string, until: number, status: number): void {
+    this.failed.delete(url);
+    this.failed.set(url, { until, status });
+    while (this.failed.size > MAX_FAILED_CACHE) this.failed.delete(this.failed.keys().next().value!);
   }
 
   /** The kept copy of the picture at `url`, or null when it was never fetched. */
@@ -159,11 +171,11 @@ export class ArtStore {
     try {
       res = await fetch(url, { headers: { Accept: 'image/avif,image/webp,image/*,*/*;q=0.8', 'User-Agent': 'ManhuaReader' }, signal: AbortSignal.timeout(30_000) });
     } catch {
-      this.failed.set(url, { until: Date.now() + RETRY_MS, status: 502 });
+      this.markFailed(url, Date.now() + RETRY_MS, 502);
       throw new HttpError(502, msg('Can\'t fetch that picture right now'));
     }
     if (!res.ok) {
-      this.failed.set(url, { until: Date.now() + (res.status === 404 || res.status === 410 ? GONE_MS : RETRY_MS), status: res.status });
+      this.markFailed(url, Date.now() + (res.status === 404 || res.status === 410 ? GONE_MS : RETRY_MS), res.status);
       throw new HttpError(res.status === 404 ? 404 : 502, msg('The picture is not available'));
     }
     const type = (res.headers.get('content-type') ?? 'image/jpeg').split(';')[0].trim().toLowerCase();

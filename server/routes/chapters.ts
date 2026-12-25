@@ -3,7 +3,7 @@
  * WebP/AVIF/JXL & slice crops), resumable binary Chapter Packs (`/pack`), chapter files, and progress.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { User } from '../auth.ts';
@@ -13,9 +13,9 @@ import { msg } from '../i18n.ts';
 import { imageType } from '../images.ts';
 import type { Library, PageInfo } from '../library.ts';
 import type { ListSync } from '../listsync.ts';
-import { buildPack, type PackItemInput } from '../pack.ts';
+import { buildPackHeader, PACK_ENTRY_BYTES, PACK_HEADER_BYTES, type PackEntry, WHOLE_PAGE_SLICE } from '../pack.ts';
 import { advanceStatus, brief, markRead, progressJson, progressMap, saveProgress } from '../reading.ts';
-import { AHEAD_PAGES, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Shrinker, type Want } from '../shrink.ts';
+import { AHEAD_PAGES, canAvif, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Rank, type Shrinker, type Want } from '../shrink.ts';
 import { type PageSlice, SLICE_MIN_HEIGHT } from '../slice.ts';
 import { sendBytes, sendFile, seriesAccess } from './shared.ts';
 
@@ -90,12 +90,17 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     }
   }
 
-  async function ensurePageLayout(chapterId: number, version: string, pageIndex: number): Promise<PageLayout | null> {
+  async function ensurePageLayout(chapterId: number, version: string, pageIndex: number, rank: Rank = 'now'): Promise<PageLayout | null> {
     const cached = loadLayouts(chapterId, version).get(pageIndex);
     if (cached) return cached;
     const name = library.pageName(chapterId, pageIndex);
     if (!name) return null;
-    const layout = await shrinker.analyze(`layout:${chapterId}:${version}:${pageIndex}`, imageType(name), () => library.page(chapterId, pageIndex)?.data ?? null);
+    const layout = await shrinker.analyze(
+      `layout:${chapterId}:${version}:${pageIndex}`,
+      imageType(name),
+      () => library.page(chapterId, pageIndex)?.data ?? null,
+      rank,
+    );
     if (layout) saveLayout(chapterId, version, pageIndex, layout);
     return layout;
   }
@@ -106,7 +111,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     void (async () => {
       for (const i of indices) {
         if (!shrinker.enabled) break;
-        await ensurePageLayout(chapterId, version, i);
+        await ensurePageLayout(chapterId, version, i, 'idle');
       }
     })();
   }
@@ -191,8 +196,9 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     const index = int(ctx.params.index, 'index', { min: 0 });
     const s = library.seriesOfChapter(id);
     if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
-    const v = library.chapterVersion(id);
-    if (!v) throw new HttpError(404, msg('Chapter not found'));
+    const meta = library.chapterPages(id);
+    if (!meta) throw new HttpError(404, msg('Chapter not found'));
+    const v = meta.version;
     const cache = 'private, max-age=2592000, immutable';
     const { w, lite, ultra, quality } = qualityFromParams(ctx.url);
     const sliceParam = ctx.url.searchParams.get('slice');
@@ -200,8 +206,9 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     const { explicit, acceptsAvif } = parseFmt(ctx);
 
     if (w > 0 || lite || ultra || sliceNum !== null || explicit !== null) {
-      const name = library.pageName(id, index);
-      if (!name) throw new HttpError(404, msg('No such page'));
+      const entry = meta.pages[index];
+      if (!entry?.[0]) throw new HttpError(404, msg('No such page'));
+      const [name, pageW, pageH] = entry;
       const mime = imageType(name);
       let crop: { y: number; h: number } | undefined;
       if (sliceNum !== null) {
@@ -214,14 +221,16 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       const baseKey = `page:${id}:${v}:${index}`;
       const source = (i: number) => () => library.page(id, i)?.data ?? null;
       const ahead = /prefetch/i.test(String(ctx.req.headers['purpose'] ?? ctx.req.headers['sec-purpose'] ?? ''));
+      const avifAllowed = acceptsAvif && canAvif(pageW, pageH, targetWidth, crop);
 
       // Dual-pipeline negotiation (docs/resilient-reading-paper.md §4.4):
       // - Explicit `?fmt=avif|jxl`: encode/wait directly for requested format.
       // - Implicit AVIF-capable client (`X-MR-Codecs: avif,webp`): serve cached AVIF immediately if already
-      //   pre-warmed on disk; otherwise serve fast WebP now (< 150 ms) and pre-warm AVIF in background!
+      //   pre-warmed on disk; otherwise serve fast WebP now (< 150 ms) and pre-warm AVIF in background
+      //   (within the WASM AVIF pixel budget so giant un-sliced strips never spike container RSS)!
       let want: Want = { width: targetWidth, quality, crop, format: explicit ?? 'webp' };
       const avifWant: Want = { width: targetWidth, quality, crop, format: 'avif' };
-      const cachedAvif = !explicit && acceptsAvif ? shrinker.find(baseKey, avifWant) : null;
+      const cachedAvif = !explicit && avifAllowed ? shrinker.find(baseKey, avifWant) : null;
       if (cachedAvif && cachedAvif !== 'original') {
         want = avifWant;
       }
@@ -236,18 +245,19 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       const got = cachedAvif && cachedAvif !== 'original' ? cachedAvif : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit);
 
       // Background pre-warm AVIF copy for AVIF-capable clients (never blocks live WebP!)
-      if (!explicit && acceptsAvif && !cachedAvif) {
+      if (!explicit && avifAllowed && !cachedAvif) {
         shrinker.ahead(baseKey, mime, avifWant, source(index));
       }
-      // Pre-warm next pages (WebP fast line, plus AVIF extended line when client supports it)
+      // Pre-warm next pages (WebP fast line, plus AVIF extended line for pages within the AVIF pixel budget)
       if (sliceNum === null) {
-        const count = library.pageCount(id);
+        const count = meta.pages.length;
         for (let i = index + 1; i < Math.min(count, index + 1 + AHEAD_PAGES); i++) {
-          const next = library.pageName(id, i);
-          if (!next) continue;
-          const nextType = imageType(next);
+          const next = meta.pages[i];
+          if (!next?.[0]) continue;
+          const [nextName, nextW, nextH] = next;
+          const nextType = imageType(nextName);
           shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
-          if (!explicit && acceptsAvif) {
+          if (!explicit && acceptsAvif && canAvif(nextW, nextH, targetWidth)) {
             shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: 'avif' }, source(i));
           }
         }
@@ -299,39 +309,59 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       let job = packJobs.get(packKey);
       if (!job) {
         job = (async () => {
-          const items: PackItemInput[] = [];
-          for (const p of c.page_list) {
-            const name = library.pageName(id, p.index);
-            if (!name) continue;
-            const origMime = imageType(name);
-            let data: Buffer | null = null;
-            let mime = origMime;
-            if (width > 0 && shrinker.enabled) {
-              // Use cached AVIF if ready, else fast WebP (or explicit format) so packs build promptly
-              const want: Want = { width, quality, format: explicit ?? 'webp' };
-              const avifWant: Want = { width, quality, format: 'avif' };
-              const cachedAvif = !explicit && acceptsAvif ? shrinker.find(`page:${id}:${c.version}:${p.index}`, avifWant) : null;
-              const got =
-                cachedAvif && cachedAvif !== 'original'
-                  ? cachedAvif
-                  : await shrinker.get(`page:${id}:${c.version}:${p.index}`, origMime, want, () => library.page(id, p.index)?.data ?? null, 'page', true);
-              if (got !== 'original') {
-                data = readFileSync(got.path);
-                mime = got.type;
-              }
-            }
-            if (!data) {
-              const raw = await library.pageAsync(id, p.index);
-              if (!raw) continue;
-              data = raw.data;
-              mime = imageType(raw.name);
-            }
-            items.push({ pageIndex: p.index, mime, data });
-          }
+          // Stream one page at a time directly to disk so building a 40-page chapter pack never buffers
+          // the entire chapter twice in RAM.
           mkdirSync(packDir, { recursive: true });
-          const buf = buildPack(items);
-          const tmp = `${packPath}.${process.pid}.tmp`;
-          writeFileSync(tmp, buf);
+          const tmp = `${packPath}.${process.pid}.${Date.now()}.tmp`;
+          const pagesMeta = library.chapterPages(id)?.pages ?? [];
+          const reserved = PACK_HEADER_BYTES + c.page_list.length * PACK_ENTRY_BYTES;
+          const entries: PackEntry[] = [];
+          const fd = openSync(tmp, 'w');
+          try {
+            let offset = reserved;
+            if (reserved > 0) writeSync(fd, Buffer.alloc(reserved), 0, reserved, 0);
+            for (const p of c.page_list) {
+              const name = pagesMeta[p.index]?.[0];
+              if (!name) continue;
+              const origMime = imageType(name);
+              let data: Buffer | null = null;
+              let mime = origMime;
+              if (width > 0 && shrinker.enabled) {
+                // Use cached AVIF if ready, else fast WebP (or explicit format) so packs build promptly
+                const want: Want = { width, quality, format: explicit ?? 'webp' };
+                const avifWant: Want = { width, quality, format: 'avif' };
+                const cachedAvif = !explicit && acceptsAvif ? shrinker.find(`page:${id}:${c.version}:${p.index}`, avifWant) : null;
+                const got =
+                  cachedAvif && cachedAvif !== 'original'
+                    ? cachedAvif
+                    : await shrinker.get(`page:${id}:${c.version}:${p.index}`, origMime, want, () => library.page(id, p.index)?.data ?? null, 'page', true);
+                if (got !== 'original') {
+                  data = readFileSync(got.path);
+                  mime = got.type;
+                }
+              }
+              if (!data) {
+                const raw = await library.pageAsync(id, p.index);
+                if (!raw) continue;
+                data = raw.data;
+                mime = imageType(raw.name);
+              }
+              writeSync(fd, data, 0, data.length, offset);
+              entries.push({ pageIndex: p.index, sliceIndex: WHOLE_PAGE_SLICE, mime, offset, length: data.length });
+              offset += data.length;
+            }
+            const header = buildPackHeader(entries, offset);
+            writeSync(fd, header, 0, header.length, 0);
+          } catch (e) {
+            closeSync(fd);
+            try {
+              unlinkSync(tmp);
+            } catch {
+              // ignore cleanup errors
+            }
+            throw e;
+          }
+          closeSync(fd);
           renameSync(tmp, packPath);
           return packPath;
         })().finally(() => packJobs.delete(packKey));

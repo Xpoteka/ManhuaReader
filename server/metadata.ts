@@ -82,6 +82,51 @@ type Relation = {
   adult: boolean;
 };
 type Tag = { name: string; rank: number | null; category: string | null; spoiler: boolean; description: string | null; adult: boolean };
+export type MetaTagSummary = { name: string; adult: boolean; spoiler: boolean; rank: number | null };
+
+/** Compact per-series metadata kept in memory for library lists, search, and For You (full MetaData loads lazily). */
+export type MetaSummary = {
+  v?: number;
+  title: string | null;
+  alt_titles: string[];
+  genres: string[];
+  status: string | null;
+  type: string | null;
+  year: string | null;
+  latest_chapter: number | null;
+  poster_url: string | null;
+  start_date: string | null;
+  popularity: number | null;
+  adult: boolean;
+  tags: MetaTagSummary[];
+};
+
+function summarizeMeta(d: MetaData): MetaSummary {
+  return {
+    v: d.v,
+    title: d.title ?? null,
+    alt_titles: d.alt_titles ?? [],
+    genres: d.genres ?? [],
+    status: d.status ?? null,
+    type: d.type ?? null,
+    year: d.year ?? null,
+    latest_chapter: d.latest_chapter ?? null,
+    poster_url: d.poster_url ?? null,
+    start_date: d.start_date ?? null,
+    popularity: d.popularity ?? null,
+    adult: !!d.adult,
+    tags: (d.tags ?? []).map((t) => ({ name: t.name, adult: !!t.adult, spoiler: !!t.spoiler, rank: t.rank ?? null })),
+  };
+}
+
+function parseSummary(raw: string | null): MetaSummary | null {
+  if (!raw) return null;
+  try {
+    return summarizeMeta(JSON.parse(raw) as MetaData);
+  } catch {
+    return null;
+  }
+}
 
 /** MangaDex's descriptions in the app's other languages, keyed like the app's languages ('pt-br' becomes 'pt'). */
 export function otherDescriptions(byLang: unknown): Record<string, string> | undefined {
@@ -156,11 +201,15 @@ type MetaRow = {
   matched_by: string | null;
   manual: number;
   adult_override: number | null;
-  data: string | null;
-  candidates: string | null;
   fetched_at: string | null;
   error: string | null;
+  summary: MetaSummary | null;
 };
+
+type MetaDbRow = Omit<MetaRow, 'summary'> & { data: string | null };
+
+/** Full parsed MetaData kept in memory for recently opened series pages (LRU). */
+const PARSED_MAX = 64;
 
 type Ids = SeriesIds['ids'];
 
@@ -401,19 +450,45 @@ export class Metadata implements MetaSource {
   }
 
   /** Reads the stored rows again: only that of `seriesId`, unless a scan may have moved or removed others since. */
-  private reload(seriesId?: number): void {
+  private reload(seriesId?: number, freshData?: MetaData): void {
+    const toLite = (r: MetaDbRow, preParsed?: MetaData): MetaRow => ({
+      series_id: r.series_id,
+      anilist_id: r.anilist_id,
+      mal_id: r.mal_id,
+      mangadex_id: r.mangadex_id,
+      mangaupdates_id: r.mangaupdates_id,
+      matched_by: r.matched_by,
+      manual: r.manual,
+      adult_override: r.adult_override,
+      fetched_at: r.fetched_at,
+      error: r.error,
+      summary: preParsed ? summarizeMeta(preParsed) : parseSummary(r.data),
+    });
+    const cols = 'series_id, anilist_id, mal_id, mangadex_id, mangaupdates_id, matched_by, manual, adult_override, data, fetched_at, error';
     const scanned = this.library.version();
     if (seriesId === undefined || scanned !== this.scanned) {
-      this.rows = new Map((this.db.prepare('SELECT * FROM series_meta').all() as MetaRow[]).map((r) => [r.series_id, r]));
+      const next = new Map<number, MetaRow>();
+      // Iterate row by row so large JSON data/candidates strings are never held in memory for the whole library.
+      for (const r of this.db.prepare(`SELECT ${cols} FROM series_meta`).iterate() as Iterable<MetaDbRow>) {
+        next.set(r.series_id, toLite(r));
+      }
+      this.rows = next;
       this.parsed.clear();
       this.scanned = scanned;
     } else {
-      const row = this.db.prepare('SELECT * FROM series_meta WHERE series_id = ?').get(seriesId) as MetaRow | undefined;
-      if (row) this.rows.set(seriesId, row);
+      const row = this.db.prepare(`SELECT ${cols} FROM series_meta WHERE series_id = ?`).get(seriesId) as MetaDbRow | undefined;
+      if (row) this.rows.set(seriesId, toLite(row, freshData));
       else this.rows.delete(seriesId);
-      this.parsed.delete(seriesId);
+      if (freshData) this.remember(seriesId, freshData);
+      else this.parsed.delete(seriesId);
     }
     this.gen++;
+  }
+
+  private remember(seriesId: number, d: MetaData | null): void {
+    this.parsed.delete(seriesId);
+    this.parsed.set(seriesId, d);
+    while (this.parsed.size > PARSED_MAX) this.parsed.delete(this.parsed.keys().next().value!);
   }
 
   version(): number {
@@ -424,24 +499,38 @@ export class Metadata implements MetaSource {
     return this.rows.get(seriesId) ?? null;
   }
 
+  /** Lightweight summary kept in memory for list views, tags, search, and For You (zero SQLite/JSON overhead). */
+  summary(seriesId: number): MetaSummary | null {
+    return this.rows.get(seriesId)?.summary ?? null;
+  }
+
+  hasData(seriesId: number): boolean {
+    return !!this.rows.get(seriesId)?.summary;
+  }
+
+  /** Full parsed MetaData for a series page, loaded lazily from SQLite and held in a bounded LRU cache. */
   data(seriesId: number): MetaData | null {
-    if (!this.parsed.has(seriesId)) {
-      const raw = this.rows.get(seriesId)?.data;
-      let d: MetaData | null = null;
-      try {
-        d = raw ? (JSON.parse(raw) as MetaData) : null;
-      } catch {
-        d = null;
-      }
-      this.parsed.set(seriesId, d);
+    if (this.parsed.has(seriesId)) {
+      const d = this.parsed.get(seriesId) ?? null;
+      this.remember(seriesId, d);
+      return d;
     }
-    return this.parsed.get(seriesId) ?? null;
+    if (!this.rows.get(seriesId)?.summary) return null;
+    const raw = (this.db.prepare('SELECT data FROM series_meta WHERE series_id = ?').get(seriesId) as { data: string | null } | undefined)?.data;
+    let d: MetaData | null = null;
+    try {
+      d = raw ? (JSON.parse(raw) as MetaData) : null;
+    } catch {
+      d = null;
+    }
+    this.remember(seriesId, d);
+    return d;
   }
 
   facts(seriesId: number): MetaFacts | null {
     const r = this.rows.get(seriesId);
     if (!r) return null;
-    const d = this.data(seriesId);
+    const d = r.summary;
     return {
       ids: { anilist: r.anilist_id, mal: r.mal_id, mangadex: r.mangadex_id, mangaupdates: r.mangaupdates_id },
       adult: d ? d.adult : null,
@@ -703,7 +792,7 @@ export class Metadata implements MetaSource {
         nowIso(),
         errors.join('; ').slice(0, 1000) || null,
       );
-    this.reload(seriesId);
+    this.reload(seriesId, data);
     this.onStored?.(seriesId);
     if (this.background) this.keepPictures(seriesId, false);
   }
@@ -826,8 +915,10 @@ export class Metadata implements MetaSource {
   /** Series without a sure match, with what was found for them. */
   unmatched(): { series_id: number; title: string; candidates: Candidate[]; error: string | null }[] {
     const out = [];
-    for (const r of this.rows.values()) {
-      if (r.matched_by !== 'none' || r.manual) continue;
+    const rows = this.db
+      .prepare("SELECT series_id, candidates, error FROM series_meta WHERE matched_by = 'none' AND manual = 0")
+      .all() as { series_id: number; candidates: string | null; error: string | null }[];
+    for (const r of rows) {
       const s = this.library.seriesById(r.series_id);
       if (!s) continue;
       let candidates: Candidate[] = [];
@@ -877,7 +968,7 @@ export class Metadata implements MetaSource {
       const wait = r.error ? RETRY_HOURS * 3_600_000 : DETAILS_DAYS * 86_400_000;
       if (now - at > wait) out.push({ id: s.id, at });
       // fetched by an older ManhuaReader: again, once, after the new series (1.8.0 keeps people's ids)
-      else if (r.data && !r.error && stale(this.data(s.id)?.v ?? 1, !!r.mangadex_id)) out.push({ id: s.id, at: 1 });
+      else if (r.summary && !r.error && stale(r.summary.v ?? 1, !!r.mangadex_id)) out.push({ id: s.id, at: 1 });
     }
     return out.sort((a, b) => a.at - b.at).map((x) => x.id);
   }

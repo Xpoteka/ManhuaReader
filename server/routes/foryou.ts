@@ -34,7 +34,7 @@ export function forYouRoutes(router: Router, deps: ForYouDeps): void {
     const out: Item[] = [];
     for (const s of visibleSeries(u)) {
       if (!s.chapter_list.length) continue;
-      const d = metadata.data(s.id);
+      const d = metadata.summary(s.id);
       const traits: Trait[] = [];
       for (const g of new Set(s.genres.map((g) => g.trim()).filter(Boolean))) traits.push({ key: `g:${g.toLowerCase()}`, label: g, w: 1, kind: 'genre' });
       for (const t of d?.tags ?? []) {

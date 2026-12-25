@@ -385,8 +385,8 @@ const LIBRARY_MIGRATION = 6;
 export function openDb(path: string, upTo = MIGRATIONS.length): Db {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA cache_size = -8000;');
+  if (path !== ':memory:') db.exec('PRAGMA journal_mode = WAL; PRAGMA journal_size_limit = 16777216;');
   const version = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
   if (path !== ':memory:' && version > 0 && version < LIBRARY_MIGRATION && upTo >= LIBRARY_MIGRATION && !existsSync(`${path}.pre-1.0`)) {
     // 1.0.0 changes where series come from: keep the database as it was, to go back to 0.9.x.

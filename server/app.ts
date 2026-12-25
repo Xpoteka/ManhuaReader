@@ -184,7 +184,7 @@ export function createApp(opts: AppOptions) {
       // new series get their credits; changed ones without metadata read their ComicInfo.xml again
       people.invalidate();
       people.backfill();
-      people.index(ids.filter((id) => !metadata.data(id)));
+      people.index(ids.filter((id) => !metadata.hasData(id)));
       if (opts.scanEveryMs) void scraper.warmCalendar(Date.now(), true);
     },
   });

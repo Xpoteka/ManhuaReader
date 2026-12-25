@@ -43,4 +43,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- "http://127.0.0.1:${PORT:-8080}/healthz" || exit 1
 # a stop lets requests under way finish for up to 10 seconds (server/main.ts); docker stop waits 10 by default
 STOPSIGNAL SIGTERM
-CMD ["node", "--disable-warning=ExperimentalWarning", "server/main.ts"]
+# Bound V8's old-space heap so GC collects promptly on high-RAM NAS hosts instead of drifting toward gigabytes.
+CMD ["node", "--disable-warning=ExperimentalWarning", "--max-old-space-size=160", "server/main.ts"]

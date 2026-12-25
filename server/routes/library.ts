@@ -45,7 +45,7 @@ export function libraryRoutes(router: Router, deps: LibraryDeps): void {
 
   /** A series' tag names (1.8.0, for the Library's tag filter); 18+ tags not for those who hide 18+. */
   function tagNames(seriesId: number, hide: boolean): string[] {
-    return (metadata.data(seriesId)?.tags ?? []).filter((t) => !(hide && t.adult)).map((t) => t.name);
+    return (metadata.summary(seriesId)?.tags ?? []).filter((t) => !(hide && t.adult)).map((t) => t.name);
   }
 
   /**
@@ -140,7 +140,7 @@ export function libraryRoutes(router: Router, deps: LibraryDeps): void {
     const works: Record<string, unknown>[] = ids.map((sid) => {
       const s = library.seriesById(sid)!;
       const m = metadata.row(sid);
-      const md = metadata.data(sid);
+      const md = metadata.summary(sid);
       if (m?.anilist_id) onServer.set(`al:${m.anilist_id}`, sid);
       if (m?.mangaupdates_id) onServer.set(`mu:${m.mangaupdates_id}`, sid);
       onServer.set(`t:${nameKey(s.title)}`, sid);
