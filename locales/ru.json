@@ -1279,6 +1279,7 @@
   "Omegaverse": "Омегаверс",
   "On": "Вкл.",
   "On {listWords}": "На {listWords}",
+  "On {sites} it is marked Dropped, or taken off your list if you never read any of it.": "На {sites} будет отмечено как «Брошено» или убрано из вашего списка, если вы ничего не читали.",
   "On a break": "На перерыве",
   "On AniList, Settings, Developer, create a client. Its redirect URL must be exactly the one shown here. Paste its ID and secret. If you open this server only at home, the address here still works: the site only sends your browser to it.": "На AniList в Settings, Developer создайте клиент. Его адрес перенаправления должен точно совпадать с показанным здесь. Вставьте его ID и секрет. Если вы открываете этот сервер только дома, адрес здесь всё равно работает: сайт лишь отправляет туда ваш браузер.",
   "On hiatus": "Перерыв",

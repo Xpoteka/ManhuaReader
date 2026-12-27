@@ -54,6 +54,7 @@ import {
 import { useMe } from '@/shared/session/me';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
+import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { type LibraryParams, useLibrarySearch, useLibrarySearchBar } from '@/domains/library/hooks/useLibrarySearch';
@@ -141,7 +142,7 @@ export default function Library() {
 
   async function toggleSeries(s: SeriesCard) {
     const want = !s.in_library;
-    if (!want && !(await ask(removalQuestion(s.title, 'series')))) return;
+    if (!want && !(await askSeriesRemoval(client, ask, s))) return;
     setData((cur) => (cur ? withInLibrary(cur, s.id, want) : cur));
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) setData((cur) => (cur ? withInLibrary(cur, s.id, !want) : cur));

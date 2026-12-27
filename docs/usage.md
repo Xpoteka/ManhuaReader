@@ -29,7 +29,7 @@ Library holds both your shelf and everything on the server. **My library** / **E
 
 **Search** (the round button beside the bar in the apps, the Search row in the sidebar on the website, or the lens at the top right in a narrow window) searches this list. On a phone the search field takes the bar's place at the bottom until you close it with the round cross; on a computer it is at the top of the Library. It looks for every word you type in the titles (and a book's authors, narrators and series), forgiving a typo or two in longer words, and for series by their other titles, people and tags. It works together with **Filter** and **Sort**: it only looks through what they leave, in the order you chose. When you search My library and the rest of the server has more, the Library says how many and shows them with one press.
 
-A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf asks first, and keeps its chapters on the server and your reading progress.
+A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf asks first, and keeps its chapters on the server and your reading progress. When it also changes your linked AniList or MyAnimeList, the question says so.
 
 In the iOS and Android apps, on a phone or a tablet, Home, Library, Updates and Settings are in the bar floating at the bottom. On the website they are in the sidebar (the button beside the name folds it to icons); in a narrow window, or a phone's browser, the sidebar hides behind the menu button (☰) at the top left. Pull down from the top of a page to load it again (apps and phone browsers).
 

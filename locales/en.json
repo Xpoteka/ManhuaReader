@@ -1175,6 +1175,7 @@
   "Omegaverse": "Omegaverse",
   "On": "On",
   "On {listWords}": "On {listWords}",
+  "On {sites} it is marked Dropped, or taken off your list if you never read any of it.": "On {sites} it is marked Dropped, or taken off your list if you never read any of it.",
   "On a break": "On a break",
   "On AniList, Settings, Developer, create a client. Its redirect URL must be exactly the one shown here. Paste its ID and secret. If you open this server only at home, the address here still works: the site only sends your browser to it.": "On AniList, Settings, Developer, create a client. Its redirect URL must be exactly the one shown here. Paste its ID and secret. If you open this server only at home, the address here still works: the site only sends your browser to it.",
   "On hiatus": "On hiatus",

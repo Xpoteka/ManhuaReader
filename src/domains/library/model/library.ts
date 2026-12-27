@@ -1,5 +1,5 @@
 import type { BookCard } from '@/domains/books/model/types';
-import type { ListStatus } from '@/domains/lists/model/types';
+import type { ListLink, ListStatus } from '@/domains/lists/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
 import type { IconName } from '@/shared/ui/atoms/icon';
 
@@ -374,13 +374,28 @@ export function withInLibrary<T extends { id: number; in_library?: boolean }>(li
   return list.map((s) => (s.id === id ? { ...s, in_library: inLibrary } : s));
 }
 
-/** What to ask before taking something off the shelf (1.45.0): one slip of the finger did it before. Only a series has a status to lose. */
-export const removalQuestion = (title: string, what: 'series' | 'book') => ({
+/**
+ * The linked sites where taking this series off the shelf changes its entry too (the server's takeOff, listsync.ts):
+ * not where My library isn't added to the list, where 18+ (or the rest) is left out, or once it is completed or dropped.
+ */
+export function sitesTouched(links: ListLink[], s: Pick<SeriesCard, 'adult' | 'my_status'>): string[] {
+  if (s.my_status === 'completed' || s.my_status === 'dropped') return [];
+  const syncs = (l: ListLink) => (s.adult ? l.content !== 'safe' && l.sync_adult !== false : l.content !== 'adult');
+  return [...new Set(links.filter((l) => l.linked && l.add_to_list && syncs(l)).map((l) => l.name))];
+}
+
+/**
+ * What to ask before taking something off the shelf (1.45.0): one slip of the finger did it before. Only a series
+ * has a status to lose, and an entry on the reader's linked lists (`sites`).
+ */
+export const removalQuestion = (title: string, what: 'series' | 'book', sites: string[] = []) => ({
   title: t('Remove from my library?'),
-  text:
+  text: [
     what === 'series'
       ? t('{title} leaves your library. Your place is kept, the status you gave it is not.', { title })
       : t('{title} leaves your library. Your place is kept.', { title }),
+    ...(sites.length ? [t('On {sites} it is marked Dropped, or taken off your list if you never read any of it.', { sites: sites.join(', ') })] : []),
+  ].join(' '),
   ok: t('Remove'),
   destructive: true,
 });

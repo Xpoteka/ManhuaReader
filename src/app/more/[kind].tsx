@@ -28,6 +28,7 @@ import { MORE_KINDS, type MoreKind } from '@/domains/library/model/links';
 import { useMe } from '@/shared/session/me';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { useSession } from '@/shared/session/session';
+import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { useApi } from '@/shared/api/useApi';
@@ -108,7 +109,7 @@ export default function More() {
 
   async function toggleSeries(s: SeriesCard) {
     const want = !s.in_library;
-    if (!want && !(await ask(removalQuestion(s.title, 'series')))) return;
+    if (!want && !(await askSeriesRemoval(client, ask, s))) return;
     const set = (v: boolean) => series.setData((cur) => (cur ? withInLibrary(cur, s.id, v) : cur));
     set(want);
     const result = await shelf.setInLibrary(s.id, want);
