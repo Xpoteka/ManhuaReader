@@ -7,7 +7,7 @@ import { type Dispatch, type SetStateAction, useState } from 'react';
 import type { SeriesDetail } from '../model/types';
 import type { Client } from '@/shared/api/client';
 import type { ListStatus } from '@/domains/lists/model/types';
-import { myStatusLabel } from '@/domains/library/model/library';
+import { myStatusLabel, removalQuestion } from '@/domains/library/model/library';
 import { useForgetPlaces } from '@/domains/reader/hooks/usePlaces';
 import type { useShelf } from '@/domains/library/hooks/shelf';
 import { useSession } from '@/shared/session/session';
@@ -21,12 +21,15 @@ export function useSeriesActions({
   reload,
   shelf,
   say,
+  ask,
 }: {
   data: SeriesDetail | null;
   setData: Dispatch<SetStateAction<SeriesDetail | null>>;
   reload: () => Promise<unknown>;
   shelf: ReturnType<typeof useShelf>;
   say: (text: string) => void;
+  /** The page's confirm dialog: taking a series off the shelf asks first (1.45.0). */
+  ask: (question: ReturnType<typeof removalQuestion>) => Promise<boolean>;
 }) {
   const { client, handleError } = useSession();
   const forget = useForgetPlaces();
@@ -50,6 +53,7 @@ export function useSeriesActions({
   async function toggleLibrary() {
     const s = data!;
     const want = !s.in_library;
+    if (!want && !(await ask(removalQuestion(s.title, 'series')))) return;
     const was = s.my_status ?? null;
     // the server says the same: Reading once a chapter is read, else Plan to read (Completed shows after reload)
     setData((cur) => (cur ? { ...cur, in_library: want, my_status: want ? (cur.read > 0 ? 'reading' : 'planning') : null } : cur));

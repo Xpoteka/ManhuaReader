@@ -5,8 +5,7 @@
  */
 import { useMemo } from 'react';
 
-import { applyView, type LibraryCard, type LibraryView, mixCards } from '../model/library';
-import type { Scope } from './useLibrarySearch';
+import { applyView, isStarted, type LibraryCard, type LibraryScope, type LibraryView, mixCards, viewFor } from '../model/library';
 import type { BookCard } from '@/domains/books/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
 import type { DownloadsIndexValue } from '@/domains/reader/hooks/downloads';
@@ -66,17 +65,19 @@ export function useLibraryCards({
 
   const all = useMemo<LibraryCard[]>(() => (offline ? offlineCards : mixCards(data ?? [], books.data ?? [])), [offline, offlineCards, data, books.data]);
   const shelfCount = useMemo(() => all.filter((s) => s.in_library).length, [all]);
-  const scope: Scope = offline ? 'mine' : (view.scope ?? (shelfCount > 0 ? 'mine' : 'server'));
+  const startedCount = useMemo(() => all.filter(isStarted).length, [all]);
+  const scope: LibraryScope = offline ? 'mine' : (view.scope ?? (shelfCount > 0 ? 'mine' : 'server'));
   const onDevice = !!view.filters.onDevice || offline;
   // what the filters choose from: this library, on this device when asked
   const pool = useMemo(() => {
     let list = all;
     if (scope === 'mine' && !offline) list = list.filter((s) => s.in_library);
+    if (scope === 'started') list = list.filter(isStarted);
     if (onDevice) list = list.filter((s) => !s.book && savedBySeries.has(s.id));
     return list;
   }, [all, scope, onDevice, offline, savedBySeries]);
-  // offline the cards have no dates and no reading state to sort by: A to Z
-  const shownView = useMemo(() => (offline ? { ...view, sort: 'title' as const, reverse: false } : view), [view, offline]);
+  // offline the cards have no dates and no reading state to sort by (A to Z), and don't say what is 18+
+  const shownView = useMemo(() => (offline ? { ...viewFor(view, false), sort: 'title' as const, reverse: false } : view), [view, offline]);
   // the search, the filters and the sort, all three at once
   const shown = useMemo(() => applyView(pool, shownView, query, undefined, found), [pool, shownView, query, found]);
   // a search in My library: how many more the same search and filters find in the rest of the server
@@ -86,5 +87,5 @@ export function useLibraryCards({
     return applyView(rest, shownView, query, undefined, found).length;
   }, [all, scope, offline, onDevice, savedBySeries, shownView, query, found]);
 
-  return { series, books, hasBooks, savedBySeries, offline, all, shelfCount, scope, onDevice, pool, shown, outside };
+  return { series, books, hasBooks, savedBySeries, offline, all, shelfCount, startedCount, scope, onDevice, pool, shown, shownView, outside };
 }

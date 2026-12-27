@@ -81,7 +81,7 @@ export default function SeriesScreen() {
   } | null>(null);
   const [matching, setMatching] = useState(false);
   const kept = !!prefs.keep[String(seriesId)];
-  const { busy, notice, mark, toggleLibrary, setStatus } = useSeriesActions({ data, setData, reload, shelf, say });
+  const { busy, notice, mark, toggleLibrary, setStatus } = useSeriesActions({ data, setData, reload, shelf, say, ask });
 
   const rows = useMemo(() => {
     const list = data?.chapter_list ?? [];

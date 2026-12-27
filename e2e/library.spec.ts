@@ -54,10 +54,27 @@ test('my library and the server library are separate; series can be added and re
   await app.library.pickScope('mine');
   await expect(app.library.tile('Paged Saga')).toBeVisible();
 
-  // and out again from the series page
+  // a Seal pressed by mistake takes nothing out: it asks first (1.45.0)
+  await page.getByTestId(`toggle-library-${paged.id}`).click();
+  await expect(page.getByTestId('confirm-dialog')).toContainText('Paged Saga leaves your library.');
+  await page.getByTestId('confirm-cancel').click();
+  await expect(page.getByTestId('confirm-dialog')).toHaveCount(0);
+  await expect(app.library.tile('Paged Saga')).toBeVisible();
+  expect((await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).toContain(paged.id);
+  // with a yes it is gone
+  await page.getByTestId(`toggle-library-${paged.id}`).click();
+  await page.getByTestId('confirm-ok').click();
+  await expect(page.getByTestId('library-toast')).toHaveText('Removed from your library. Your place is kept.');
+  await expect(app.library.tile('Paged Saga')).toHaveCount(0);
+  await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).not.toContain(paged.id);
+  await api(`/api/shelf/${paged.id}`, { method: 'PUT' });
+  await page.reload();
+
+  // and out again from the series page, which asks too
   await app.library.tile('Paged Saga').click();
   await expect(page.getByTestId('toggle-library')).toHaveText(/In my library/);
   await page.getByTestId('toggle-library').click();
+  await page.getByTestId('confirm-ok').click();
   await expect(page.getByTestId('toggle-library')).toHaveText(/Add to library/);
   await expect(page.getByTestId('series-toast')).toHaveText('Removed from your library. Your place is kept.');
   await expect.poll(async () => (await api('/api/library?scope=mine')).map((x: { id: number }) => x.id)).not.toContain(paged.id);
@@ -281,4 +298,43 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page, app }, in
   await expect.poll(titles).toEqual(read);
   await page.getByTestId('sort').click();
   await page.getByTestId('sort-title').click();
+});
+
+test('Only 18+ shows nothing else, and is off while 18+ is hidden (1.45.0)', async ({ page, app }) => {
+  await app.signIn();
+  await app.library.open('mine');
+  await expect(app.library.tile('Tower of Tests')).toBeVisible();
+  await page.getByTestId('filters').click();
+  await page.getByTestId('filter-adult-only').click();
+  await expect(page.getByTestId('filters-done')).toHaveText('Show 1');
+  await page.getByTestId('filters-done').click();
+  await expect(app.library.tile('Night Garden')).toBeVisible();
+  await expect(app.library.tile('Tower of Tests')).toHaveCount(0);
+  await expect(page.getByTestId('filters')).toContainText('Filter, 1');
+  // hiding 18+ brings the rest back instead of an empty page
+  await page.getByTestId('filters').click();
+  await page.getByTestId('adult-chip').click();
+  await expect(page.getByTestId('filter-adult-only')).toHaveCount(0);
+  await page.getByTestId('filters-done').click();
+  await expect(app.library.tile('Tower of Tests')).toBeVisible();
+  await expect(app.library.tile('Night Garden')).toHaveCount(0);
+});
+
+test('Started lists what I began to read, in my library or not (1.45.0)', async ({ page, app }) => {
+  const all = await api('/api/library');
+  const of = (title: string) => all.find((x: { title: string }) => x.title === title);
+  const [tower, paged] = [of('Tower of Tests'), of('Paged Saga')];
+  await app.signIn();
+  await app.library.open('server');
+  await api('/api/progress', { method: 'POST', body: { series_id: tower.id } });
+  await api('/api/progress', { method: 'POST', body: { series_id: paged.id } });
+  await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
+  await page.reload();
+  await page.getByTestId('filters').click();
+  await page.getByTestId('scope-started').click();
+  await page.getByTestId('filters-done').click();
+  await expect(app.library.line).toContainText('What you started');
+  await expect(app.library.tile('Tower of Tests')).toBeVisible();
+  await expect(app.library.tile('Paged Saga')).toBeVisible(); // not in my library
+  await expect(app.library.tile('Long Strip')).toHaveCount(0); // in my library, never opened
 });

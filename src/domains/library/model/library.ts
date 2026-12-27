@@ -40,6 +40,8 @@ export type LibraryFilters = {
   media?: MediaKind[];
   /** Only what is saved on this device (apps). */
   onDevice?: boolean;
+  /** Only 18+ (1.45.0): counts only while this account shows 18+ (viewFor). */
+  adultOnly?: boolean;
   staff?: Credited[];
   studios?: Credited[];
 };
@@ -126,8 +128,14 @@ export function myStateOf(s: LibraryCard): MyState {
   if (s.read > 0) return 'reading';
   return s.in_library ? 'planning' : 'new';
 }
-/** `scope`: My library or everything (kept with the view since 1.10.0); missing: My library when it has anything. */
-export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters; scope?: 'mine' | 'server' | null };
+
+/** Has the reader begun this one (1.45.0)? Anything opened or marked as read counts, finished too, on their shelf or not. */
+export const isStarted = (s: Pick<LibraryCard, 'read' | 'last_read_at'>) => s.read > 0 || !!s.last_read_at;
+
+/** What the Library lists: the reader's shelf, everything, or whatever they started, on their shelf or not (1.45.0). */
+export type LibraryScope = 'mine' | 'server' | 'started';
+/** `scope` is kept with the view since 1.10.0; missing: My library when it has anything. */
+export type LibraryView = { sort: LibrarySort; reverse: boolean; filters: LibraryFilters; scope?: LibraryScope | null };
 
 export const NO_FILTERS: LibraryFilters = {
   released: 'any',
@@ -139,6 +147,7 @@ export const NO_FILTERS: LibraryFilters = {
   tags: [],
   media: [],
   onDevice: false,
+  adultOnly: false,
   staff: [],
   studios: [],
 };
@@ -170,6 +179,10 @@ export function savedView(
   const sort = SORTS.some((o) => o.value === v?.sort) ? v!.sort! : DEFAULT_VIEW.sort;
   return { ...DEFAULT_VIEW, ...v, sort, reverse: sort === v?.sort ? !!v.reverse : false, filters };
 }
+
+/** The view as it works now: "Only 18+" is off where 18+ doesn't show, or nothing would be left and nothing would say why. */
+export const viewFor = (view: LibraryView, showsAdult: boolean): LibraryView =>
+  view.filters.adultOnly && !showsAdult ? { ...view, filters: { ...view.filters, adultOnly: false } } : view;
 
 const DAY = 86_400_000;
 const WITHIN: Record<Exclude<ReleasedWithin, 'any'>, number> = { day: DAY, week: 7 * DAY, month: 30 * DAY };
@@ -204,7 +217,8 @@ export function activeFilters(f: LibraryFilters): number {
     (f.media?.length ? 1 : 0) +
     (f.staff?.length ? 1 : 0) +
     (f.studios?.length ? 1 : 0) +
-    (f.onDevice ? 1 : 0)
+    (f.onDevice ? 1 : 0) +
+    (f.adultOnly ? 1 : 0)
   );
 }
 
@@ -212,6 +226,7 @@ export function activeFilters(f: LibraryFilters): number {
 export function matches(s: LibraryCard, f: LibraryFilters, now = Date.now()): boolean {
   if (f.media?.length && !f.media.includes(mediaOf(s))) return false;
   if (f.unread && !(s.unread > 0)) return false;
+  if (f.adultOnly && !s.adult) return false;
   if (f.mine?.length && !f.mine.includes(myStateOf(s))) return false;
   if (f.released !== 'any') {
     const v = releasedOf(s);
@@ -358,6 +373,17 @@ export function hasOwnLibrary(list: SeriesCard[]): boolean {
 export function withInLibrary<T extends { id: number; in_library?: boolean }>(list: T[], id: number, inLibrary: boolean): T[] {
   return list.map((s) => (s.id === id ? { ...s, in_library: inLibrary } : s));
 }
+
+/** What to ask before taking something off the shelf (1.45.0): one slip of the finger did it before. Only a series has a status to lose. */
+export const removalQuestion = (title: string, what: 'series' | 'book') => ({
+  title: t('Remove from my library?'),
+  text:
+    what === 'series'
+      ? t('{title} leaves your library. Your place is kept, the status you gave it is not.', { title })
+      : t('{title} leaves your library. Your place is kept.', { title }),
+  ok: t('Remove'),
+  destructive: true,
+});
 
 /** "12 unread", "Chapter 40 next", "5 chapters": the line under a cover. */
 export function cardSubtitle(s: SeriesCard): string {
