@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookTile } from '@/domains/books/components/BookTile';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
+import { useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { SeriesTile } from '@/domains/series/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/shared/ui/organisms/states';
 import { Balloon, useToast } from '@/shared/ui/molecules/balloon';
@@ -22,11 +23,12 @@ import { Text } from '@/shared/ui/atoms/text';
 import type { BookCard } from '@/domains/books/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
 import { arrivedLine, moreList, releasedLine } from '@/domains/home/model/home';
-import { cardKey, withInLibrary, type LibraryCard } from '@/domains/library/model/library';
+import { cardKey, removalQuestion, withInLibrary, type LibraryCard } from '@/domains/library/model/library';
 import { MORE_KINDS, type MoreKind } from '@/domains/library/model/links';
 import { useMe } from '@/shared/session/me';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { useSession } from '@/shared/session/session';
+import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { useApi } from '@/shared/api/useApi';
@@ -56,6 +58,7 @@ export default function More() {
   const shelf = useShelf();
   const { client } = useSession();
   const [toast, say] = useToast();
+  const [ask, dialog] = useConfirm();
   const [pendingBook, setPendingBook] = useState<number | null>(null);
   const { me, adultKey } = useMe();
   const hasBooks = !!(me?.books?.ebooks || me?.books?.audiobooks);
@@ -106,6 +109,7 @@ export default function More() {
 
   async function toggleSeries(s: SeriesCard) {
     const want = !s.in_library;
+    if (!want && !(await askSeriesRemoval(client, ask, s))) return;
     const set = (v: boolean) => series.setData((cur) => (cur ? withInLibrary(cur, s.id, v) : cur));
     set(want);
     const result = await shelf.setInLibrary(s.id, want);
@@ -115,6 +119,7 @@ export default function More() {
   async function toggleBook(b: BookCard) {
     if (!client) return;
     const want = !b.in_library;
+    if (!want && !(await ask(removalQuestion(b.title, 'book')))) return;
     const set = (v: boolean) => books.setData((cur) => (cur ? withInLibrary(cur, b.id, v) : cur));
     set(want);
     setPendingBook(b.id);
@@ -176,6 +181,7 @@ export default function More() {
           renderItem={renderItem}
         />
       </PullToRefresh>
+      {dialog}
       {toast ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: insets.bottom + 16 }} pointerEvents="none">
           <Balloon toast tail="none" lead={<SealMark size={24} flat />} testID="more-toast">

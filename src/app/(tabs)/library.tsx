@@ -1,6 +1,6 @@
 /**
  * The Library (1.10.0): one list of everything, manhua, books and audiobooks mixed, from the reader's own
- * shelf ("My library") or everything on the server. Seals mark what is on the shelf. Only two controls:
+ * shelf ("My library"), everything on the server, or whatever they started, on the shelf or not (1.45.0). Seals mark what is on the shelf. Only two controls:
  * Sort (five orders, ascending or descending) and Filter (which library, Unread, this device, 18+, and a
  * page each for My status, media, released, series status, type, genres, tags, staff and studios; 1.14.0),
  * all kept on this device. Offline, it shows what is saved on this device.
@@ -14,7 +14,7 @@
  * search), `focus` (the search field, ready to type in). (Home's "See more" has pages of its own since 1.17.0.)
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, type ListRenderItem, Platform, useWindowDimensions, View } from 'react-native';
 
 import { AdultChip } from '@/domains/account/components/AdultSwitch';
@@ -27,6 +27,7 @@ import { SortSheet } from '@/domains/library/components/SortSheet';
 import { SearchBar, SearchField, useSearchBarKeyboardOffset, useSearchBarSpace } from '@/domains/library/components/LibrarySearch';
 import { PageHeader } from '@/shared/ui/organisms/PageHeader';
 import { PeopleStrip } from '@/domains/people/components/People';
+import { useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
 import { SeriesTile } from '@/domains/series/components/SeriesCard';
 import { Empty, ErrorView, Loading } from '@/shared/ui/organisms/states';
@@ -45,12 +46,15 @@ import {
   type LibraryCard,
   type LibraryFilters,
   NO_FILTERS,
+  removalQuestion,
   SORTS,
+  viewFor,
   withInLibrary,
 } from '@/domains/library/model/library';
 import { useMe } from '@/shared/session/me';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
+import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { type LibraryParams, useLibrarySearch, useLibrarySearchBar } from '@/domains/library/hooks/useLibrarySearch';
@@ -61,7 +65,8 @@ export default function Library() {
   const { account, client } = useSession();
   const { me, adultKey } = useMe();
   const { prefs, update } = usePrefs();
-  const view = prefs.libraryView;
+  const showsAdult = !!me?.show_adult;
+  const view = useMemo(() => viewFor(prefs.libraryView, showsAdult), [prefs.libraryView, showsAdult]);
   const setView = (patch: Partial<typeof view>) => update({ libraryView: { ...view, ...patch } });
   const setFilters = (filters: LibraryFilters) => setView({ filters });
   const [sheet, setSheet] = useState<'sort' | 'filters' | null>(null);
@@ -72,6 +77,7 @@ export default function Library() {
   const { width: screen } = useWindowDimensions();
   const params = useLocalSearchParams<LibraryParams>();
   const [toast, say] = useToast();
+  const [ask, dialog] = useConfirm();
   const barSpace = useTabBarSpace();
   const searchSpace = useSearchBarSpace();
   const keyboardOffset = useSearchBarKeyboardOffset();
@@ -84,7 +90,7 @@ export default function Library() {
     client,
   });
 
-  const { series, books, hasBooks, savedBySeries, offline, all, shelfCount, scope, onDevice, pool, shown, outside } = useLibraryCards({
+  const { series, books, hasBooks, savedBySeries, offline, all, shelfCount, startedCount, scope, onDevice, pool, shown, shownView, outside } = useLibraryCards({
     view,
     query,
     found,
@@ -136,6 +142,7 @@ export default function Library() {
 
   async function toggleSeries(s: SeriesCard) {
     const want = !s.in_library;
+    if (!want && !(await askSeriesRemoval(client, ask, s))) return;
     setData((cur) => (cur ? withInLibrary(cur, s.id, want) : cur));
     const result = await shelf.setInLibrary(s.id, want);
     if (result === null) setData((cur) => (cur ? withInLibrary(cur, s.id, !want) : cur));
@@ -145,6 +152,7 @@ export default function Library() {
   async function toggleBook(b: BookCard) {
     if (!client) return;
     const want = !b.in_library;
+    if (!want && !(await ask(removalQuestion(b.title, 'book')))) return;
     setBookIn(b.id, want);
     setPendingBook(b.id);
     try {
@@ -171,12 +179,16 @@ export default function Library() {
     : query
       ? scope === 'mine'
         ? tn('“{query}” in My library, {n} found', shown.length, { query })
-        : tn('“{query}” in Everything on {where}, {n} found', shown.length, { query, where })
+        : scope === 'started'
+          ? tn('“{query}” in what you started, {n} found', shown.length, { query })
+          : tn('“{query}” in Everything on {where}, {n} found', shown.length, { query, where })
       : scope === 'mine'
         ? t('My library, {shelfCount} of {n} on {where}', { shelfCount, n: all.length, where })
-        : t('Everything on {where}, {n}', { where, n: all.length });
+        : scope === 'started'
+          ? t('What you started, {startedCount} of {n} on {where}', { startedCount, n: all.length, where })
+          : t('Everything on {where}, {n}', { where, n: all.length });
   const sortNow = SORTS.find((o) => o.value === view.sort) ?? SORTS[0];
-  const filterCount = activeFilters(view.filters);
+  const filterCount = activeFilters(shownView.filters);
   const askFor = (q: string) => router.push({ pathname: '/requests', params: q ? { q } : {} });
   const reload = (pull?: boolean) => {
     void series.reload(pull);
@@ -188,6 +200,7 @@ export default function Library() {
     <Group title={t('Library')}>
       <FilterChip testID="scope-mine" label={t('My library {shelfCount}', { shelfCount })} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
       <FilterChip testID="scope-server" label={t('Everything {n}', { n: all.length })} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
+      <FilterChip testID="scope-started" label={t('Started {startedCount}', { startedCount })} active={scope === 'started'} onPress={() => setView({ scope: 'started' })} />
     </Group>
   ) : null;
   const filterShow = (
@@ -202,6 +215,14 @@ export default function Library() {
         />
       ) : null}
       {!offline ? <AdultChip /> : null}
+      {!offline && showsAdult ? (
+        <FilterChip
+          testID="filter-adult-only"
+          label={t('Only 18+')}
+          active={!!view.filters.adultOnly}
+          onPress={() => setFilters({ ...view.filters, adultOnly: !view.filters.adultOnly })}
+        />
+      ) : null}
     </>
   );
 
@@ -314,6 +335,10 @@ export default function Library() {
                 </Empty>
               ) : all.length === 0 ? (
                 <Empty title={t('Nothing on the server yet')} text={t('Series show up here once ManhuaScraper has downloaded chapters of them.')} />
+              ) : scope === 'started' && startedCount === 0 ? (
+                <Empty testID="nothing-started" title={t('Nothing started yet')} text={t('Whatever you begin to read shows up here, in your library or not.')}>
+                  <Button testID="nothing-started-browse" title={t('Show everything')} onPress={() => setView({ scope: 'server' })} />
+                </Empty>
               ) : view.sort === 'recent' && !query.trim() && !pool.some((s) => s.last_read_at) ? (
                 // Last read lists only what was read (1.14.0)
                 <Empty testID="nothing-read" title={t('Nothing read yet')} text={t('Last read lists only what you have opened. Another order shows everything.')}>
@@ -383,6 +408,7 @@ export default function Library() {
         top={filterTop}
         show={filterShow}
       />
+      {dialog}
     </KeyboardAvoidingView>
   );
 }

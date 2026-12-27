@@ -19,6 +19,7 @@ export function ActiveFilters({ filters, onChange }: { filters: LibraryFilters; 
     });
   if (filters.onDevice) chips.push({ key: 'device', label: t('On this device'), off: { ...filters, onDevice: false } });
   if (filters.unread) chips.push({ key: 'unread', label: t('Unread'), off: { ...filters, unread: false } });
+  if (filters.adultOnly) chips.push({ key: 'adult-only', label: t('Only 18+'), off: { ...filters, adultOnly: false } });
   if (filters.released !== 'any')
     chips.push({
       key: 'released',

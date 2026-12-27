@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import type { BookCard } from '@/domains/books/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
-import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, mixCards, type MyState, NO_FILTERS, reverseFor } from './library';
+import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, isStarted, mixCards, type MyState, NO_FILTERS, reverseFor, viewFor } from './library';
 
 const series = (id: number, title: string, over: Partial<SeriesCard> = {}): SeriesCard => ({
   id,
@@ -112,4 +112,27 @@ test('the search: titles, book authors, and what the server found, in the order 
   expect(find('dinniman', undefined, { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, media: ['audiobook'] } })).toEqual(['Dungeon Anarchist']);
   // no words: no search
   expect(find('  ').length).toBe(all.length);
+});
+
+test('Only 18+ keeps 18+ series and books, and counts as a filter', () => {
+  const cards = mixCards([series(1, 'Tame'), series(2, 'Wild', { adult: true })], [book(1, 'Mild'), book(2, 'Racy', { adult: true })]);
+  const view = { ...DEFAULT_VIEW, filters: { ...NO_FILTERS, adultOnly: true } };
+  expect(applyView(cards, view).map((c) => c.title)).toEqual(['Racy', 'Wild']);
+  expect(activeFilters(view.filters)).toBe(1);
+  // while 18+ is hidden it is off, or the Library would be empty; it is back when 18+ is
+  expect(viewFor(view, false).filters.adultOnly).toBe(false);
+  expect(viewFor(view, true)).toBe(view);
+});
+
+test('started: opened, part read or finished, on the shelf or not', () => {
+  const at = '2026-12-07T00:00:00Z';
+  const cards = mixCards(
+    [
+      series(1, 'Untouched', { read: 0, in_library: true }),
+      series(2, 'First chapter half read', { read: 0, last_read_at: at, in_library: false }),
+      series(3, 'Finished', { read: 10, unread: 0, last_read_at: at, in_library: true }),
+    ],
+    [book(1, 'Closed book'), book(2, 'Open book', { progress: { fraction: 0.1, completed: false, updated_at: at } })],
+  );
+  expect(cards.filter(isStarted).map((c) => c.title)).toEqual(['Finished', 'First chapter half read', 'Open book']);
 });

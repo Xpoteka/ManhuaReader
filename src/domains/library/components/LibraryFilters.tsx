@@ -1,6 +1,6 @@
 /**
  * The Library's filter sheet (1.14.0; the sort sheet is SortSheet.tsx, the chips of the filters that are on
- * ActiveFilters.tsx): a short first page (which library, Unread, this device, 18+) and one row for each kind of filter, which opens
+ * ActiveFilters.tsx): a short first page (which library, Unread, this device, 18+, only 18+) and one row for each kind of filter, which opens
  * its own page in the same sheet: My status, media, when the newest chapter came out, series status, type,
  * genres, tags, staff, studios and publishers. Only the values the library has, most common first. Filters
  * of different kinds all have to match; within one kind, any value does. A page slides in from the right and

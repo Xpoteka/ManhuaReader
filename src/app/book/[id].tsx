@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCover, BookTile } from '@/domains/books/components/BookTile';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
 import { Strip } from '@/domains/series/components/SeriesCard';
+import { removalQuestion } from '@/domains/library/model/library';
 import { Sheet, type SheetAction, useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
 import { Badge } from '@/shared/ui/atoms/badge';
@@ -91,6 +92,7 @@ export default function BookScreen() {
 
   async function toggleLibrary() {
     const want = !b.in_library;
+    if (!want && !(await ask(removalQuestion(b.title, 'book')))) return;
     setData((cur) => (cur ? { ...cur, in_library: want } : cur));
     try {
       await client!.setBookInLibrary(b.id, want);

@@ -7,19 +7,18 @@ import { type RefObject, useCallback, useDeferredValue, useEffect, useLayoutEffe
 import { BackHandler, Platform } from 'react-native';
 
 import type { SearchInput } from '../components/LibrarySearch';
-import { type LibraryView, type MediaKind, NO_FILTERS } from '../model/library';
+import { type LibraryScope, type LibraryView, type MediaKind, NO_FILTERS } from '../model/library';
 import { linkStamp } from '../model/links';
 import type { SearchResult } from '../model/types';
 import { setSearchBarOpen } from './searchBar';
 import type { Client } from '@/shared/api/client';
 
-export type Scope = 'mine' | 'server';
 const KINDS: MediaKind[] = ['comics', 'ebook', 'audiobook'];
 
 /** What a link to the Library can say (linkStamp). */
 export type LibraryParams = {
   q?: string;
-  scope?: Scope;
+  scope?: LibraryScope;
   focus?: string;
   kind?: MediaKind;
   tag?: string;
