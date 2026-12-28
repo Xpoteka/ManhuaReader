@@ -46,6 +46,19 @@ describe('pictures kept on the phone', () => {
     });
   });
 
+  it('chapters only fetched ahead never push out what was read, and have a ceiling too (1.46.0)', async () => {
+    const cache = await load();
+    for (const id of [1, 2, 3]) cache.notePage(id, `c${id}`);
+    for (const id of [11, 12, 13, 14]) cache.notePage(id, `c${id}`, true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await cache.forgetOldPages()).toBe(1);
+    expect(deleted).toEqual(['file:///cache/c11']);
+    cache.notePage(12, 'c12p2'); // opened now: the oldest one read makes room
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await cache.forgetOldPages()).toBe(1);
+    expect(deleted).toEqual(['file:///cache/c11', 'file:///cache/c1']);
+  });
+
   it('keeps the pages of the last three chapters read, and takes older ones off the phone', async () => {
     const cache = await load();
     for (const id of [1, 2, 3, 4]) {

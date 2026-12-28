@@ -20,12 +20,12 @@ export type ForYouDeps = {
 };
 
 /** The reader's own day (`today=2026-12-11`), else the server's. */
-function readersDay(url: URL): string {
+export function readersDay(url: URL): string {
   const raw = url.searchParams.get('today') ?? '';
   return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : new Date().toISOString().slice(0, 10);
 }
 
-export function forYouRoutes(router: Router, deps: ForYouDeps): void {
+export function forYouRoutes(router: Router, deps: ForYouDeps) {
   const { db, library, books, metadata, people, hides } = deps;
   const { visibleSeries } = seriesAccess(library, hides);
 
@@ -145,11 +145,13 @@ export function forYouRoutes(router: Router, deps: ForYouDeps): void {
    * Discover's picks for this reader: series, ebooks and audiobooks, each with why. `today` is the reader's own
    * day (YYYY-MM-DD), for the time of year; `limit` how many of each (Home asks for 20, a row's page for more).
    */
+  const picks = (user: User, today: string, limit: number, lang: ReturnType<typeof requestLanguage>) => {
+    const { touches, signals } = forYouTouches(user);
+    return forYou({ items: forYouItems(user), touches, signals, moods: moodsFor(user), today, limit, say: sayIn(lang) });
+  };
   router.get('/api/for-you', 'user', (ctx) => {
     const limit = int(ctx.url.searchParams.get('limit'), 'limit', { min: 1, max: 1000, fallback: 20 });
-    const today = readersDay(ctx.url);
-    const { touches, signals } = forYouTouches(ctx.user);
-    return forYou({ items: forYouItems(ctx.user), touches, signals, moods: moodsFor(ctx.user), today, limit, say: sayIn(requestLanguage(ctx.req)) });
+    return picks(ctx.user, readersDay(ctx.url), limit, requestLanguage(ctx.req));
   });
 
   /**
@@ -216,4 +218,7 @@ export function forYouRoutes(router: Router, deps: ForYouDeps): void {
     });
     return { recorded: n };
   });
+
+  /** Home's answer has the picks in it (home.ts). */
+  return { picks };
 }

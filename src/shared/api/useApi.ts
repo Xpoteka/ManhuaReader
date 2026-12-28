@@ -2,7 +2,8 @@ import { useFocusEffect } from 'expo-router';
 import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Client } from './client';
-import { cached, isFresh, keep, load as loadOnce, mutationsSettled, needsFirstLoad } from './cache';
+import { ApiError } from './client';
+import { cached, forget, isFresh, keep, load as loadOnce, mutationsSettled, needsFirstLoad, restore } from './cache';
 import { useSession } from '@/shared/session/session';
 
 /** Default focus refetch cooldown: skips redundant network hits on rapid tab switching while mutations invalidate immediately. */
@@ -14,6 +15,9 @@ const DEFAULT_STALE_MS = 15_000;
  *
  * 1.11.0: what a key loaded is shared by every screen that asks for that key (cache.ts), so a screen opens
  * on it straight away, and an answer equal to the last one keeps the same objects: nothing draws again.
+ * 1.46.0: after a start it opens on what the device kept (kept.ts), also without a connection. `checked`:
+ * the server has answered since the screen came up (or could not be reached), for what must not act on an
+ * old answer, such as the place a book opens at.
  */
 export function useApi<T>(key: string, load: (client: Client, pull: boolean) => Promise<T>, staleMs = DEFAULT_STALE_MS) {
   const { client, handleError } = useSession();
@@ -24,6 +28,7 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [checkedKey, setCheckedKey] = useState<string | null>(null);
   const seq = useRef(0);
   // the last data, of whichever key (a new key shows the old data until its own arrives, as before)
   const data = held?.data ?? null;
@@ -31,6 +36,8 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
   const run = useCallback(
     async (pull = false, respectFresh = false) => {
       if (!client) return;
+      // nothing in memory: what the device kept from the last time shows while the server is asked (1.46.0)
+      if (!cached(client, key)) await restore(client, key);
       const c = cached<T>(client, key);
       if (c) setHeld((h) => (h && h.key === key && h.data === c.data ? h : { key, data: c.data }));
       if (respectFresh && !pull) {
@@ -40,6 +47,7 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
       }
       if (respectFresh && !pull && isFresh(client, key, staleMs)) {
         setLoading(false);
+        setCheckedKey(key);
         return;
       }
       const mine = ++seq.current;
@@ -51,11 +59,17 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
           setError(null);
         }
       } catch (e) {
-        if (mine === seq.current) setError(handleError(e));
+        const gone = e instanceof ApiError && (e.status === 404 || e.status === 403);
+        if (gone) forget(client, key);
+        if (mine === seq.current) {
+          if (gone) setHeld((h) => (h?.key === key ? null : h));
+          setError(handleError(e));
+        }
       } finally {
         if (mine === seq.current) {
           setLoading(false);
           setRefreshing(false);
+          setCheckedKey(key);
         }
       }
     },
@@ -100,5 +114,5 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
 
   const reload = useCallback((pull = false) => run(pull, false), [run]);
 
-  return { data, error, loading: loading && data === null, refreshing, reload, setData };
+  return { data, error, loading: loading && data === null, refreshing, checked: checkedKey === key, reload, setData };
 }

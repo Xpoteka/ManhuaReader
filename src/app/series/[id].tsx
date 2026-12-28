@@ -16,6 +16,7 @@ import { placeIn } from '@/domains/series/components/SeriesCard';
 import { SeriesAbout } from '@/domains/series/components/SeriesAbout';
 import { MatchSheet, ScraperLine } from '@/domains/series/components/SeriesAdmin';
 import { Sheet, SheetAction, useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
+import { Skeleton } from '@/shared/ui/atoms/misc';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
 import { IconButton } from '@/shared/ui/molecules/button';
 import { CaptionBox } from '@/shared/ui/molecules/caption-box';
@@ -33,17 +34,20 @@ import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 import { useShelf } from '@/domains/library/hooks/shelf';
-import { useColors } from '@/shared/lib/theme';
+import { stockFor, useColors } from '@/shared/lib/theme';
+import { useShown } from '@/shared/lib/useShown';
 import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
 import { useCountOpen } from '@/domains/series/hooks/opened';
 import { useSeriesActions } from '@/domains/series/hooks/useSeriesActions';
+import { useWarmNext } from '@/domains/reader/hooks/useWarmChapter';
+import { knownSeries, seriesFromCard } from '@/domains/series/services/known';
 import { ChapterRow } from '@/domains/series/components/ChapterRow';
 import { SeriesBadges, SeriesLibraryRow, SeriesTabs, SeriesTitleBlock, type SeriesTab } from '@/domains/series/components/SeriesHeading';
 import { t, tn } from '@/shared/i18n/i18n';
 
 type Row =
-  | { kind: 'tabs' | 'about' | 'scraper' | 'empty'; key: string }
+  | { kind: 'tabs' | 'about' | 'scraper' | 'empty' | 'waiting'; key: string }
   | { kind: 'volume'; key: string; label: string }
   | { kind: 'chapter'; key: string; ch: ChapterItem };
 
@@ -68,7 +72,14 @@ export default function SeriesScreen() {
   const { data: loaded, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => loadSeries(cl, seriesId));
   // a chapter just read shows as read at once, before the server has answered (1.43.2)
   const data = useWithPlaces(loaded);
-  const art = useCoverUri(seriesId, data?.poster, width < 768 ? 'l' : null);
+  // until it is here: the page as the list it was opened from knows it (1.46.0)
+  const card = useMemo(() => (loaded ? null : knownSeries(client, seriesId)), [loaded, client, seriesId]);
+  const known = useMemo(() => (card ? seriesFromCard(card) : null), [card]);
+  const waiting = !data && !!known;
+  useShown('series', !!data || waiting);
+  useShown('series, all of it', !!data);
+  useWarmNext((data ?? known)?.next?.id);
+  const art = useCoverUri(seriesId, (data ?? known)?.poster, width < 768 ? 'l' : null);
   const [newestFirst, setNewestFirst] = useState(true);
   const [tab, setTab] = useState<Tab>('chapters');
   const [scrolled, setScrolled] = useState(false);
@@ -199,10 +210,11 @@ export default function SeriesScreen() {
     if (top && scrollY.current > top) requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: top, animated: false }));
   }, []);
 
-  if (loading) return <Loading label={t('Opening the series')} />;
+  if (loading && !known) return <Loading label={t('Opening the series')} />;
   if (error && !data) return <ErrorView title={t('The series did not load')} message={error} onRetry={() => reload()} />;
-  if (!data || !client) return null;
-  const s: SeriesDetail = data;
+  const shown = data ?? known;
+  if (!shown || !client) return null;
+  const s: SeriesDetail = shown;
 
   /** The reader's own status, picked from the menu. */
   function pickStatus() {
@@ -314,9 +326,10 @@ export default function SeriesScreen() {
     : null;
   const savedHere = Object.values(downloads.index).filter((e) => e.seriesId === s.id);
   const savedBytes = savedHere.reduce((n, e) => n + e.bytes, 0);
-  const bannerUri = s.banner ? client.imageUrl(s.banner) : art.uri;
+  // the cover stands in only once it is known that there is no banner; till then its colour
+  const bannerUri = s.banner ? client.imageUrl(s.banner) : waiting ? null : art.uri;
 
-  const titleBlock = <SeriesTitleBlock s={s} wide={wide} />;
+  const titleBlock = <SeriesTitleBlock s={s} wide={wide} waiting={waiting} />;
 
   const badges = <SeriesBadges s={s} />;
 
@@ -328,7 +341,7 @@ export default function SeriesScreen() {
   // The cover reaches up into the banner; what stands beside it starts below the banner, so nothing sits on the artwork.
   const header = (
     <View testID="series-header" onLayout={(e) => (headerH.current = e.nativeEvent.layout.height)}>
-      <View style={{ height: bannerH }} className="overflow-hidden bg-muted" testID={s.banner ? 'banner' : undefined}>
+      <View style={{ height: bannerH, backgroundColor: s.color ?? c.stock[stockFor(s.id)] }} className="overflow-hidden" testID={s.banner ? 'banner' : undefined}>
         {bannerUri ? (
           <Image
             source={{
@@ -382,7 +395,7 @@ export default function SeriesScreen() {
           style={{ paddingHorizontal: pad }}
           onPress={() => router.push(`/read/${next!.id}`)}
         />
-      ) : s.chapters ? (
+      ) : s.chapters && s.chapter_list.length ? (
         <View className="mt-7" style={{ paddingHorizontal: pad }}>
           <Obi testID="read-again" quiet label={t('All read. Read again')} onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
         </View>
@@ -408,7 +421,9 @@ export default function SeriesScreen() {
           { kind: 'tabs', key: 'tabs' },
           { kind: 'about', key: 'about' },
         ]
-      : [{ kind: 'tabs', key: 'tabs' }, { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
+      : waiting
+        ? [{ kind: 'tabs', key: 'tabs' }, ...Array.from({ length: Math.min(8, s.chapters) }, (_, i): Row => ({ kind: 'waiting', key: `w-${i}` }))]
+        : [{ kind: 'tabs', key: 'tabs' }, { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
 
   return (
     <View className="flex-1 bg-background">
@@ -466,6 +481,12 @@ export default function SeriesScreen() {
               return (
                 <View style={inner} className="pt-3">
                   <ScraperLine seriesId={s.id} />
+                </View>
+              );
+            if (item.kind === 'waiting')
+              return (
+                <View style={inner} className="py-3">
+                  <Skeleton className="h-9" />
                 </View>
               );
             if (item.kind === 'empty')

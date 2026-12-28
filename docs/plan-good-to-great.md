@@ -33,15 +33,15 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 ## Step 0: before building
 
 - [ ] **0.1 Hide 18+ for new readers.** The server default currently shows it; in the code the default is to hide. Admin setting, no release needed. *Needs the owner's yes.*
-  - **Blocked:** it changes the live server for every reader, and that yes has not been given. To do it: Settings › Admin › Users, "Show 18+ by default" off.
+  - **Blocked:** it changes the live server for every reader, and that yes has not been given. To do it: Settings › Library, turn off **Show 18+ series by default**.
 - [ ] **0.2 Decide who may download without asking.** Normal readers' "Add" in Ask downloads at once, also because of a server default (`can_download_default`). *Needs the owner's yes.*
-  - **Blocked:** same reason. To do it: Settings › Admin › Users, "Readers may download without asking" off, then allow the trusted readers one by one.
+  - **Blocked:** same reason. To do it: Settings › Users, turn off **Readers download without asking**, then allow the trusted readers one by one below it.
 - [ ] **0.3 Measure the baseline** on a real phone and fill in the table. Add small timing marks (tap, first content, sharp page) that can be read in a development or test build and are never sent anywhere.
 - [x] **0.4 Finish the open branch.** `library-filters` holds one commit after 1.45.0. Merge or park it, then start each step from an up-to-date `main`. *Merged already, as pull request #83.*
 
 ## Step 1: snappy (1.46.0)
 
-### [ ] 1.1 Chapters are ready before the tap
+### [x] 1.1 Chapters are ready before the tap
 - **Problem.** The page starts blurred. Nothing is fetched until the tap, then chapter and page load one after the other. *Measured* on 6 chapters: about 150 to 470 ms on the server the first time, usually about 10 ms once prepared.
 - **Change.**
   - Home and the series page fetch the "Continue" chapter and its pages around the saved place.
@@ -52,18 +52,18 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 - **Where.** `src/app/read/[id].tsx`, `usePageSources.ts`, `PageImage.tsx`, `server/routes/chapters.ts`, `server/shrink.ts`.
 - **Done when.** Opening "Continue" makes no new page request after the tap, and the first page is never blurred.
 
-### [ ] 1.2 The app remembers what it showed
+### [x] 1.2 The app remembers what it showed
 - **Problem.** The API cache lives in memory only, so every start begins empty (*cause found*, `src/shared/api/cache.ts`).
 - **Change.** Keep the last Home, Library, series, book and Calendar answers on the device. Show them at once, refresh behind, and change only what differs.
 - **Limits.** Separate for each server, account and 18+ choice. Erased at sign-out. Size ceiling, oldest out first. A format number, so an update never reads old data wrongly. Files or a database, chosen from the Expo 58 docs: the library is too big for the small settings store.
 - **Done when.** A second cold start shows Home with no placeholders, also in airplane mode, and nothing of one account is visible to the next.
 
-### [ ] 1.3 Pages open with what the list knew
+### [x] 1.3 Pages open with what the list knew
 - **Problem.** Series, book, ebook, audiobook and Calendar pages show a full loading screen. *Measured:* the series answer itself takes 6 to 9 ms.
 - **Change.** Title, cover and type appear at once from the card; the rest fills in without moving what is already there. The banner space shows the cover's colour until the banner arrives.
 - **Where.** `src/app/series/[id].tsx`, `src/app/book/[id].tsx`, `book/read`, `book/listen`, `(tabs)/calendar.tsx`.
 
-### [ ] 1.4 Less data
+### [x] 1.4 Less data
 - **Problem.** *Measured:* `/api/library` is 4.2 MB for 5,533 series and Home waits for all of it. `/api/calendar` is 3.2 MB and took 2.5 s the first time.
 - **Change.**
   - One small Home answer with only the rows Home shows.
@@ -72,12 +72,12 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 - **Limits.** The app must still work with an older server, and an older app with a new server. Requests to ManhuaScraper keep failing soft.
 - **Done when.** Home needs under 200 KB, and the first Calendar answer takes under 300 ms.
 
-### [ ] 1.5 Calmer pictures and movement
+### [x] 1.5 Calmer pictures and movement
 - **Problem.** Covers show as coloured blocks, then fade in over 150 ms.
 - **Change.** Load covers for the next rows before they scroll in. No fade when a cover arrives quickly. Review the reader's fade, its 150 ms wait on leaving, and the 380 ms tab bar movement; movement must never delay content.
 - **Limit.** The wait on leaving protects iPad memory (1.27.0). Shorten it only after testing there.
 
-### [ ] 1.6 Keep it fast
+### [x] 1.6 Keep it fast
 - Browser tests that check causes rather than milliseconds: no page request after opening a prepared chapter, no full loading screen from a list, Home drawn from the kept copy.
 - A size limit for the Home and Library answers in the server tests.
 - Update "Keeping it fast" in `docs/development.md`.

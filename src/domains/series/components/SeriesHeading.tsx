@@ -7,6 +7,7 @@ import { MY_STATUSES, myStatusLabel } from '@/domains/library/model/library';
 import { Badge } from '@/shared/ui/atoms/badge';
 import { Button } from '@/shared/ui/molecules/button';
 import { Icon } from '@/shared/ui/atoms/icon';
+import { Skeleton } from '@/shared/ui/atoms/misc';
 import { Loader } from '@/shared/ui/atoms/loader';
 import { SealMark } from '@/shared/ui/atoms/seal';
 import { Segmented } from '@/shared/ui/molecules/segmented';
@@ -16,7 +17,7 @@ import { t, tn } from '@/shared/i18n/i18n';
 export type SeriesTab = 'chapters' | 'about';
 
 /** The title, another title it goes by, and its people. */
-export function SeriesTitleBlock({ s, wide }: { s: SeriesDetail; wide: boolean }) {
+export function SeriesTitleBlock({ s, wide, waiting }: { s: SeriesDetail; wide: boolean; /** Only the card is known yet: the lines to come keep their room. */ waiting?: boolean }) {
   const people = [...new Set([...s.authors, ...s.artists])];
   const altTitle = s.alt_titles.find((t) => t && t !== s.title);
   return (
@@ -24,6 +25,12 @@ export function SeriesTitleBlock({ s, wide }: { s: SeriesDetail; wide: boolean }
       <Text variant={wide ? 'title-xl' : 'title'} testID="series-title">
         {s.title}
       </Text>
+      {waiting ? (
+        <>
+          <Skeleton className="h-5 w-3/5" />
+          <Skeleton className="h-5 w-2/5" />
+        </>
+      ) : null}
       {altTitle ? (
         <Text numberOfLines={1} variant="muted">
           {altTitle}

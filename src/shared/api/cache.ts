@@ -8,8 +8,18 @@
  * audiobook EPUB texts) cannot grow session RAM without limit.
  */
 import type { Client } from './client';
+import type { Kept } from './kept';
 
-type Entry = { data: unknown; at: number; version: number; pending?: Promise<unknown>; pendingSince?: number };
+type Entry = { data: unknown; at: number; version: number; pending?: Promise<unknown>; pendingSince?: number; mark?: string | null };
+
+// what version of the list on the server an answer is (see `mark`), until it is kept
+const marks = new WeakMap<object, string | null>();
+
+/** Says which version `data` is: kept with it, on the device too, so only what changed since is asked for (1.46.0). */
+export function mark<T extends object>(data: T, version: string | null): T {
+  marks.set(data, version);
+  return data;
+}
 
 /** Maximum total cached API keys per signed-in client. */
 export const MAX_CACHE_ENTRIES = 64;
@@ -17,6 +27,7 @@ export const MAX_CACHE_ENTRIES = 64;
 /** Tighter caps for heavy detail payloads so they never crowd out core lists or bloat RAM. */
 const BUCKET_CAPS: { prefix: string; max: number }[] = [
   { prefix: 'book-text-', max: 2 },
+  { prefix: 'chapter-', max: 6 },
   { prefix: 'series-', max: 12 },
   { prefix: 'person-full-', max: 8 },
   { prefix: 'person-brief-', max: 24 },
@@ -29,19 +40,68 @@ function bucketFor(key: string): { prefix: string; max: number } | undefined {
   return undefined;
 }
 
-// by client: signing out or in elsewhere never shows another account's lists
-const store = new WeakMap<Client, Map<string, Entry>>();
+/**
+ * Whose lists these are. Normally the client itself: signing out or in elsewhere never shows another
+ * account's lists. A signed-in account has a store on the device (kept.ts, 1.46.0), and every client of that
+ * account (a renewed picture token makes a new one) shares it.
+ */
+const owners = new WeakMap<Client, Kept>();
+type Owner = Client | Kept;
+const ownerOf = (client: Client): Owner => owners.get(client) ?? client;
+
+const store = new WeakMap<Owner, Map<string, Entry>>();
 // monotonic mutation counter per client so invalidations within the same millisecond are strictly ordered
 let seq = 0;
-const invalidatedAt = new WeakMap<Client, number>();
+const invalidatedAt = new WeakMap<Owner, number>();
 
 function entries(client: Client): Map<string, Entry> {
-  let m = store.get(client);
+  const owner = ownerOf(client);
+  let m = store.get(owner);
   if (!m) {
     m = new Map();
-    store.set(client, m);
+    store.set(owner, m);
   }
   return m;
+}
+
+/** This client's account keeps its lists on the device. */
+export function openOwner(client: Client, kept: Kept): void {
+  owners.set(client, kept);
+}
+
+/** The account signed out: nothing of it stays, in memory or on the device. */
+export function dropOwner(client: Client): Promise<void> {
+  store.get(ownerOf(client))?.clear();
+  return owners.get(client)?.erase(true) ?? Promise.resolve();
+}
+
+/** Everything kept is thrown away, but the account stays (the 18+ choice changed). */
+export function emptyOwner(client: Client): Promise<void> {
+  store.get(ownerOf(client))?.clear();
+  invalidate(client);
+  return owners.get(client)?.erase() ?? Promise.resolve();
+}
+
+/** Puts what the device kept for `key` where screens look, unless something newer is there. True when it did. */
+export async function restore(client: Client, key: string): Promise<boolean> {
+  const kept = owners.get(client);
+  if (!kept || cached(client, key)) return false;
+  const got = await kept.read(key);
+  const m = entries(client);
+  const now = m.get(key);
+  if (!got || (now && now.at > 0)) return false;
+  // version 0: never fresh, so it is asked for again
+  touch(m, key, { ...now, data: got.data, at: got.at || 1, version: 0, mark: got.mark ?? null });
+  return true;
+}
+
+/** The version of the server's list that is here for `key`, if it said one. */
+export const markOf = (client: Client, key: string): string | null => entries(client).get(key)?.mark ?? null;
+
+/** The server has no such thing (any more): it is not shown from here either. */
+export function forget(client: Client, key: string): void {
+  entries(client).delete(key);
+  void owners.get(client)?.forget(key);
 }
 
 function touch(m: Map<string, Entry>, key: string, entry: Entry) {
@@ -74,18 +134,18 @@ function evict(m: Map<string, Entry>, addedKey: string) {
 
 /** Marks all currently cached entries for `client` stale so the next screen focus refetches immediately. */
 export function invalidate(client: Client | null): void {
-  if (client) invalidatedAt.set(client, ++seq);
+  if (client) invalidatedAt.set(ownerOf(client), ++seq);
 }
 
 // changes sent and not answered yet, by client (1.32.0)
-const sending = new WeakMap<Client, Set<Promise<unknown>>>();
+const sending = new WeakMap<Owner, Set<Promise<unknown>>>();
 /** The longest a screen coming back waits for a change still on its way before it decides what to load. */
 export const MUTATION_WAIT_MS = 5_000;
 
 /** Keeps track of a change (`done`: its request) until it is answered, or fails. */
 export function mutating(client: Client, done: Promise<unknown>): void {
-  let set = sending.get(client);
-  if (!set) sending.set(client, (set = new Set()));
+  let set = sending.get(ownerOf(client));
+  if (!set) sending.set(ownerOf(client), (set = new Set()));
   set.add(done);
   const off = () => set.delete(done);
   done.then(off, off);
@@ -98,7 +158,7 @@ export function mutating(client: Client, done: Promise<unknown>): void {
  * instead of keeping what it had.
  */
 export function mutationsSettled(client: Client | null): Promise<void> | null {
-  const set = client ? sending.get(client) : undefined;
+  const set = client ? sending.get(ownerOf(client)) : undefined;
   if (!set?.size) return null;
   const all = Promise.allSettled([...set]).then(() => {});
   return Promise.race([all, new Promise<void>((done) => setTimeout(done, MUTATION_WAIT_MS))]);
@@ -109,15 +169,15 @@ export function isFresh(client: Client | null, key: string, staleMs: number): bo
   if (!client || staleMs <= 0) return false;
   const e = entries(client).get(key);
   if (!e || e.at <= 0) return false;
-  const cut = invalidatedAt.get(client) ?? 0;
+  const cut = invalidatedAt.get(ownerOf(client)) ?? 0;
   if (e.version <= cut) return false;
   return Date.now() - e.at < staleMs;
 }
 
-/** True when nothing was kept for `key` with this client and nothing is on its way (1.34.0, useApi). */
+/** True when this start has not loaded `key` (what the device kept does not count) and nothing is on its way (1.34.0, useApi). */
 export function needsFirstLoad(client: Client, key: string): boolean {
   const e = entries(client).get(key);
-  return !e || (e.at <= 0 && !e.pending);
+  return !e || ((e.at <= 0 || e.version === 0) && !e.pending);
 }
 
 /** What `key` loaded last with this client, and when (ms since epoch). */
@@ -139,9 +199,15 @@ export function keep<T>(client: Client, key: string, data: T, asOf?: number): T 
   const old = m.get(key);
   const next = old && old.at > 0 ? sameAs(old.data as T, data) : data;
   const version = asOf ?? ++seq;
+  // a change made here on the screen (a series put on the shelf) leaves it the same version of the server's list
+  const said = typeof data === 'object' && data !== null ? marks.get(data) : undefined;
+  const mark = said === undefined ? (old?.mark ?? null) : said;
   const entry: Entry = old?.pending ? { data: next, at: Date.now(), version, pending: old.pending, pendingSince: old.pendingSince } : { data: next, at: Date.now(), version };
+  entry.mark = mark;
   touch(m, key, entry);
   evict(m, key);
+  // the same answer as before is on the device already
+  if (!old || old.data !== next || (old.mark ?? null) !== mark) owners.get(client)?.write(key, next, entry.at, mark);
   return next;
 }
 
@@ -153,7 +219,7 @@ export function keep<T>(client: Client, key: string, data: T, asOf?: number): T 
 export function load<T>(client: Client, key: string, fetch: () => Promise<T>): Promise<T> {
   const m = entries(client);
   const e = m.get(key);
-  if (e?.pending && (e.pendingSince ?? 0) > (invalidatedAt.get(client) ?? 0)) return e.pending as Promise<T>;
+  if (e?.pending && (e.pendingSince ?? 0) > (invalidatedAt.get(ownerOf(client)) ?? 0)) return e.pending as Promise<T>;
   const since = ++seq;
   const pending = fetch().then(
     (data) => {
@@ -169,8 +235,14 @@ export function load<T>(client: Client, key: string, fetch: () => Promise<T>): P
       throw err;
     },
   );
-  touch(m, key, { data: e?.data, at: e?.at ?? 0, version: e?.version ?? 0, pending, pendingSince: since });
+  touch(m, key, { data: e?.data, at: e?.at ?? 0, version: e?.version ?? 0, pending, pendingSince: since, mark: e?.mark });
   return pending;
+}
+
+/** Every answer in memory whose key starts with `prefix`, without counting as a use of it (a page looking for its card in the lists, known.ts). */
+export function answersOf<T>(client: Client | null, prefix: string): T[] {
+  if (!client) return [];
+  return [...entries(client)].flatMap(([k, e]) => (e.at > 0 && k.startsWith(prefix) ? [e.data as T] : []));
 }
 
 /** Number of cached entries held for a client (for tests). */

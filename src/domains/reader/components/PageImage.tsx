@@ -13,6 +13,8 @@ import { Platform, StyleSheet } from 'react-native';
 import { meter } from '@/shared/lib/connection';
 import { t } from '@/shared/i18n/i18n';
 import type { PageSource } from '../services/pageSource';
+import { isWarm } from '../services/warmChapter';
+import { shown } from '@/shared/lib/timing';
 
 type Props = {
   /** The strip item's key: also the view's recycling key. */
@@ -37,7 +39,8 @@ type Props = {
 export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash, darkPaper, width, height, testID, onSize, onLoaded }: Props) {
   useEffect(() => () => meter.cancel(itemKey), [itemKey]);
 
-  const placeholder = useMemo(() => (thumbhash ? { thumbhash } : undefined), [thumbhash]);
+  // a picture fetched before the chapter was opened is there at once: nothing stands in for it (1.46.0)
+  const placeholder = useMemo(() => (thumbhash && !isWarm(src.uri) ? { thumbhash } : undefined), [thumbhash, src.uri]);
   const baseStyle = width !== undefined && height !== undefined ? { width, height, alignSelf: 'center' as const } : StyleSheet.absoluteFill;
   const nightStyle = darkPaper
     ? Platform.OS === 'web'
@@ -61,6 +64,7 @@ export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash
       onProgress={(e) => meter.progress(itemKey, e.total)}
       onLoad={(e) => {
         meter.end(itemKey, e.cacheType);
+        shown('page');
         onLoaded?.(itemKey);
         if (onSize && e.source.width && e.source.height) onSize(itemKey, e.source.width, e.source.height);
       }}

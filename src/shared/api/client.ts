@@ -29,7 +29,8 @@ import type {
 } from '@/domains/account/model/types';
 import type { BookCard, BookDetail, BookKind, BookPosition, BookProgress, BookText, DiscoveredBook, UpcomingBook } from '@/domains/books/model/types';
 import type { ArrivedDay, ReleaseCalendar, ReleasePage, Update } from '@/domains/calendar/model/types';
-import type { DiscoverEvent, ForYouAnswer } from '@/domains/home/model/types';
+import type { DiscoverEvent, ForYouAnswer, HomeAnswer } from '@/domains/home/model/types';
+import type { SlimLibrary } from '@/domains/library/model/slim';
 import type { FilterNames, FolderListing, LibraryKind, LibraryStatus, Scope, SearchResult } from '@/domains/library/model/types';
 import type {
   ListContent,
@@ -375,6 +376,16 @@ export class Client {
     return this.request(`/api/library?scope=${scope}${all ? '&all=true' : ''}`);
   }
 
+  /** The whole list in its small form, or what changed since `since` (1.46.0; an older server sends the list itself). Use loadLibrary(). */
+  librarySlim(since: string | null): Promise<SlimLibrary | SeriesCard[]> {
+    return this.request(`/api/library?scope=server&slim=1${since ? `&since=${encodeURIComponent(since)}` : ''}`);
+  }
+
+  /** Home in one answer (1.46.0; older servers answer 404). Use loadHome(). */
+  home(): Promise<HomeAnswer> {
+    return this.request(`/api/home?today=${localDay()}&tz=${-new Date().getTimezoneOffset()}`);
+  }
+
   /** Everyone credited on a series the user may see, by name: the choices of the Library's Staff and Studios filters (1.14.0). */
   libraryPeople(): Promise<FilterNames> {
     return this.request('/api/library/people');
@@ -618,8 +629,9 @@ export class Client {
   }
 
   /** ManhuaScraper's release calendar, linked to the series here; `scope` mine: only my library (1.1.0). */
-  calendar(start?: string, end?: string, scope: Scope = 'server', fresh = false): Promise<ReleaseCalendar> {
-    const q = [start ? `start=${start}` : '', end ? `end=${end}` : '', scope === 'mine' ? 'scope=mine' : '', fresh ? 'fresh=1' : ''].filter(Boolean).join('&');
+  /** `until`: only what is due up to that day (1.46.0; older servers send all of it, and `more` is missing). */
+  calendar(start?: string, end?: string, scope: Scope = 'server', fresh = false, until?: string): Promise<ReleaseCalendar> {
+    const q = ['slim=1', until ? `until=${until}` : '', start ? `start=${start}` : '', end ? `end=${end}` : '', scope === 'mine' ? 'scope=mine' : '', fresh ? 'fresh=1' : ''].filter(Boolean).join('&');
     return this.request(`/api/calendar${q ? `?${q}` : ''}`);
   }
 

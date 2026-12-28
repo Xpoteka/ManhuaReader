@@ -6,6 +6,7 @@
 import { useMemo } from 'react';
 
 import { applyView, isStarted, type LibraryCard, type LibraryScope, type LibraryView, mixCards, viewFor } from '../model/library';
+import { libraryKey, loadLibrary } from '../services/loadLibrary';
 import type { BookCard } from '@/domains/books/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
 import type { DownloadsIndexValue } from '@/domains/reader/hooks/downloads';
@@ -29,7 +30,7 @@ export function useLibraryCards({
   downloads: DownloadsIndexValue;
 }) {
   const hasBooks = !!(me?.books?.ebooks || me?.books?.audiobooks);
-  const series = useApi(`library-${adultKey}`, (c) => c.library('server'));
+  const series = useApi(libraryKey(adultKey), (c) => loadLibrary(c, libraryKey(adultKey)));
   const books = useApi(`books-${adultKey}-${hasBooks}`, (c) => (hasBooks ? c.books(undefined, 'server') : Promise.resolve([] as BookCard[])));
   const { data, error } = series;
 

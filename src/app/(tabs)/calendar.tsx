@@ -14,12 +14,13 @@ import { BookCover } from '@/domains/books/components/BookTile';
 import { Cover } from '@/domains/series/components/Cover';
 import { PageHeader } from '@/shared/ui/organisms/PageHeader';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
-import { Empty, ErrorView, Loading } from '@/shared/ui/organisms/states';
+import { Empty, ErrorView } from '@/shared/ui/organisms/states';
 import { Badge } from '@/shared/ui/atoms/badge';
 import { Button } from '@/shared/ui/molecules/button';
 import { CaptionBox } from '@/shared/ui/molecules/caption-box';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Loader } from '@/shared/ui/atoms/loader';
+import { Skeleton } from '@/shared/ui/atoms/misc';
 import { UnreadDot } from '@/shared/ui/atoms/stamp';
 import { Text } from '@/shared/ui/atoms/text';
 import type { ReleaseDay, ReleasePage } from '@/domains/calendar/model/types';
@@ -49,6 +50,7 @@ import { WIDE_SCREEN } from '@/shared/lib/screen';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { useApi } from '@/shared/api/useApi';
+import { useWarmChapter } from '@/domains/reader/hooks/useWarmChapter';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
 
@@ -112,11 +114,25 @@ export default function Calendar() {
   // Local arrivals (fast SQLite / in-memory) load independently from ManhuaScraper and Chaptarr so slow
   // or offline external services never block opening the calendar, and warming shares the same keys.
   const local = useApi<AgendaLocal>(localKey, (c) => fetchAgendaLocal(c, hasBooks), CALENDAR_FRESH_MS);
+  // asked for all of it once: refreshes keep it whole, or the days under the reader would go
+  const wholeExtras = useRef(false);
   const extras = useApi<AgendaExtras>(
     extrasKey,
-    (c, pull) => (connected || chaptarr ? fetchAgendaExtras(c, connected, chaptarr, pull) : Promise.resolve(NO_EXTRAS)),
+    (c, pull) => (connected || chaptarr ? fetchAgendaExtras(c, connected, chaptarr, pull, Date.now(), wholeExtras.current) : Promise.resolve(NO_EXTRAS)),
     CALENDAR_FRESH_MS,
   );
+  // the weeks after the first two, once the reader comes near them (1.46.0)
+  const { setData: setExtras } = extras;
+  const more = !!extras.data?.cal?.more;
+  const askingMore = useRef(false);
+  const loadLater = () => {
+    if (!client || !more || askingMore.current) return;
+    askingMore.current = true;
+    wholeExtras.current = true;
+    void fetchAgendaExtras(client, connected, chaptarr, false, Date.now(), true)
+      .then((x) => x.cal && setExtras((cur) => (cur ? { ...cur, cal: x.cal } : x)))
+      .finally(() => (askingMore.current = false));
+  };
   const { reload: reloadLocal } = local;
   const { reload: reloadExtras } = extras;
   const refreshing = local.refreshing || extras.refreshing;
@@ -191,10 +207,10 @@ export default function Calendar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [todayY, cursor, localKey]);
 
-  if (local.loading && !local.data) return <Loading label={t('Opening the calendar')} />;
   if (local.error && !local.data) return <ErrorView title={t('The calendar did not load')} message={local.error} onRetry={() => void reload()} />;
 
-  const empty = !days.length && sections.length === 1 && !sections[0].rows.length && !(extras.loading && (connected || chaptarr));
+  const waiting = local.loading && !local.data;
+  const empty = !waiting && !days.length && sections.length === 1 && !sections[0].rows.length && !(extras.loading && (connected || chaptarr));
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     at.current.y = e.nativeEvent.contentOffset.y;
@@ -233,7 +249,23 @@ export default function Calendar() {
           right={<Button variant="outline" size="sm" title={t('Today')} icon="calendar" testID="agenda-today" onPress={toToday} />}
         />
       </View>
-      {/* pulled down at the top of what is loaded: the days again, and what is due (1.21.0) */}
+      {waiting ? (
+        <View style={column} className="flex-1 overflow-hidden" role="status" accessibilityLabel={t('Opening the calendar')} testID="calendar-waiting">
+          <View className="justify-center" style={{ height: HEAD_H }}>
+            <Skeleton className="h-5 w-24" />
+          </View>
+          {Array.from({ length: 9 }, (_, i) => (
+            <View key={i} className="flex-row items-center gap-3" style={{ height: ROW_H }}>
+              <Skeleton style={{ width: 40, height: 60 }} />
+              <View className="flex-1 gap-2">
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="h-3 w-1/3" />
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : (
+      /* pulled down at the top of what is loaded: the days again, and what is due (1.21.0) */
       <PullToRefresh refreshing={refreshing} onRefresh={() => void reload(true)}>
         <FlatList
           ref={scroller}
@@ -248,6 +280,8 @@ export default function Calendar() {
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
           onScroll={onScroll}
+          onEndReached={loadLater}
+          onEndReachedThreshold={2}
           scrollEventThrottle={32}
           onLayout={(e) => (at.current.viewport = e.nativeEvent.layout.height)}
           onContentSizeChange={onContentSizeChange}
@@ -284,6 +318,7 @@ export default function Calendar() {
           }
         />
       </PullToRefresh>
+      )}
     </View>
   );
 }
@@ -315,6 +350,7 @@ const Part = memo(function Part({ item }: { item: Extract<Item, { type: 'part' }
 });
 
 function AgendaItem({ r }: { r: Row }) {
+  const warm = useWarmChapter();
   if (r.type === 'book') {
     const b = r.b;
     const done = !!b.progress?.completed;
@@ -353,6 +389,7 @@ function AgendaItem({ r }: { r: Row }) {
     return (
       <AgendaRow
         href={one ? `/read/${g.last.id}` : `/series/${g.series_id}`}
+        onPressIn={one ? () => warm(g.last.id) : undefined}
         testID={`arrived-${g.series_id}`}
         seriesId={g.series_id}
         poster={g.poster}
@@ -401,6 +438,7 @@ function lastChapter(iso: string): string {
 /** A row of the agenda: the cover, the series, what came or is coming, and a mark at the right. */
 function AgendaRow({
   href,
+  onPressIn,
   testID,
   seriesId,
   poster,
@@ -412,6 +450,7 @@ function AgendaRow({
   label,
 }: {
   href: string | null;
+  onPressIn?: () => void;
   testID?: string;
   seriesId?: number | null;
   /** In place of a series cover: a book's. */
@@ -427,6 +466,7 @@ function AgendaRow({
     <Pressable
       testID={testID}
       disabled={!href}
+      onPressIn={onPressIn}
       accessibilityLabel={[title, line, label].filter(Boolean).join(', ')}
       style={{ height: ROW_H }}
       className={cn(

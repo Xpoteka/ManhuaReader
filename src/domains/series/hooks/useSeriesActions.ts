@@ -52,7 +52,8 @@ export function useSeriesActions({
   }
 
   async function toggleLibrary() {
-    const s = data!;
+    if (!data) return; // the page is still on what the list knew
+    const s = data;
     const want = !s.in_library;
     if (!want && !(await askSeriesRemoval(client, ask, s))) return;
     const was = s.my_status ?? null;
@@ -64,7 +65,8 @@ export function useSeriesActions({
   }
 
   async function setStatus(status: ListStatus) {
-    const s = data!;
+    if (!data) return;
+    const s = data;
     const was = { in_library: s.in_library, my_status: s.my_status ?? null };
     setData((cur) => (cur ? { ...cur, in_library: true, my_status: status } : cur));
     try {

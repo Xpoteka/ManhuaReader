@@ -7,6 +7,7 @@ import type { Decorator } from '@storybook/react-native-web-vite';
 import { Client } from '../src/shared/api/client';
 import type { SeriesCard } from '../src/domains/series/model/types';
 import type { Update } from '../src/domains/calendar/model/types';
+import { PrefsProvider } from '../src/domains/settings/hooks/prefs';
 import { SessionContext, type SessionValue } from '../src/shared/session/session';
 
 export const client = new Client('', null);
@@ -27,7 +28,7 @@ const session: SessionValue = {
 /** Wraps a story in a signed-in session. */
 export const withSession: Decorator = (Story) => (
   <SessionContext.Provider value={session}>
-    <Story />
+    <PrefsProvider><Story /></PrefsProvider>
   </SessionContext.Provider>
 );
 

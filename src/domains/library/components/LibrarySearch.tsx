@@ -56,7 +56,7 @@ export function SearchBar({
   useEffect(() => {
     if (!still) grow.set(withSpring(1, FLOW));
   }, [grow, still]);
-  const inside = useAnimatedStyle(() => ({ opacity: interpolate(grow.get(), [0.45, 1], [0, 1], Extrapolation.CLAMP) }));
+  const inside = useAnimatedStyle(() => ({ opacity: interpolate(grow.get(), [0.15, 0.6], [0, 1], Extrapolation.CLAMP) }));
   const back = () => {
     onClose();
     if (from !== 'library') router.navigate(from === 'index' ? '/' : from === 'calendar' ? '/calendar' : '/settings');

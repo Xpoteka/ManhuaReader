@@ -56,10 +56,14 @@ import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
+import { fetchPicturesAhead } from '@/shared/lib/aheadPictures';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { type LibraryParams, useLibrarySearch, useLibrarySearchBar } from '@/domains/library/hooks/useLibrarySearch';
 import { useLibraryCards } from '@/domains/library/hooks/useLibraryCards';
 import { t, tn } from '@/shared/i18n/i18n';
+
+/** Rows of covers fetched ahead of the last one in sight. */
+const ROWS_AHEAD = 12;
 
 export default function Library() {
   const { account, client } = useSession();
@@ -112,6 +116,21 @@ export default function Library() {
     stamp,
     focus: params.focus,
     ready: !series.loading,
+  });
+
+  // the covers after the last row in sight, before a quick flick gets there (1.46.0)
+  const ahead = useRef<(last: number) => void>(() => {});
+  useEffect(() => {
+    ahead.current = (last) =>
+      fetchPicturesAhead(
+        client,
+        shown.slice(last + 1, last + 1 + grid.cols * ROWS_AHEAD).map((s) => (s.book ? s.book.cover : s.poster || `/api/series/${s.id}/cover`)),
+        grid.tile,
+      );
+  });
+  const [onVisible] = useState(() => ({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+    const last = viewableItems[viewableItems.length - 1]?.index;
+    if (last !== null && last !== undefined) ahead.current(last);
   });
 
   // The grid's tiles are drawn again only when their own card changes (1.11.0): the handlers they get stay
@@ -316,6 +335,7 @@ export default function Library() {
             initialNumToRender={4}
             maxToRenderPerBatch={3}
             windowSize={7}
+            onViewableItemsChanged={onVisible}
             removeClippedSubviews={Platform.OS === 'android'}
             keyboardShouldPersistTaps="handled"
             // In a browser "on-drag" means any scroll at all, also the one the list makes by itself when the search

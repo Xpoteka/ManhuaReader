@@ -31,6 +31,7 @@ import { useSession } from '@/shared/session/session';
 import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
+import { libraryKey, loadLibrary } from '@/domains/library/services/loadLibrary';
 import { useApi } from '@/shared/api/useApi';
 import { N_, t, translatedMap } from '@/shared/i18n/i18n';
 
@@ -66,7 +67,7 @@ export default function More() {
   const wantBooks = needs.includes('books') && hasBooks;
   // the Library's own lists under the Library's own keys; a list the page isn't made of is not asked for
   // (under a key of its own: never an empty list where the Library looks)
-  const series = useApi(wantSeries ? `library-${adultKey}` : 'more-no-series', (c) => (wantSeries ? c.library('server') : Promise.resolve(NO_SERIES)));
+  const series = useApi(wantSeries ? libraryKey(adultKey) : 'more-no-series', (c) => (wantSeries ? loadLibrary(c, libraryKey(adultKey)) : Promise.resolve(NO_SERIES)));
   const books = useApi(wantBooks ? `books-${adultKey}-${hasBooks}` : 'more-no-books', (c) =>
     wantBooks ? c.books(undefined, 'server') : Promise.resolve(NO_BOOKS),
   );

@@ -24,6 +24,8 @@ const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 /** Warmed this lately: focus and hover reuse the cached data without another request. */
 export const CALENDAR_FRESH_MS = 30_000;
+/** The days ahead the Calendar opens with (1.46.0); the rest is asked for on the way down. */
+const FIRST_DAYS = 14;
 /** Row cover width in calendar.tsx (points). */
 const COVER_WIDTH = 40;
 /** Most covers prefetched on web hover/pressIn (those around Today). */
@@ -56,11 +58,12 @@ export async function fetchAgendaExtras(
   chaptarr: boolean,
   fresh = false,
   now = Date.now(),
+  whole = false,
 ): Promise<AgendaExtras> {
   const [cal, upcoming] = await Promise.all([
     // the release calendar is an extra: the agenda goes on without it
     connected
-      ? client.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY)), 'server', fresh).catch(() => null)
+      ? client.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY)), 'server', fresh, whole ? undefined : isoDay(new Date(now + FIRST_DAYS * DAY))).catch(() => null)
       : Promise.resolve(null),
     chaptarr
       ? client

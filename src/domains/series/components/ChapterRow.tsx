@@ -12,6 +12,7 @@ import { UnreadDot } from '@/shared/ui/atoms/stamp';
 import { Text } from '@/shared/ui/atoms/text';
 import { DotRow } from '@/shared/ui/atoms/tone';
 import { shortDate } from '@/shared/lib/dates';
+import { useWarmChapter } from '@/domains/reader/hooks/useWarmChapter';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/i18n/i18n';
 
@@ -40,6 +41,7 @@ export const ChapterRow = memo(function ChapterRow({
   onMenu: (ch: ChapterItem) => void;
 }) {
   const read = !!ch.progress?.completed;
+  const warm = useWarmChapter();
   const place = placeText(ch);
   const isCurrent = !!place;
   const date = shortDate(ch.published_at);
@@ -55,6 +57,7 @@ export const ChapterRow = memo(function ChapterRow({
           testID={`chapter-${ch.id}`}
           role="link"
           accessibilityLabel={read ? t('{chapter}, read', { chapter: chapterDisplay(ch) }) : chapterDisplay(ch)}
+          onPressIn={() => warm(ch.id)}
           onPress={() => router.push(`/read/${ch.id}`)}
           onLongPress={() => onMenu(ch)}
           className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}>

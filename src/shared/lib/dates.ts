@@ -69,3 +69,8 @@ export function groupByDay<T>(items: T[], when: (t: T) => string | null, now = n
   }
   return out;
 }
+
+/** Is this moment today, where the reader is? */
+export function isToday(iso: string | null, now = new Date()): boolean {
+  return !!iso && new Date(iso).toDateString() === now.toDateString();
+}

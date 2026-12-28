@@ -21,6 +21,7 @@ import { accountRoutes } from './routes/accounts.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { chapterRoutes } from './routes/chapters.ts';
 import { forYouRoutes } from './routes/foryou.ts';
+import { homeRoutes } from './routes/home.ts';
 import { libraryRoutes } from './routes/library.ts';
 import { libraryAdminRoutes } from './routes/libraryadmin.ts';
 import { listRoutes } from './routes/lists.ts';
@@ -258,7 +259,8 @@ export function createApp(opts: AppOptions) {
       void scraper.warmCalendar();
       void chaptarr.warmUpcoming();
     };
-    const first = setTimeout(warmCalendars, 2_000);
+    // (at once: somebody may open the Calendar right after a restart)
+    const first = setTimeout(warmCalendars, 0);
     first.unref?.();
     timeouts.push(first);
     timers.push(setInterval(warmCalendars, 10 * 60_000));
@@ -357,7 +359,9 @@ export function createApp(opts: AppOptions) {
     timers.push(t);
   }
 
-  forYouRoutes(router, { db, library, books, metadata, people, hides });
+  const { picks } = forYouRoutes(router, { db, library, books, metadata, people, hides });
+
+  homeRoutes(router, { db, library, books, metadata, hides, picks });
 
   listRoutes(router, { db, settings, accounts, library, lists, hides });
 

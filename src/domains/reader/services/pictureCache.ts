@@ -27,8 +27,8 @@ export const MEMORY_LIMIT_COUNT = 200;
 const KEEP_CHAPTERS = 3;
 const KEY = 'manhuareader.readPages';
 
-/** Chapters read online, the latest first, with the keys of the pages loaded. */
-type Read = { id: number; keys: string[] }[];
+/** Chapters read online, the latest first, with the keys of the pages loaded. `ahead`: fetched before it was opened, and not opened yet (1.46.0). */
+type Read = { id: number; keys: string[]; ahead?: boolean }[];
 
 let read: Read | null = null;
 let loading: Promise<Read> | null = null;
@@ -82,14 +82,15 @@ export function startPictureCache(): void {
   });
 }
 
-/** A page of this chapter was loaded from the server under `key`. */
-export function notePage(chapterId: number, key: string): void {
+/** A page of this chapter was loaded from the server under `key` (`ahead`: for a chapter nobody has opened yet). */
+export function notePage(chapterId: number, key: string, ahead = false): void {
   void list().then((r) => {
     let entry = r.find((e) => e.id === chapterId);
+    if (!ahead && entry?.ahead) delete entry.ahead;
     if (!entry) {
-      entry = { id: chapterId, keys: [] };
+      entry = { id: chapterId, keys: [], ...(ahead ? { ahead } : {}) };
       r.unshift(entry);
-    } else if (r[0] !== entry) {
+    } else if (r[0] !== entry && !(ahead && !entry.ahead)) {
       r.splice(r.indexOf(entry), 1);
       r.unshift(entry);
     }
@@ -103,7 +104,16 @@ export function notePage(chapterId: number, key: string): void {
 /** Takes the pages of chapters read before the last few off the phone (when a chapter is closed). */
 export async function forgetOldPages(): Promise<number> {
   const r = await list();
-  const old = r.splice(KEEP_CHAPTERS);
+  // chapters fetched ahead have places of their own, so touching a few never pushes out what was just read
+  let opened = 0;
+  let ahead = 0;
+  const old: Read = [];
+  const stay = r.filter((e) => {
+    const keep = (e.ahead ? ++ahead : ++opened) <= KEEP_CHAPTERS;
+    if (!keep) old.push(e);
+    return keep;
+  });
+  r.splice(0, r.length, ...stay);
   if (!old.length) return 0;
   saveSoon();
   let gone = 0;

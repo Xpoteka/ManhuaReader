@@ -8,7 +8,9 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
+import { dropOwner, openOwner } from '@/shared/api/cache';
 import { ApiError, Client, normalizeServer } from '@/shared/api/client';
+import { folderOf, Kept } from '@/shared/api/kept';
 import type { LoginResult, Role } from '@/domains/account/model/types';
 import { switchPendingOwner } from './pendingProgress';
 import { restoreSession, type Restored } from './restore';
@@ -36,6 +38,14 @@ type Media = { token: string; expires_at: string } | null | undefined;
  */
 const mediaBox: { current: Media } = { current: null };
 const currentMediaToken = () => (mediaBox.current === undefined ? undefined : (mediaBox.current?.token ?? null));
+
+/** The answers kept on the device for the account signed in now (kept.ts): one store for every client of it. */
+let keptNow: Kept | null = null;
+function keptFor(account: Account): Kept {
+  const folder = folderOf(account.server, account.username);
+  if (keptNow?.folder !== folder) keptNow = new Kept(folder);
+  return keptNow;
+}
 
 export type Account = { server: string; username: string | null; role?: Role | null };
 
@@ -175,6 +185,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [finish],
   );
 
+  // what waits to be kept is written before the system may end the app
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') void keptNow?.flush();
+    });
+    return () => sub.remove();
+  }, []);
+
   // Keep a picture token: fetch one when there is none, renew it once it is a day old.
   useEffect(() => {
     if (status !== 'signedIn' || !account || !token || media === undefined) return;
@@ -206,6 +224,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [status, account, token, media, keepMedia]);
 
   const signOut = useCallback(async () => {
+    if (account) {
+      const mine = new Client(account.server, null);
+      openOwner(mine, keptFor(account));
+      keptNow = null;
+      void dropOwner(mine);
+    }
     if (account && token) void new Client(account.server, token).logout().catch(() => null); // ends this device's sign-in
     await setSecret(TOKEN_KEY, null);
     await keepMedia('', null);
@@ -242,7 +266,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const mediaState = media === undefined ? 'legacy' : media ? 'ready' : 'waiting';
   const client = useMemo(
-    () => (account ? new Client(account.server, token, undefined, currentMediaToken) : null),
+    () => {
+      if (!account) return null;
+      const c = new Client(account.server, token, undefined, currentMediaToken);
+      openOwner(c, keptFor(account));
+      return c;
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mediaState: a new client only when picture tokens start or stop
     [account, token, mediaState],
   );

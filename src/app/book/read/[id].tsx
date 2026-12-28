@@ -5,10 +5,12 @@
  * The place is saved for the account a moment after each page turn, and when leaving.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, Pressable, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { OpeningBook } from '@/domains/books/components/OpeningBook';
+import { knownBook } from '@/domains/series/services/known';
 import type { EpubPlace, TocItem } from '@/domains/books/components/EpubView';
 import type { PdfPlace } from '@/domains/books/components/PdfView';
 import { SheetFrame, SheetScroll } from '@/shared/ui/organisms/sheet/Sheet';
@@ -37,13 +39,18 @@ const CHROME: Record<BookTheme, { bg: string; fg: string }> = {
   night: { bg: '#000000', fg: '#e8e4dc' },
 };
 
+/** The longest a book waits for the server to say where the reader is, when the device has the book's page (ms). */
+const PLACE_WAIT_MS = 2_500;
+
 export default function ReadBook() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookId = Number(id);
   const { client } = useSession();
   const { prefs, update } = usePrefs();
-  const { data, error, loading } = useApi(`book-${bookId}`, (cl) => cl.book(bookId), 0);
+  const { data, error, loading, checked } = useApi(`book-${bookId}`, (cl) => cl.book(bookId), 0);
+  // until it is here: the cover and title the list knew (1.46.0)
+  const known = useMemo(() => data ?? knownBook(client, bookId), [data, client, bookId]);
   const [chrome, setChrome] = useState(true);
   // an audiobook playing meanwhile: its mini player shows with the bars, above the bottom one
   const [barHeight, setBarHeight] = useState(0);
@@ -63,10 +70,17 @@ export default function ReadBook() {
   }, [place]);
   // the place the book opened at: the server's, fixed once (later saves must not move the page)
   const [start, setStart] = useState<BookPosition | null | undefined>(undefined);
+  // What the device kept may be from before another device read on: the server says first, for as long as
+  // a reader would wait (1.46.0).
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), PLACE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- once, when the book first loads
-    if (data && start === undefined) setStart(data.progress && !data.progress.completed ? (data.progress.position ?? null) : null);
-  }, [data, start]);
+    if (data && start === undefined && (checked || waited)) setStart(data.progress && !data.progress.completed ? (data.progress.position ?? null) : null);
+  }, [data, start, checked, waited]);
 
   // hide the bars a moment after opening
   useEffect(() => {
@@ -170,8 +184,10 @@ export default function ReadBook() {
     };
   }, [data, epubRemoteUrl]);
 
-  if (loading || start === undefined) return <Loading label={t('Opening the book')} />;
+  const page = CHROME[prefs.bookTheme];
+  const opening = known ? <OpeningBook b={known} label={t('Opening the book')} bg={page.bg} fg={page.fg} /> : <Loading label={t('Opening the book')} />;
   if (error && !data) return <ErrorView title={t('The book did not load')} message={error} onRetry={() => router.back()} />;
+  if (loading || start === undefined) return opening;
   if (!data || !client) return null;
   const b = data;
   const fileIndex = b.files.findIndex((f) => f.format === b.format);
@@ -197,7 +213,7 @@ export default function ReadBook() {
         {failed ? (
           <ErrorView title={t('This book did not open')} message={failed} onRetry={back} />
         ) : (
-          <Suspense fallback={<Loading label={t('Opening the book')} />}>
+          <Suspense fallback={opening}>
             {b.format === 'epub' ? (
               cachedEpubUrl ? (
                 <LazyEpubView
@@ -217,7 +233,7 @@ export default function ReadBook() {
                   dom={{ style: { flex: 1 }, scrollEnabled: false, bounces: false }}
                 />
               ) : (
-                <Loading label={t('Opening the book')} />
+                opening
               )
             ) : (
               <LazyPdfView

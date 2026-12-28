@@ -87,6 +87,7 @@ vi.mock('expo-file-system', () => {
   }
   return { Directory, File, Paths: { document: '/doc', cache: '/cache' } };
 });
+vi.mock('expo-file-system/legacy', () => ({ getInfoAsync: vi.fn(async () => ({ exists: false })) }));
 vi.mock('expo-audio', () => ({ setAudioModeAsync: vi.fn(), useAudioPlayer: vi.fn(), useAudioPlayerStatus: vi.fn(() => ({})) }));
 
 /**

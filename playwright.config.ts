@@ -24,6 +24,8 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${port}`,
     trace: 'off',
+    // a click on what never comes fails after this, not after the whole test's time
+    actionTimeout: 15_000,
     // a picture of the page when a test fails (test-results/, uploaded by CI)
     screenshot: 'only-on-failure',
     // a Chromium of your own (PW_CHROMIUM=/path/to/chrome) instead of the one `npx playwright install` fetches

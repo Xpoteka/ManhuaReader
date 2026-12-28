@@ -68,6 +68,8 @@ export type ScraperFound = {
 export const INDEXER_KEY = /^[a-z][a-z0-9_-]{0,39}$/;
 
 type Cached<T> = { at: number; value: Promise<T> };
+const dayGap = (a: string, b: string) => Math.abs(Date.parse(a.slice(0, 10)) - Date.parse(b.slice(0, 10))) / DAY_MS;
+
 type CalendarEntryCache = { data: unknown; at: number; pending?: Promise<unknown> };
 
 const DAY_MS = 86_400_000;
@@ -310,6 +312,18 @@ export class Scraper {
       if (age < this.calendarStaleMs) {
         void load().catch(() => {});
         return Promise.resolve(hit.data);
+      }
+    }
+    if (!fresh) {
+      // Past midnight the same weeks start a day later: yesterday's answer holds nearly all of them, so it
+      // answers while today's is fetched (1.46.0)
+      const near = [...this.calendarCache].find(([k, e]) => {
+        const [s, u] = k.split(':');
+        return e.at > 0 && Date.now() - e.at < this.calendarStaleMs && dayGap(s, start) <= 1 && dayGap(u, end) <= 1;
+      });
+      if (near) {
+        void load().catch(() => {});
+        return Promise.resolve(near[1].data);
       }
     }
     return load();
