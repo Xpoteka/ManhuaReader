@@ -60,7 +60,7 @@ export function seriesRoutes(router: Router, deps: SeriesDeps): void {
       my_rating: lists.rating(ctx.user.id, id),
       tags: d.tags.filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
       relations: d.relations.filter((r) => !(hide && (r.adult || (r.series_id !== null && adultIds.has(r.series_id))))).map(({ adult: _a, ...r }) => r),
-      chapter_list: s.chapter_list.map((c) => ({ ...brief(c, progress)!, pages: c.pages, published_at: c.published_at })),
+      chapter_list: s.chapter_list.map((c) => ({ ...brief(c, progress)!, pages: c.pages, published_at: c.published_at, ...(c.aside ? { aside: true } : {}) })),
     };
   });
 

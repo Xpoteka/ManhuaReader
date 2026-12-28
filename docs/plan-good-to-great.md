@@ -84,22 +84,22 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 
 ## Step 2: reliable (1.47.0)
 
-### [ ] 2.1 Saved chapters open offline after a restart
+### [x] 2.1 Saved chapters open offline after a restart
 - **Problem.** *Cause found:* the series page always asks the server. Library and Settings › On this device lead to the same error.
 - **Change.** Use the kept series page (1.2). If there is none, build a simple page from the saved chapters. Offline, chapters that are not saved are greyed out with a short reason.
 - **Done when.** Save, close the app, airplane mode, open, read, reconnect: the chapter opens and the place reaches the server.
 
-### [ ] 2.2 Ebooks keep their place
+### [x] 2.2 Ebooks keep their place
 - **Problem.** Each time the menu opened or closed, the text slid back by up to most of a page.
 - **To confirm.** `src/app/book/read/[id].tsx` changes the space around the text with the menu (`paddingTop: chrome ? 0 : insets.top`), so the book is laid out again.
 - **Change.** Keep the space constant and lay the menu over the text. Only text size, rotation or window size may lay the book out again, and then the exact line is restored.
 - **Done when.** Opening and closing the menu 20 times leaves the same first line, in pages and scroll.
 
-### [ ] 2.3 A safe first impression
+### [x] 2.3 A safe first impression
 - A new reader never gets 18+ in Home, "Start here", Discover, Library or Search before choosing it.
 - A to Z ignores leading quote marks and punctuation.
 
-### [ ] 2.4 Side stories are not chapter 1.1
+### [x] 2.4 Side stories are not chapter 1.1
 - **Problem.** Solo Leveling's "Chapter 1.1" is Side Story 1, from after the ending.
 - **To confirm.** The number probably comes from the downloaded files. First list which other series have this.
 - **Change.** ManhuaReader recognises side stories, extras and epilogues from their titles, names them so and places them after the main story when the numbering says otherwise. Real ".5" chapters stay where they are. An admin can correct one by hand.
@@ -122,7 +122,7 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 - [ ] **4.1 Zoom on Android.** Pinch, double tap and drag in paged mode, as on iOS; then the vertical strip. Turning pages and tap zones must keep working.
 - [ ] **4.2 Progress bar you can drag.** A larger touch area, a page number while dragging, jump on release. Right to left for manga, and usable with a screen reader. The same for ebooks.
 - [ ] **4.3 Jump to a chapter.** Type a number or drag a quick scroller in long lists, plus "Go to where I am".
-- [ ] **4.4 Volume headings once.** *Cause found:* a chapter without a volume resets the heading (`src/app/series/[id].tsx`).
+- [x] **4.4 Volume headings once.** *Cause found:* a chapter without a volume resets the heading (`src/app/series/[id].tsx`).
 - [ ] **4.5 One place for automatic saving.** Replace Commute buffer, Wi-Fi only, Smart downloads and Keep on this device with one screen: **Off**, **Next chapters**, or **All unread of what I'm reading**, plus "Wi-Fi only" and a storage limit. A single series can still be kept whole. Current choices carry over and no saved chapter is deleted.
 
 ## Step 5: finding things (1.50.0)

@@ -18,6 +18,7 @@ const DEFAULT_STALE_MS = 15_000;
  * 1.46.0: after a start it opens on what the device kept (kept.ts), also without a connection. `checked`:
  * the server has answered since the screen came up (or could not be reached), for what must not act on an
  * old answer, such as the place a book opens at.
+ * 1.47.0: `cutOff`: the last try did not reach the server, so what shows is what the device kept.
  */
 export function useApi<T>(key: string, load: (client: Client, pull: boolean) => Promise<T>, staleMs = DEFAULT_STALE_MS) {
   const { client, handleError } = useSession();
@@ -29,6 +30,7 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [checkedKey, setCheckedKey] = useState<string | null>(null);
+  const [cutOffKey, setCutOffKey] = useState<string | null>(null);
   const seq = useRef(0);
   // the last data, of whichever key (a new key shows the old data until its own arrives, as before)
   const data = held?.data ?? null;
@@ -57,6 +59,7 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
         if (mine === seq.current) {
           setHeld((h) => (h && h.key === key && h.data === result ? h : { key, data: result }));
           setError(null);
+          setCutOffKey(null);
         }
       } catch (e) {
         const gone = e instanceof ApiError && (e.status === 404 || e.status === 403);
@@ -64,6 +67,7 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
         if (mine === seq.current) {
           if (gone) setHeld((h) => (h?.key === key ? null : h));
           setError(handleError(e));
+          setCutOffKey(e instanceof ApiError && e.status === 0 ? key : null);
         }
       } finally {
         if (mine === seq.current) {
@@ -114,5 +118,5 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
 
   const reload = useCallback((pull = false) => run(pull, false), [run]);
 
-  return { data, error, loading: loading && data === null, refreshing, checked: checkedKey === key, reload, setData };
+  return { data, error, loading: loading && data === null, refreshing, checked: checkedKey === key, cutOff: cutOffKey === key, reload, setData };
 }

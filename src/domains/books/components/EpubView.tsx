@@ -100,6 +100,9 @@ export default function EpubView({
   const book = useRef<Book | null>(null);
   // where the reader was, so that changing the way of reading stays at the same place
   const here = useRef<{ url: string; cfi: string } | null>(null);
+  const turned = useRef(false); // the reader moved since the text was last laid out
+  /** Goes back to the words being read after the text was laid out again. */
+  const keepPlace = useRef<(() => void) | null>(null);
   const stableKey = cacheKey ?? url.split('?')[0];
   const [readyFor, setReadyFor] = useState<string | null>(null);
   const ready = readyFor === `${stableKey}|${flow}`;
@@ -116,6 +119,7 @@ export default function EpubView({
   const wheelAt = useRef(0);
   const turn = (dir: number) => {
     const r = rendition.current;
+    turned.current = true;
     if (r) void (dir > 0 ? r.next() : r.prev());
   };
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -202,9 +206,41 @@ export default function EpubView({
         };
         walk(nav.toc, 0);
         void onToc(flat);
-        // Pages: epub.js names the place it opened at by the start of the page, a little before the saved words;
-        // until the reader turns, the place stays the saved one, so that it does not creep back (1.6.2)
-        let settle: { target: string; seen?: string } | null = null;
+        // While the text is laid out again (rotation, window, text size) epub.js reports places of its own, each
+        // at the start of a page and so a little earlier: the words being read stay the place through it, and
+        // read as pages also after it, until the reader turns one (1.47.0)
+        let hold: string | null = null;
+        let laying = 0;
+        const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+        /** Waits until the chapters around the place have their new height (1.5 s at most). */
+        const steady = async () => {
+          for (let i = 0, same = 0, was = -1; i < 15 && same < 3; i++) {
+            await wait(100);
+            const box = (r as unknown as { manager?: { container?: HTMLElement } }).manager?.container;
+            const h = box ? box.scrollHeight * 100_000 + box.scrollWidth : 0;
+            same = h === was ? same + 1 : 0;
+            was = h;
+          }
+        };
+        const stay = async () => {
+          const at = hold ?? (here.current?.url === stableKey ? here.current.cfi : null);
+          if (!at) return;
+          hold = at;
+          turned.current = false;
+          const mine = ++laying;
+          const late = () => gone || mine !== laying;
+          await wait(0); // after epub.js' own move to the page's start
+          if (late()) return;
+          await r.display(at).catch(() => {});
+          // the first time epub.js measures the text before it has its new shape, and lands beside the place
+          await steady();
+          if (late()) return;
+          await r.display(at).catch(() => {});
+          await steady();
+          if (!late()) hold = null;
+        };
+        keepPlace.current = () => void stay();
+        r.on('resized', () => void stay());
         // Scroll: the place is the line at the top of the screen, to the word (1.6.2); epub.js only knows the
         // paragraph there, and says nothing while the reader scrolls within one
         const container = () => (r as unknown as { manager?: { container?: HTMLElement } }).manager?.container;
@@ -247,9 +283,13 @@ export default function EpubView({
           return null;
         };
         let last: EpubPlace | null = null;
+        const target = (here.current?.url === stableKey ? here.current.cfi : null) || start || undefined;
+        turned.current = false;
         r.on('relocated', (loc: Location) => {
-          if (settle && settle.seen === undefined) settle.seen = loc.start.cfi;
-          const cfi = (flow === 'scroll' ? topLine() : null) ?? (settle && loc.start.cfi === settle.seen ? settle.target : loc.start.cfi);
+          // Pages: epub.js names a place by the start of its page, a little before the words it was asked for;
+          // until the reader turns, the place stays those words, so that it does not creep back (1.6.2)
+          const asked = flow === 'pages' && !turned.current ? (here.current?.url === stableKey ? here.current.cfi : (target ?? null)) : null;
+          const cfi = hold ?? (flow === 'scroll' ? topLine() : null) ?? asked ?? loc.start.cfi;
           here.current = { url: stableKey, cfi };
           const spine = (b.spine as unknown as { length: number }).length || 1;
           const displayed = loc.start.displayed;
@@ -274,7 +314,10 @@ export default function EpubView({
           void onPlace(last);
         });
         // turn pages with the keys (taps, swipes and the wheel go through the layer over the page, below)
-        const turn = (dx: number) => void (dx > 0 ? r.next() : r.prev());
+        const turn = (dx: number) => {
+          turned.current = true;
+          void (dx > 0 ? r.next() : r.prev());
+        };
         const onKey = (e: KeyboardEvent) => {
           if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') turn(1);
           else if (e.key === 'ArrowLeft' || e.key === 'PageUp') turn(-1);
@@ -282,7 +325,6 @@ export default function EpubView({
         r.on('keyup', onKey);
         document.addEventListener('keyup', onKey);
         keys = onKey;
-        const target = (here.current?.url === stableKey ? here.current.cfi : null) || start || undefined;
         if (flow === 'scroll' && target) {
           // read as a scroll, the chapters around the place are added after it is shown, and one added above
           // pushes the text down; once they are there, go to the place again (1.6.2)
@@ -290,12 +332,8 @@ export default function EpubView({
           await new Promise((done) => setTimeout(done, 500));
           if (gone) return;
         }
-        if (target && flow === 'pages') settle = { target };
         await r.display(target);
         if (gone) return;
-        // epub.js says nothing when the place did not change: then the place it shows now is the one to keep
-        const shownAt = (r as unknown as { location?: { start?: { cfi?: string } } }).location?.start?.cfi;
-        if (settle && settle.seen === undefined) settle.seen = shownAt ?? '';
         setReadyFor(`${stableKey}|${flow}`);
         if (flow === 'scroll') {
           // scrolling back up shows the bars, reading on hides them; when the scrolling stops, the line at the top is the place
@@ -307,7 +345,7 @@ export default function EpubView({
               if (stillTimer) clearTimeout(stillTimer);
               stillTimer = setTimeout(() => {
                 stillTimer = null;
-                const cfi = gone ? null : topLine();
+                const cfi = gone || hold ? null : topLine();
                 if (!cfi || !last || cfi === here.current?.cfi) return;
                 here.current = { url: stableKey, cfi };
                 last = { ...last, cfi };
@@ -343,6 +381,7 @@ export default function EpubView({
     })();
     return () => {
       gone = true;
+      keepPlace.current = null;
       if (stillTimer) clearTimeout(stillTimer);
       if (scrollEl && scrollHandler) scrollEl.removeEventListener('scroll', scrollHandler);
       if (keys) document.removeEventListener('keyup', keys);
@@ -364,17 +403,20 @@ export default function EpubView({
     shown.current = { colours, fontSize };
     if (!was || (was.colours === colours && was.fontSize === fontSize)) return; // already applied when the book opened
     applyLook(r, colours, fontSize);
-    const at = here.current?.url === url ? here.current.cfi : null;
-    if (at && was.fontSize !== fontSize) void r.display(at);
-  }, [ready, colours, fontSize, url]);
+    if (was.fontSize !== fontSize) keepPlace.current?.();
+  }, [ready, colours, fontSize]);
 
   useEffect(() => {
-    if (goto && rendition.current) void rendition.current.display(goto.to);
+    if (!goto || !rendition.current) return;
+    turned.current = true;
+    void rendition.current.display(goto.to);
   }, [goto]);
 
   useEffect(() => {
     const r = rendition.current;
-    if (turnAsk && r) void (turnAsk.dir > 0 ? r.next() : r.prev());
+    if (!turnAsk || !r) return;
+    turned.current = true;
+    void (turnAsk.dir > 0 ? r.next() : r.prev());
   }, [turnAsk]);
 
   return (

@@ -688,6 +688,7 @@ describe('one series', () => {
 describe('18+ series', () => {
   beforeEach(async () => {
     await r.call('PUT', '/api/settings', { token: admin, body: { show_adult_default: true } });
+    await r.call('PUT', '/api/me', { token: admin, body: { reset_show_adult: true } }); // a new account hides 18+ (1.47.0)
   });
   test('switched off: 18+ entries are not brought over and nothing syncs for them; switched on, they catch up', async () => {
     sites.al.list = [
@@ -883,6 +884,7 @@ describe('several accounts of one site', () => {
 describe('an account for 18+ series only', () => {
   beforeEach(async () => {
     await r.call('PUT', '/api/settings', { token: admin, body: { show_adult_default: true } });
+    await r.call('PUT', '/api/me', { token: admin, body: { reset_show_adult: true } }); // a new account hides 18+ (1.47.0)
   });
 
   test('one account without 18+, one with only 18+: each series syncs with the account it belongs on', async () => {

@@ -3,7 +3,7 @@
  * Pure functions, unit tested; the screens decide how to show the results.
  */
 import type { ChapterBrief } from '@/domains/reader/model/types';
-import type { Person, Relation, SeriesCard, SeriesDetail, Tag } from './types';
+import type { ChapterItem, Person, Relation, SeriesCard, SeriesDetail, Tag } from './types';
 import { locale, t } from '@/shared/i18n/i18n';
 
 /** The best cover to show: the sharp poster when the server has one, else the regular cover. */
@@ -19,6 +19,30 @@ export function chapterDisplay(ch: Pick<ChapterBrief, 'label' | 'title'>): strin
 /** "Volume 3", or null. */
 export function volumeLabel(ch: Pick<ChapterBrief, 'volume'>): string | null {
   return ch.volume ? t('Volume {n}', { n: ch.volume }) : null;
+}
+
+/**
+ * The headings of a chapter list, by the chapter each stands above, in the order given (1.47.0). A volume has one,
+ * although some chapters in it don't name it; the newest chapters, which no volume has yet, and the side
+ * stories set after the main story have one of their own.
+ */
+export function chapterHeadings(chapters: Pick<ChapterItem, 'id' | 'number' | 'volume' | 'aside'>[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const inVolume = chapters.filter((c) => c.volume && !c.aside).map((c) => c.number);
+  const newest = inVolume.length ? Math.max(...inVolume) : Infinity;
+  let last: string | null = null;
+  for (const ch of chapters) {
+    const label = ch.aside ? t('Side stories') : (volumeLabel(ch) ?? (ch.number > newest ? t('Not in a volume yet') : null));
+    if (!label || label === last) continue;
+    last = label;
+    out.set(ch.id, label);
+  }
+  // without volumes the main story after its side stories still needs a name of its own
+  if (!inVolume.length && chapters.some((c) => c.aside)) {
+    const i = chapters.findIndex((c, k) => !c.aside && k > 0 && chapters[k - 1].aside);
+    if (i > 0) out.set(chapters[i].id, t('Main story'));
+  }
+  return out;
 }
 
 /**

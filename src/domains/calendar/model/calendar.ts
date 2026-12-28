@@ -74,7 +74,9 @@ export function dayTitle(day: string, now = new Date()): string {
 export function arrivedLine(g: ReleaseGroup): string {
   if (g.count === 1) return g.last.label;
   const [a, b] = [g.first.number, g.last.number];
-  if (a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) return tn('{n} chapters', g.count);
+  // side stories have names of their own, and places behind the last number (1.47.0)
+  const named = [g.first, g.last].some((c) => c.label && !/^Chapter /.test(c.label));
+  if (named || a == null || b == null || Number.isNaN(a) || Number.isNaN(b)) return tn('{n} chapters', g.count);
   if (g.count === 2) return chaptersLabel([a, b]);
   return t('Chapters {a} to {b}', { a: num(a), b: num(b) });
 }

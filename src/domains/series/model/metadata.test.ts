@@ -5,6 +5,7 @@ import {
   chapterDisplay,
   coverPath,
   formatPartialDate,
+  chapterHeadings,
   groupByVolume,
   mainCastFirst,
   publishedRange,
@@ -78,4 +79,23 @@ test('dates, scores and relations', () => {
   expect(relationLabel({ relation: 'Adaptation', type: 'Anime' })).toBe('Anime adaptation');
   expect(relationLabel({ relation: 'Sequel', type: 'Manga' })).toBe('Sequel');
   expect(relationLabel({ relation: null, type: null })).toBe('Related');
+});
+
+test('chapter headings: a volume once, the newest without one, and the side stories (1.47.0)', () => {
+  const ch = (id: number, volume: string | null = null, aside?: boolean) => ({ id, number: id, volume, aside });
+  const list = [ch(1, '1'), ch(2), ch(3, '1'), ch(4, '2'), ch(5), ch(6), ch(7, null, true), ch(8, null, true)];
+  expect([...chapterHeadings(list)]).toEqual([
+    [1, 'Volume 1'],
+    [4, 'Volume 2'],
+    [5, 'Not in a volume yet'],
+    [7, 'Side stories'],
+  ]);
+  expect([...chapterHeadings([...list].reverse())]).toEqual([
+    [8, 'Side stories'],
+    [6, 'Not in a volume yet'],
+    [4, 'Volume 2'],
+    [3, 'Volume 1'],
+  ]);
+  expect(chapterHeadings([ch(1), ch(2)]).size).toBe(0);
+  expect([...chapterHeadings([ch(3, null, true), ch(2), ch(1)])]).toEqual([[3, 'Side stories'], [2, 'Main story']]);
 });

@@ -209,7 +209,9 @@ export default function ReadBook() {
 
   return (
     <View className="flex-1" style={{ backgroundColor: b.format === 'pdf' ? '#2a2927' : colours.bg }} testID="book-reader">
-      <View className="flex-1" style={{ paddingTop: chrome ? 0 : insets.top, paddingBottom: chrome ? 0 : insets.bottom }}>
+      {/* The same space with and without the bars, which lie over the text: a page of another height is laid out
+          again, and the text slid back a little each time (1.47.0). */}
+      <View className="flex-1" style={{ paddingTop: insets.top, paddingBottom: insets.bottom }}>
         {failed ? (
           <ErrorView title={t('This book did not open')} message={failed} onRetry={back} />
         ) : (

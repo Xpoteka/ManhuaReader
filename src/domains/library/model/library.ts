@@ -280,7 +280,14 @@ export function filterChoices(all: LibraryCard[]): {
 
 /** A to Z, numbers in order ("Vol 2" before "Vol 10"); one collator, not a new one for each of thousands of comparisons. */
 let collator: Intl.Collator | null = null;
-export const compareTitles = (a: string, b: string) => (collator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })).compare(a, b);
+const collate = (a: string, b: string) => (collator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })).compare(a, b);
+/** A title as A to Z files it: without the quote marks, brackets and dots it may open with (1.47.0). */
+export function titleKey(title: string): string {
+  const c = title.charCodeAt(0);
+  if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return title;
+  return title.replace(/^[^\p{L}\p{N}]+/u, '') || title;
+}
+export const compareTitles = (a: string, b: string) => collate(titleKey(a), titleKey(b)) || collate(a, b);
 
 const asCards = new WeakMap<BookCard, LibraryCard>();
 /** bookAsCard, the same card each time for the same book (so the Library's tiles for it don't draw again). */

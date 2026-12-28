@@ -235,7 +235,7 @@ export function LibrarySettings() {
       <SettingRow title={t('Look up details')} description={t('Covers, descriptions, tags and cast from AniList, MangaUpdates and MangaDex, a few series a minute.')}>
         <Switch testID="metadata-switch" label={t('Look up details')} value={s?.metadata !== false} onValueChange={(v) => void setFlag({ metadata: v })} />
       </SettingRow>
-      <SettingRow title={t('Show 18+ series by default')} description={t('For accounts allowed 18+ that did not choose themselves.')}>
+      <SettingRow title={t('Show 18+ series by default')} description={t('For accounts allowed 18+ that follow the server default. A new account hides 18+ until its reader chooses.')}>
         <Switch
           testID="adult-default"
           label={t('Show 18+ series by default')}

@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { IMAGE_EXT, imageSize } from './images.ts';
+import { placeSideStories } from './sidestories.ts';
 import { readEntry, readEntryAsync, withZip, type ZipEntry } from './zip.ts';
 
 // ---------------------------------------------------------------------- the shapes the API serves
@@ -36,6 +37,8 @@ export type Chapter = {
   label: string;
   pages: number | null;
   published_at: string | null;
+  /** A side story set after the main story, against its number in the files (1.47.0). */
+  aside?: boolean;
 };
 
 export type Series = {
@@ -175,6 +178,9 @@ export function adultAge(age: string | undefined): boolean {
   return !!age && /(adults only|18\+|x18|r18|mature 17\+ \(sexual\))/i.test(age);
 }
 
+/** Genres that mean 18+, for files that name them without an age rating (1.47.0; the metadata sites' are read in metadata.ts). */
+const adultGenre = (g: string) => /^(adult|hentai|pornographic|erotica|18\+|r-?18)$/i.test(g.trim());
+
 /** Natural order: "2.jpg" before "10.jpg". */
 /** Is the date `a` after `b`? Dates as the files give them: "2018", "2018-03-04" or a full time; one that is no date never is. */
 export function laterDate(a: string, b: string | undefined): boolean {
@@ -186,6 +192,15 @@ export function laterDate(a: string, b: string | undefined): boolean {
 export function naturalCompare(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
+
+/** A title as A to Z files it: without the quote marks, brackets and dots it may open with (1.47.0). */
+export function titleKey(title: string): string {
+  const c = title.charCodeAt(0);
+  if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return title;
+  return title.replace(/^[^\p{L}\p{N}]+/u, '') || title;
+}
+
+export const compareTitles = (a: string, b: string): number => naturalCompare(titleKey(a), titleKey(b)) || naturalCompare(a, b);
 
 /** The chapter number in a file name: "Solo Leveling - Ch. 0012.5.cbz" -> 12.5. */
 export function numberFromName(name: string): number | null {
@@ -944,12 +959,17 @@ export class Library {
     const chapIter = this.db
       .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count, added_at FROM lib_chapters WHERE gone_at IS NULL ORDER BY series_id')
       .iterate() as Iterable<Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count' | 'added_at'>>;
+    const byHand = new Map((this.db.prepare('SELECT chapter_id, side FROM chapter_side').all() as { chapter_id: number; side: number }[]).map((r) => [r.chapter_id, !!r.side]));
     let curSid: number | null = null;
     let curRows: { chapter: Chapter; file: string; added_at: string }[] = [];
     let curNewest: string | null = null;
     let curReleased: string | null = null;
     const flushSeries = () => {
       if (curSid === null) return;
+      placeSideStories(
+        curRows.map((x) => x.chapter),
+        byHand,
+      );
       curRows.sort((a, b) => a.chapter.number - b.chapter.number || naturalCompare(a.file, b.file));
       let releasedChapter: string | null = null;
       let arrivedChapter: string | null = null;
@@ -1022,7 +1042,7 @@ export class Library {
         arrived_chapter: ch?.arrived_chapter ?? null,
       });
     }
-    series.sort((a, b) => naturalCompare(a.title, b.title));
+    series.sort((a, b) => compareTitles(a.title, b.title));
     this.base = { generation: this.generation, series, chapterSeries, scraperIds };
     return this.base;
   }
@@ -1034,7 +1054,7 @@ export class Library {
     const base = this.readBase();
     const series: Series[] = base.series.map(({ side, comic, ...b }) => {
       const facts = this.meta?.facts(b.id) ?? null;
-      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || !!comic?.adult);
+      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || !!comic?.adult || (comic?.genres ?? []).some(adultGenre));
       return {
         id: b.id,
         title: b.title,
@@ -1258,6 +1278,13 @@ export class Library {
       )
       .get(id) as (ChapterRow & { lib_path: string; folder: string }) | undefined;
     return r ? { ...r, dir: join(r.lib_path, r.folder) } : null;
+  }
+
+  /** An admin's word on whether a chapter is a side story; null: as its title and number say (1.47.0). */
+  setSide(chapterId: number, side: boolean | null): void {
+    if (side === null) this.db.prepare('DELETE FROM chapter_side WHERE chapter_id = ?').run(chapterId);
+    else this.db.prepare('INSERT INTO chapter_side (chapter_id, side) VALUES (?, ?) ON CONFLICT(chapter_id) DO UPDATE SET side = excluded.side').run(chapterId, side ? 1 : 0);
+    this.touch();
   }
 
   /** A chapter with its pages (their sizes are read now if they never were) and its neighbours. */

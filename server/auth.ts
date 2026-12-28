@@ -206,8 +206,9 @@ export class Accounts {
     this.unique(username);
     const hash = await hashPassword(password);
     this.unique(username); // again: hashing took a while
+    // show_adult 0: 18+ stays hidden until the reader chooses it, whatever the server's default (1.47.0)
     const r = this.db
-      .prepare('INSERT INTO users (username, password_hash, role, allow_adult, can_download, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .prepare('INSERT INTO users (username, password_hash, role, allow_adult, show_adult, can_download, created_at) VALUES (?, ?, ?, ?, 0, ?, ?)')
       .run(username, hash, role, opts.allow_adult || role === 'admin' ? 1 : 0, typeof opts.can_download === 'boolean' ? Number(opts.can_download) : null, nowIso());
     return this.get(Number(r.lastInsertRowid))!;
   }

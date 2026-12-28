@@ -374,6 +374,11 @@ const MIGRATIONS: string[] = [
      slices TEXT,
      PRIMARY KEY (chapter_id, page_index, version)
    );`,
+  // 18: 1.47.0. An admin's word on which chapters are side stories (sidestories.ts); without a row the titles decide.
+  `CREATE TABLE chapter_side (
+     chapter_id INTEGER PRIMARY KEY REFERENCES lib_chapters(id) ON DELETE CASCADE,
+     side INTEGER NOT NULL
+   );`,
 ];
 
 export type Db = DatabaseSync;

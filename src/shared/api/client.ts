@@ -575,6 +575,11 @@ export class Client {
     return this.request(`/api/series/${seriesId}/match`, { method: 'PUT', body, timeoutMs: LONG_REQUEST_MS });
   }
 
+  /** Says by hand whether a chapter is a side story, set after the main story (1.47.0); null: as its title and number say. */
+  setChapterSide(chapterId: number, side: boolean | null): Promise<{ id: number; label: string | null; aside: boolean }> {
+    return this.request(`/api/chapters/${chapterId}/side`, { method: 'PUT', body: { side } });
+  }
+
   /** Marks a series 18+ or not by hand; null: as the files and sites say. */
   setSeriesAdult(seriesId: number, adult: boolean | null): Promise<{ series_id: number; adult: boolean; override: boolean | null }> {
     return this.request(`/api/series/${seriesId}/adult`, { method: 'PUT', body: { adult } });

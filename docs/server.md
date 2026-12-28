@@ -17,7 +17,7 @@ ManhuaReader reads its library folders itself, like Komga or Kavita (`library.ts
 
 - **A series** is a folder with chapters, a `manhua.json` or a cover. Dot folders, `@eaDir`, `#recycle` and similar are left out; so are `.part` files. Loose pictures in a series folder are one chapter.
 - **Chapter facts** come from `manhua.json` first, then the CBZ's `ComicInfo.xml` (`Number`, `Title`, `Volume`, `AgeRating`), then the file name ("Ch. 12.5"). The series title: `manhua.json`, then `ComicInfo.xml`'s `Series`, then the folder name.
-- **18+**: an admin's choice for the series, else `manhua.json`'s `adult`, the metadata sites, or an "Adults Only 18+" age rating.
+- **18+**: an admin's choice for the series, else `manhua.json`'s `adult`, the metadata sites, or an "Adults Only 18+" age rating or an 18+ genre in ComicInfo.xml.
 - **Scanning**: at start, every 15 minutes, from **Settings › Library**, and for one folder when ManhuaScraper's webhook calls `/api/library/changed`. A folder is only opened when its files changed (name, size, time). Page sizes are read when a chapter is first opened, so the first scan of a big library on hard disks is quick.
 - **Library folders** (1.22.0, `folders.ts`): admins add them in **Settings › Library** by browsing `/api/admin/folders`, which starts at the folders mounted into the container (read from `/proc/self/mountinfo`, without the system's own file systems and the data folder) and `MANHUAREADER_LIBRARY_ROOTS`. A library must be in one of them; links that lead out are refused. A folder that isn't there gets an answer that says how to mount it.
 - **Ids stay**: a chapter file renamed or moved (same pages) and a series folder renamed (same `manhua.json`) keep their ids. Gone files and folders are hidden for 30 days, then forgotten.
@@ -80,7 +80,7 @@ It keeps everything about readers:
 
 | Table | What |
 | --- | --- |
-| `users` | Accounts: user name (not case sensitive), password hash (PBKDF2-SHA256, 600,000 rounds, the same format as ManhuaScraper 2.x), role (`admin` or `reader`), `allow_adult` (set by an admin), `show_adult` (their own choice, `null` follows the server default), `can_download` (set by an admin: what they ask for is added at once, `null` follows the server default; 1.38.0), `imported_from` (their id in ManhuaScraper 2.x)., two-step sign-in (`totp_secret`, the last code's step so a code works once, SHA-256 of the recovery codes; 1.5.0). |
+| `users` | Accounts: user name (not case sensitive), password hash (PBKDF2-SHA256, 600,000 rounds, the same format as ManhuaScraper 2.x), role (`admin` or `reader`), `allow_adult` (set by an admin), `show_adult` (their own choice, `0` for a new account since 1.47.0, `null` follows the server default), `can_download` (set by an admin: what they ask for is added at once, `null` follows the server default; 1.38.0), `imported_from` (their id in ManhuaScraper 2.x)., two-step sign-in (`totp_secret`, the last code's step so a code works once, SHA-256 of the recovery codes; 1.5.0). |
 | `sessions` | One per signed-in device: the SHA-256 of a random token, the device, its last address, whether it signed in with two-step sign-in, when it ends (a year, or 90 days unused). |
 | `security_log` | Sign-ins, wrong passwords and admin changes (1.5.0). |
 | `progress` | Per account and chapter: page, `page_offset` (how far into the page, 0 to 1), pages, completed, when, and `completed_at`: when it was first finished. |

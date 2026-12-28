@@ -26,3 +26,14 @@ Judgment calls made while working through [docs/plan-good-to-great.md](docs/plan
 - **The library list keeps every field** the filters use, and is made smaller by leaving out what is empty and by sending only changes. The server remembers the last four versions per reader (66 KB each with 5,500 series), in memory only.
 - **The reader's 150 ms wait on leaving stays.** The plan allows a shorter one only after a test on an iPad, and none was available.
 - **The tab bar moves in 260 ms instead of 380**, and what is in the search field shows from the first moments of it.
+
+## Step 2
+
+- **2.1 The page made from saved chapters lists only those.** With a kept page (1.46.0) every chapter shows and the ones not saved are greyed out; without one, the phone does not know the others exist. One line above the list gives the reason instead of a note on every row. In the browser nothing is greyed out, because it can't save chapters.
+- **2.2 Two causes, not one.** Besides the menu, epub.js itself goes to the start of the page after every new layout, and once lands a page early because it measures too soon. The words being read are now kept as the place until the reader turns a page. The text size used to lose the place too (a wrong comparison), which is fixed.
+- **2.3 A new account starts with 18+ hidden, stored as its own choice.** The server's default counts only for readers who pick "Server default", and for accounts from before 1.47.0 that never chose: changing those silently would hide series people read. The first admin starts hidden too. Files whose genre is "Adult", "Hentai", "Erotica", "Pornographic" or "18+" now count as 18+ like the metadata sites' genres do. A series nobody has marked or looked up yet can still not be known to be 18+.
+- **2.4 What the library looks like.** I read the titles and numbers of all 9,000 series on the NAS (read only). 508 chapters in 116 series have a numbered side story, extra or epilogue title. Only **Solo Leveling** has the problem in a way that can be recognised: 1.1 to 21.1 have no title, came out after the end, and are exactly as many as its 21 named side stories. Five more finished series have unnamed chapters numbered like that and dated after the end, but nothing says what they are, so they stay where they are for an admin to decide: *Sora & Haena!* (7), *The Beast Next Door* (13), *Capturing Spirits, Catching Feelings* (16), *Heated Exchange* (11), *Leave the Work to Me!* (28).
+- **An extra only gets its name as the label when it is numbered and the name is unique in the series** ("Extra 5"). "Omake" after every volume keeps "Chapter 12.5" with its title beside it, or the list could not be told apart.
+- **Side stories set apart don't count for AniList and the other sites**, whose chapter numbers they would push up.
+- **4.4 was done here**, because the side stories needed the same headings.
+

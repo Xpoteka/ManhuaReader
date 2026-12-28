@@ -161,10 +161,10 @@ export function normalizeTitle(t: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
-/** The number of the last chapter read, as the lists count it (12.5 counts as 12). */
+/** The number of the last chapter read, as the lists count it (12.5 counts as 12; side stories set apart don't count). */
 export function localProgress(series: Series | undefined, progress: Map<number, Progress>): number {
   let best = 0;
-  for (const c of series?.chapter_list ?? []) if (progress.get(c.id)?.completed) best = Math.max(best, Math.floor(c.number));
+  for (const c of series?.chapter_list ?? []) if (!c.aside && progress.get(c.id)?.completed) best = Math.max(best, Math.floor(c.number));
   return best;
 }
 
@@ -710,7 +710,7 @@ export class ListSync {
         if (row.sync_progress) {
           if (r.progress > mine && (!before?.synced_at || r.progress !== before.progress)) {
             const picked = (series?.chapter_list ?? [])
-              .filter((c) => Math.floor(c.number) <= r.progress && !progress.get(c.id)?.completed)
+              .filter((c) => !c.aside && Math.floor(c.number) <= r.progress && !progress.get(c.id)?.completed)
               .map((c) => ({ id: c.id, series_id: sid!, pages: c.pages }));
             if (picked.length) {
               markRead(this.db, userId, picked, true);

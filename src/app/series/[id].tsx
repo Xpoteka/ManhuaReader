@@ -29,7 +29,7 @@ import type { ChapterItem, SeriesDetail } from '@/domains/series/model/types';
 import { useDownloadsActions, useDownloadsStatus } from '@/domains/reader/hooks/downloads';
 import { loadSeries, useWithPlaces } from '@/domains/reader/hooks/usePlaces';
 import { MY_STATUSES } from '@/domains/library/model/library';
-import { volumeLabel } from '@/domains/series/model/metadata';
+import { chapterHeadings } from '@/domains/series/model/metadata';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
@@ -40,6 +40,7 @@ import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
 import { useCountOpen } from '@/domains/series/hooks/opened';
 import { useSeriesActions } from '@/domains/series/hooks/useSeriesActions';
+import { useSavedSeries, useWhenBackOnline } from '@/domains/reader/hooks/useSavedSeries';
 import { useWarmNext } from '@/domains/reader/hooks/useWarmChapter';
 import { knownSeries, seriesFromCard } from '@/domains/series/services/known';
 import { ChapterRow } from '@/domains/series/components/ChapterRow';
@@ -47,7 +48,7 @@ import { SeriesBadges, SeriesLibraryRow, SeriesTabs, SeriesTitleBlock, type Seri
 import { t, tn } from '@/shared/i18n/i18n';
 
 type Row =
-  | { kind: 'tabs' | 'about' | 'scraper' | 'empty' | 'waiting'; key: string }
+  | { kind: 'tabs' | 'about' | 'scraper' | 'offline' | 'empty' | 'waiting'; key: string }
   | { kind: 'volume'; key: string; label: string }
   | { kind: 'chapter'; key: string; ch: ChapterItem };
 
@@ -60,7 +61,7 @@ export default function SeriesScreen() {
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const seriesId = Number(id);
-  const { client, account } = useSession();
+  const { client, account, handleError } = useSession();
   useCountOpen('series', seriesId);
   const downloadsStatus = useDownloadsStatus();
   const downloadsActions = useDownloadsActions();
@@ -69,7 +70,11 @@ export default function SeriesScreen() {
   const shelf = useShelf();
   const [toast, say] = useToast();
   const [ask, dialog] = useConfirm();
-  const { data: loaded, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => loadSeries(cl, seriesId));
+  const { data: answer, error, loading, refreshing, cutOff, reload, setData } = useApi(`series-${seriesId}`, (cl) => loadSeries(cl, seriesId));
+  // no connection and never opened here before: the page the saved chapters make (1.47.0)
+  const saved = useSavedSeries(seriesId, downloadsStatus.index, cutOff && !answer);
+  const loaded = answer ?? saved;
+  useWhenBackOnline(() => void reload());
   // a chapter just read shows as read at once, before the server has answered (1.43.2)
   const data = useWithPlaces(loaded);
   // until it is here: the page as the list it was opened from knows it (1.46.0)
@@ -91,17 +96,21 @@ export default function SeriesScreen() {
     actions: SheetAction[];
   } | null>(null);
   const [matching, setMatching] = useState(false);
+  const savedCount = Object.values(downloads.index).filter((e) => e.seriesId === seriesId).length;
+  // only the app can save chapters: in the browser there is nothing to tell apart
+  const offline = cutOff && downloads.supported;
+  const sayAway = useCallback(() => say(t('Not saved on this device. It opens when you are connected again.')), [say]);
   const kept = !!prefs.keep[String(seriesId)];
   const { busy, notice, mark, toggleLibrary, setStatus } = useSeriesActions({ data, setData, reload, shelf, say, ask });
 
   const rows = useMemo(() => {
     const list = data?.chapter_list ?? [];
     const out: Row[] = [];
-    let last: string | null | undefined;
-    for (const ch of newestFirst ? [...list].reverse() : list) {
-      const v = volumeLabel(ch);
-      if (v && v !== last) out.push({ kind: 'volume', key: `v-${ch.id}`, label: v });
-      last = v;
+    const ordered = newestFirst ? [...list].reverse() : list;
+    const headings = chapterHeadings(ordered);
+    for (const ch of ordered) {
+      const heading = headings.get(ch.id);
+      if (heading) out.push({ kind: 'volume', key: `v-${ch.id}`, label: heading });
       out.push({ kind: 'chapter', key: String(ch.id), ch });
     }
     return out;
@@ -117,7 +126,7 @@ export default function SeriesScreen() {
 
   // Keep on this device: unread chapters not on the device yet are saved when the series opens.
   useEffect(() => {
-    if (!kept || !data || !client || !downloads.supported) return;
+    if (!kept || !data || !client || !downloads.supported || cutOff) return;
     const missing = data.chapter_list.filter((ch) => !ch.progress?.completed && downloads.stateOf(ch.id) === 'none');
     if (missing.length)
       downloads.enqueue(
@@ -129,7 +138,7 @@ export default function SeriesScreen() {
         })),
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kept, data, client]);
+  }, [kept, data, client, cutOff]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -199,6 +208,17 @@ export default function SeriesScreen() {
               downloads.enqueue(client, [{ chapterId: ch.id, label: ch.label, seriesTitle: s.title }]),
           });
       }
+      if (account?.role === 'admin')
+        actions.push({
+          label: ch.aside ? t('Move to the main story') : t('Move to the side stories'),
+          icon: 'rows',
+          testID: 'chapter-side',
+          onPress: () =>
+            void client
+              .setChapterSide(ch.id, !ch.aside)
+              .then(() => reload())
+              .catch((e: unknown) => say(handleError(e))),
+        });
       setMenu({ title: `${s.title}, ${ch.label}`, actions });
     };
   });
@@ -211,6 +231,7 @@ export default function SeriesScreen() {
   }, []);
 
   if (loading && !known) return <Loading label={t('Opening the series')} />;
+  if (error && !data && savedCount && cutOff) return <Loading label={t('Opening the series')} />;
   if (error && !data) return <ErrorView title={t('The series did not load')} message={error} onRetry={() => reload()} />;
   const shown = data ?? known;
   if (!shown || !client) return null;
@@ -318,6 +339,7 @@ export default function SeriesScreen() {
   }
 
   const next = s.next;
+  const awayId = (id: number) => offline && downloads.stateOf(id) !== 'done';
   const obi = next
     ? {
         label: placeIn(current) ? t('Continue {label}', { label: next.label }) : s.read === 0 ? t('Start reading {label}', { label: next.label }) : t('Read {label}', { label: next.label }),
@@ -393,11 +415,13 @@ export default function SeriesScreen() {
           flush
           className="mt-7"
           style={{ paddingHorizontal: pad }}
-          onPress={() => router.push(`/read/${next!.id}`)}
+          quiet={awayId(next!.id)}
+          icon={awayId(next!.id) ? 'download' : undefined}
+          onPress={() => (awayId(next!.id) ? sayAway() : router.push(`/read/${next!.id}`))}
         />
       ) : s.chapters && s.chapter_list.length ? (
         <View className="mt-7" style={{ paddingHorizontal: pad }}>
-          <Obi testID="read-again" quiet label={t('All read. Read again')} onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
+          <Obi testID="read-again" quiet label={t('All read. Read again')} onPress={() => (awayId(s.chapter_list[0].id) ? sayAway() : router.push(`/read/${s.chapter_list[0].id}`))} />
         </View>
       ) : null}
     </View>
@@ -423,7 +447,7 @@ export default function SeriesScreen() {
         ]
       : waiting
         ? [{ kind: 'tabs', key: 'tabs' }, ...Array.from({ length: Math.min(8, s.chapters) }, (_, i): Row => ({ kind: 'waiting', key: `w-${i}` }))]
-        : [{ kind: 'tabs', key: 'tabs' }, { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
+        : [{ kind: 'tabs', key: 'tabs' }, offline ? { kind: 'offline', key: 'offline' } : { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
 
   return (
     <View className="flex-1 bg-background">
@@ -483,6 +507,14 @@ export default function SeriesScreen() {
                   <ScraperLine seriesId={s.id} />
                 </View>
               );
+            if (item.kind === 'offline')
+              return (
+                <View style={inner} className="pt-4">
+                  <Text variant="muted" testID="series-offline">
+                    {savedCount ? t('No connection. Only the chapters saved on this device can be read now.') : t('No connection, and no chapter of this series is saved on this device.')}
+                  </Text>
+                </View>
+              );
             if (item.kind === 'waiting')
               return (
                 <View style={inner} className="py-3">
@@ -504,7 +536,7 @@ export default function SeriesScreen() {
             }
             if (item.kind !== 'chapter') return null;
             const dl = downloads.supported ? downloads.stateOf(item.ch.id) : 'none';
-            return <ChapterRow ch={item.ch} dl={dl} wide={wide} pad={pad} toneColor={c.tone} onMenu={onChapterMenu} />;
+            return <ChapterRow ch={item.ch} dl={dl} wide={wide} pad={pad} toneColor={c.tone} away={offline && dl !== 'done'} onAway={sayAway} onMenu={onChapterMenu} />;
           }}
         />
       </PullToRefresh>

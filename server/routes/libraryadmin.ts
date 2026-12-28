@@ -262,6 +262,16 @@ export function libraryAdminRoutes(router: Router, deps: LibraryAdminDeps): void
     return { ok: true, metadata: metadata.state(id) };
   });
 
+  router.put('/api/chapters/:id/side', 'admin', async (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    const series = library.seriesOfChapter(id);
+    if (!series) throw new HttpError(404, msg('Chapter not found'));
+    const body = await readJson(ctx.req);
+    library.setSide(id, body.side === null ? null : (bool(body.side, 'side') ?? null));
+    const c = library.seriesOfChapter(id)?.chapter_list.find((x) => x.id === id);
+    return { id, label: c?.label ?? null, aside: !!c?.aside };
+  });
+
   router.put('/api/series/:id/adult', 'admin', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     if (!library.seriesById(id)) throw new HttpError(404, msg('Series not found'));

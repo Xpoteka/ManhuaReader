@@ -87,6 +87,8 @@ export type SeriesCard = {
 export type ChapterItem = ChapterBrief & {
   pages: number | null;
   published_at: string | null;
+  /** A side story the server set after the main story (1.47.0; missing otherwise and on older servers). */
+  aside?: boolean;
 };
 
 /**
