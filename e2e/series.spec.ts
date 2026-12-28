@@ -75,6 +75,31 @@ test('About: details on every screen, tags open the Library, people have pages w
   await expect(page.getByTestId('people')).not.toContainText('Artist B');
 });
 
+test('a long list: go to a chapter by its number, and to where the reader is', async ({ page, app }) => {
+  // the server's answer with 300 chapters, so that no other test gets a longer library
+  await page.route(/\/api\/series\/\d+(\?|$)/, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    const one = body.chapter_list?.[0];
+    if (!one || body.title !== 'Paged Saga') return route.fulfill({ response: res });
+    const chapter_list = Array.from({ length: 300 }, (_, i) => ({ ...one, id: 5000 + i, number: i + 1, label: `Chapter ${i + 1}`, title: null, volume: i < 200 ? String(Math.floor(i / 10) + 1) : null, progress: null }));
+    return route.fulfill({ response: res, json: { ...body, chapters: 300, chapter_list, next: chapter_list[41] } });
+  });
+  await app.signIn();
+  await (await app.library.onServer('Paged Saga')).click();
+  await page.getByTestId('jump-chapters').click();
+  await page.getByTestId('jump-number').fill('157');
+  await expect(page.getByTestId('jump-go')).toHaveText('Go to Chapter 157');
+  await page.getByTestId('jump-number').press('Enter');
+  await expect(page.getByTestId('jump-sheet')).toBeHidden();
+  await expect(page.getByTestId('chapter-5156')).toBeInViewport();
+  await page.getByTestId('jump-chapters').click(); // the tabs stay on screen
+  await page.getByTestId('jump-number').fill('x');
+  await expect(page.getByTestId('jump-go')).toBeDisabled();
+  await page.getByTestId('jump-here').click();
+  await expect(page.getByTestId('chapter-5041')).toBeInViewport();
+});
+
 test('mark a whole series as read, after saying yes', async ({ page, app }) => {
   await app.signIn();
   await (await app.library.onServer('Tower of Tests')).click();

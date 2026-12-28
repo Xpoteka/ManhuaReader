@@ -6,6 +6,7 @@ import {
   coverPath,
   formatPartialDate,
   chapterHeadings,
+  chapterNear,
   groupByVolume,
   mainCastFirst,
   publishedRange,
@@ -98,4 +99,23 @@ test('chapter headings: a volume once, the newest without one, and the side stor
   ]);
   expect(chapterHeadings([ch(1), ch(2)]).size).toBe(0);
   expect([...chapterHeadings([ch(3, null, true), ch(2), ch(1)])]).toEqual([[3, 'Side stories'], [2, 'Main story']]);
+});
+
+test('the chapter for a number typed: the same, else the last before it, the main story first', () => {
+  const list = [
+    { id: 1, number: 1 },
+    { id: 2, number: 2.5 },
+    { id: 3, number: 57 },
+    { id: 4, number: 1, aside: true },
+    { id: 5, number: 60.1, aside: true },
+  ];
+  const near = (s: string) => chapterNear(list, s)?.id ?? null;
+  expect(near('57')).toBe(3);
+  expect(near('1')).toBe(1);
+  expect(near('2,5')).toBe(2);
+  expect(near('40')).toBe(2);
+  expect(near('999')).toBe(3);
+  expect(near('0')).toBe(1);
+  expect(near('60.1')).toBe(5);
+  expect([near(''), near('abc'), near('-3')]).toEqual([null, null, null]);
 });

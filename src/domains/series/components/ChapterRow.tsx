@@ -32,6 +32,7 @@ export const ChapterRow = memo(function ChapterRow({
   pad,
   toneColor,
   away = false,
+  found = false,
   onAway,
   onMenu,
 }: {
@@ -42,6 +43,8 @@ export const ChapterRow = memo(function ChapterRow({
   toneColor: string;
   /** No connection, and not saved on this device: it cannot open now (1.47.0). */
   away?: boolean;
+  /** Just jumped to: it stands out for a moment (1.49.0). */
+  found?: boolean;
   onAway?: () => void;
   onMenu: (ch: ChapterItem) => void;
 }) {
@@ -56,7 +59,7 @@ export const ChapterRow = memo(function ChapterRow({
       <View
         className={cn(
           'min-h-[60px] flex-row items-center gap-3 py-2.5 pl-2 pr-1',
-          isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
+          found ? 'rounded-md bg-accent' : isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
         )}>
         <Pressable
           testID={`chapter-${ch.id}`}

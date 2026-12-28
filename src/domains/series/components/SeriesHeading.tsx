@@ -5,7 +5,7 @@ import type { SeriesDetail } from '../model/types';
 import { publishedRange, scoreLabel } from '../model/metadata';
 import { MY_STATUSES, myStatusLabel } from '@/domains/library/model/library';
 import { Badge } from '@/shared/ui/atoms/badge';
-import { Button } from '@/shared/ui/molecules/button';
+import { Button, IconButton } from '@/shared/ui/molecules/button';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Skeleton } from '@/shared/ui/atoms/misc';
 import { Loader } from '@/shared/ui/atoms/loader';
@@ -136,6 +136,7 @@ export function SeriesTabs({
   sortable,
   newestFirst,
   onSort,
+  onJump,
 }: {
   tab: SeriesTab;
   onTab: (tab: SeriesTab) => void;
@@ -145,6 +146,8 @@ export function SeriesTabs({
   sortable: boolean;
   newestFirst: boolean;
   onSort: () => void;
+  /** A long list: find a chapter in it. */
+  onJump?: () => void;
 }) {
   return (
     <View className="bg-background" style={{ paddingHorizontal: pad }}>
@@ -160,6 +163,7 @@ export function SeriesTabs({
         />
         {busy ? <Loader /> : null}
         <View className="flex-1" />
+        {tab === 'chapters' && onJump ? <IconButton testID="jump-chapters" icon="search" size="sm" label={t('Go to chapter')} onPress={onJump} /> : null}
         {tab === 'chapters' && sortable ? (
           <Button
             testID="sort-chapters"

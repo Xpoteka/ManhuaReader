@@ -43,6 +43,7 @@ import { useSeriesActions } from '@/domains/series/hooks/useSeriesActions';
 import { useSavedSeries, useWhenBackOnline } from '@/domains/reader/hooks/useSavedSeries';
 import { useWarmNext } from '@/domains/reader/hooks/useWarmChapter';
 import { knownSeries, seriesFromCard } from '@/domains/series/services/known';
+import { JumpSheet } from '@/domains/series/components/JumpSheet';
 import { ChapterRow } from '@/domains/series/components/ChapterRow';
 import { SeriesBadges, SeriesLibraryRow, SeriesTabs, SeriesTitleBlock, type SeriesTab } from '@/domains/series/components/SeriesHeading';
 import { t, tn } from '@/shared/i18n/i18n';
@@ -54,6 +55,11 @@ type Row =
   | { kind: 'chapter'; key: string; ch: ChapterItem };
 
 type Tab = SeriesTab;
+
+/** From this many chapters on, the list has a way to one of them (a few screens on a phone). */
+const LONG_LIST = 25;
+/** How long the chapter jumped to stands out (ms). */
+const FOUND_MS = 2_500;
 
 export default function SeriesScreen() {
   const language = useLanguageStamp(); // texts made in a useMemo follow it
@@ -98,6 +104,14 @@ export default function SeriesScreen() {
     actions: SheetAction[];
   } | null>(null);
   const [matching, setMatching] = useState(false);
+  const jumpTries = useRef(0);
+  const [jumping, setJumping] = useState(false);
+  const [found, setFound] = useState<number | null>(null);
+  useEffect(() => {
+    if (found === null) return;
+    const timer = setTimeout(() => setFound(null), FOUND_MS);
+    return () => clearTimeout(timer);
+  }, [found]);
   const savedCount = Object.values(downloads.index).filter((e) => e.seriesId === seriesId).length;
   // only the app can save chapters: in the browser there is nothing to tell apart
   const offline = cutOff && downloads.supported;
@@ -439,6 +453,7 @@ export default function SeriesScreen() {
       sortable={s.chapters > 1}
       newestFirst={newestFirst}
       onSort={() => setNewestFirst(!newestFirst)}
+      onJump={s.chapter_list.length >= LONG_LIST ? () => setJumping(true) : undefined}
     />
   );
 
@@ -451,6 +466,21 @@ export default function SeriesScreen() {
       : waiting
         ? [{ kind: 'tabs', key: 'tabs' }, ...Array.from({ length: Math.min(8, s.chapters) }, (_, i): Row => ({ kind: 'waiting', key: `w-${i}` }))]
         : [{ kind: 'tabs', key: 'tabs' }, offline ? { kind: 'offline', key: 'offline' } : { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
+
+  /** Brings a chapter into view. The rows between are not drawn yet, so the list gets there in a few steps. */
+  const jumpTo = (chapterId: number) => {
+    setJumping(false);
+    const index = items.findIndex((r) => r.kind === 'chapter' && r.ch.id === chapterId);
+    if (index < 0) return;
+    setFound(chapterId);
+    jumpTries.current = 0;
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.35, animated: false });
+  };
+  const onJumpFailed = (at: { index: number; averageItemLength: number }) => {
+    if (jumpTries.current++ > 20) return;
+    listRef.current?.scrollToOffset({ offset: headerH.current + at.averageItemLength * at.index, animated: false });
+    setTimeout(() => listRef.current?.scrollToIndex({ index: at.index, viewPosition: 0.35, animated: false }), 80);
+  };
 
   return (
     <View className="flex-1 bg-background">
@@ -482,6 +512,7 @@ export default function SeriesScreen() {
           windowSize={7}
           removeClippedSubviews={Platform.OS === 'android'}
           onScroll={onScroll}
+          onScrollToIndexFailed={onJumpFailed}
           scrollEventThrottle={32}
           contentContainerStyle={{ paddingBottom: insets.bottom + 96 + miniSpace }}
           renderItem={({ item }) => {
@@ -539,7 +570,7 @@ export default function SeriesScreen() {
             }
             if (item.kind !== 'chapter') return null;
             const dl = downloads.supported ? downloads.stateOf(item.ch.id) : 'none';
-            return <ChapterRow ch={item.ch} dl={dl} wide={wide} pad={pad} toneColor={c.tone} away={offline && dl !== 'done'} onAway={sayAway} onMenu={onChapterMenu} />;
+            return <ChapterRow ch={item.ch} dl={dl} wide={wide} pad={pad} toneColor={c.tone} away={offline && dl !== 'done'} found={found === item.ch.id} onAway={sayAway} onMenu={onChapterMenu} />;
           }}
         />
       </PullToRefresh>
@@ -554,6 +585,7 @@ export default function SeriesScreen() {
         <SavingBand />
       </View>
       <Sheet title={menu?.title} actions={menu?.actions ?? null} onClose={() => setMenu(null)} />
+      {jumping ? <JumpSheet chapters={s.chapter_list} here={s.next} onClose={() => setJumping(false)} onJump={jumpTo} /> : null}
       {matching ? <MatchSheet seriesId={s.id} title={s.title} onClose={() => setMatching(false)} onChanged={() => void reload()} /> : null}
       {dialog}
     </View>

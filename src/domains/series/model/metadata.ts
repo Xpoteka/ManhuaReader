@@ -46,6 +46,22 @@ export function chapterHeadings(chapters: Pick<ChapterItem, 'id' | 'number' | 'v
 }
 
 /**
+ * The chapter with the number typed ("57", "12,5"), or the last one before it when there is none; the main
+ * story before side stories (1.49.0). Null when no number was typed.
+ */
+export function chapterNear<T extends Pick<ChapterItem, 'number' | 'aside'>>(chapters: T[], typed: string): T | null {
+  const text = typed.trim().replace(',', '.');
+  if (!/^\d+(\.\d*)?$/.test(text) || !chapters.length) return null;
+  const n = Number(text);
+  const main = chapters.filter((c) => !c.aside);
+  const from = main.length ? main : chapters;
+  const exact = from.find((c) => c.number === n) ?? chapters.find((c) => c.number === n);
+  if (exact) return exact;
+  const sorted = [...from].sort((a, b) => a.number - b.number);
+  return sorted.filter((c) => c.number <= n).pop() ?? sorted[0];
+}
+
+/**
  * Chapters grouped by volume, in the order given. Chapters without a volume form groups of their own
  * (key null) between the volumes, so the reading order never changes. One group when nothing has a volume.
  */
