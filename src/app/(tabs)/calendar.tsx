@@ -2,7 +2,8 @@
  * Calendar (1.3.0): one agenda of every release. It opens on Today; above it, what this server got on the
  * days before (one row per series a day, older days load as you scroll up); below it, what ManhuaScraper's
  * release calendar expects in the coming weeks, then series on a break. Without ManhuaScraper there is
- * only what arrived: the Reader never needs it.
+ * only what arrived: the Reader never needs it. It shows the reader's own library or the whole server
+ * (1.50.0), and what comes out next stays in sight above the list.
  */
 import type { Href } from 'expo-router';
 import { Link } from 'expo-router';
@@ -33,6 +34,7 @@ import {
   chaptersLabel,
   entryNote,
   lateLine,
+  nextRelease,
   timeline,
 } from '@/domains/calendar/model/calendar';
 import {
@@ -40,6 +42,7 @@ import {
   type AgendaLocal,
   agendaExtrasKey,
   agendaLocalKey,
+  agendaScope,
   CALENDAR_FRESH_MS,
   calendarFlags,
   fetchAgendaExtras,
@@ -47,6 +50,8 @@ import {
 } from '@/domains/calendar/services/warm';
 import { dayLabel } from '@/shared/lib/dates';
 import { WIDE_SCREEN } from '@/shared/lib/screen';
+import { usePrefs } from '@/domains/settings/hooks/prefs';
+import { Segmented } from '@/shared/ui/molecules/segmented';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { useApi } from '@/shared/api/useApi';
@@ -110,17 +115,19 @@ export default function Calendar() {
   const { client, handleError } = useSession();
   const { me, adultKey } = useMe();
   const { connected, hasBooks, chaptarr } = calendarFlags(me);
-  const localKey = agendaLocalKey(adultKey, hasBooks);
-  const extrasKey = agendaExtrasKey(adultKey, connected, chaptarr);
+  const { prefs, update } = usePrefs();
+  const scope = agendaScope(me, prefs.calendarScope);
+  const localKey = agendaLocalKey(adultKey, hasBooks, scope);
+  const extrasKey = agendaExtrasKey(adultKey, connected, chaptarr, scope);
 
   // Local arrivals (fast SQLite / in-memory) load independently from ManhuaScraper and Chaptarr so slow
   // or offline external services never block opening the calendar, and warming shares the same keys.
-  const local = useApi<AgendaLocal>(localKey, (c) => fetchAgendaLocal(c, hasBooks), CALENDAR_FRESH_MS);
+  const local = useApi<AgendaLocal>(localKey, (c) => fetchAgendaLocal(c, hasBooks, Date.now(), scope), CALENDAR_FRESH_MS);
   // asked for all of it once: refreshes keep it whole, or the days under the reader would go
   const wholeExtras = useRef(false);
   const extras = useApi<AgendaExtras>(
     extrasKey,
-    (c, pull) => (connected || chaptarr ? fetchAgendaExtras(c, connected, chaptarr, pull, Date.now(), wholeExtras.current) : Promise.resolve(NO_EXTRAS)),
+    (c, pull) => (connected || chaptarr ? fetchAgendaExtras(c, connected, chaptarr, pull, Date.now(), wholeExtras.current, scope) : Promise.resolve(NO_EXTRAS)),
     CALENDAR_FRESH_MS,
   );
   // the weeks after the first two, once the reader comes near them (1.46.0)
@@ -131,7 +138,7 @@ export default function Calendar() {
     if (!client || !more || askingMore.current) return;
     askingMore.current = true;
     wholeExtras.current = true;
-    void fetchAgendaExtras(client, connected, chaptarr, false, Date.now(), true)
+    void fetchAgendaExtras(client, connected, chaptarr, false, Date.now(), true, scope)
       .then((x) => x.cal && setExtras((cur) => (cur ? { ...cur, cal: x.cal } : x)))
       .finally(() => (askingMore.current = false));
   };
@@ -187,7 +194,7 @@ export default function Calendar() {
     setLoadingOlder(true);
     setOlderError(null);
     try {
-      const page = await client.releases(cursor, 14);
+      const page = await client.releases(cursor, 14, scope);
       keep.current = { y: at.current.y, height: at.current.height };
       setOlderOf({ key: localKey, pages: [...older, page] });
     } catch (e) {
@@ -232,6 +239,13 @@ export default function Calendar() {
     void reload();
   };
 
+  // what comes out next, always in sight: a busy Today is longer than the screen
+  const next = nextRelease(sections);
+  const toNext = () => {
+    const i = next ? items.findIndex((it) => it.type === 'part' && it.s.key === next.section && it.rows.some((r) => r.key === next.row)) : -1;
+    if (i >= 0) scroller.current?.scrollToOffset({ offset: Math.max(0, offsets[i] - 8), animated: true });
+  };
+
   const pad = wide ? 32 : 16;
   const column = { maxWidth: 960, width: '100%' as const, alignSelf: 'center' as const, paddingHorizontal: pad };
 
@@ -251,6 +265,26 @@ export default function Calendar() {
           }
           right={<Button variant="outline" size="sm" title={t('Today')} icon="calendar" testID="agenda-today" onPress={toToday} />}
         />
+        <View className={cn('gap-2 pb-2', wide && 'flex-row items-center gap-4')}>
+          <Segmented
+            size="sm"
+            label={t('Whose releases')}
+            value={scope}
+            onChange={(calendarScope) => update({ calendarScope })}
+            options={[
+              { value: 'mine', label: t('My library'), testID: 'calendar-mine' },
+              { value: 'server', label: t('Whole server'), testID: 'calendar-server' },
+            ]}
+          />
+          {next ? (
+            <Pressable testID="calendar-next" role="button" onPress={toNext} className="min-w-0 shrink flex-row items-center gap-1.5 active:opacity-60">
+              <Icon name="clock" size={14} className="text-muted-foreground" />
+              <Text variant="caption" numberOfLines={1} className="min-w-0 shrink text-muted-foreground">
+                {t('Next: {title}, {what}, {when}', next)}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
       {waiting ? (
         <View style={column} className="flex-1 overflow-hidden" role="status" accessibilityLabel={t('Opening the calendar')} testID="calendar-waiting">
@@ -310,9 +344,11 @@ export default function Calendar() {
             empty ? (
               <Empty
                 symbol="asleep"
-                title={t('Nothing here yet')}
+                title={scope === 'mine' ? t('Nothing from your library yet') : t('Nothing here yet')}
                 text={
-                  connected
+                  scope === 'mine'
+                    ? t('New chapters and books of what is in your library show up here. The whole server has more.')
+                    : connected
                     ? t('Chapters your server gets show up here day by day, with the ones ManhuaScraper expects after Today.')
                     : t('Chapters your server gets show up here day by day.')
                 }

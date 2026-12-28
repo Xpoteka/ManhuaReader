@@ -5,7 +5,7 @@
  */
 import { useMemo } from 'react';
 
-import { applyView, isStarted, type LibraryCard, type LibraryScope, type LibraryView, mixCards, viewFor } from '../model/library';
+import { activeFilters, applyView, isStarted, type LibraryCard, type LibraryScope, type LibraryView, mixCards, NO_FILTERS, viewFor } from '../model/library';
 import { libraryKey, loadLibrary } from '../services/loadLibrary';
 import type { BookCard } from '@/domains/books/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
@@ -88,5 +88,17 @@ export function useLibraryCards({
     return applyView(rest, shownView, query, undefined, found).length;
   }, [all, scope, offline, onDevice, savedBySeries, shownView, query, found]);
 
-  return { series, books, hasBooks, savedBySeries, offline, all, shelfCount, startedCount, scope, onDevice, pool, shown, shownView, outside };
+  // a search the filters hide something from (1.50.0): how many it finds without them, in this library, or if
+  // that is nothing more, in everything (`everywhere`)
+  const unfiltered = useMemo(() => {
+    if (!query || offline || !activeFilters(shownView.filters)) return null;
+    const hits = applyView(all, { ...shownView, filters: NO_FILTERS }, query, undefined, found);
+    const here = scope === 'mine' ? hits.filter((s) => s.in_library).length : scope === 'started' ? hits.filter(isStarted).length : hits.length;
+    if (here > shown.length) return { count: here, everywhere: false };
+    return hits.length > shown.length + outside ? { count: hits.length, everywhere: true } : null;
+  }, [all, scope, offline, shownView, query, found, shown.length, outside]);
+  /** How many this library has, whatever the filters. */
+  const total = scope === 'mine' && !offline ? shelfCount : scope === 'started' ? startedCount : all.length;
+
+  return { total, unfiltered, series, books, hasBooks, savedBySeries, offline, all, shelfCount, startedCount, scope, onDevice, pool, shown, shownView, outside };
 }

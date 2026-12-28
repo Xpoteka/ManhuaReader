@@ -127,17 +127,17 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 
 ## Step 5: finding things (1.50.0)
 
-- [ ] **5.1 Home rows with a purpose.**
+- [x] **5.1 Home rows with a purpose.**
   - "Just released" means recently published. The 1992 manga must not appear because of a new file.
   - "New on the server" means recently added titles, without what the row above already shows.
   - No title in more than one of the discovery rows.
-- [ ] **5.2 Discover starts at the start.** Suggest the first volume the reader has not read, never book 2 or 4 before book 1.
-- [ ] **5.3 Search sees past filters.** "5 found without filters", with one tap to clear them. "Ask for…" only when the server really does not have it.
-- [ ] **5.4 Calendar for me.** "My library" or "Whole server", starting with mine once the library has something in it. Today and the next release visible at once.
-- [ ] **5.5 No double series.** First list the doubles and why they exist. Then suggest merges to an admin; never merge automatically. Places, ratings and saved chapters move along.
-- [ ] **5.6 Formats at a glance.** A clear mark for comic, ebook and audiobook, and a link between versions of one title.
-- [ ] **5.7 Honest numbers.** The Library count follows the filters ("42 of 5,533").
-- [ ] **5.8 One name per genre.** "Sci-fi" and "Sci-Fi" become one; saved filters keep working.
+- [x] **5.2 Discover starts at the start.** Suggest the first volume the reader has not read, never book 2 or 4 before book 1.
+- [x] **5.3 Search sees past filters.** "5 found without filters", with one tap to clear them. "Ask for…" only when the server really does not have it.
+- [x] **5.4 Calendar for me.** "My library" or "Whole server", starting with mine once the library has something in it. Today and the next release visible at once.
+- [x] **5.5 No double series.** First list the doubles and why they exist. Then suggest merges to an admin; never merge automatically. Places, ratings and saved chapters move along.
+- [x] **5.6 Formats at a glance.** A clear mark for comic, ebook and audiobook, and a link between versions of one title.
+- [x] **5.7 Honest numbers.** The Library count follows the filters ("42 of 5,533").
+- [x] **5.8 One name per genre.** "Sci-fi" and "Sci-Fi" become one; saved filters keep working.
 
 ## Step 6: polish (1.51.0)
 

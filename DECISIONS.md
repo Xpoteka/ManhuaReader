@@ -57,3 +57,19 @@ Judgment calls made while working through [docs/plan-good-to-great.md](docs/plan
 - **The limit counts only what is saved by itself**, not chapters the reader saved. At the limit saving stops and nothing is removed. Chapters that smart downloads saved before 1.49.0 can't be told from the reader's own, so they don't count.
 - **Turning automatic saving off no longer deletes** the chapters saved ahead (it did for the commute buffer); they leave once read.
 - **"Tidy up after reading" moved to the same card**; the sheet with the saved chapters shows the choice and leads there.
+
+## Step 5 (1.50.0)
+
+- **"Recently published" is 90 days** for Just released. A finished series whose earliest chapter is dated three years or more after it began has upload dates, not release dates, and is left out. A series that still runs is believed.
+- **New on the server goes by the day the title was added**, not by its newest chapter. New chapters of what you read are in Continue and in the Calendar.
+- **On a small server the two rows on top take a quarter of the titles each at most**, or there would be nothing left to discover once a title may stand in one row only.
+- **"The first volume not read" is the one after the last you finished**, in either format. If the server does not have that one, or you have it open or on your shelf, nothing of that series is suggested.
+- **The calendar's choice is kept with the account**; until someone touches it, it follows whether the library has something in it.
+- **A merge changes no file and no chapter.** The folder that goes away shows its chapters under the other series; where both have a chapter, the one of the series that stays shows. That is why it can be undone completely. Moving files would have been final, and would have fought with ManhuaScraper, which keeps writing to its own folder.
+- **Two series with different pages on the same site are never called doubles**, whatever their titles: a remake or a second season has its own page.
+- **Undoing a merge** gives ratings and shelves back; places read since then stay with the chapter they belong to.
+- **Saved chapters follow at the next start of the app**, because the device has to rename its own files.
+- **The real server's doubles were not merged.** That is the admin's choice, on the new card.
+- **The comic's mark only shows on servers with books**, where it says something. The book's and audiobook's always show.
+- **A comic and a book are one title** when their names match, also through other titles or the name of the book series. When both name their authors and none is shared, a name of one or two words is not enough ("Monster").
+

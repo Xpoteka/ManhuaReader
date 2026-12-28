@@ -45,9 +45,10 @@ export class LibraryPage {
     return this.page.getByTestId('library').getByTestId('page-title-line');
   }
 
-  /** A series tile in the grid. */
+  /** A tile in the grid. On a server with books its label also says the format ("Paged Saga, Comic"). */
   tile(title: string): Locator {
-    return this.page.getByTestId('library').getByLabel(title, { exact: true });
+    const name = title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return this.page.getByTestId('library').getByLabel(new RegExp(`^${name}(, (Comic|Ebook|Audiobook|Hörbuch|E-Book))?$`));
   }
 
   /** A series on the server, from "Everything" (a new user's own shelf starts empty). */

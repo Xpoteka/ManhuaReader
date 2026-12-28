@@ -364,6 +364,8 @@ const EVENTS: Record<string, string> = {
   library_added: N_('Added a library folder'),
   library_removed: N_('Removed a library folder'),
   series_adult: N_('Changed 18+'),
+  series_merged: N_('Merged two series'),
+  series_unmerged: N_('Took a merged series apart'),
 };
 
 /** Public address, admin pages from the internet, and the security log. */

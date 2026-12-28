@@ -5,16 +5,17 @@
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import type { Accounts } from '../auth.ts';
+import type { Accounts, User } from '../auth.ts';
 import type { Books } from '../books.ts';
 import type { Chaptarr } from '../chaptarr.ts';
 import type { Db, Settings } from '../db.ts';
+import { Doubles } from '../doubles.ts';
 import { allowedPath, folderPlaces, inside, listFolders, mountHow, notMountedHelp, readMounts, realPath } from '../folders.ts';
 import { bool, HttpError, int, readJson, type Router, str } from '../http.ts';
 import { msg, requestLanguage, sayIn } from '../i18n.ts';
 import { type Library, LIBRARY_KINDS, type LibraryKind } from '../library.ts';
 import type { Metadata } from '../metadata.ts';
-import { hookSecret, sameSecret } from './shared.ts';
+import { hookSecret, sameSecret, seriesAccess } from './shared.ts';
 
 export type LibraryAdminDeps = {
   db: Db;
@@ -25,6 +26,7 @@ export type LibraryAdminDeps = {
   chaptarr: Chaptarr;
   metadata: Metadata;
   metadataOn: () => boolean;
+  hides: (u: User) => boolean;
   /** The folders an admin may add as libraries (empty: any). */
   libraryRoots: string[];
   /** Where the container's mounts are listed (AppOptions.mountInfo). */
@@ -35,7 +37,7 @@ export type LibraryAdminDeps = {
 };
 
 export function libraryAdminRoutes(router: Router, deps: LibraryAdminDeps): void {
-  const { db, settings, accounts, library, books, chaptarr, metadata, metadataOn, libraryRoots } = deps;
+  const { db, settings, accounts, library, books, chaptarr, metadata, metadataOn, hides, libraryRoots } = deps;
 
   // ------------------------------------------------------------------ library folders (admin)
 
@@ -212,6 +214,42 @@ export function libraryAdminRoutes(router: Router, deps: LibraryAdminDeps): void
     }
     return { series: out.sort((a, b) => a.title.localeCompare(b.title)), checked: library.allSeries().length };
   });
+
+  // ------------------------------------------------------------------ double series (admin, 1.50.0)
+
+  const doubles = new Doubles(db, library);
+
+  router.get('/api/admin/doubles', 'admin', () => doubles.list());
+
+  router.post('/api/admin/doubles/merge', 'admin', async (ctx) => {
+    const body = await readJson(ctx.req);
+    const from = int(body.from as number, 'from');
+    const into = int(body.into as number, 'into');
+    const [a, b] = [library.seriesById(from), library.seriesById(into)];
+    if (!a || !b || from === into) throw new HttpError(404, msg('Series not found'));
+    const detail = `${a.title} (${library.seriesFiles(from)?.folder}) → ${b.title} (${library.seriesFiles(into)?.folder})`;
+    doubles.merge(from, into, ctx.user.id);
+    accounts.log('series_merged', { user: ctx.user, ip: ctx.ip, detail });
+    return doubles.list();
+  });
+
+  router.post('/api/admin/doubles/apart', 'admin', async (ctx) => {
+    const body = await readJson(ctx.req);
+    const ids = Array.isArray(body.ids) ? body.ids.filter((x): x is number => Number.isInteger(x) && !!library.seriesById(x as number)) : [];
+    if (ids.length < 2 || ids.length > 20) throw new HttpError(400, 'ids: two series or more');
+    doubles.setApart(ids);
+    return doubles.list();
+  });
+
+  router.delete('/api/admin/doubles/:id', 'admin', (ctx) => {
+    const id = int(ctx.params.id, 'id');
+    if (!doubles.undo(id)) throw new HttpError(404, msg('Series not found'));
+    accounts.log('series_unmerged', { user: ctx.user, ip: ctx.ip, detail: library.seriesById(id)?.title ?? String(id) });
+    return doubles.list();
+  });
+
+  /** For the apps with chapters saved on the device: where those of a merged folder belong now. */
+  router.get('/api/merged', 'user', (ctx) => doubles.moved(seriesAccess(library, hides).seesSeries(ctx.user)));
 
   // ------------------------------------------------------------------ matches (admin)
 

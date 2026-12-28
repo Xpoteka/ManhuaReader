@@ -27,11 +27,11 @@ export type HomeDeps = {
   picks: ReturnType<typeof forYouRoutes>['picks'];
 };
 
-/** Candidates for a row: a row shows at most 40, and what one row shows another leaves out. */
-const POOL = 60;
+/** Candidates for a row: a row shows at most 20 (40 before 1.50.0), and what one row shows the next leaves out. */
+const POOL = 80;
 const CONTINUE = 12;
 const CONTINUE_BOOKS = 20;
-const PICKS = 20;
+const PICKS = 60;
 
 const time = (v: string | null | undefined) => {
   const t = v ? Date.parse(v) : NaN;
@@ -91,6 +91,8 @@ export function homeRoutes(router: Router, deps: HomeDeps): void {
     const arrived = (c: (typeof all)[number]) => time(c.updated_at ?? c.added_at);
     const pool = new Set([
       ...top(all, POOL, (c) => time(c.released_at), (c) => arrived(c) ?? 0),
+      // by when the title was added; apps before 1.50.0 go by the newest chapter
+      ...top(all, POOL, (c) => time(c.added_at)),
       ...top(all, POOL, arrived),
       ...top(all.filter((c) => !c.in_library && c.read === 0 && c.chapters < 10), PICKS, (c) => -c.chapters),
       ...top(mine.filter((c) => c.unread === 0), PICKS, (c) => time(c.last_read_at) ?? 0),

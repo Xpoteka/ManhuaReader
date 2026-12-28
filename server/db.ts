@@ -379,6 +379,20 @@ const MIGRATIONS: string[] = [
      chapter_id INTEGER PRIMARY KEY REFERENCES lib_chapters(id) ON DELETE CASCADE,
      side INTEGER NOT NULL
    );`,
+  // 19: 1.50.0. Double series (doubles.ts): folders an admin said are one title, each shown as the series it
+  // went into (`kept`: shelves and ratings as they were, to undo it), and those they said are not the same.
+  `CREATE TABLE series_merge (
+     series_id INTEGER PRIMARY KEY REFERENCES lib_series(id) ON DELETE CASCADE,
+     into_id INTEGER NOT NULL REFERENCES lib_series(id) ON DELETE CASCADE,
+     merged_at TEXT NOT NULL,
+     merged_by INTEGER,
+     kept TEXT NOT NULL
+   );
+   CREATE TABLE series_apart (
+     a INTEGER NOT NULL REFERENCES lib_series(id) ON DELETE CASCADE,
+     b INTEGER NOT NULL REFERENCES lib_series(id) ON DELETE CASCADE,
+     PRIMARY KEY (a, b)
+   );`,
 ];
 
 export type Db = DatabaseSync;

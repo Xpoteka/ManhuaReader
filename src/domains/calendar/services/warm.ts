@@ -31,8 +31,15 @@ const COVER_WIDTH = 40;
 /** Most covers prefetched on web hover/pressIn (those around Today). */
 const MAX_WARM_COVERS = 12;
 
-export const agendaLocalKey = (adultKey: string, hasBooks: boolean) => `agenda-local-${adultKey}-${hasBooks}`;
-export const agendaExtrasKey = (adultKey: string, connected: boolean, chaptarr: boolean) => `agenda-extras-${adultKey}-${connected}-${chaptarr}`;
+/** Whose releases the agenda shows: the reader's library, or everything on the server (1.50.0). */
+export type AgendaScope = 'mine' | 'server';
+/** What the reader picked, else their own library once there is something in it. */
+export const agendaScope = (me: Me | null, picked: AgendaScope | null): AgendaScope => picked ?? (me?.on_shelf ? 'mine' : 'server');
+const of = (scope: AgendaScope) => (scope === 'mine' ? '-mine' : '');
+
+export const agendaLocalKey = (adultKey: string, hasBooks: boolean, scope: AgendaScope = 'server') => `agenda-local-${adultKey}-${hasBooks}${of(scope)}`;
+export const agendaExtrasKey = (adultKey: string, connected: boolean, chaptarr: boolean, scope: AgendaScope = 'server') =>
+  `agenda-extras-${adultKey}-${connected}-${chaptarr}${of(scope)}`;
 
 export function calendarFlags(me: Me | null): { adultKey: string; connected: boolean; hasBooks: boolean; chaptarr: boolean } {
   return {
@@ -43,13 +50,14 @@ export function calendarFlags(me: Me | null): { adultKey: string; connected: boo
   };
 }
 
-export async function fetchAgendaLocal(client: Client, hasBooks: boolean, now = Date.now()): Promise<AgendaLocal> {
+export async function fetchAgendaLocal(client: Client, hasBooks: boolean, now = Date.now(), scope: AgendaScope = 'server'): Promise<AgendaLocal> {
   const [first, arrived] = await Promise.all([
-    client.releases(undefined, 14),
+    client.releases(undefined, 14, scope),
     // books (1.6.0): what came in the last months; an extra
     hasBooks ? client.arrivedBooks(isoDay(new Date(now - 120 * DAY))).catch(() => []) : Promise.resolve([]),
   ]);
-  return { first, arrived };
+  if (scope === 'server') return { first, arrived };
+  return { first, arrived: arrived.map((d) => ({ ...d, items: d.items.filter((b) => b.in_library) })).filter((d) => d.items.length) };
 }
 
 export async function fetchAgendaExtras(
@@ -59,11 +67,12 @@ export async function fetchAgendaExtras(
   fresh = false,
   now = Date.now(),
   whole = false,
+  scope: AgendaScope = 'server',
 ): Promise<AgendaExtras> {
   const [cal, upcoming] = await Promise.all([
     // the release calendar is an extra: the agenda goes on without it
     connected
-      ? client.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY)), 'server', fresh, whole ? undefined : isoDay(new Date(now + FIRST_DAYS * DAY))).catch(() => null)
+      ? client.calendar(isoDay(new Date(now - 2 * DAY)), isoDay(new Date(now + 36 * DAY)), scope, fresh, whole ? undefined : isoDay(new Date(now + FIRST_DAYS * DAY))).catch(() => null)
       : Promise.resolve(null),
     chaptarr
       ? client
@@ -72,7 +81,7 @@ export async function fetchAgendaExtras(
           .catch(() => [])
       : Promise.resolve([]),
   ]);
-  return { cal, upcoming };
+  return { cal, upcoming: scope === 'mine' ? upcoming.filter((u) => u.mine !== false) : upcoming };
 }
 
 /**
@@ -104,20 +113,21 @@ function warmAgendaPictures(client: Client, local?: AgendaLocal | null, extras?:
  * Warms the Calendar's cache entries if stale, deduplicating in-flight requests with the Calendar screen.
  * Safe to call repeatedly on hover/pressIn or background idle.
  */
-export function warmCalendar(client: Client | null, me: Me | null, opts: { pictures?: boolean } = {}): void {
+export function warmCalendar(client: Client | null, me: Me | null, opts: { pictures?: boolean; scope?: AgendaScope | null } = {}): void {
   if (!client || !me) return;
+  const scope = agendaScope(me, opts.scope ?? null);
   const { adultKey, connected, hasBooks, chaptarr } = calendarFlags(me);
-  const localKey = agendaLocalKey(adultKey, hasBooks);
-  const extrasKey = agendaExtrasKey(adultKey, connected, chaptarr);
+  const localKey = agendaLocalKey(adultKey, hasBooks, scope);
+  const extrasKey = agendaExtrasKey(adultKey, connected, chaptarr, scope);
 
   const localPromise = isFresh(client, localKey, CALENDAR_FRESH_MS)
     ? null
-    : loadOnce(client, localKey, () => fetchAgendaLocal(client, hasBooks)).catch(() => null);
+    : loadOnce(client, localKey, () => fetchAgendaLocal(client, hasBooks, Date.now(), scope)).catch(() => null);
 
   const extrasPromise =
     !(connected || chaptarr) || isFresh(client, extrasKey, CALENDAR_FRESH_MS)
       ? null
-      : loadOnce(client, extrasKey, () => fetchAgendaExtras(client, connected, chaptarr)).catch(() => null);
+      : loadOnce(client, extrasKey, () => fetchAgendaExtras(client, connected, chaptarr, false, Date.now(), false, scope)).catch(() => null);
 
   if (opts.pictures && Platform.OS === 'web') {
     const localWait = localPromise ?? Promise.resolve(cached<AgendaLocal>(client, localKey)?.data ?? null);

@@ -29,6 +29,7 @@ import {
   pool,
   staleEntries,
 } from '../model/offline-types';
+import { type Merged, movesFor } from '../model/merged';
 import { pageSource, withVariant } from './pageSource';
 import { downloadChapterPack, type FetchLike } from './pack';
 import { createMutex, retry } from '@/shared/lib/async';
@@ -347,6 +348,38 @@ export function removeChapter(chapterId: number): Promise<void> {
     }
     await saveIndex(index);
   });
+}
+
+/**
+ * Saved chapters of a series an admin merged into another one go along (model/merged.ts): their folder under the
+ * chapter's new number, and the series they say they are of. Returns the index when something changed.
+ */
+export async function adoptMerged(merged: Merged): Promise<OfflineIndex | null> {
+  const { moves, drop } = movesFor(await loadIndex(), merged);
+  if (!moves.length && !drop.length) return null;
+  for (const id of drop) await removeChapter(id);
+  await updateIndex((index) => {
+    for (const m of moves) {
+      const entry = index[String(m.from)];
+      if (!entry) continue;
+      try {
+        const dir = chapterDir(m.from);
+        const file = new File(dir, 'chapter.json');
+        const detail = JSON.parse(file.textSync()) as ChapterDetail;
+        const pages = detail.pages.map((p) => ({ ...p, url: p.url.replace(`/chapters/${m.from}/`, `/chapters/${m.to}/`) }));
+        file.write(JSON.stringify({ ...detail, id: m.to, series_id: m.seriesId, series_title: m.seriesTitle, pages }));
+        if (m.to !== m.from) {
+          deleteDir(chapterDir(m.to)); // (left over: the index doesn't know it)
+          dir.rename(String(m.to));
+        }
+      } catch {
+        continue; // it stays readable as it was, under Saved chapters
+      }
+      delete index[String(m.from)];
+      index[String(m.to)] = { ...entry, chapterId: m.to, seriesId: m.seriesId, seriesTitle: m.seriesTitle };
+    }
+  });
+  return loadIndex();
 }
 
 /**

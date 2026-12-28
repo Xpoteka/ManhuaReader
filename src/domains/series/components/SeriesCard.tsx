@@ -20,6 +20,7 @@ import { CaptionBox } from '@/shared/ui/molecules/caption-box';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Progress } from '@/shared/ui/atoms/misc';
 import { ArrivingImage } from '@/shared/ui/molecules/Arriving';
+import { FormatMark, formatName } from '@/shared/ui/molecules/FormatMark';
 import { Obi } from '@/shared/ui/molecules/obi';
 import { Seal } from '@/shared/ui/atoms/seal';
 import { Stamp, UnreadDot } from '@/shared/ui/atoms/stamp';
@@ -45,6 +46,7 @@ export const SeriesTile = memo(function SeriesTile({
   saved,
   stamp = true,
   showEmptySeal,
+  mark,
 }: {
   s: Card;
   width: number;
@@ -55,6 +57,8 @@ export const SeriesTile = memo(function SeriesTile({
   saved?: number;
   stamp?: boolean;
   showEmptySeal?: boolean;
+  /** Among books: says that it is a comic (1.50.0). */
+  mark?: boolean;
 }) {
   const { client } = useSession();
   const fraction = readFraction(s);
@@ -62,10 +66,15 @@ export const SeriesTile = memo(function SeriesTile({
   return (
     <View style={{ width }} className="group">
       <Link href={`/series/${s.id}`} asChild>
-        <Pressable testID={`series-${s.id}`} onPressIn={() => noteSeries(client, s)} accessibilityLabel={s.title} style={{ width }} className="gap-2">
+        <Pressable testID={`series-${s.id}`} onPressIn={() => noteSeries(client, s)} accessibilityLabel={mark ? `${s.title}, ${formatName('comics')}` : s.title} style={{ width }} className="gap-2">
           <View className={cn('rounded-md', HOVER_LIFT)}>
             <Cover seriesId={s.id} poster={s.poster} title={s.title} width={width} />
-            {s.adult ? <Badge variant="adult" label="18+" className="absolute left-1.5 top-1.5" /> : null}
+            {s.adult || mark ? (
+              <View className="absolute left-1.5 top-1.5 flex-row items-center gap-1">
+                {s.adult ? <Badge variant="adult" label="18+" /> : null}
+                {mark ? <FormatMark format="comics" /> : null}
+              </View>
+            ) : null}
             {fraction > 0 && fraction < 1 && s.unread > 0 && s.read > 0 ? <Progress variant="onart" value={fraction} /> : null}
           </View>
           <View className="gap-0.5">

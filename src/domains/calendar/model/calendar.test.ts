@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 
 import type { SeriesCard } from '@/domains/series/model/types';
-import { type AgendaRow, arrivedLine, chaptersLabel, dayTitle, entryNote, lateLine, timeline } from './calendar';
+import { type AgendaRow, arrivedLine, chaptersLabel, dayTitle, entryNote, lateLine, nextRelease, timeline } from './calendar';
 import { dayHeading, dayLabel, groupByDay } from '@/shared/lib/dates';
 import {
   activeFilters,
@@ -355,6 +355,10 @@ test('agenda: what arrived above Today, late and due today in it, the days ahead
   expect(arrivedLine(g(8, 50, 1, 50))).toBe('Chapters 1 to 50');
   expect(arrivedLine(g(9, 2, 4, 5))).toBe('Chapters 4 and 5');
   expect(arrivedLine(g(7, 1, 3, 3))).toBe('Chapter 3');
+  // the line above the agenda: the next one that has a time to wait for, not what is due or late already
+  expect(nextRelease(out, now)).toEqual({ section: 'today', row: `e1-${at(6, 18)}`, title: 'Known', what: 'Chapter 5', when: 'today' });
+  expect(nextRelease(out, new Date(2026, 11, 6, 20))).toMatchObject({ title: 'Tomorrow', when: 'tomorrow' });
+  expect(nextRelease(timeline([], null, now), now)).toBeNull();
   // without ManhuaScraper: what arrived and an empty Today to open on
   expect(timeline([], null, now).map((s) => s.title)).toEqual(['Today']);
   expect(dayTitle('2026-12-05', now)).toBe('Yesterday');

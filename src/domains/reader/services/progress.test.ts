@@ -222,3 +222,12 @@ describe('switchPendingOwner', () => {
     expect(await pending()).toEqual({ 2: { page: 1, pages: 4, at: 2 } });
   });
 });
+
+test('a chapter that became another one takes its place along, the later of the two', async () => {
+  const at = Date.now();
+  const place = (page: number, ago: number, sent = true): KeptPlace => ({ page, pages: 8, at: at - ago, sent });
+  const { saver, disk } = setup(() => null, { '1': place(3, 0), '2': place(5, 900), '12': place(1, 100), '3': place(7, 0, false), '9': place(2, 0) });
+  await saver.moved([{ from: 1, to: 11 }, { from: 2, to: 12 }, { from: 3, to: 13 }, { from: 4, to: 14 }]);
+  expect(Object.fromEntries(Object.entries(disk.now).map(([id, p]) => [id, p.page]))).toEqual({ '9': 2, '11': 3, '12': 1, '13': 7 });
+  expect(disk.now['13'].sent).toBe(false); // the server hears of it under its new number
+});

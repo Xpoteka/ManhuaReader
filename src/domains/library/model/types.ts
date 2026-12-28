@@ -63,3 +63,27 @@ export type LibraryStatus = {
   chaptarr?: { connected: boolean; at: string | null; matched: number; error: string | null };
   metadata: boolean;
 };
+
+/** Why two series look like one (1.50.0): the same page on a site, the same title, or one's title among the other's. */
+export type DoubleReason = { kind: 'site'; site: string; id: string } | { kind: 'title' } | { kind: 'other-title'; title: string };
+
+export type DoubleSeries = {
+  id: number;
+  title: string;
+  cover: string;
+  poster: string | null;
+  type: string | null;
+  year: string | number | null;
+  folder: string | null;
+  chapters: number;
+  first: number | null;
+  last: number | null;
+  readers: number;
+  added_at: string;
+};
+
+export type DoublesAnswer = {
+  /** `keep`: the one the server would keep (the most chapters). */
+  groups: { reasons: DoubleReason[]; keep: number; series: DoubleSeries[] }[];
+  merged: { series_id: number; title: string; folder: string | null; into_id: number; into_title: string | null; merged_at: string }[];
+};

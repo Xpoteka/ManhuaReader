@@ -9,7 +9,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { hashPassword } from '../auth.ts';
 import { openDb } from '../db.ts';
 import { imageSize } from '../images.ts';
-import { adultAge, compareTitles, deriveChapter, numberFromName, parseComicInfo } from '../library.ts';
+import { adultAge, compareTitles, datesAreUploads, deriveChapter, numberFromName, parseComicInfo } from '../library.ts';
 import { bestScore, normalize } from '../matching.ts';
 import { listEntries, readEntry } from '../zip.ts';
 import { fakeMeta, type FakeMeta } from './fakemeta.ts';
@@ -485,4 +485,13 @@ describe('metadata', () => {
     assert.deepEqual([now[3].id, now[3].aside, now[3].progress?.completed], [side.id, true, true]);
     await r.close();
   });
+});
+
+test('dates of a scan are not the days a series came out (1.50.0)', () => {
+  assert.equal(datesAreUploads('completed', 1992, '2026-12-20'), true, 'a manga of 1992 scanned last week');
+  assert.equal(datesAreUploads('completed', 2015, '2015-04-01'), false, 'ran for years and has its own dates');
+  assert.equal(datesAreUploads('ongoing', 1997, '2018-01-01'), false, 'still runs: its newest chapter is new');
+  assert.equal(datesAreUploads('unknown', 2021, '2026-01-01'), false);
+  assert.equal(datesAreUploads('unknown', 1992, '2026-01-01'), true);
+  assert.equal(datesAreUploads('completed', null, '2026-01-01'), false);
 });

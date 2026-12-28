@@ -7,7 +7,9 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 
 import type { Client } from '@/shared/api/client';
 import { SessionContext } from '@/shared/session/session';
-import { cleanUpOffline, downloadChapter, loadIndex, offlineSupported, promoteChapter, removeChapter, warmOfflineCovers } from '../services/offline';
+import { byNewSeries } from '../model/merged';
+import { adoptMerged, cleanUpOffline, downloadChapter, loadIndex, offlineSupported, promoteChapter, removeChapter, warmOfflineCovers } from '../services/offline';
+import { progressSaver } from '../services/progress';
 import { mayAutoSave, NoSpaceError, queueToResume, queueToSave, type OfflineIndex, type QueueItem, type SavedQueue } from '../model/offline-types';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { isCellular } from '@/shared/lib/connection';
@@ -87,7 +89,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const server = session?.status === 'signedIn' ? (session.account?.server ?? null) : null;
   const sessionClient = session?.client ?? null;
 
-  const { prefs } = usePrefs();
+  const { prefs, update } = usePrefs();
 
   useEffect(() => {
     void (async () => {
@@ -118,6 +120,24 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       setRestored(true);
     })();
   }, [ready, server]);
+
+  // An admin merged two folders of one title (1.50.0): what is saved of the one that went away goes along
+  const adopted = useRef(false);
+  useEffect(() => {
+    if (!ready || !sessionClient || adopted.current) return;
+    if (!Object.keys(index).length && !Object.keys(prefs.keep).length) return;
+    adopted.current = true;
+    void (async () => {
+      const merged = await sessionClient.merged();
+      if (!merged.series.length) return;
+      await progressSaver(sessionClient).moved(merged.chapters);
+      if (await adoptMerged(merged)) setIndex(await loadIndex());
+      const patch = { keep: byNewSeries(prefs.keep, merged), seriesMode: byNewSeries(prefs.seriesMode, merged), seriesDirection: byNewSeries(prefs.seriesDirection, merged) };
+      if (patch.keep !== prefs.keep || patch.seriesMode !== prefs.seriesMode || patch.seriesDirection !== prefs.seriesDirection) update(patch);
+    })().catch(() => {
+      // offline, or a server before 1.50.0: nothing was merged that this device could know of
+    });
+  }, [ready, sessionClient, index, prefs, update]);
 
   // Keep the queue on the device (not before the kept one came back, or it would be overwritten).
   useEffect(() => {

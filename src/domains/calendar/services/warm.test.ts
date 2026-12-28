@@ -8,6 +8,7 @@ import {
   type AgendaLocal,
   agendaExtrasKey,
   agendaLocalKey,
+  agendaScope,
   calendarFlags,
   fetchAgendaExtras,
   fetchAgendaLocal,
@@ -72,8 +73,34 @@ describe('calendar warming', () => {
       hasBooks: true,
       chaptarr: true,
     });
+    expect(agendaLocalKey('adult-off', false, 'mine')).toBe('agenda-local-adult-off-false-mine');
     expect(agendaLocalKey('adult-off', false)).toBe('agenda-local-adult-off-false');
     expect(agendaExtrasKey('adult-on', true, false)).toBe('agenda-extras-adult-on-true-false');
+  });
+
+  it('starts with my library once it has something, until the reader picks', () => {
+    expect(agendaScope(makeMe({ on_shelf: 0 }), null)).toBe('server');
+    expect(agendaScope(makeMe(), null)).toBe('server'); // an older server doesn't say
+    expect(agendaScope(makeMe({ on_shelf: 3 }), null)).toBe('mine');
+    expect(agendaScope(makeMe({ on_shelf: 3 }), 'server')).toBe('server');
+    expect(agendaScope(makeMe({ on_shelf: 0 }), 'mine')).toBe('mine');
+  });
+
+  it('my library asks the server for it, and leaves out books that are not mine', async () => {
+    const releases = vi.fn(async () => ({ days: [], more: false, before: null }));
+    const calendar = vi.fn(async () => ({ connected: true, entries: [], watch: [] }));
+    const client = {
+      releases,
+      calendar,
+      arrivedBooks: async () => [{ day: '2026-12-18', items: [{ id: 1, in_library: true }, { id: 2, in_library: false }] }, { day: '2026-12-17', items: [{ id: 3, in_library: false }] }],
+      upcomingBooks: async () => ({ connected: true, items: [{ id: 1, mine: true }, { id: 2, mine: false }, { id: 3 }] }),
+    } as unknown as Client;
+    const local = await fetchAgendaLocal(client, true, 0, 'mine');
+    expect(releases).toHaveBeenCalledWith(undefined, 14, 'mine');
+    expect(local.arrived.map((d) => d.items.map((b) => b.id))).toEqual([[1]]);
+    const extras = await fetchAgendaExtras(client, true, true, false, 0, true, 'mine');
+    expect(calendar).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'mine', false, undefined);
+    expect(extras.upcoming.map((u) => u.id)).toEqual([1, 3]);
   });
 
   it('warms local and external calendar entries into cache and skips repeated calls while fresh', async () => {

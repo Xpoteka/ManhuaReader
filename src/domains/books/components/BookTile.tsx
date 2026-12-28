@@ -13,9 +13,9 @@ import { noteBook } from '@/domains/series/services/known';
 import { sameCoverProps } from '@/domains/series/components/Cover';
 
 import { Badge } from '@/shared/ui/atoms/badge';
-import { Icon } from '@/shared/ui/atoms/icon';
 import { Progress } from '@/shared/ui/atoms/misc';
 import { ArrivingImage } from '@/shared/ui/molecules/Arriving';
+import { FormatMark, formatName } from '@/shared/ui/molecules/FormatMark';
 import { Obi } from '@/shared/ui/molecules/obi';
 import { Seal } from '@/shared/ui/atoms/seal';
 import { Text } from '@/shared/ui/atoms/text';
@@ -39,6 +39,7 @@ export const BookCover = memo(function BookCover({
   className,
   small,
   even,
+  mark = true,
 }: {
   b: Pick<BookCard, 'id' | 'kind' | 'title' | 'authors' | 'cover'>;
   style?: ViewStyle;
@@ -46,6 +47,8 @@ export const BookCover = memo(function BookCover({
   small?: boolean;
   /** A 2:3 tile like a series' (1.8.0): an audiobook's square art sits at its foot, over its stock. */
   even?: boolean;
+  /** Its format on the cover; a tile sets its own beside the 18+. */
+  mark?: boolean;
 }) {
   const { client } = useSession();
   const c = useColors();
@@ -83,11 +86,7 @@ export const BookCover = memo(function BookCover({
               onError={() => setFailed(true)}
             />
       ) : null}
-      {b.kind === 'audiobook' && !small ? (
-        <View className="absolute bottom-1.5 right-1.5 rounded-full bg-black/70 p-1">
-          <Icon name="headphones" size={14} className="text-white" />
-        </View>
-      ) : null}
+      {mark && !small ? <FormatMark format={b.kind} className="absolute bottom-1.5 right-1.5" /> : null}
     </View>
   );
 }, sameCoverProps);
@@ -115,10 +114,13 @@ export const BookTile = memo(function BookTile({
   return (
     <View style={{ width }} className="group">
       <Link href={`/book/${b.id}`} asChild>
-        <Pressable testID={`book-${b.id}`} onPressIn={() => noteBook(client, b)} accessibilityLabel={b.title} style={{ width }} className="gap-2">
+        <Pressable testID={`book-${b.id}`} onPressIn={() => noteBook(client, b)} accessibilityLabel={`${b.title}, ${formatName(b.kind)}`} style={{ width }} className="gap-2">
           <View className={cn('rounded-md', HOVER_LIFT)}>
-            <BookCover b={b} even={even} />
-            {b.adult ? <Badge variant="adult" label="18+" className="absolute left-1.5 top-1.5" /> : null}
+            <BookCover b={b} even={even} mark={false} />
+            <View className="absolute left-1.5 top-1.5 flex-row items-center gap-1">
+              {b.adult ? <Badge variant="adult" label="18+" /> : null}
+              <FormatMark format={b.kind} />
+            </View>
             {fraction > 0 ? <Progress variant="onart" value={fraction} /> : null}
           </View>
           <View className="gap-0.5">

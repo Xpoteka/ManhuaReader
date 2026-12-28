@@ -118,3 +118,36 @@ test('books: an admin sees book folders and the optional Chaptarr page', async (
   await expect(page.getByTestId('chaptarr-settings')).toBeVisible();
   await expect(page.getByTestId('chaptarr-test')).toBeDisabled();
 });
+
+test('double series: an admin sees why two look like one, merges them after a question, and takes it back', async ({ page, app }) => {
+  const [a, b] = (await api('/api/library')) as { id: number; title: string }[];
+  const about = (s: { id: number; title: string }, chapters: number) => ({ ...s, cover: '', poster: null, type: null, year: null, folder: `/library/${s.title}`, chapters, first: 1, last: chapters, readers: 1, added_at: '2026-12-01T00:00:00Z' });
+  const group = { keep: a.id, reasons: [{ kind: 'site', site: 'AniList', id: '5' }], series: [about(a, 9), about(b, 4)] };
+  const asked: unknown[] = [];
+  await page.route('**/api/admin/doubles', (r) => r.fulfill({ json: { groups: [group], merged: [] } }));
+  await page.route('**/api/admin/doubles/merge', (r) => {
+    asked.push(r.request().postDataJSON());
+    return r.fulfill({ json: { groups: [], merged: [{ series_id: a.id, title: a.title, folder: `/library/${a.title}`, into_id: b.id, into_title: b.title, merged_at: '2026-12-28T00:00:00Z' }] } });
+  });
+  await page.route(`**/api/admin/doubles/${a.id}`, (r) => {
+    asked.push(r.request().method());
+    return r.fulfill({ json: { groups: [group], merged: [] } });
+  });
+  await app.signIn();
+  await app.nav.settings('admin', 'library');
+  const card = page.getByTestId('doubles');
+  await expect(card).toContainText('1 title looks like it is here more than once');
+  await expect(card).toContainText('Why: the same page on AniList.');
+  // the one with the most chapters is marked; the admin prefers the other
+  await expect(page.getByTestId(`double-keep-${a.id}`)).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId(`double-keep-${b.id}`).click();
+  await page.getByTestId(`double-merge-${a.id}`).click();
+  await expect(page.getByText('No file is moved or deleted')).toBeVisible();
+  expect(asked).toEqual([]);
+  await page.getByRole('button', { name: 'Merge', exact: true }).click();
+  await expect(card).toContainText(`${a.title} is part of ${b.title}`);
+  expect(asked).toEqual([{ from: a.id, into: b.id }]);
+  await page.getByTestId(`double-undo-${a.id}`).click();
+  await expect(page.getByTestId(`double-${a.id}`)).toBeVisible();
+  expect(asked[1]).toBe('DELETE');
+});

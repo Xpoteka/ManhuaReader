@@ -62,6 +62,22 @@ describe('For you picks', () => {
     assert.deepEqual(out.mood, { key: 'romantic', label: 'Romantic' });
   });
 
+  test('of a book series only the next volume, never book 2 or 4 before book 1', () => {
+    const vol = (id: number, n: number | null, kind = 'ebook', title = `Carl ${id}`): Item => ({ ...series(id, title, [g('LitRPG')]), domain: 'book', kind, series: 'Carl', series_index: n });
+    const items = [vol(1, 1), vol(2, 2), vol(4, 4), vol(11, 1, 'audiobook'), vol(12, 2, 'audiobook')];
+    const ids = (touches: Touch[], list = items) => {
+      const out = run({ items: list, touches });
+      return [out.ebooks.map((p) => p.id), out.audiobooks.map((p) => p.id)];
+    };
+    const touch = (id: number, more: Partial<Touch>): Touch => ({ ...read(id, 1, '2026-04-08T00:00:00Z', more), domain: 'book' });
+    assert.deepEqual(ids([]), [[1], [11]]);
+    assert.deepEqual(ids([touch(1, { finished: true })]), [[2], [12]], 'finished in one format, the next in both');
+    assert.deepEqual(ids([touch(1, {})]), [[], []], 'open: nothing until it is finished');
+    assert.deepEqual(ids([touch(2, { finished: true })]), [[], []], 'book 3 is not here: not 4');
+    assert.deepEqual(ids([], [vol(2, 2), vol(4, 4)]), [[], []]);
+    assert.deepEqual(ids([], [vol(1, null, 'ebook', 'Carl, Vol. 1'), vol(2, null, 'ebook', 'Carl, Vol. 2')]), [[1], []]);
+  });
+
   test('time of year: Halloween in October, winter in December, over New Year', () => {
     assert.deepEqual(
       seasonsOn('2026-10-15').map((s) => s.key),

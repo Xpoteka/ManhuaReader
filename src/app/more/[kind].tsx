@@ -38,8 +38,8 @@ import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** `needs`: which lists the page is made of. `when`: what is new about a cover, under it (the pages in order of time). */
 const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = translatedMap({
-  'just-released': { title: N_('Just released'), line: N_('By the day the newest chapter came out, the latest first'), needs: ['series', 'books'], when: releasedLine },
-  'new-on-server': { title: N_('New on the server'), line: N_('What arrived on your server last, first'), needs: ['series', 'books'], when: arrivedLine },
+  'just-released': { title: N_('Just released'), line: N_('Came out in the last three months, the latest first'), needs: ['series', 'books'], when: releasedLine },
+  'new-on-server': { title: N_('New on the server'), line: N_('By the day a title was added, the latest first'), needs: ['series', 'books'], when: arrivedLine },
   discover: { title: N_('Discover manhua'), line: N_('Picked for you from what you read lately and most, and the time of year'), needs: ['series'] },
   'discover-books': { title: N_('Discover books'), line: N_('Not started yet, picked for you from what you read'), needs: ['books'] },
   'discover-audiobooks': { title: N_('Discover audiobooks'), line: N_('Not started yet, picked for you from what you read and hear'), needs: ['books'] },
@@ -105,9 +105,9 @@ export default function More() {
       item.book ? (
         <BookTile b={item.book} width={grid.tile} even={mixed} subtitle={subtitle?.(item)} onToggleLibrary={onToggleBook} pending={pendingBook === item.id} />
       ) : (
-        <SeriesTile s={item} width={grid.tile} subtitle={subtitle?.(item)} onToggleLibrary={onToggleSeries} pending={shelf.pending === item.id} />
+        <SeriesTile s={item} mark={hasBooks} width={grid.tile} subtitle={subtitle?.(item)} onToggleLibrary={onToggleSeries} pending={shelf.pending === item.id} />
       ),
-    [grid.tile, mixed, subtitle, onToggleBook, onToggleSeries, pendingBook, shelf.pending],
+    [hasBooks, grid.tile, mixed, subtitle, onToggleBook, onToggleSeries, pendingBook, shelf.pending],
   );
 
   async function toggleSeries(s: SeriesCard) {

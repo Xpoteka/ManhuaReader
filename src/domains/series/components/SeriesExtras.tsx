@@ -9,6 +9,7 @@ import { libraryHref } from '@/domains/library/model/links';
 import { relationLabel, spoilerCount, visibleTags } from '../model/metadata';
 import { useSession } from '@/shared/session/session';
 import { stockFor, useColors } from '@/shared/lib/theme';
+import { oneOfEach } from '@/shared/lib/genres';
 import { cn } from '@/shared/lib/utils';
 
 import { BlankCover } from './Cover';
@@ -81,7 +82,7 @@ export function Tags({ tags, genres }: { tags?: Tag[]; genres: string[] }) {
   if (!shown.length && !genres.length) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-1.5" testID="tags">
-      {(shown.length ? [] : genres).map((g) => (
+      {(shown.length ? [] : oneOfEach(genres)).map((g) => (
         <TagLink key={g} name={g}>
           <Badge label={t(g)} />
         </TagLink>

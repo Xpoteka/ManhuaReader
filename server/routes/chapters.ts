@@ -413,14 +413,14 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
 
   // the place alone (1.43.2): a chapter saved on the device asks where it was left without waiting for the pages
   router.get('/api/progress/:id', 'user', async (ctx) => {
-    const id = int(ctx.params.id, 'id');
+    const id = library.shownChapter(int(ctx.params.id, 'id'));
     const series = library.seriesOfChapter(id);
     if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
     return { progress: progressJson(progressMap(db, ctx.user.id, [series.id]).get(id)) };
   });
 
   router.put('/api/progress/:id', 'user', async (ctx) => {
-    const id = int(ctx.params.id, 'id');
+    const id = library.shownChapter(int(ctx.params.id, 'id'));
     const body = await readJson(ctx.req);
     const series = library.seriesOfChapter(id);
     if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
@@ -446,7 +446,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
   router.post('/api/progress', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
     const read = bool(body.read, 'read') ?? true;
-    const ids = new Set(Array.isArray(body.chapter_ids) ? body.chapter_ids.filter((x): x is number => Number.isInteger(x)) : []);
+    const ids = new Set(Array.isArray(body.chapter_ids) ? body.chapter_ids.filter((x): x is number => Number.isInteger(x)).map((x) => library.shownChapter(x)) : []);
     const series = visibleSeries(ctx.user);
     const picked: { id: number; series_id: number; pages: number | null }[] = [];
     if (body.series_id !== undefined && body.series_id !== null) {

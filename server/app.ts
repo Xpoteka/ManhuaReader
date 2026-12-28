@@ -17,6 +17,7 @@ import { imageType } from './images.ts';
 import { COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, Shrinker } from './shrink.ts';
 import { AudioTranscoder } from './audiotranscode.ts';
 import { bookRoutes } from './bookroutes.ts';
+import { Editions } from './editions.ts';
 import { accountRoutes } from './routes/accounts.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { chapterRoutes } from './routes/chapters.ts';
@@ -328,6 +329,7 @@ export function createApp(opts: AppOptions) {
     chaptarr,
     metadata,
     metadataOn,
+    hides,
     libraryRoots,
     mountInfo: opts.mountInfo,
     dataDir: opts.dataDir,
@@ -338,8 +340,10 @@ export function createApp(opts: AppOptions) {
 
   shelfRoutes(router, { db, library, lists, hides });
 
+  const editions = new Editions(library, books, (id) => metadata.detail(id).authors);
   seriesRoutes(router, {
     db,
+    editions,
     library,
     metadata,
     people,
@@ -367,7 +371,7 @@ export function createApp(opts: AppOptions) {
 
   chapterRoutes(router, { db, library, lists, shrinker, hides });
 
-  bookRoutes(router, { db, books, chaptarr, hides, audio: audioTranscoder });
+  bookRoutes(router, { db, books, library, editions, chaptarr, hides, audio: audioTranscoder });
 
   // ------------------------------------------------------------------ requests
 

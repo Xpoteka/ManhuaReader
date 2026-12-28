@@ -2,6 +2,7 @@
  * The web app has no persistent offline file downloads: browsers may clear stored files at any time,
  * and pages are cached by the browser while reading anyway. The Android and iOS apps have them.
  */
+import type { Merged } from '../model/merged';
 import type { ChapterDetail } from '../model/types';
 import type { Client } from '@/shared/api/client';
 import type { OfflineEntry, OfflineIndex, OfflineQualityLevel } from '../model/offline-types';
@@ -45,6 +46,10 @@ export function offlineCover(_seriesId: number): string | null {
 
 export function warmOfflineCovers(): Promise<void> {
   return Promise.resolve();
+}
+
+export async function adoptMerged(_merged: Merged): Promise<OfflineIndex | null> {
+  return null;
 }
 
 export function cleanUpOffline(): Promise<void> {

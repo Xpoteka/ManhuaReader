@@ -153,3 +153,24 @@ export function timeline(past: ReleaseDay[], cal: ReleaseCalendar | null, now = 
       : []),
   ];
 }
+
+/** The next thing to come out, for the line above the agenda: Today may be longer than the screen (1.50.0). */
+export type NextRelease = { section: string; row: string; title: string; what: string; when: string };
+
+export function nextRelease(sections: AgendaSection[], now = new Date()): NextRelease | null {
+  for (const s of sections) {
+    if (s.when !== 'today' && s.when !== 'future') continue;
+    for (const r of s.rows) {
+      // (what is due already or late may take any time: it is no date to wait for)
+      const due = r.type === 'due' && !r.e.due && new Date(r.e.at).getTime() > now.getTime();
+      const book = r.type === 'upcoming' && !r.u.has_file;
+      if (!due && !book) continue;
+      const when = s.when === 'today' || s.title === t('Tomorrow') ? s.title.toLowerCase() : s.title;
+      const at = { section: s.key, row: r.key, when };
+      return r.type === 'due'
+        ? { ...at, title: r.e.title, what: chaptersLabel(r.e.numbers) }
+        : { ...at, title: r.u.title, what: r.u.kind === 'audiobook' ? t('Audiobook') : t('Book') };
+    }
+  }
+  return null;
+}

@@ -30,6 +30,7 @@ import {
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { useColors } from '@/shared/lib/theme';
+import { genreKey } from '@/shared/lib/genres';
 import { cn } from '@/shared/lib/utils';
 import { type Choice, FIRST, FilterValuePage } from './FilterValuePage';
 
@@ -264,6 +265,9 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
       search: `${who.name} ${who.native ?? ''}`.toLowerCase(),
     }));
 
+  /** What is picked, written as the list has it: the same genre may have been saved under another spelling. */
+  const asListed = (values: [string, number][], picked: string[]) => picked.map((p) => values.find(([v]) => genreKey(v) === genreKey(p))?.[0] ?? p);
+
   // Each page: what is picked on it (for its row), how many values the library has for it, the page without
   // its picks, and its chips, made only for the page that is open (staff and tags run to thousands).
   const pages: Record<Page, { picked: string[]; values: number; clear: LibraryFilters; choices: () => Choice[] }> = {
@@ -322,13 +326,13 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
       picked: filters.genres.map((v) => t(v)),
       values: choices.genres.length,
       clear: { ...filters, genres: [] },
-      choices: () => listed(choices.genres, filters.genres, (genres) => ({ ...filters, genres }), 'genre', t),
+      choices: () => listed(choices.genres, asListed(choices.genres, filters.genres), (genres) => ({ ...filters, genres }), 'genre', t),
     },
     tags: {
       picked: tags.map((v) => t(v)),
       values: choices.tags.length,
       clear: { ...filters, tags: [] },
-      choices: () => listed(choices.tags, tags, (next) => ({ ...filters, tags: next }), 'tag', t),
+      choices: () => listed(choices.tags, asListed(choices.tags, tags), (next) => ({ ...filters, tags: next }), 'tag', t),
     },
     staff: {
       picked: staff.map((c) => c.name),

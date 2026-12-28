@@ -218,3 +218,25 @@ test('audiobooks: the text to read along, and the mini player on every screen wh
   await expect(page.getByTestId('text-none')).toHaveCount(0);
   await expect(page.getByTestId('player-title')).toHaveText('Two Discs');
 });
+
+test('formats: covers say what they open, and the comic and the book of one title lead to each other', async ({ page, app }) => {
+  const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
+  const book = (await api('/api/books')).find((x: { kind: string }) => x.kind === 'ebook');
+  await page.route(`**/api/series/${tower.id}`, async (r) => {
+    const res = await r.fetch().catch(() => null);
+    if (res) await r.fulfill({ response: res, json: { ...(await res.json()), books: [book] } });
+  });
+  await page.route(`**/api/books/${book.id}`, async (r) => {
+    const res = await r.fetch().catch(() => null);
+    if (res) await r.fulfill({ response: res, json: { ...(await res.json()), comics: [tower] } });
+  });
+  await app.signIn();
+  await app.library.onServer('Tower of Tests');
+  await expect(page.getByTestId(`series-${tower.id}`).first().getByTestId('format-comics')).toBeVisible();
+  await page.goto(`/series/${tower.id}`);
+  await page.getByTestId('tab-about').click();
+  await page.getByTestId('also-as').getByTestId(`book-${book.id}`).click();
+  await expect(page).toHaveURL(new RegExp(`/book/${book.id}`));
+  await page.getByTestId('also-comic').getByTestId(`series-${tower.id}`).click();
+  await expect(page).toHaveURL(new RegExp(`/series/${tower.id}`));
+});

@@ -1,4 +1,5 @@
 /** The series domain's data as the ManhuaReader server sends it (moved from src/shared/api/client.ts). */
+import type { BookCard } from '@/domains/books/model/types';
 import type { ListStatus } from '@/domains/lists/model/types';
 import type { SeriesCredit } from '@/domains/people/model/types';
 import type { ChapterBrief } from '@/domains/reader/model/types';
@@ -127,6 +128,8 @@ export type SeriesDetail = SeriesCard &
     my_rating?: number | null;
     /** Everyone credited, once each, with their person pages (1.8.0). */
     credits?: SeriesCredit[];
+    /** The ebooks and audiobooks of the same title (1.50.0). */
+    books?: BookCard[];
     description: string | null;
     authors: string[];
     artists: string[];

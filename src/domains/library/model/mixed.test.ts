@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 
 import type { BookCard } from '@/domains/books/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
-import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, isStarted, mixCards, type MyState, NO_FILTERS, reverseFor, viewFor } from './library';
+import { activeFilters, applyView, cardKey, DEFAULT_VIEW, filterChoices, isAscending, isStarted, mixCards, type LibraryFilters, type MyState, NO_FILTERS, reverseFor, savedView, viewFor } from './library';
 
 const series = (id: number, title: string, over: Partial<SeriesCard> = {}): SeriesCard => ({
   id,
@@ -135,4 +135,17 @@ test('started: opened, part read or finished, on the shelf or not', () => {
     [book(1, 'Closed book'), book(2, 'Open book', { progress: { fraction: 0.1, completed: false, updated_at: at } })],
   );
   expect(cards.filter(isStarted).map((c) => c.title)).toEqual(['Finished', 'First chapter half read', 'Open book']);
+});
+
+test('one name per genre (1.50.0): one choice for every spelling, and a filter saved under another still works', () => {
+  const spelled = (id: number, genres: string[]) => series(id, `S${id}`, { genres });
+  const list = [spelled(1, ['Sci-fi']), spelled(2, ['Sci-Fi', 'Science Fiction']), spelled(3, ['LitRPG']), spelled(4, ['litrpg']), spelled(5, ['LitRPG'])];
+  expect(filterChoices(list).genres).toEqual([
+    ['LitRPG', 3],
+    ['Sci-Fi', 2],
+  ]);
+  const ids = (filters: Partial<LibraryFilters>) => applyView(list, savedView({ filters })).map((s) => s.id);
+  expect(ids({ genres: ['Sci-fi'] })).toEqual([1, 2]);
+  expect(ids({ tags: ['science fiction'] })).toEqual([1, 2]);
+  expect(savedView({ filters: { genres: ['Sci-fi', 'Science Fiction'] } }).filters.genres).toEqual(['Sci-Fi']);
 });

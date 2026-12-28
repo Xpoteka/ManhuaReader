@@ -2,7 +2,7 @@
 import type { User } from '../auth.ts';
 import type { Books } from '../books.ts';
 import { type Db, nowIso, tx } from '../db.ts';
-import { forYou, type Item, MOODS, readerTaste, type Signal, type Touch, type Trait } from '../foryou.ts';
+import { forYou, genreTrait, type Item, MOODS, readerTaste, type Signal, type Touch, type Trait } from '../foryou.ts';
 import { HttpError, int, readJson, type Router } from '../http.ts';
 import { requestLanguage, sayIn } from '../i18n.ts';
 import type { Library } from '../library.ts';
@@ -42,11 +42,11 @@ export function forYouRoutes(router: Router, deps: ForYouDeps) {
       if (!s.chapter_list.length) continue;
       const d = metadata.summary(s.id);
       const traits: Trait[] = [];
-      for (const g of new Set(s.genres.map((g) => g.trim()).filter(Boolean))) traits.push({ key: `g:${g.toLowerCase()}`, label: g, w: 1, kind: 'genre' });
+      for (const [key, g] of new Map(s.genres.map((g) => g.trim()).filter(Boolean).map((g) => [genreTrait(g), g]))) traits.push({ key, label: g, w: 1, kind: 'genre' });
       for (const t of d?.tags ?? []) {
         if (t.spoiler || (hide && t.adult) || (t.rank !== null && t.rank < 40)) continue;
-        if (s.genres.some((g) => g.toLowerCase() === t.name.toLowerCase())) continue;
-        traits.push({ key: `g:${t.name.toLowerCase()}`, label: t.name, w: 0.7, kind: 'tag' });
+        if (traits.some((x) => x.key === genreTrait(t.name))) continue;
+        traits.push({ key: genreTrait(t.name), label: t.name, w: 0.7, kind: 'tag' });
       }
       for (const pid of people.idsForSeries(s.id)) {
         const p = people.row(pid);
@@ -67,7 +67,7 @@ export function forYouRoutes(router: Router, deps: ForYouDeps) {
     for (const b of books.all()) {
       if (hide && b.adult) continue;
       const traits: Trait[] = [];
-      for (const g of new Set(b.genres.map((g) => g.trim()).filter(Boolean))) traits.push({ key: `g:${g.toLowerCase()}`, label: g, w: 1, kind: 'genre' });
+      for (const [key, g] of new Map(b.genres.map((g) => g.trim()).filter(Boolean).map((g) => [genreTrait(g), g]))) traits.push({ key, label: g, w: 1, kind: 'genre' });
       for (const a of new Set(b.authors)) traits.push({ key: `a:${a.toLowerCase()}`, label: a, w: 1.5, kind: 'author' });
       if (b.series) traits.push({ key: `s:${b.series.toLowerCase()}`, label: b.series, w: 2, kind: 'series' });
       const year = Number((b.published ?? b.year ?? '').slice(0, 4));

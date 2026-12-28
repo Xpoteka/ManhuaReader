@@ -43,6 +43,8 @@ export type Prefs = AutoSavePrefs & {
   tidyUp: boolean;
   /** The Library's sort and filters. */
   libraryView: LibraryView;
+  /** The Calendar: my library or the whole server; null: mine once there is something in it (1.50.0). */
+  calendarScope: 'mine' | 'server' | null;
   /** Books: text size in percent, the page's colours, and the line spacing (1.6.0). */
   bookFont: number;
   bookTheme: BookTheme;
@@ -73,6 +75,7 @@ export const DEFAULT_PREFS: Prefs = {
   keep: {},
   tidyUp: false,
   libraryView: DEFAULT_VIEW,
+  calendarScope: null,
   bookFont: 100,
   bookTheme: 'paper',
   bookFlow: 'pages',

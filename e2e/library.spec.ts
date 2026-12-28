@@ -94,7 +94,7 @@ test('search: the navigation opens it in the Library, where it works with the fi
     page
       .getByTestId('library')
       .locator('[data-testid^="series-"]')
-      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')?.replace(/, Comic$/, '')));
 
   // from any main screen: no page of its own, the Library as it was left, with its search field ready
   await page.getByTestId('nav-search').click();
@@ -134,6 +134,21 @@ test('search: the navigation opens it in the Library, where it works with the fi
   await page.getByTestId('filters-done').click();
   await expect.poll(titles).toEqual(['Night Garden', 'Paged Saga']);
   await expect(field).toHaveValue('writer');
+  // ... and what the filter hides is counted, one press from showing (1.50.0): never "Ask for" what is here
+  await expect(page.getByTestId('search-unfiltered')).toHaveText('3 found without filters');
+  await field.fill('tower of tests');
+  await expect(page.getByTestId('no-match')).toContainText('Your filters hide what this search finds.');
+  await expect(page.getByTestId('no-match-ask')).toHaveCount(0);
+  await page.getByTestId('search-unfiltered').click();
+  await expect.poll(titles).toEqual(['Tower of Tests']);
+  await expect(page.getByTestId('filters')).toHaveText('Filter');
+  // what is nowhere on the server can be asked for
+  await field.fill('zzyzx nowhere');
+  await expect(page.getByTestId('no-match-ask')).toBeVisible();
+  await field.fill('writer');
+  await page.getByTestId('filters').click();
+  await page.getByTestId('filter-unread').click();
+  await page.getByTestId('filters-done').click();
   // ... and in the order of the sort
   await page.getByTestId('sort').click();
   await page.getByTestId('sort-chapters').click();
@@ -149,6 +164,7 @@ test('search: the navigation opens it in the Library, where it works with the fi
   // the search ends: the filter and the sort stay
   await page.getByTestId(phone ? 'search-close' : 'search-clear').click();
   await expect.poll(titles).toEqual(['Long Strip', 'Paged Saga', 'Night Garden']);
+  await expect(app.library.line).toContainText(/^11 of 12 on /); // the count follows the filter (1.50.0)
   await expect(page.getByTestId('search-bar')).toHaveCount(0);
   await expect(page.getByTestId('tab-bar-away')).toHaveCount(0);
   await app.nav.open();
@@ -246,7 +262,7 @@ test('Library: sort, filters and the quick 18+ switch', async ({ page, app }, in
     page
       .getByTestId('library')
       .locator('[data-testid^="series-"]')
-      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+      .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')?.replace(/, Comic$/, '')));
   // staff: who is credited (here from ComicInfo.xml), with how many series; a page of the sheet clears on its own
   await page.getByTestId('filters').click();
   await page.getByTestId('filter-row-staff').click();

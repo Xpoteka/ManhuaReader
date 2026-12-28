@@ -25,6 +25,12 @@ export type Domain = 'series' | 'book';
 /** A trait: `key` is unique across kinds ("g:fantasy", "p:12", "a:matt dinniman"); `w` how much it says. */
 export type Trait = { key: string; label: string; w: number; kind: 'genre' | 'tag' | 'person' | 'company' | 'author' | 'series' | 'type' };
 
+/** A genre or tag as a trait's key: "Sci-fi", "Sci-Fi" and "Science Fiction" are one (as genreKey in the app). */
+export function genreTrait(name: string): string {
+  const k = name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') || name;
+  return `g:${k === 'sciencefiction' || k === 'sf' ? 'scifi' : k}`;
+}
+
 export type Item = {
   domain: Domain;
   id: number;
@@ -219,6 +225,44 @@ function lessons(items: Map<string, Item>, touches: Touch[], today: Date, idf: (
   return out;
 }
 
+/** The place of a book in its series: what its details say, else what its title says ("Vol. 4", "Book 2", "#3"). */
+function volumeOf(i: Item): number | null {
+  if (i.domain !== 'book' || !i.series) return null;
+  if (i.series_index !== null && i.series_index !== undefined) return i.series_index;
+  const m = /(?:\bbook|\bvol(?:ume)?\.?|#)\s*(\d+(?:\.\d+)?)/i.exec(i.title);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Which books may be suggested (1.50.0): of a series only the volume the reader comes to next, the one after
+ * the last they finished (in either format), or the first. Never book 4 before book 1: nothing when that volume
+ * is not on the server, or is open or kept already.
+ */
+function firstVolumes(items: Item[], finished: Set<string>, touched: Set<string>): (i: Item) => boolean {
+  type Series = { volumes: Set<number>; last: number; touched: Set<number> };
+  const all = new Map<string, Series>();
+  for (const i of items) {
+    const v = volumeOf(i);
+    if (v === null) continue;
+    const k = lower(i.series!);
+    const s = all.get(k) ?? all.set(k, { volumes: new Set(), last: -Infinity, touched: new Set() }).get(k)!;
+    s.volumes.add(v);
+    if (finished.has(itemKey(i.domain, i.id))) s.last = Math.max(s.last, v);
+    else if (touched.has(itemKey(i.domain, i.id))) s.touched.add(v);
+  }
+  const next = new Map<string, number>();
+  for (const [k, s] of all) {
+    const started = s.last > -Infinity;
+    const after = [...s.volumes].filter((v) => (started ? v > s.last && v <= s.last + 1 : v <= 1));
+    const v = !started && after.includes(1) ? 1 : Math.min(...after);
+    if (after.length && !s.touched.has(v)) next.set(k, v);
+  }
+  return (i) => {
+    const v = volumeOf(i);
+    return v === null || next.get(lower(i.series!)) === v;
+  };
+}
+
 export type ForYouInput = {
   items: Item[];
   touches: Touch[];
@@ -399,7 +443,9 @@ export function forYou(input: ForYouInput): ForYou {
   }
 
   const open = (i: Item) => !touched.has(key(i.domain, i.id));
-  const fresh = input.items.filter(open);
+  const finished = new Set(input.touches.filter((t) => t.finished).map((t) => key(t.domain, t.id)));
+  const isNext = firstVolumes(input.items, finished, touched);
+  const fresh = input.items.filter((i) => open(i) && isNext(i));
   const activeSeason = seasons.find((s) => fresh.some((i) => matches(i, s.words))) ?? null;
   return {
     series: rank(fresh.filter((i) => i.domain === 'series')),

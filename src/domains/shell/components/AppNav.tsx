@@ -124,15 +124,16 @@ export function AppNav({ state, navigateToTab, emitter, insets, mode }: BottomTa
   const { account, client } = useSession();
   const { me } = useMe();
   const { prefs, update } = usePrefs();
+  const { calendarScope } = prefs;
   const current = state.routes[state.index]?.name;
   const fresh = useNewCount(current);
   // Quietly warm the Calendar's data after landing on another tab so opening Calendar renders straight from cache.
   useEffect(() => {
     if (!client || !me || current === 'calendar') return;
-    const timer = setTimeout(() => warmCalendar(client, me), 600);
+    const timer = setTimeout(() => warmCalendar(client, me, { scope: calendarScope }), 600);
     return () => clearTimeout(timer);
-  }, [client, me, current]);
-  const warmCalendarNow = () => warmCalendar(client, me, { pictures: true });
+  }, [client, me, current, calendarScope]);
+  const warmCalendarNow = () => warmCalendar(client, me, { pictures: true, scope: calendarScope });
   const searching = useSearchBarOpen();
   // hold a place to show or hide 18+ (a press still just goes there)
   const adult = useAdultSwitch();

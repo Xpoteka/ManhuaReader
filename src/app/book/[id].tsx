@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BookCover, BookTile, openHref } from '@/domains/books/components/BookTile';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
-import { Strip } from '@/domains/series/components/SeriesCard';
+import { SeriesTile, Strip } from '@/domains/series/components/SeriesCard';
 import { removalQuestion } from '@/domains/library/model/library';
 import { Sheet, type SheetAction, useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
@@ -274,6 +274,17 @@ export default function BookScreen() {
                 <Strip>
                   {b.other_formats.map((o) => (
                     <BookTile key={o.id} b={o} width={120} />
+                  ))}
+                </Strip>
+              </View>
+            ) : null}
+
+            {b.comics?.length ? (
+              <View className="gap-3" testID="also-comic">
+                <CaptionBox>{t('Also as a comic')}</CaptionBox>
+                <Strip>
+                  {b.comics.map((s) => (
+                    <SeriesTile key={s.id} s={s} width={120} mark stamp={!!s.in_library} />
                   ))}
                 </Strip>
               </View>

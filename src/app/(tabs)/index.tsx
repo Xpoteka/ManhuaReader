@@ -1,8 +1,8 @@
 /**
  * Home (1.8.0): the greeting, then one row to go on with: the Bookmark for what was open last and the other
  * series and books in progress two to a column beside it. Below, Just released (series, ebooks and audiobooks
- * mixed, by the day they came out), New on the server (the same mix, by when it arrived), Discover for manhua,
- * books and audiobooks, then Short reads and Read again. Each row has "See more", which opens the row in full
+ * mixed, of the last three months), New on the server (the same mix, by when the title was added), Discover for
+ * manhua, books and audiobooks, then Short reads and Read again; a title is in one of them only (1.50.0). Each row has "See more", which opens the row in full
  * on a page of its own (1.17.0; some opened the Library before). Three moods: reading, all read, and the
  * first day with nothing on the shelf yet.
  */
@@ -31,20 +31,15 @@ import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import {
   arrivedLine,
   continueItems,
-  discover,
-  discoverBooks,
+  discoveryRows,
   forYouNote,
-  fromPicks,
   greeting,
   homeLine,
-  justReleased,
-  newOnServer,
   readAgain,
   releasedLine,
-  shortReads,
 } from '@/domains/home/model/home';
 import { WIDE_SCREEN } from '@/shared/lib/screen';
-import { cardKey, mixCards, type LibraryCard } from '@/domains/library/model/library';
+import { cardKey, type LibraryCard } from '@/domains/library/model/library';
 import { libraryHref, moreHref } from '@/domains/library/model/links';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
@@ -134,16 +129,10 @@ export default function Home() {
     if (!data) return null;
     const shelf = data.series.filter((s) => s.in_library);
     const open = continueItems(data.cont, data.book_cont);
-    const cards = mixCards(data.series, data.books);
     return {
       shelf,
       open,
-      released: justReleased(cards),
-      arrived: newOnServer(cards),
-      discover: (picks ? fromPicks(picks.series, data.series) : discover(data.series, shelf).map((item) => ({ item, reason: '' }))),
-      ebooks: (picks ? fromPicks(picks.ebooks, data.books) : discoverBooks(data.books, 'ebook').map((item) => ({ item, reason: '' }))),
-      audiobooks: (picks ? fromPicks(picks.audiobooks, data.books) : discoverBooks(data.books, 'audiobook').map((item) => ({ item, reason: '' }))),
-      short: shortReads(data.series.filter((s) => !s.in_library)),
+      ...discoveryRows(data.series, data.books, picks),
       again: readAgain(shelf),
     };
   }, [data, picks, language]);
@@ -248,7 +237,7 @@ export default function Home() {
     key,
     width: tileW,
     // the unread Stamp only for series on the shelf
-    node: <SeriesTile s={s} width={tileW} subtitle={subtitle} stamp={!!s.in_library} />,
+    node: <SeriesTile s={s} mark={hasBooks} width={tileW} subtitle={subtitle} stamp={!!s.in_library} />,
   });
   const bookTile = (b: BookCard, subtitle?: string): Tile => {
     // a square audiobook cover is a little wider than a 2:3 one, not as tall: rows stay light
@@ -308,7 +297,7 @@ export default function Home() {
     <CoverRow
       {...row}
       title={t('New on the server')}
-      note={t('What arrived on your server last')}
+      note={t('Titles added last')}
       tiles={derived.arrived.map((c) => cardTile(c, arrivedLine(c)))}
       onMore={() => router.navigate(moreHref('new-on-server'))}
       testID="new-on-server"
