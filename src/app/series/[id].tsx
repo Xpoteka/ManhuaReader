@@ -40,7 +40,7 @@ import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
 import { useCountOpen } from '@/domains/series/hooks/opened';
 import { useSeriesActions } from '@/domains/series/hooks/useSeriesActions';
-import { useSavedSeries, useWhenBackOnline } from '@/domains/reader/hooks/useSavedSeries';
+import { useSavedSeries, useSlow, useWhenBackOnline } from '@/domains/reader/hooks/useSavedSeries';
 import { useWarmNext } from '@/domains/reader/hooks/useWarmChapter';
 import { knownSeries, seriesFromCard } from '@/domains/series/services/known';
 import { JumpSheet } from '@/domains/series/components/JumpSheet';
@@ -79,8 +79,10 @@ export default function SeriesScreen() {
   const [toast, say] = useToast();
   const [ask, dialog] = useConfirm();
   const { data: answer, error, loading, refreshing, cutOff, reload, setData } = useApi(`series-${seriesId}`, (cl) => loadSeries(cl, seriesId));
-  // no connection and never opened here before: the page the saved chapters make (1.47.0)
-  const saved = useSavedSeries(seriesId, downloadsStatus.index, cutOff && !answer);
+  // no connection and never opened here before: the page the saved chapters make (1.47.0), also while a
+  // request that will fail is still trying (1.49.0)
+  const slow = useSlow(!answer && !cutOff);
+  const saved = useSavedSeries(seriesId, downloadsStatus.index, !answer && (cutOff || slow));
   const loaded = answer ?? saved;
   useWhenBackOnline(() => void reload());
   // a chapter just read shows as read at once, before the server has answered (1.43.2)

@@ -1,13 +1,9 @@
 /**
- * Smart downloads (apps): every unread chapter of the series the reader is on is saved to the device by
- * itself, for a set number of series from My library. Pure rules, unit tested; the watcher is
- * services/smart.ts.
+ * Automatic saving, "All unread" (apps; smart downloads before 1.49.0): every unread chapter of the series
+ * the reader is on is saved to the device by itself. Pure rules, unit tested; the watcher is services/smart.ts.
  */
 import type { SeriesCard, SeriesDetail } from '@/domains/series/model/types';
 import type { QueueItem } from './offline-types';
-
-/** The choices in On this device: off, or how many series are looked after. */
-export const SMART_COUNTS = [0, 3, 5, 10] as const;
 
 type State = 'none' | 'queued' | 'downloading' | 'done';
 
@@ -18,14 +14,15 @@ const time = (s: string | null | undefined): number => {
 
 /**
  * The series smart downloads look after: in My library, with something unread, not finished or dropped by
- * the reader. The ones read most recently come first, then those never opened, newest arrivals first.
+ * the reader. The ones read most recently come first. `count` series, those never opened among them, as
+ * smart downloads were set before 1.49.0; without one (0) every series being read.
  */
 export function seriesToSmartSave(cards: SeriesCard[], count: number): SeriesCard[] {
-  if (count <= 0) return [];
-  return cards
+  const picked = cards
     .filter((c) => c.in_library !== false && c.unread > 0 && c.my_status !== 'completed' && c.my_status !== 'dropped')
-    .sort((a, b) => time(b.last_read_at) - time(a.last_read_at) || time(b.updated_at) - time(a.updated_at) || a.id - b.id)
-    .slice(0, count);
+    .filter((c) => count > 0 || c.my_status === 'reading' || (!!c.last_read_at && c.my_status !== 'paused'))
+    .sort((a, b) => time(b.last_read_at) - time(a.last_read_at) || time(b.updated_at) - time(a.updated_at) || a.id - b.id);
+  return count > 0 ? picked.slice(0, count) : picked;
 }
 
 /** The unread chapters of a series that are not on the device, queued or saving, in reading order. */

@@ -147,7 +147,8 @@ function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: F
     (velocity = 0) => {
       if (leaving.current) return;
       leaving.current = true;
-      slideAway(velocity);
+      // not laid out yet: onLayout closes it, or its way up would undo this and the sheet stay for good (1.49.0)
+      if (measured.current) slideAway(velocity);
     },
     [slideAway],
   );
@@ -167,7 +168,7 @@ function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: F
     (e: LayoutChangeEvent) => {
       h.set(e.nativeEvent.layout.height);
       if (measured.current) return;
-      if (!want.current) return gone(); // closed again before it was ever shown
+      if (!want.current || leaving.current) return gone(); // closed again before it was ever shown
       measured.current = true;
       // the first time it is laid out: slide up from just below the screen's edge
       y.set(h.get());

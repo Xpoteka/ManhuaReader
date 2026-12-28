@@ -1,7 +1,7 @@
 /**
  * "On this device": what is saved for reading without a connection (Android and iOS). A sheet opened from
- * Settings, the Library chip and the saving band, replacing the old Downloads tab. Its settings: tidy up
- * after reading, and smart downloads (services/smart.ts).
+ * Settings, the Library chip and the saving band, replacing the old Downloads tab. What is saved by itself is
+ * picked in Settings, On this device (1.49.0).
  */
 import { router } from 'expo-router';
 import { createContext, memo, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
@@ -9,7 +9,7 @@ import { FlatList, Pressable, type ScrollViewProps, View } from 'react-native';
 
 import { useDownloads } from '../hooks/downloads';
 import { formatBytes, groupBySeries } from '../model/offline-types';
-import { SmartDownloads } from './SmartDownloads';
+import { autoSaveName } from '@/domains/settings/model/autoSaveName';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useColors } from '@/shared/lib/theme';
 
@@ -21,7 +21,6 @@ import { Icon } from '@/shared/ui/atoms/icon';
 import { Loader } from '@/shared/ui/atoms/loader';
 import { Text } from '@/shared/ui/atoms/text';
 import { DotRow } from '@/shared/ui/atoms/tone';
-import { Switch } from '@/shared/ui/atoms/switch';
 import { t, tn } from '@/shared/i18n/i18n';
 
 const Ctx = createContext<{ open: () => void }>({ open: () => {} });
@@ -56,7 +55,7 @@ const rowKey = (g: SavedSeries) => String(g.seriesId);
 const sheetScroll = (props: ScrollViewProps) => <SheetScroll {...props} />;
 
 const SavedRow = memo(function SavedRow({ g, onOpen, onRemove }: { g: SavedSeries; onOpen: (seriesId: number) => void; onRemove: (g: SavedSeries) => void }) {
-  const onlyRing = g.chapters.length > 0 && g.chapters.every((c) => c.source === 'ring');
+  const onlyRing = g.chapters.length > 0 && g.chapters.every((c) => c.source === 'ring' || c.auto);
   return (
     <Pressable onPress={() => onOpen(g.seriesId)} className="flex-row items-center gap-3 border-b-hairline border-border" style={{ height: ROW }}>
       <Cover seriesId={g.seriesId} style={{ width: 40 }} small />
@@ -66,7 +65,7 @@ const SavedRow = memo(function SavedRow({ g, onOpen, onRemove }: { g: SavedSerie
         </Text>
         <Text variant="caption" numberOfLines={1} className="text-muted-foreground">
           {tn('{n} chapters', g.chapters.length)}, {formatBytes(g.bytes)}
-          {onlyRing ? ` · ${t('Commute buffer')}` : ''}
+          {onlyRing ? ` · ${t('Saved by itself')}` : ''}
         </Text>
       </View>
       <Pressable
@@ -105,11 +104,11 @@ export const SavedList = memo(function SavedList({ groups, onOpen, onRemove }: {
 
 function DeviceSheetBody({ onClose }: { onClose: () => void }) {
   const { index, active, queue, cancelAll, remove } = useDownloads();
-  const { prefs, update } = usePrefs();
+  const { prefs } = usePrefs();
   const groups = useMemo(() => groupBySeries(index), [index]);
   const entries = Object.values(index);
   const chapters = entries.length;
-  const ringCount = entries.filter((e) => e.source === 'ring').length;
+  const ringCount = entries.filter((e) => e.source === 'ring' || e.auto).length;
   const bytes = groups.reduce((n, g) => n + g.bytes, 0);
   const waiting = Math.max(0, queue.length - (active ? 1 : 0));
   const onOpen = useCallback(
@@ -128,7 +127,7 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
           <Text variant="caption" className="text-muted-foreground">
             {chapters
               ? ringCount
-                ? t('{chapters}, {size} ({buffered} in commute buffer)', { chapters: tn('{n} chapters', chapters), size: formatBytes(bytes), buffered: ringCount })
+                ? t('{chapters}, {size} ({buffered} saved by themselves)', { chapters: tn('{n} chapters', chapters), size: formatBytes(bytes), buffered: ringCount })
                 : `${tn('{n} chapters', chapters)}, ${formatBytes(bytes)}`
               : t('Nothing saved yet')}
           </Text>
@@ -166,12 +165,22 @@ function DeviceSheetBody({ onClose }: { onClose: () => void }) {
       )}
       <View className="flex-row items-center gap-4 pt-2">
         <View className="min-w-0 flex-1 gap-0.5">
-          <Text variant="ui-strong">{t('Tidy up after reading')}</Text>
-          <Text variant="caption" className="text-muted-foreground">{t('A chapter leaves this device a week after you finish it.')}</Text>
+          <Text variant="ui-strong">{t('Automatic saving')}</Text>
+          <Text variant="caption" className="text-muted-foreground" testID="auto-save-now">
+            {autoSaveName(prefs.autoSave)}
+          </Text>
         </View>
-        <Switch label={t('Tidy up after reading')} value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
+        <Button
+          variant="outline"
+          size="sm"
+          title={t('Change')}
+          testID="auto-save-change"
+          onPress={() => {
+            onClose();
+            router.push('/settings/device');
+          }}
+        />
       </View>
-      <SmartDownloads value={prefs.smartSeries} onChange={(n) => update({ smartSeries: n })} />
     </View>
   );
 }

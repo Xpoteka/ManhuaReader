@@ -1,4 +1,5 @@
 /**
+ * Automatic saving, "Next chapters" (the commute buffer before 1.49.0).
  * Opportunistic Sliding-Window Commute Ring Buffer service & OS background task
  * (docs/resilient-reading-paper.md §6.2–6.3).
  *
@@ -18,6 +19,7 @@ import { AppState } from 'react-native';
 
 import { type ActiveSeriesPlan, planRingBuffer, shouldRunOpportunisticSync } from '../model/ringBuffer';
 import { downloadChapter, loadIndex, offlineSupported, removeChapter } from './offline';
+import { savedAutoSave } from '@/domains/settings/model/autoSave';
 import { usePrefs, type Prefs } from '@/domains/settings/hooks/prefs';
 import { Client } from '@/shared/api/client';
 import { loadRaw } from '@/shared/lib/store';
@@ -26,6 +28,8 @@ import { useSession } from '@/shared/session/session';
 
 export const COMMUTE_TASK = 'manhuareader-commute-buffer';
 const MAX_CHAPTERS_PER_RUN = 3;
+/** "No limit": far more than the few next chapters ever take. */
+const NO_LIMIT_MB = 100_000;
 const MIN_RUN_GAP_MS = 10 * 60_000;
 
 let running: Promise<{ staged: number; evicted: number }> | null = null;
@@ -156,8 +160,8 @@ try {
   TaskManager.defineTask(COMMUTE_TASK, async () => {
     try {
       const prefs = await loadRaw<Partial<Prefs>>('manhuareader.prefs', {});
-      const budgetMb = prefs.commuteBufferMb ?? 100;
-      const wifiOnly = prefs.wifiOnlySync ?? true;
+      const auto = savedAutoSave(prefs);
+      if (auto.autoSave !== 'next') return BackgroundTask.BackgroundTaskResult.Success;
       const acct = await loadRaw<{ server?: string; signedIn?: boolean } | null>('manhuareader.account', null);
       const token = await getSecret('manhuareader.token');
       if (!acct?.server || !acct.signedIn || !token) return BackgroundTask.BackgroundTaskResult.Success;
@@ -174,7 +178,7 @@ try {
         }
       }
       const client = new Client(acct.server, token, undefined, mediaToken ? () => mediaToken : undefined);
-      await syncCommuteBuffer(client, { budgetMb, wifiOnly, background: true });
+      await syncCommuteBuffer(client, { budgetMb: auto.autoSaveMb || NO_LIMIT_MB, wifiOnly: auto.wifiOnlySync, background: true });
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch {
       return BackgroundTask.BackgroundTaskResult.Failed;
@@ -187,7 +191,8 @@ try {
 /** Mounted as a sibling leaf in RootLayout to manage OS background registration + foreground Wi-Fi catch-up. */
 export function CommuteBufferWatcher({ onIndexChanged }: { onIndexChanged?: () => void }) {
   const { client, status } = useSession();
-  const { prefs } = usePrefs();
+  const { prefs, loaded } = usePrefs();
+  const on = loaded && prefs.autoSave === 'next';
   const cbRef = useRef(onIndexChanged);
   useEffect(() => {
     cbRef.current = onIndexChanged;
@@ -195,26 +200,27 @@ export function CommuteBufferWatcher({ onIndexChanged }: { onIndexChanged?: () =
 
   useEffect(() => {
     if (!offlineSupported) return;
-    void configureCommuteBackgroundTask(status === 'signedIn' && prefs.commuteBufferMb > 0);
-  }, [status, prefs.commuteBufferMb]);
+    void configureCommuteBackgroundTask(status === 'signedIn' && on);
+  }, [status, on]);
 
   useEffect(() => {
-    if (!offlineSupported || status !== 'signedIn' || !client) return;
-    const kick = (force = false) => {
-      if (!force && Date.now() - lastRunAt < MIN_RUN_GAP_MS) return;
+    // turned off, what was saved ahead stays until it is read or removed (1.49.0)
+    if (!offlineSupported || status !== 'signedIn' || !client || !on) return;
+    const kick = () => {
+      if (Date.now() - lastRunAt < MIN_RUN_GAP_MS) return;
       void syncCommuteBuffer(client, {
-        budgetMb: prefs.commuteBufferMb,
+        budgetMb: prefs.autoSaveMb || NO_LIMIT_MB,
         wifiOnly: prefs.wifiOnlySync,
         background: false,
         onIndexChanged: () => cbRef.current?.(),
       }).catch(() => {});
     };
-    kick(prefs.commuteBufferMb === 0);
+    kick();
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active') kick();
     });
     return () => sub.remove();
-  }, [client, status, prefs.commuteBufferMb, prefs.wifiOnlySync]);
+  }, [client, status, on, prefs.autoSaveMb, prefs.wifiOnlySync]);
 
   return null;
 }

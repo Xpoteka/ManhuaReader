@@ -131,6 +131,8 @@ function deleteDir(dir: Directory) {
 export type DownloadOptions = {
   quality?: OfflineQualityLevel;
   source?: 'pinned' | 'ring';
+  /** Saved by itself ("All unread"). */
+  auto?: boolean;
   /** Screen width in points used for variant sizing (defaults to 390 phone width). */
   shownPoints?: number;
   /** Optional fetch override for MRPK Chapter Pack (tests). */
@@ -320,6 +322,7 @@ export async function downloadChapter(
     version: detail.version,
     source,
     quality,
+    ...(opts.auto ? { auto: true } : null),
   };
   await updateIndex((index) => {
     index[String(chapterId)] = entry;

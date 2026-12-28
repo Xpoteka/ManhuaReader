@@ -27,6 +27,23 @@ export function useSavedSeries(seriesId: number, index: OfflineIndex, wanted: bo
   return wanted && made?.page?.id === seriesId ? made.page : null;
 }
 
+/** How long a page waits for the server before it shows what is saved here (ms). */
+const SLOW_MS = 2_000;
+
+/** True once `waiting` has lasted a while: without a connection the first request can take 15 seconds to fail. */
+export function useSlow(waiting: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [waiting]);
+  return waiting && slow;
+}
+
 /** Calls `again` when the connection comes back. */
 export function useWhenBackOnline(again: () => void): void {
   const latest = useRef(again);
