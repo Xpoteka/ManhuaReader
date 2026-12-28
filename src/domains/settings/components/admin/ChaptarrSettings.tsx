@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { View } from 'react-native';
 
 import { SettingRow, SettingsCard } from '../SettingsCard';
@@ -27,6 +27,7 @@ export function ChaptarrSettings() {
   const [s, setS] = useState<ServerSettings | null>(null);
   const [st, setSt] = useState<LibraryStatus | null>(null);
   const [url, setUrl] = useState('');
+  const saved = useRef(''); // the address the server has
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<Note>(null);
@@ -37,7 +38,10 @@ export function ChaptarrSettings() {
     Promise.all([client.settings(), client.libraryStatus()])
       .then(([x, y]) => {
         setS(x);
-        setUrl(x.chaptarr_url ?? '');
+        // what is being typed stays, however late the answer is (1.50.0)
+        const kept = saved.current;
+        saved.current = x.chaptarr_url ?? '';
+        setUrl((typed) => (typed === kept ? (x.chaptarr_url ?? '') : typed));
         setSt(y);
       })
       .catch((e) => setNote({ text: handleError(e), error: true }));
@@ -68,7 +72,8 @@ export function ChaptarrSettings() {
     run('save', async () => {
       const next = await client!.updateSettings({ chaptarr_url: url, ...(key.trim() ? { chaptarr_api_key: key.trim() } : {}) });
       setS(next);
-      setUrl(next.chaptarr_url ?? '');
+      saved.current = next.chaptarr_url ?? '';
+      setUrl(saved.current);
       setKey('');
       if (!next.chaptarr_url) return t('Saved. Chaptarr is off; the books folders are still read.');
       return check();

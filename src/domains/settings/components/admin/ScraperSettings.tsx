@@ -29,7 +29,7 @@ export function ScraperSettings() {
       ?.settings()
       .then((x) => {
         setS(x);
-        setUrl(x.scraper_url);
+        setUrl((typed) => typed || x.scraper_url); // what is being typed stays, however late the answer is
       })
       .catch((e) => setNote({ text: handleError(e), error: true }));
   }, [client, handleError]);

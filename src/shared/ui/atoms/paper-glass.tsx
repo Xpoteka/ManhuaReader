@@ -11,10 +11,11 @@ export type GlassProps = {
   children?: ReactNode;
 };
 
+/** Without a blur, see-through paper left the page's words readable behind the bar's own (1.51.0): solid there. */
 export function PaperGlass({ radius, style, children }: GlassProps) {
   return (
     <View
-      className={cn('border-hairline border-border', Platform.select({ web: 'bg-background/60 backdrop-blur-xl backdrop-saturate-150', default: 'bg-background/85' }))}
+      className={cn('border-hairline border-border', Platform.select({ web: 'bg-background/80 backdrop-blur-xl backdrop-saturate-150', default: 'bg-background' }))}
       style={[{ borderRadius: radius }, Platform.OS === 'web' ? { boxShadow: EDGE } : null, style]}>
       {children}
     </View>

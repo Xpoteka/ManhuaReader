@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ClockStrip } from '@/domains/shell/components/ClockStrip';
 import { BookTile } from '@/domains/books/components/BookTile';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
 import { useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
@@ -184,6 +185,7 @@ export default function More() {
           renderItem={renderItem}
         />
       </PullToRefresh>
+      <ClockStrip />
       {dialog}
       {toast ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: insets.bottom + 16 }} pointerEvents="none">

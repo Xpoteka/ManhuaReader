@@ -477,7 +477,7 @@ function Drawer({ open, onClose, children }: { open: boolean; onClose: () => voi
   const slide = useAnimatedStyle(() => ({ transform: [{ translateX: x.get() }] }));
   const toned = useAnimatedStyle(() => ({ opacity: fade.get() }));
   return (
-    <Modal visible={shown} transparent animationType="none" onRequestClose={onClose}>
+    <Modal visible={shown} transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={onClose}>
       <View className="flex-1 flex-row">
         <Scrim onPress={onClose} style={toned} />
         <Animated.View style={[{ height: '100%' }, slide]}>{children}</Animated.View>

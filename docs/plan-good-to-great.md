@@ -141,10 +141,10 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 
 ## Step 6: polish (1.51.0)
 
-- [ ] **6.1** Page text no longer shows through the bottom bar or runs into the clock.
-- [ ] **6.2** The ebook menu follows Night and Paper.
-- [ ] **6.3** The dimming behind dialogs covers the whole screen.
-- [ ] **6.4** Night to System works without a restart. Seen once, so reproduce it first.
+- [x] **6.1** Page text no longer shows through the bottom bar or runs into the clock.
+- [x] **6.2** The ebook menu follows Night and Paper.
+- [x] **6.3** The dimming behind dialogs covers the whole screen.
+- [x] **6.4** Night to System works without a restart. Seen once, so reproduce it first.
 
 ## Still to be tested
 

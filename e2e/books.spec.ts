@@ -240,3 +240,33 @@ test('formats: covers say what they open, and the comic and the book of one titl
   await page.getByTestId('also-comic').getByTestId(`series-${tower.id}`).click();
   await expect(page).toHaveURL(new RegExp(`/series/${tower.id}`));
 });
+
+test('an ebook\'s bars and menu have the colours of its page, whatever the app has (1.51.0)', async ({ page, app }) => {
+  const epub = (await api('/api/books')).find((b: { kind: string; title: string }) => b.kind === 'ebook' && b.title === 'A Parade of Horribles');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await app.signIn();
+  await page.goto(`/book/read/${epub.id}`);
+  const ground = (id: string) =>
+    page.getByTestId(id).evaluate((el) => {
+      for (let e: Element | null = el; e; e = e.parentElement) {
+        const c = getComputedStyle(e).backgroundColor;
+        if (c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return c;
+      }
+      return null;
+    });
+  const look = page.getByTestId('look-sheet');
+  await page.getByTestId('reader-look').click();
+  await page.getByTestId('theme-night').click();
+  await expect.poll(() => ground('reader-back')).toBe('rgb(0, 0, 0)');
+  await expect.poll(() => ground('font-size')).toMatch(/^rgb\(2\d, 2\d, 2\d\)$/);
+  await expect(page.getByTestId('font-size')).toHaveCSS('color', /^rgb\(23\d, 22\d, 2[12]\d\)$/);
+  await page.getByTestId('theme-sepia').click();
+  await expect.poll(() => ground('reader-back')).toMatch(/^rgb\(24\d, 23\d, 21\d\)$/);
+  await page.getByTestId('theme-paper').click();
+  await expect.poll(() => ground('reader-back')).toMatch(/^rgb\(25\d, 2[45]\d, 24\d\)$/);
+  // (react-native-web hears Escape once the panel has faded in)
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(look).toBeHidden({ timeout: 600 });
+  }).toPass();
+});

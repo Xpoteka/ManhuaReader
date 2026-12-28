@@ -68,8 +68,15 @@ Judgment calls made while working through [docs/plan-good-to-great.md](docs/plan
 - **A merge changes no file and no chapter.** The folder that goes away shows its chapters under the other series; where both have a chapter, the one of the series that stays shows. That is why it can be undone completely. Moving files would have been final, and would have fought with ManhuaScraper, which keeps writing to its own folder.
 - **Two series with different pages on the same site are never called doubles**, whatever their titles: a remake or a second season has its own page.
 - **Undoing a merge** gives ratings and shelves back; places read since then stay with the chapter they belong to.
-- **Saved chapters follow at the next start of the app**, because the device has to rename its own files.
+- **Saved chapters follow at the next start of the app**, because the device has to rename its own files. The places kept on the device and the series' reading mode follow with them.
 - **The real server's doubles were not merged.** That is the admin's choice, on the new card.
 - **The comic's mark only shows on servers with books**, where it says something. The book's and audiobook's always show.
 - **A comic and a book are one title** when their names match, also through other titles or the name of the book series. When both name their authors and none is shared, a name of one or two words is not enough ("Monster").
 
+## Step 6 (1.51.0)
+
+- **6.1 The bar is solid on Android** (and on iOS before 26) instead of 85% paper: without a blur, words behind it stay readable. Apple's Liquid Glass and the web's blur stay. The page's colour behind the clock is a strip, not a taller header, so no screen lost space.
+- **6.2 All three page colours, not only Night and Paper.** Sepia got its own set; a test checks that every one of them can be read. The clock follows the page too.
+- **6.3** The sheets already covered the screen; the dialogs, the wide panels and the website's drawer did not. On Android the dots behind a dialog also stopped above the bottom bar.
+- **6.4 Reproduced every time, not once:** choosing Night told Android that the whole app is dark, and "System" then read that back as the system's own answer. "System" now takes it back.
+- **Found by the tests:** the admin forms for Chaptarr, ManhuaScraper and the list sites threw away what was typed when the server's settings came in late. Fixed.

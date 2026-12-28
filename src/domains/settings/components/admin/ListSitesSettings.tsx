@@ -60,9 +60,15 @@ export function ListSitesSettings() {
   useEffect(() => {
     client
       ?.settings()
-      .then(take)
+      .then((x) => {
+        setS(x);
+        // what is being typed stays, however late the answer is (1.50.0)
+        setIds((typed) => ({ anilist: typed.anilist || (x.lists?.anilist.client_id ?? ''), mal: typed.mal || (x.lists?.mal.client_id ?? '') }));
+        setPublicUrl((typed) => typed || (x.public_url ?? ''));
+        setRegistered((typed) => ({ anilist: typed.anilist || (x.lists?.anilist.registered_url ?? ''), mal: typed.mal || (x.lists?.mal.registered_url ?? '') }));
+      })
       .catch((e) => setNote({ text: handleError(e), error: true }));
-  }, [client, handleError, take]);
+  }, [client, handleError]);
 
   if (s && !s.lists) return null; // a server before 0.9.0
 
