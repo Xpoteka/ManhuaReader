@@ -1,15 +1,24 @@
 /**
  * Webtoon mode: every page (or gutter-aligned slice + collapsed zero-byte virtual gutter) in one vertical
  * strip, as wide as the screen (capped on large screens), each chapter followed by its end card and, once
- * near, the next chapter: scrolling just goes on.
+ * near, the next chapter: scrolling just goes on. On Android two fingers or a double tap zoom the strip
+ * (1.49.0): it is scaled from its top left corner, so scrolling, the place and the pages stay as they are.
  */
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { useLanguageStamp } from '@/shared/i18n/stamp';
-import { FlatList, type ListRenderItem, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, View } from 'react-native';
+import { FlatList, type GestureResponderEvent, type ListRenderItem, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, View } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, { scrollTo, useAnimatedRef, useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 
 import { holdsPictures, itemGap, offsets, Place, placeIn, readerWindow, scrollFor, stripItemHeight, StripItem } from '../model/layout';
 import type { PageSource } from '../services/pageSource';
+import { type Tap, useDoubleTap } from '../hooks/useDoubleTap';
+import { TAP_ZOOM, ZOOM_SNAP, zoomStrip } from '../model/zoom';
 import { PageImage } from './PageImage';
+
+/** The apps zoom by themselves only on iOS; a browser zooms the whole page. */
+const ZOOMS = Platform.OS === 'android';
 
 export type ReaderHandle = {
   /** Paged mode: turn a page (a long page scrolls first). Vertical mode: scroll most of a screen. */
@@ -58,6 +67,22 @@ export const VerticalReader = memo(
     const itemGaps = useMemo(() => items.map((it) => itemGap(it, gap)), [items, gap]);
     const tops = useMemo(() => offsets(heights, gap, itemGaps), [heights, gap, itemGaps]);
     const scrollY = useRef(0);
+    const animatedList = useAnimatedRef<FlatList<StripItem>>();
+    const setList = useCallback(
+      (l: FlatList<StripItem> | null) => {
+        list.current = l;
+        if (ZOOMS) animatedList(l);
+      },
+      [animatedList],
+    );
+    const zoom = useSharedValue({ scale: 1, x: 0 });
+    const scrolled = useSharedValue(0);
+    /** The scale once the fingers are off: what is on screen is that much shorter. */
+    const [scale, setScale] = useState(1);
+    const scaleRef = useRef(1);
+    useEffect(() => {
+      scaleRef.current = scale;
+    }, [scale]);
     const viewport = useRef(height);
     /** The last place reported: kept when the strip changes size above it (rotation, a page of unknown size). */
     const place = useRef<{ index: number; offset: number }>(start);
@@ -162,7 +187,8 @@ export const VerticalReader = memo(
         const y = e.nativeEvent.contentOffset.y;
         seenY.current = y;
         moved.current = true;
-        viewport.current = e.nativeEvent.layoutMeasurement.height || height;
+        if (ZOOMS) scrolled.set(y);
+        viewport.current = (e.nativeEvent.layoutMeasurement.height || height) / scaleRef.current;
         if (restoring.current !== null) {
           if (Math.abs(y - restoring.current) > 2) return;
           restoring.current = null;
@@ -173,14 +199,14 @@ export const VerticalReader = memo(
         onScrollY?.(y);
         report();
       },
-      [height, onScrollStart, onScrollY, report],
+      [height, onScrollStart, onScrollY, report, scrolled],
     );
 
     useImperativeHandle(
       ref,
       () => ({
         go: (dir) => {
-          const by = height * 0.85 * (dir === 'next' ? 1 : -1);
+          const by = ((height * 0.85) / scaleRef.current) * (dir === 'next' ? 1 : -1);
           list.current?.scrollToOffset({ offset: Math.max(0, scrollY.current + by), animated: true });
         },
         toItem: (i, quiet) => {
@@ -194,6 +220,77 @@ export const VerticalReader = memo(
 
     const getItemLayout = useCallback((_: unknown, index: number) => ({ length: heights[index] + (itemGaps[index] ?? gap), offset: tops[index], index }), [heights, itemGaps, tops, gap]);
 
+    // a turned screen starts at the strip's own size
+    useEffect(() => {
+      if (!ZOOMS) return;
+      zoom.set({ scale: 1, x: 0 });
+      setScale(1);
+    }, [width, zoom]);
+
+    const from = useSharedValue({ scale: 1, x: 0, scroll: 0, fx: 0, fy: 0 });
+    const gesture = useMemo(() => {
+      if (!ZOOMS) return null;
+      const pinch = Gesture.Pinch()
+        .onStart((e) => {
+          from.set({ ...zoom.get(), scroll: scrolled.get(), fx: e.focalX, fy: e.focalY });
+        })
+        .onUpdate((e) => {
+          if (e.numberOfPointers < 2) return;
+          const f = from.get();
+          const z = zoomStrip(f, e.scale, { x: f.fx, y: f.fy }, { x: e.focalX, y: e.focalY }, width);
+          zoom.set({ scale: z.scale, x: z.x });
+          scrolled.set(z.scroll);
+          scrollTo(animatedList, 0, z.scroll, false);
+        })
+        .onEnd((e) => {
+          let z = { ...zoom.get(), scroll: scrolled.get() };
+          if (z.scale < ZOOM_SNAP) {
+            const at = { x: e.focalX, y: e.focalY };
+            z = zoomStrip(z, 1 / z.scale, at, at, width);
+            zoom.set({ scale: 1, x: 0 });
+            scrollTo(animatedList, 0, z.scroll, false);
+          }
+          scheduleOnRN(setScale, zoom.get().scale);
+        });
+      // sideways (and then any way) with one finger; up and down is the list's own scrolling
+      const move = Gesture.Pan()
+        .maxPointers(1)
+        .activeOffsetX([-10, 10])
+        .failOffsetY([-14, 14])
+        .onTouchesDown((_, m) => {
+          if (zoom.get().scale <= 1) m.fail();
+        })
+        .onStart(() => {
+          from.set({ ...zoom.get(), scroll: scrolled.get(), fx: 0, fy: 0 });
+        })
+        .onUpdate((e) => {
+          const f = from.get();
+          const z = zoomStrip(f, 1, { x: 0, y: 0 }, { x: e.translationX, y: e.translationY }, width);
+          zoom.set({ scale: z.scale, x: z.x });
+          scrolled.set(z.scroll);
+          scrollTo(animatedList, 0, z.scroll, false);
+        });
+      return Gesture.Race(pinch, move);
+    }, [width, zoom, scrolled, from, animatedList]);
+    const zoomStyle = useAnimatedStyle(() => {
+      const z = zoom.get();
+      return { transform: [{ translateX: z.x }, { scale: z.scale }] };
+    }, [zoom]);
+
+    const onSingle = useCallback(() => onTap(), [onTap]);
+    const onDouble = useCallback(
+      (at: Tap) => {
+        const now = zoom.get();
+        const z = zoomStrip({ ...now, scroll: seenY.current }, now.scale > 1 ? 1 / now.scale : TAP_ZOOM, at, at, width);
+        zoom.set({ scale: z.scale, x: z.x });
+        setScale(z.scale);
+        list.current?.scrollToOffset({ offset: z.scroll, animated: false });
+      },
+      [zoom, width],
+    );
+    const tap = useDoubleTap(onSingle, onDouble);
+    const onPress = useCallback((e: GestureResponderEvent) => tap({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }, !ZOOMS), [tap]);
+
     const renderItem = useCallback<ListRenderItem<StripItem>>(
       ({ item, index }) => {
         const mb = itemGaps[index] ?? gap;
@@ -202,7 +299,7 @@ export const VerticalReader = memo(
         }
         if (item.kind === 'gutter') {
           return (
-            <Pressable onPress={onTap} style={{ width, height: heights[index], marginBottom: mb, alignItems: 'center' }}>
+            <Pressable onPress={onPress} style={{ width, height: heights[index], marginBottom: mb, alignItems: 'center' }}>
               <View style={{ width: pageWidth, height: heights[index], backgroundColor: item.color }} />
             </Pressable>
           );
@@ -216,18 +313,18 @@ export const VerticalReader = memo(
             height={heights[index]}
             gap={mb}
             darkPaper={darkPaper}
-            onTap={onTap}
+            onPress={onPress}
             onSize={!item.slice && !(item.data.width && item.data.height) ? onSize : undefined}
             onLoaded={onPageLoaded}
           />
         );
       },
-      [width, pageWidth, heights, itemGaps, gap, readingSeg, darkPaper, renderEnd, source, onTap, onSize, onPageLoaded],
+      [width, pageWidth, heights, itemGaps, gap, readingSeg, darkPaper, renderEnd, source, onPress, onSize, onPageLoaded],
     );
 
-    return (
+    const strip = (
       <FlatList
-        ref={list}
+        ref={setList}
         testID="vertical-reader"
         data={items}
         keyExtractor={(it) => it.key}
@@ -248,8 +345,17 @@ export const VerticalReader = memo(
         scrollEventThrottle={32}
         renderItem={renderItem}
         style={{ flex: 1 }}
-        contentContainerStyle={{ minHeight: height }}
+        // zoomed, the screen shows only the upper part of the list: room to bring its end up there
+        contentContainerStyle={{ minHeight: height, paddingBottom: scale > 1 ? height * (1 - 1 / scale) : 0 }}
       />
+    );
+    if (!gesture) return strip;
+    return (
+      <GestureDetector gesture={gesture}>
+        <View style={{ flex: 1, overflow: 'hidden' }}>
+          <Animated.View style={[{ flex: 1, transformOrigin: 'top left' }, zoomStyle]}>{strip}</Animated.View>
+        </View>
+      </GestureDetector>
     );
   }),
 );
@@ -262,7 +368,7 @@ const PageCell = memo(function PageCell({
   height,
   gap,
   darkPaper,
-  onTap,
+  onPress,
   onSize,
   onLoaded,
 }: {
@@ -273,7 +379,7 @@ const PageCell = memo(function PageCell({
   height: number;
   gap: number;
   darkPaper?: boolean;
-  onTap: () => void;
+  onPress: (e: GestureResponderEvent) => void;
   onSize?: (key: string, w: number, h: number) => void;
   onLoaded?: (key: string) => void;
 }) {
@@ -283,7 +389,7 @@ const PageCell = memo(function PageCell({
   const thumbhash = item.slice?.thumbhash ?? item.data.thumbhash;
 
   return (
-    <Pressable onPress={onTap} style={{ width, height, marginBottom: gap }}>
+    <Pressable onPress={onPress} style={{ width, height, marginBottom: gap }}>
       {src ? (
         <PageImage
           itemKey={item.key}

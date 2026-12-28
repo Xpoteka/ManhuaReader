@@ -119,7 +119,7 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 
 ## Step 4: reading (1.49.0)
 
-- [ ] **4.1 Zoom on Android.** Pinch, double tap and drag in paged mode, as on iOS; then the vertical strip. Turning pages and tap zones must keep working.
+- [x] **4.1 Zoom on Android.** Pinch, double tap and drag in paged mode, as on iOS; then the vertical strip. Turning pages and tap zones must keep working.
 - [x] **4.2 Progress bar you can drag.** A larger touch area, a page number while dragging, jump on release. Right to left for manga, and usable with a screen reader. The same for ebooks.
 - [ ] **4.3 Jump to a chapter.** Type a number or drag a quick scroller in long lists, plus "Go to where I am".
 - [x] **4.4 Volume headings once.** *Cause found:* a chapter without a volume resets the heading (`src/app/series/[id].tsx`).

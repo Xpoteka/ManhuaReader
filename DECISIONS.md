@@ -50,3 +50,5 @@ Judgment calls made while working through [docs/plan-good-to-great.md](docs/plan
 - **The bars stay after a jump on the bar**, so a miss can be put right at once. Scrolling still hides them.
 - **An ebook jumps before it is measured too**: until the book's locations are ready, the bar goes to the chapter that lies about there.
 - **Found on the way:** switching from the strip to pages right after scrolling could go to page 1, and save it: the web sends a last "scrolled to 0" after the strip has gone. It is ignored now.
+- **Zoom on Android has a double tap in the middle only.** Taps at the edges turn pages at once, as before; a tap in the middle now waits a quarter of a second for a second one before it shows the bars. While a page is zoomed no tap or swipe turns it. The browser keeps its own zoom, and iOS the system's (without a double tap, as before).
+- **The strip is zoomed from its top left corner and scrolled along with the fingers**, so the list, the place and the pages kept in memory work as before. A very long page in page mode is not zoomed; the strip is the place for those.
