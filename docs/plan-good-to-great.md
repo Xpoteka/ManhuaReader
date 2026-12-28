@@ -20,15 +20,17 @@ The plan after the app test of 1.45.0 (Android 16 emulator, real server) and the
 
 Measured on a real phone, release build, home Wi-Fi, median of 10. They are goals, not current values; step 0 fills in the current ones.
 
-| Action | Target | Now |
+| Action | Target | Now (emulator, not a phone) |
 |---|---|---|
 | A tap shows a reaction | 100 ms | |
-| Open a prepared chapter, first page sharp | 300 ms | |
-| Open an unprepared chapter, first page sharp | 1 s | |
-| Open a series or book from a list: title and cover | 100 ms | |
-| Cold start to Home with content (second start on) | 1 s | |
+| Open a prepared chapter, first page sharp | 300 ms | 440 ms |
+| Open an unprepared chapter, first page sharp | 1 s | 535 ms (9 runs, 8 marks) |
+| Open a series or book from a list: title and cover | 100 ms | 100 ms (series) |
+| Cold start to Home with content (second start on) | 1 s | 1.85 s |
 | Switch tabs | 100 ms | |
 | Change language | 200 ms | |
+
+The right column was measured with 1.51.0 on 28 December 2026 in an Android 16 emulator on a 4-core computer, with a small test library on the same machine. It is no answer to the targets, which are for a real phone. Empty: not measured. There is no baseline from 1.45.0, which had no marks.
 
 ## Step 0: before building
 
@@ -37,6 +39,7 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 - [ ] **0.2 Decide who may download without asking.** Normal readers' "Add" in Ask downloads at once, also because of a server default (`can_download_default`). *Needs the owner's yes.*
   - **Blocked:** same reason. To do it: Settings › Users, turn off **Readers download without asking**, then allow the trusted readers one by one below it.
 - [ ] **0.3 Measure the baseline** on a real phone and fill in the table. Add small timing marks (tap, first content, sharp page) that can be read in a development or test build and are never sent anywhere.
+  - **Blocked:** the marks are there (`EXPO_PUBLIC_TIMING=1`), but no real phone was connected. The table has emulator values for now.
 - [x] **0.4 Finish the open branch.** `library-filters` holds one commit after 1.45.0. Merge or park it, then start each step from an up-to-date `main`. *Merged already, as pull request #83.*
 
 ## Step 1: snappy (1.46.0)
@@ -151,9 +154,14 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 Not covered in the first test, so there may be more to fix. Do these alongside step 2:
 
 - [ ] Admin pages, two-step sign-in, linking AniList and MyAnimeList, sending a request (with the owner's yes, as it can start a real download).
-- [ ] Rating a series and a person's page.
+  - Done: every admin page (web tests, and opened on Android), two-step sign-in (web tests), a request against stand-ins for ManhuaScraper and Chaptarr (web tests).
+  - **Blocked:** linking a real AniList or MyAnimeList account needs the owner's sign-in; a request on the live server needs the owner's yes.
+- [x] Rating a series and a person's page. *Web tests on both screen sizes.*
 - [ ] On a real phone: scrolling, heat and battery, and whether audiobook text matches the voice.
+  - **Blocked:** no phone was connected. Android was tested in an emulator only.
 - [ ] iPhone and iPad, tablet layout, slow mobile data.
+  - Done: Home, a series, the admin pages and an ebook at tablet size on Android.
+  - **Blocked:** no Mac or Apple device for iPhone and iPad. Slow mobile data could not be imitated in the emulator (its limit did not apply), so it is not tested.
 
 ## Rules for every step
 
