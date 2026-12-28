@@ -1,6 +1,6 @@
 /** Settings for admins: the optional ManhuaScraper, users, list sites, library and book folders. */
 import { expect, test } from './support/fixtures';
-import { api } from './support/api';
+import { API, api } from './support/api';
 
 test('an admin checks the optional ManhuaScraper and adds a user in Settings', async ({ page, app }) => {
   for (const u of await api('/api/users')) if (u.username === 'bob') await api(`/api/users/${u.id}`, { method: 'DELETE' });
@@ -31,7 +31,7 @@ test('lists: an admin sets up AniList, readers see where to link it, and a serie
   // Nothing set up yet: readers are told an admin does it first
   await expect(page.getByTestId('lists-settings')).toContainText('An admin sets this up first');
   await app.nav.settings('admin', 'list-sites');
-  await expect(page.getByTestId('redirect-anilist')).toHaveText('http://localhost:8788/api/lists/anilist/callback');
+  await expect(page.getByTestId('redirect-anilist')).toHaveText(`${API}/api/lists/anilist/callback`);
   await expect(async () => {
     await page.getByTestId('anilist-client-id').fill('12345');
     await page.getByTestId('anilist-client-secret').fill('secret-from-anilist');

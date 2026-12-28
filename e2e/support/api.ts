@@ -2,7 +2,7 @@
 import { createHmac } from 'node:crypto';
 
 /** ManhuaReader's own server, which also serves the web app. */
-export const API = 'http://localhost:8788';
+export const API = `http://localhost:${process.env.E2E_PORT ?? 8788}`;
 
 let adminToken: string | null = null;
 

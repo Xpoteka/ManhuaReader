@@ -46,7 +46,7 @@ test('asking: a series from every site ManhuaScraper uses, a book from Chaptarr 
     await expect(page.getByTestId('discover-search')).toHaveCount(0);
     await page.getByTestId('ask-connect-go').click();
     await expect(page.getByTestId('chaptarr-settings')).toBeVisible();
-    await page.getByTestId('chaptarr-url').fill('http://127.0.0.1:8789');
+    await page.getByTestId('chaptarr-url').fill(`http://127.0.0.1:${process.env.CHAPTARR_PORT ?? 8789}`);
     await page.getByTestId('chaptarr-key').fill('e2e-chaptarr-key');
     await page.getByTestId('chaptarr-save').click();
     await expect(page.getByTestId('chaptarr-message')).toContainText('Connected to Chaptarr');
