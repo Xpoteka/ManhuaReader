@@ -16,7 +16,7 @@ import type { PdfPlace } from '@/domains/books/components/PdfView';
 import { SheetFrame, SheetScroll } from '@/shared/ui/organisms/sheet/Sheet';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
 import { Button, IconButton } from '@/shared/ui/molecules/button';
-import { Progress } from '@/shared/ui/atoms/misc';
+import { Scrubber } from '@/shared/ui/molecules/Scrubber';
 import { Segmented } from '@/shared/ui/molecules/segmented';
 import { Text } from '@/shared/ui/atoms/text';
 import type { BookDetail, BookPosition } from '@/domains/books/model/types';
@@ -26,6 +26,7 @@ import { type BookTheme, usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 import { cached, keep } from '@/shared/api/cache';
 import { useApi } from '@/shared/api/useApi';
+import { useColors } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/i18n/i18n';
 
@@ -44,6 +45,7 @@ const PLACE_WAIT_MS = 2_500;
 
 export default function ReadBook() {
   const insets = useSafeAreaInsets();
+  const colors = useColors();
   const { id } = useLocalSearchParams<{ id: string }>();
   const bookId = Number(id);
   const { client } = useSession();
@@ -57,10 +59,11 @@ export default function ReadBook() {
   useReportReaderBars(chrome, barHeight);
   const [sheet, setSheet] = useState<'toc' | 'look' | null>(null);
   const [toc, setToc] = useState<TocItem[]>([]);
-  const [goto, setGoto] = useState<{ to: string; n: number } | null>(null);
+  const [goto, setGoto] = useState<{ to: string | number; n: number } | null>(null);
   const [turn, setTurn] = useState<{ dir: number; n: number } | null>(null);
   const [pdfGoto, setPdfGoto] = useState<{ page: number; n: number } | null>(null);
   const [place, setPlace] = useState<{ fraction: number; label: string | null; position: BookPosition; done: boolean } | null>(null);
+  const [pdfPages, setPdfPages] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const [cachedEpubUrl, setCachedEpubUrl] = useState<string | null>(null);
   const pendingSave = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -139,6 +142,7 @@ export default function ReadBook() {
   );
   const onPdfPlace = useCallback(
     async (p: PdfPlace) => {
+      setPdfPages(p.pages);
       saveSoon({ fraction: p.fraction, label: t('Page {n} of {pages}', { n: p.page + 1, pages: p.pages }), position: { page: p.page }, done: p.fraction >= 1 });
     },
     [saveSoon],
@@ -205,6 +209,7 @@ export default function ReadBook() {
 
   // the buttons beside the progress line turn an EPUB's pages (a PDF and an EPUB read as a scroll scroll instead)
   const turns = b.format === 'epub' && prefs.bookFlow === 'pages';
+  const fraction = place?.fraction ?? b.progress?.fraction ?? 0;
   const turnPage = (dir: number) => setTurn({ dir, n: Date.now() });
 
   return (
@@ -277,9 +282,29 @@ export default function ReadBook() {
             style={{ paddingBottom: insets.bottom + 12 }}>
             <View className="flex-row items-center gap-3">
               {turns ? <IconButton icon="back" label={t('Previous page')} onPress={() => turnPage(-1)} testID="page-prev" /> : null}
-              <View className="flex-1 gap-2">
-                <Progress value={place?.fraction ?? b.progress?.fraction ?? 0} variant="thin" testID="reader-progress" />
-                <Text variant="caption" className="text-muted-foreground" testID="reader-percent">{t('{v}% of the book', { v: Math.round((place?.fraction ?? b.progress?.fraction ?? 0) * 100) })}</Text>
+              <View className="flex-1">
+                {pdfPages ? (
+                  <Scrubber
+                    testID="reader-progress"
+                    label={t('Page')}
+                    index={place?.position.page ?? 0}
+                    count={pdfPages}
+                    say={(i) => t('Page {n} of {pages}', { n: i + 1, pages: pdfPages })}
+                    toneColor={colors.toneStrong}
+                    onSeek={(to) => setPdfGoto({ page: to, n: Date.now() })}
+                  />
+                ) : (
+                  <Scrubber
+                    testID="reader-progress"
+                    label={t('Place in the book')}
+                    index={Math.round(fraction * 100)}
+                    count={101}
+                    say={(i) => t('{v}% of the book', { v: i })}
+                    toneColor={colors.toneStrong}
+                    onSeek={(to) => setGoto({ to: to / 100, n: Date.now() })}
+                  />
+                )}
+                <Text variant="caption" className="text-muted-foreground" testID="reader-percent">{t('{v}% of the book', { v: Math.round(fraction * 100) })}</Text>
               </View>
               {turns ? <IconButton icon="forward" label={t('Next page')} onPress={() => turnPage(1)} testID="page-next" /> : null}
             </View>

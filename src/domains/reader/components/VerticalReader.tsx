@@ -14,8 +14,8 @@ import { PageImage } from './PageImage';
 export type ReaderHandle = {
   /** Paged mode: turn a page (a long page scrolls first). Vertical mode: scroll most of a screen. */
   go: (dir: 'prev' | 'next') => void;
-  /** Show an item from its start. */
-  toItem: (index: number) => void;
+  /** Show an item from its start. `quiet`: a jump on the progress bar, which leaves the bars on screen. */
+  toItem: (index: number, quiet?: boolean) => void;
 };
 
 type Props = {
@@ -157,6 +157,8 @@ export const VerticalReader = memo(
 
     const onScroll = useCallback(
       (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+        // the web says "scrolled to 0" a moment after the strip left for the paged reader: not a place (1.49.0)
+        if (!mounted.current) return;
         const y = e.nativeEvent.contentOffset.y;
         seenY.current = y;
         moved.current = true;
@@ -181,7 +183,11 @@ export const VerticalReader = memo(
           const by = height * 0.85 * (dir === 'next' ? 1 : -1);
           list.current?.scrollToOffset({ offset: Math.max(0, scrollY.current + by), animated: true });
         },
-        toItem: (i) => list.current?.scrollToOffset({ offset: tops[i] ?? 0, animated: false }),
+        toItem: (i, quiet) => {
+          const y = tops[i] ?? 0;
+          if (quiet) scrollY.current = y; // not a scroll of the reader's, which would hide the bars
+          list.current?.scrollToOffset({ offset: y, animated: false });
+        },
       }),
       [height, tops],
     );

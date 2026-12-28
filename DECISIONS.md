@@ -44,3 +44,9 @@ Judgment calls made while working through [docs/plan-good-to-great.md](docs/plan
 - **No trial on one tab first.** The trial was meant for the conversion; this change is a few lines and is tested on every tab.
 - **The choice shows before the server has kept it.** Before, the app waited for the answer first.
 
+## Step 4 (1.49.0)
+
+- **The bar has a line of its own on a phone.** Between the buttons it was about 170 points long, too short to find a page among 60; the buttons now stand under it. On a tablet and the web it stays between them.
+- **The bars stay after a jump on the bar**, so a miss can be put right at once. Scrolling still hides them.
+- **An ebook jumps before it is measured too**: until the book's locations are ready, the bar goes to the chapter that lies about there.
+- **Found on the way:** switching from the strip to pages right after scrolling could go to page 1, and save it: the web sends a last "scrolled to 0" after the strip has gone. It is ignored now.

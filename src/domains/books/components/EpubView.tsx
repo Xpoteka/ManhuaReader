@@ -84,8 +84,8 @@ export default function EpubView({
   theme: EpubTheme;
   /** A page at a time, or one long scroll. */
   flow?: EpubFlow;
-  /** A CFI or a table of contents href to go to; `n` makes the same place count again. */
-  goto: { to: string; n: number } | null;
+  /** A CFI, a table of contents href or how far into the book (0 to 1) to go to; `n` makes the same place count again. */
+  goto: { to: string | number; n: number } | null;
   /** Turn a page (1 on, -1 back); `n` makes the same way count again. */
   turn?: { dir: number; n: number } | null;
   onPlace: (place: EpubPlace) => Promise<void>;
@@ -409,9 +409,22 @@ export default function EpubView({
   }, [ready, colours, fontSize]);
 
   useEffect(() => {
-    if (!goto || !rendition.current) return;
+    const r = rendition.current;
+    const b = book.current;
+    if (!goto || !r || !b) return;
+    let to = goto.to;
+    if (typeof to === 'number') {
+      const far = Math.min(1, Math.max(0, to));
+      if (b.locations.length()) to = b.locations.cfiFromPercentage(far);
+      else {
+        // the book is still being measured: the chapter that lies about there
+        const spine = b.spine as unknown as { length: number; get: (i: number) => { href: string } | null };
+        to = spine.get(Math.min(spine.length - 1, Math.floor(far * spine.length)))?.href ?? '';
+      }
+      if (!to) return;
+    }
     turned.current = true;
-    void rendition.current.display(goto.to);
+    void r.display(to);
   }, [goto]);
 
   useEffect(() => {

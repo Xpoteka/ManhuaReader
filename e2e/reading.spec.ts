@@ -178,6 +178,36 @@ test('paged mode: the window changing size never moves the page; after the end c
   await expect(page).toHaveURL(new RegExp(`/read/${ch1}$`));
 });
 
+test('the progress bar: drag to a page, the number shows over the finger, and the bars stay', async ({ page, app }) => {
+  await app.signIn();
+  const saga = (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga');
+  const [ch1] = (await api(`/api/series/${saga.id}`)).chapter_list.map((c: { id: number }) => c.id);
+  await page.goto(`/read/${ch1}`);
+  await expect(page.getByTestId('page-indicator')).toHaveText('1 / 5');
+  const bar = page.getByRole('slider', { name: 'Page' });
+  const drag = async (from: number, to: number, shows: string) => {
+    const box = (await bar.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    await page.mouse.move(box.x + box.width * from, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * to, box.y + box.height / 2, { steps: 5 });
+    await expect(page.getByTestId('page-scrubber-label')).toHaveText(shows);
+    await page.mouse.up();
+    await expect(page.getByTestId('page-indicator')).toHaveText(shows); // there, and the bars are still on
+  };
+  await drag(0.02, 0.5, '3 / 5'); // in the strip
+  await page.getByTestId('toggle-mode').click();
+  await expect(page.getByTestId('paged-reader')).toBeVisible();
+  await expect(page.getByTestId('page-indicator')).toHaveText('3 / 5');
+  await drag(0.5, 0.75, '4 / 5'); // a page at a time
+  await page.getByTestId('toggle-direction').click();
+  await expect(page.getByTestId('page-indicator')).toHaveText('4 / 5');
+  await drag(0.25, 0.98, '1 / 5'); // manga: the first page is on the right
+  await bar.focus();
+  await page.keyboard.press('ArrowLeft'); // one page on, not one for the bar and one for the reader
+  await expect(page.getByTestId('page-indicator')).toHaveText('2 / 5');
+});
+
 test('mark read from the chapter menu and continue reading', async ({ page, app }) => {
   await app.signIn();
   await (await app.library.onServer('Tower of Tests')).click();

@@ -412,6 +412,14 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     [segs, items, openChapter],
   );
 
+  const seek = useCallback(
+    (seg: number, page: number) => {
+      wakeRef.current?.touch();
+      reader.current?.toItem(itemOf(items, seg, page), true);
+    },
+    [items],
+  );
+
   const toggleChrome = useCallback(() => {
     wakeRef.current?.touch();
     setChrome((v) => !v);
@@ -577,6 +585,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         onOpenChapter={openNow}
         onToggleMode={toggleMode}
         onToggleDirection={toggleDirection}
+        onSeek={seek}
         onBarHeight={setBarHeight}
       />
     </View>

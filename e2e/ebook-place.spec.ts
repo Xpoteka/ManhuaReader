@@ -93,3 +93,32 @@ for (const flow of ['pages', 'scroll'] as const) {
     await expect.poll(() => firstLine(page), { timeout: 5000 }).toBe(line);
   });
 }
+
+test('an ebook goes where its progress bar is dragged to', async ({ page, app }) => {
+  test.setTimeout(60_000);
+  const books: { id: number; kind: string; title: string }[] = await api('/api/books');
+  const epub = books.find((b) => b.kind === 'ebook' && b.title === 'A Parade of Horribles')!;
+  await api(`/api/books/${epub.id}/progress`, { method: 'DELETE' });
+  await app.signIn();
+  await page.goto(`/book/read/${epub.id}`);
+  const size = page.viewportSize()!;
+  await expect(page.locator('iframe').first()).toBeVisible({ timeout: 15_000 });
+  const bar = page.getByRole('slider', { name: 'Place in the book' });
+  await expect(async () => {
+    if (!(await bar.isVisible())) await page.mouse.click(size.width * 0.5, size.height * 0.5);
+    await expect(bar).toBeVisible({ timeout: 1000 });
+    await page.waitForTimeout(2600); // the bars hide by themselves a moment after opening
+    await expect(bar).toBeVisible({ timeout: 100 });
+  }).toPass({ timeout: 20_000 });
+  const box = (await bar.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 4, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.6, y, { steps: 5 });
+  await expect(page.getByTestId('reader-progress-label')).toHaveText('60% of the book');
+  await page.mouse.up();
+  const shown = async () => Number(/\d+/.exec((await page.getByTestId('reader-percent').textContent()) ?? '')?.[0]);
+  await expect.poll(shown).toBeGreaterThan(40);
+  expect(await shown()).toBeLessThan(80);
+  await expect.poll(async () => (await api(`/api/books/${epub.id}`)).progress?.fraction ?? 0).toBeGreaterThan(0.4); // and saved
+});
