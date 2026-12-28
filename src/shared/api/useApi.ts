@@ -4,6 +4,7 @@ import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'r
 import type { Client } from './client';
 import { ApiError } from './client';
 import { cached, forget, isFresh, keep, load as loadOnce, mutationsSettled, needsFirstLoad, restore } from './cache';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import { useSession } from '@/shared/session/session';
 
 /** Default focus refetch cooldown: skips redundant network hits on rapid tab switching while mutations invalidate immediately. */
@@ -22,6 +23,7 @@ const DEFAULT_STALE_MS = 15_000;
  */
 export function useApi<T>(key: string, load: (client: Client, pull: boolean) => Promise<T>, staleMs = DEFAULT_STALE_MS) {
   const { client, handleError } = useSession();
+  const language = useLanguageStamp(); // another one: the server's own texts are asked for again (1.48.0)
   const [held, setHeld] = useState<{ key: string; data: T } | null>(() => {
     const c = cached<T>(client, key);
     return c ? { key, data: c.data } : null;
@@ -77,9 +79,9 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
         }
       }
     },
-    // `key` names what `load` fetches, so a new inline `load` each render doesn't refetch
+    // `key` names what `load` fetches, so a new inline `load` each render doesn't refetch; `language`: see above
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [client, key, handleError, staleMs],
+    [client, key, handleError, staleMs, language],
   );
 
   // a change made on this screen (a series put on the shelf ...) is kept for the other screens too

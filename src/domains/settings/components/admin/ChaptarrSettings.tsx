@@ -14,6 +14,7 @@ import type { ServerSettings, SettingsUpdate } from '../../model/types';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 import { LANGUAGES, locale, t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import { NoteText, type Note } from './NoteText';
 
 /**
@@ -21,6 +22,7 @@ import { NoteText, type Note } from './NoteText';
  * expects on the Calendar. The books folders are read without it.
  */
 export function ChaptarrSettings() {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const [s, setS] = useState<ServerSettings | null>(null);
   const [st, setSt] = useState<LibraryStatus | null>(null);

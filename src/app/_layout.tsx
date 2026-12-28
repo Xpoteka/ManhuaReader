@@ -5,14 +5,13 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { Fragment, useEffect } from 'react';
+import { useEffect } from 'react';
 import { Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { MiniPlayer } from '@/domains/books/components/MiniPlayer';
 import { DeviceSheetProvider } from '@/domains/reader/components/DeviceSheet';
-import { LanguageCover } from '@/domains/shell/components/LanguageCover';
 import { ToastProvider } from '@/domains/shell/components/Toast';
 import { setPictureQuality, startConnection } from '@/shared/lib/connection';
 import { ProgressWatcher } from '@/domains/reader/hooks/usePlaces';
@@ -20,7 +19,7 @@ import { DownloadsProvider, useDownloadsActions } from '@/domains/reader/hooks/d
 import { KeepOnDeviceWatcher } from '@/domains/reader/services/keep';
 import { CommuteBufferWatcher } from '@/domains/reader/services/ringBuffer';
 import { SmartDownloadsWatcher } from '@/domains/reader/services/smart';
-import { LanguageProvider, useAccountLanguage, useLanguage, useReturnAfterLanguage } from '@/shared/i18n/language';
+import { LanguageProvider, useAccountLanguage, useLanguage } from '@/shared/i18n/language';
 import { MeProvider, useMe } from '@/shared/session/me';
 import { startPictureCache } from '@/domains/reader/services/pictureCache';
 import { PlayerProvider } from '@/domains/books/hooks/player';
@@ -64,7 +63,7 @@ function Navigation() {
   const [fontsLoaded, fontError] = useFonts(NEED_RUNTIME_FONTS ? FONTS : EMPTY_FONTS);
   useEffect(() => setPictureQuality(prefs.pictureQuality), [prefs.pictureQuality]);
   useAccountLanguage();
-  const { language, loaded: languageLoaded } = useLanguage();
+  const { loaded: languageLoaded } = useLanguage();
   // keep the splash up until storage, language catalog, and (on web/Expo Go) fonts are in
   const ready = languageLoaded && status !== 'loading' && restored && loaded && (fontsLoaded || !!fontError);
 
@@ -83,20 +82,15 @@ function Navigation() {
       <StatusBar style={dark ? 'light' : 'dark'} />
       {/* (timing marks count from the touch; it is never taken from what is under it) */}
       <View style={{ flex: 1 }} onStartShouldSetResponderCapture={TIMING ? onTouch : undefined}>
-        {/* a new language draws the screens again (see language.tsx), under LanguageCover */}
-        <Fragment key={language}>
-          <Screens status={status} />
-        </Fragment>
-        <LanguageCover />
+        <Screens status={status} />
       </View>
     </ThemeProvider>
   );
 }
 
-/** Every screen, drawn again from the start when the language changes. */
+/** Every screen. */
 function Screens({ status }: { status: ReturnType<typeof useSession>['status'] }) {
   const c = useColors();
-  useReturnAfterLanguage(status === 'signedIn');
   return (
     <>
       {/* a screen with two or more above it stops drawing and running until it is back on top (React Activity);

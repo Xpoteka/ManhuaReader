@@ -31,6 +31,7 @@ import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { useSession } from '@/shared/session/session';
 import { useApi } from '@/shared/api/useApi';
 import { andList, N_, t, tn, translatedMap } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 type AskKind = 'comics' | BookKind;
 const KIND_WORDS: Record<AskKind, { label: string; placeholder: string; none: string }> = translatedMap({
@@ -83,6 +84,7 @@ const standing = (r: { status: RequestStatus; missing?: boolean }) =>
   r.status === 'approved' && r.missing ? { label: t('Nothing found yet'), variant: 'wash' as const } : STATUS[r.status];
 
 export default function Requests() {
+  useLanguageStamp(); // its texts follow the language
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
   const { client, account, handleError } = useSession();

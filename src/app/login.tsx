@@ -10,8 +10,10 @@ import { Text } from '@/shared/ui/atoms/text';
 import { ApiError, Client, normalizeServer } from '@/shared/api/client';
 import { useSession } from '@/shared/session/session';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 export default function Login() {
+  useLanguageStamp(); // its texts follow the language
   const { signIn, setup, suggestedServer, sameOrigin } = useSession();
   const [server, setServer] = useState(suggestedServer);
   const [username, setUsername] = useState('');

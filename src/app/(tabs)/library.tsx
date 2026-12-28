@@ -61,11 +61,13 @@ import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { type LibraryParams, useLibrarySearch, useLibrarySearchBar } from '@/domains/library/hooks/useLibrarySearch';
 import { useLibraryCards } from '@/domains/library/hooks/useLibraryCards';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** Rows of covers fetched ahead of the last one in sight. */
 const ROWS_AHEAD = 12;
 
 export default function Library() {
+  useLanguageStamp(); // its texts follow the language
   const { account, client } = useSession();
   const { me, adultKey } = useMe();
   const { prefs, update } = usePrefs();

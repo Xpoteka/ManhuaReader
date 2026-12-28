@@ -37,3 +37,10 @@ Judgment calls made while working through [docs/plan-good-to-great.md](docs/plan
 - **Side stories set apart don't count for AniList and the other sites**, whose chapter numbers they would push up.
 - **4.4 was done here**, because the side stories needed the same headings.
 
+## Step 3
+
+- **The language is put into the React Compiler's memory instead of converting about 100 files.** The plan was a `t` from a hook in every component and the language as an argument in every helper. The old texts stay only because compiled components remember them, so that is changed in the one place where they get their memory (`src/shared/i18n/compilerRuntime.js`, given to our own code by `metro.config.js`): each component listens to the language and forgets what it made in another one. Helpers (dates, counts, labels) are covered without touching them, so the plan's main risk is gone, and new code can't forget it. It relies on how the compiler marks an empty place, which is also what React's own hot reload uses; if a later React changes that, the language test in `e2e/languages.spec.ts` fails.
+- **26 components the compiler leaves alone** listen by themselves with `useLanguageStamp()`. In place of a lint rule, a server test runs the compiler over the app and fails for one that forgot.
+- **No trial on one tab first.** The trial was meant for the conversion; this change is a few lines and is tested on every tab.
+- **The choice shows before the server has kept it.** Before, the app waited for the answer first.
+

@@ -4,6 +4,7 @@
  * near, the next chapter: scrolling just goes on.
  */
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import { FlatList, type ListRenderItem, NativeScrollEvent, NativeSyntheticEvent, Platform, Pressable, View } from 'react-native';
 
 import { holdsPictures, itemGap, offsets, Place, placeIn, readerWindow, scrollFor, stripItemHeight, StripItem } from '../model/layout';
@@ -46,6 +47,7 @@ export const VerticalReader = memo(
     { items, source, width, height, maxWidth, gap, darkPaper, start, endHeight, renderEnd, onPlace, onTap, onScrollStart, onScrollY, onPageLoaded },
     ref,
   ) {
+    useLanguageStamp(); // its texts follow the language
     const list = useRef<FlatList<StripItem>>(null);
     const [loadedSizes, setLoadedSizes] = useState<Record<string, { w: number; h: number }>>({});
     const pageWidth = maxWidth > 0 ? Math.min(width, maxWidth) : width;

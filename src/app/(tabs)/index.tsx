@@ -55,6 +55,7 @@ import { useApi } from '@/shared/api/useApi';
 import { cached, isFresh, load as loadOnce, restore } from '@/shared/api/cache';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 const DAY_MS = 86_400_000;
 /** The Library's list is asked for this long after Home shows (ms), and not when it is this fresh. */
@@ -96,6 +97,7 @@ function HomeSkeleton({ wide }: { wide: boolean }) {
 }
 
 export default function Home() {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const wide = width >= WIDE_SCREEN;
@@ -128,6 +130,7 @@ export default function Home() {
   }, [client, shown, adultKey]);
 
   const derived = useMemo(() => {
+    void language; // its texts follow it
     if (!data) return null;
     const shelf = data.series.filter((s) => s.in_library);
     const open = continueItems(data.cont, data.book_cont);
@@ -143,7 +146,7 @@ export default function Home() {
       short: shortReads(data.series.filter((s) => !s.in_library)),
       again: readAgain(shelf),
     };
-  }, [data, picks]);
+  }, [data, picks, language]);
 
   useShown('home', !!derived);
 

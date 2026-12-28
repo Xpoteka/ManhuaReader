@@ -34,6 +34,7 @@ import { bookFromCard, knownBook } from '@/domains/series/services/known';
 import { useShown } from '@/shared/lib/useShown';
 import { useCountOpen } from '@/domains/series/hooks/opened';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 function size(bytes: number): string {
   if (bytes >= 1e9) return t('{n} GB', { n: (bytes / 1e9).toFixed(1) });
@@ -58,6 +59,7 @@ function obiFor(b: BookDetail, playingHere: boolean): { label: string; meta?: st
 }
 
 export default function BookScreen() {
+  useLanguageStamp(); // its texts follow the language
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
   const { width } = useWindowDimensions();

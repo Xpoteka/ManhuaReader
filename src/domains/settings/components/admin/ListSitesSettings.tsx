@@ -11,6 +11,7 @@ import type { ListService } from '@/domains/lists/model/types';
 import type { ServerSettings } from '../../model/types';
 import { useSession } from '@/shared/session/session';
 import { N_, t, translated } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import { NoteText, type Note } from './NoteText';
 
 const SITES: { service: ListService; name: string; where: string; steps: string; secret: 'required' | 'optional' }[] = translated([
@@ -38,6 +39,7 @@ const SITES: { service: ListService; name: string; where: string; steps: string;
  * address their browsers reach.
  */
 export function ListSitesSettings() {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const [s, setS] = useState<ServerSettings | null>(null);
   const [ids, setIds] = useState<Record<ListService, string>>({ anilist: '', mal: '' });

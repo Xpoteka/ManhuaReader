@@ -137,6 +137,13 @@ export function invalidate(client: Client | null): void {
   if (client) invalidatedAt.set(ownerOf(client), ++seq);
 }
 
+// the app changed language (1.48.0): what the server wrote ("Like Solo Leveling") is asked for again
+let languageCut = 0;
+export function languageChanged(): void {
+  languageCut = ++seq;
+}
+const cutOf = (client: Client) => Math.max(languageCut, invalidatedAt.get(ownerOf(client)) ?? 0);
+
 // changes sent and not answered yet, by client (1.32.0)
 const sending = new WeakMap<Owner, Set<Promise<unknown>>>();
 /** The longest a screen coming back waits for a change still on its way before it decides what to load. */
@@ -169,8 +176,7 @@ export function isFresh(client: Client | null, key: string, staleMs: number): bo
   if (!client || staleMs <= 0) return false;
   const e = entries(client).get(key);
   if (!e || e.at <= 0) return false;
-  const cut = invalidatedAt.get(ownerOf(client)) ?? 0;
-  if (e.version <= cut) return false;
+  if (e.version <= cutOf(client)) return false;
   return Date.now() - e.at < staleMs;
 }
 
@@ -206,8 +212,8 @@ export function keep<T>(client: Client, key: string, data: T, asOf?: number): T 
   entry.mark = mark;
   touch(m, key, entry);
   evict(m, key);
-  // the same answer as before is on the device already
-  if (!old || old.data !== next || (old.mark ?? null) !== mark) owners.get(client)?.write(key, next, entry.at, mark);
+  // the same answer as before is on the device already (each language has its own)
+  if (!old || old.version <= languageCut || old.data !== next || (old.mark ?? null) !== mark) owners.get(client)?.write(key, next, entry.at, mark);
   return next;
 }
 
@@ -219,7 +225,7 @@ export function keep<T>(client: Client, key: string, data: T, asOf?: number): T 
 export function load<T>(client: Client, key: string, fetch: () => Promise<T>): Promise<T> {
   const m = entries(client);
   const e = m.get(key);
-  if (e?.pending && (e.pendingSince ?? 0) > (invalidatedAt.get(ownerOf(client)) ?? 0)) return e.pending as Promise<T>;
+  if (e?.pending && (e.pendingSince ?? 0) > cutOf(client)) return e.pending as Promise<T>;
   const since = ++seq;
   const pending = fetch().then(
     (data) => {

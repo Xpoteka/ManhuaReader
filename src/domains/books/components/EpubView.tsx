@@ -11,6 +11,7 @@
 import ePub, { type Book, type Location, type NavItem, type Rendition } from 'epubjs';
 import React, { useEffect, useRef, useState } from 'react';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 export type EpubTheme = 'paper' | 'sepia' | 'night';
 export type EpubFlow = 'pages' | 'scroll';
@@ -95,6 +96,7 @@ export default function EpubView({
   onError: (message: string) => Promise<void>;
   dom?: import('expo/dom').DOMProps;
 }) {
+  useLanguageStamp(); // its texts follow the language
   const host = useRef<HTMLDivElement>(null);
   const rendition = useRef<Rendition | null>(null);
   const book = useRef<Book | null>(null);

@@ -44,6 +44,7 @@ import { withTimeout } from '@/shared/lib/async';
 import { useSession } from '@/shared/session/session';
 import { readerColors } from '@/shared/lib/theme';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** Something in the reader broke while drawing: try again, or back to where the reader came from. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -93,6 +94,7 @@ const PLACE_WAIT_MS = 500;
 const READY_WAIT_MS = 150;
 
 function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapterId: number) => void }) {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const { prefs, setupFor, setSeriesMode, setSeriesDirection } = usePrefs();
   const { width, height } = useWindowDimensions();

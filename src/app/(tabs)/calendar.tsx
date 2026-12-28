@@ -53,6 +53,7 @@ import { useApi } from '@/shared/api/useApi';
 import { useWarmChapter } from '@/domains/reader/hooks/useWarmChapter';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** Scrolled this close to the top, the days before load. */
 const NEAR_TOP = 400;
@@ -102,6 +103,7 @@ const NO_EXTRAS: AgendaExtras = { cal: null, upcoming: [] };
 const keyOf = (it: Item) => it.key;
 
 export default function Calendar() {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const { width, height } = useWindowDimensions();
   const wide = width >= WIDE_SCREEN;
   const barSpace = useTabBarSpace();
@@ -153,6 +155,7 @@ export default function Calendar() {
 
   const days: ReleaseDay[] = useMemo(() => [...(local.data?.first.days ?? []), ...older.flatMap((p) => p.days)], [local.data, older]);
   const sections = useMemo(() => {
+    void language; // its texts follow it
     // books that arrived before the oldest manhua day shown wait until those days load
     const oldest = cursor && days.length ? days.map((d) => d.day).sort()[0] : null;
     const arrived = local.data?.arrived ?? [];
@@ -161,7 +164,7 @@ export default function Calendar() {
       upcoming: extras.data?.upcoming ?? [],
     };
     return timeline(days, extras.data?.cal ?? null, new Date(), books);
-  }, [days, local.data, extras.data, cursor]);
+  }, [days, local.data, extras.data, cursor, language]);
   const items = useMemo(() => pieces(sections), [sections]);
   const offsets = useMemo(() => {
     const o: number[] = [];

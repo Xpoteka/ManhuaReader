@@ -30,6 +30,7 @@ import { useApi } from '@/shared/api/useApi';
 import { useColors } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 const RATES = [0.8, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2];
 const SLEEP = [10, 15, 30, 45, 60, 90];
@@ -82,6 +83,7 @@ function SeekBar({ value, onSeek, testID }: { value: number; onSeek: (fraction: 
 }
 
 export default function Listen() {
+  useLanguageStamp(); // its texts follow the language
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();

@@ -16,6 +16,7 @@ import { accountName, entryLine, listRef, scoreText, statusLabel } from '../mode
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 export function SeriesLists({ seriesId, title, rating: initial }: { seriesId: number; title: string; rating: number | null | undefined }) {
   const { client, handleError } = useSession();
@@ -155,6 +156,7 @@ function PickSheet({
   onClose: () => void;
   onPicked: (x: Info) => void;
 }) {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const [q, setQ] = useState(title);
   const [results, setResults] = useState<ListMedia[] | null>(null);

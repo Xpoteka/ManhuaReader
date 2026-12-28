@@ -10,10 +10,12 @@ import { Text } from '@/shared/ui/atoms/text';
 import type { ServerSettings } from '../../model/types';
 import { useSession } from '@/shared/session/session';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import { NoteText, type Note } from './NoteText';
 
 /** ManhuaScraper, optional: requests for new series, what is still downloading, the release calendar. */
 export function ScraperSettings() {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const [s, setS] = useState<ServerSettings | null>(null);
   const [url, setUrl] = useState('');

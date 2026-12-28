@@ -41,6 +41,7 @@ import { Icon } from '@/shared/ui/atoms/icon';
 import { FilterChip } from '@/shared/ui/molecules/segmented';
 import { Text } from '@/shared/ui/atoms/text';
 import { N_, t, translated } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 export const RELEASED: { value: ReleasedWithin; label: string }[] = translated([
   { value: 'any', label: N_('Any time') },
@@ -161,6 +162,7 @@ export function FilterSheet(props: FilterSheetProps) {
 }
 
 function FilterSheetOpen({ visible, filters: current, series, shown, onChange, onClose, top, show, onHidden }: FilterSheetProps & { onHidden: () => void }) {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const { height } = useWindowDimensions();
   const c = useColors();
   // a tap lights its chip at once; the Library behind catches up without holding the finger (a transition)
@@ -229,7 +231,7 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
   const edgeStyle = useAnimatedStyle(() => ({ opacity: x.get() > 0.5 ? 1 : 0 }));
 
   const names = useFilterNames(visible);
-  const choices = useMemo(() => filterChoices(series), [series]);
+  const choices = useMemo(() => (void language, filterChoices(series)), [series, language]);
   const staffChoices = useMemo(() => (names ? creditChoices(names.staff, series) : []), [names, series]);
   const studioChoices = useMemo(() => (names ? creditChoices(names.studios, series) : []), [names, series]);
 

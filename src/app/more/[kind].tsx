@@ -34,6 +34,7 @@ import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { libraryKey, loadLibrary } from '@/domains/library/services/loadLibrary';
 import { useApi } from '@/shared/api/useApi';
 import { N_, t, translatedMap } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** `needs`: which lists the page is made of. `when`: what is new about a cover, under it (the pages in order of time). */
 const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = translatedMap({
@@ -50,6 +51,7 @@ const NO_SERIES: SeriesCard[] = [];
 const NO_BOOKS: BookCard[] = [];
 
 export default function More() {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
   const params = useLocalSearchParams<{ kind: string }>();
@@ -89,7 +91,7 @@ export default function More() {
   const why = useCallback((c: LibraryCard) => reasons.get(c.book ? `b${c.book.id}` : `s${c.id}`) || undefined, [reasons]);
   const seriesData = wantSeries ? series.data : NO_SERIES;
   const booksData = wantBooks ? books.data : NO_BOOKS;
-  const list = useMemo(() => (seriesData && booksData ? moreList(kind, seriesData, booksData, picks) : []), [seriesData, booksData, kind, picks]);
+  const list = useMemo(() => (language && seriesData && booksData ? moreList(kind, seriesData, booksData, picks) : []), [seriesData, booksData, kind, picks, language]);
   const subtitle = when ?? (picks ? why : undefined);
   // among series a book's cover is 2:3 like theirs; a page of audiobooks alone keeps them square
   const mixed = needs.length > 1;

@@ -12,6 +12,7 @@
  * turns stay smooth even while the next scan decodes.
  */
 import { forwardRef, memo, type ReactNode, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -140,6 +141,7 @@ const SlotPage = memo(function SlotPage({
   zoomed: SharedValue<boolean>;
   onPageLoaded?: (key: string) => void;
 }) {
+  useLanguageStamp(); // its texts follow the language
   const scroll = useRef<ScrollViewInstance>(null);
   const state = useRef<Scroller>({
     y: initialY,
@@ -241,6 +243,7 @@ export const PagedReader = memo(
     { items, source, sliceSource, width, height, maxWidth, rtl, darkPaper, start, tapToTurn, renderEnd, onPlace, onTap, onEdge, onScrollStart, onPageLoaded },
     ref,
   ) {
+    useLanguageStamp(); // its texts follow the language
     const [index, setIndex] = useState(() => Math.min(Math.max(start.index, 0), Math.max(0, items.length - 1)));
     /** The item opened at its saved place; once the reader turns, pages open at their start (or end, going back). */
     const [opened, setOpened] = useState(index);

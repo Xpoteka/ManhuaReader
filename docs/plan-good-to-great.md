@@ -105,7 +105,7 @@ Measured on a real phone, release build, home Wi-Fi, median of 10. They are goal
 - **Change.** ManhuaReader recognises side stories, extras and epilogues from their titles, names them so and places them after the main story when the numbering says otherwise. Real ".5" chapters stay where they are. An admin can correct one by hand.
 - **Limit.** Reading places and finished marks must survive the new order.
 
-## [ ] Step 3: language in place (1.48.0)
+## [x] Step 3: language in place (1.48.0)
 
 - **Problem.** *Cause found:* a new language throws away every screen and builds it again behind a cover. The fades alone take 360 ms; scroll places and the way back are lost.
 - **Change.** Texts follow the language, and screens stay.

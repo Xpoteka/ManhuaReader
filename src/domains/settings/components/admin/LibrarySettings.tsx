@@ -17,6 +17,7 @@ import type { Unmatched } from '@/domains/series/model/types';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 import { andList, locale, N_, t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import { NoteText, type Note } from './NoteText';
 
 function countText(st: LibraryStatus): string {
@@ -45,6 +46,7 @@ const KIND_WORDS: Record<LibraryKind, string> = { comics: N_('Manhua'), books: N
  * match. ManhuaScraper is not needed for any of it; its manhua.json files only make it faster and surer.
  */
 export function LibrarySettings() {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const [st, setSt] = useState<LibraryStatus | null>(null);
   const [s, setS] = useState<ServerSettings | null>(null);

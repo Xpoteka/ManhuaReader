@@ -19,6 +19,7 @@ import { useSession } from '@/shared/session/session';
 import { shortDate } from '@/shared/lib/dates';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** "2 chapters missing, 1 downloading. Next: chapter 6 around 10 Dec." */
 export function scraperText(x: ScraperSeries): string | null {
@@ -92,6 +93,7 @@ function matchedText(m: SeriesMatch): string {
 
 /** Admins: pick the entry this series' details come from, or none; and 18+ by hand. */
 export function MatchSheet({ seriesId, title, onClose, onChanged }: { seriesId: number; title: string; onClose: () => void; onChanged: () => void }) {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const [m, setM] = useState<SeriesMatch | null>(null);
   const [q, setQ] = useState(title);

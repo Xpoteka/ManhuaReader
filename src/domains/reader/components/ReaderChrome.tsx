@@ -15,6 +15,7 @@ import { Text } from '@/shared/ui/atoms/text';
 import { readerColors } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** Text in the bars' fixed-height buttons grows with the system text size only this far, so it is not cut off. */
 const CHROME_FONT_SCALE = 1.4;
@@ -100,6 +101,7 @@ export function ReaderChrome({
   onToggleDirection: () => void;
   onBarHeight: (height: number) => void;
 }) {
+  useLanguageStamp(); // its texts follow the language
   const cur = useReadingPlace(place);
   const seg = segs[cur.seg] ?? segs[0];
   if (!seg) return null;

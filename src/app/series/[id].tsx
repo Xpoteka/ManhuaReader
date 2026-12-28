@@ -46,6 +46,7 @@ import { knownSeries, seriesFromCard } from '@/domains/series/services/known';
 import { ChapterRow } from '@/domains/series/components/ChapterRow';
 import { SeriesBadges, SeriesLibraryRow, SeriesTabs, SeriesTitleBlock, type SeriesTab } from '@/domains/series/components/SeriesHeading';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 type Row =
   | { kind: 'tabs' | 'about' | 'scraper' | 'offline' | 'empty' | 'waiting'; key: string }
@@ -55,6 +56,7 @@ type Row =
 type Tab = SeriesTab;
 
 export default function SeriesScreen() {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const c = useColors();
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
@@ -104,6 +106,7 @@ export default function SeriesScreen() {
   const { busy, notice, mark, toggleLibrary, setStatus } = useSeriesActions({ data, setData, reload, shelf, say, ask });
 
   const rows = useMemo(() => {
+    void language; // its texts follow it
     const list = data?.chapter_list ?? [];
     const out: Row[] = [];
     const ordered = newestFirst ? [...list].reverse() : list;
@@ -114,7 +117,7 @@ export default function SeriesScreen() {
       out.push({ kind: 'chapter', key: String(ch.id), ch });
     }
     return out;
-  }, [data, newestFirst]);
+  }, [data, newestFirst, language]);
 
   // the first look-up of artwork and details runs in the background on the server: ask again
   const pending = data?.metadata === 'pending';
