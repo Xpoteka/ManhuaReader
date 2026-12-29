@@ -43,7 +43,10 @@ export function Segmented<T extends string | number>({
               size === 'sm' ? 'h-[27px] px-2.5' : 'h-[33px] px-3',
               i > 0 && 'border-l-rule border-keyline',
               active ? 'bg-primary' : 'active:bg-accent',
-              Platform.select({ web: cn('outline-none focus-visible:bg-accent', !active && 'hover:bg-accent') }),
+              // (the chosen one keeps its fill under the keyboard's focus: its words are in the page's colour)
+              Platform.select({
+                web: cn('outline-none', active ? 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-seal' : 'hover:bg-accent focus-visible:bg-accent'),
+              }),
             )}>
             {o.icon ? <Icon name={o.icon} size={14} className={active ? 'text-primary-foreground' : 'text-foreground'} /> : null}
             <Text className={cn('font-strong text-[13px] leading-[18px]', active ? 'text-primary-foreground' : 'text-foreground')}>{o.label}</Text>

@@ -5,7 +5,7 @@ Judgment calls made while working through [docs/plan-good-to-great.md](docs/plan
 ## How the work is done
 
 - **Branch and worktree.** The work is on the branch `good-to-great`, in its own worktree beside the main checkout, starting from `main` at 1.45.0. The main checkout was not touched.
-- **Nothing is pushed or released.** The goal says "commit". Merging to `main` cuts a public release, builds the Docker image and uploads to TestFlight, so that stays with the owner. Each step still gets its version number and release notes, so it is ready to merge.
+- **Nothing is merged or released.** The goal says "commit"; the branch was pushed as pull request #84 when the owner asked for it. Merging to `main` cuts a public release, builds the Docker image and uploads to TestFlight, so that stays with the owner. Each step still gets its version number and release notes, so it is ready to merge.
 - **Boxes.** The plan had none; every numbered item got one. "Note it in PLAN.md" is taken as a **Blocked** note under the item in the plan itself, because there is no PLAN.md.
 - **End-to-end tests in parts.** `npm run e2e:parallel` runs the same tests as `npm run e2e` in parts side by side, each with a server, library and database of its own. 5:00 became 2:40 here.
 
