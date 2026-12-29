@@ -151,3 +151,41 @@ test('double series: an admin sees why two look like one, merges them after a qu
   await expect(page.getByTestId(`double-${a.id}`)).toBeVisible();
   expect(asked[1]).toBe('DELETE');
 });
+
+test('library settings: a switch waits for the server instead of showing a guess (1.51.1)', async ({ page, app }) => {
+  const was = await api('/api/settings');
+  await api('/api/settings', { method: 'PUT', body: { show_adult_default: true, metadata: false } });
+  try {
+    let answer = () => {};
+    const held = new Promise<void>((r) => (answer = r));
+    let folders = () => {};
+    const heldFolders = new Promise<void>((r) => (folders = r));
+    await page.route('**/api/settings', async (route) => {
+      if (route.request().method() === 'GET') await held;
+      await route.continue();
+    });
+    await page.route(/\/api\/admin\/(library|matches)$/, async (route) => {
+      await heldFolders;
+      await route.continue();
+    });
+    await app.signIn();
+    await app.nav.settings('admin', 'library');
+    const card = page.getByTestId('library-settings');
+    await expect(card).toContainText('Show 18+ series by default');
+    await expect(page.getByTestId('adult-default')).toHaveCount(0);
+    await expect(page.getByTestId('metadata-switch')).toHaveCount(0);
+    await expect(card).not.toContainText('Every series found its details');
+    await expect(page.getByTestId('library-loading')).toBeVisible();
+
+    // the settings don't wait for the folders, which take seconds on a big library
+    answer();
+    await expect(page.getByTestId('adult-default')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByTestId('metadata-switch')).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('library-loading')).toBeVisible();
+    folders();
+    await expect(page.getByTestId('library-loading')).toHaveCount(0);
+    await expect(page.getByTestId('library-status')).toContainText('4 series');
+  } finally {
+    await api('/api/settings', { method: 'PUT', body: { show_adult_default: was.show_adult_default, metadata: was.metadata } });
+  }
+});

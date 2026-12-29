@@ -7,6 +7,7 @@ import { SettingRow, SettingsCard } from '../SettingsCard';
 import { useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { Button } from '@/shared/ui/molecules/button';
 import { Icon } from '@/shared/ui/atoms/icon';
+import { Loader } from '@/shared/ui/atoms/loader';
 import { Input } from '@/shared/ui/molecules/input';
 import { Segmented } from '@/shared/ui/molecules/segmented';
 import { Switch } from '@/shared/ui/atoms/switch';
@@ -50,7 +51,7 @@ export function LibrarySettings() {
   const { client, handleError } = useSession();
   const [st, setSt] = useState<LibraryStatus | null>(null);
   const [s, setS] = useState<ServerSettings | null>(null);
-  const [todo, setTodo] = useState<Unmatched[]>([]);
+  const [todo, setTodo] = useState<Unmatched[] | null>(null);
   const [path, setPath] = useState('');
   const [kind, setKind] = useState<LibraryKind>('comics');
   const [busy, setBusy] = useState<string | null>(null);
@@ -61,13 +62,11 @@ export function LibrarySettings() {
 
   const load = useCallback(() => {
     if (!client) return;
-    Promise.all([client.libraryStatus(), client.settings(), client.unmatched()])
-      .then(([a, b, c]) => {
-        setSt(a);
-        setS(b);
-        setTodo(c);
-      })
-      .catch((e) => setNote({ text: handleError(e), error: true }));
+    // each shows as soon as it is here: counting a big library takes seconds, its settings don't wait for it (1.51.1)
+    const failed = (e: unknown) => setNote({ text: handleError(e), error: true });
+    client.settings().then(setS).catch(failed);
+    client.libraryStatus().then(setSt).catch(failed);
+    client.unmatched().then(setTodo).catch(failed);
   }, [client, handleError]);
   useEffect(load, [load]);
 
@@ -131,6 +130,11 @@ export function LibrarySettings() {
       testID="library-settings"
       description={t('The folders this server reads from. Manhua: a folder per series, with CBZ or ZIP files or folders of pictures. Books and audiobooks: a folder per book, with EPUB, PDF, M4B or MP3 files (the way Chaptarr, Readarr and Audiobookshelf keep them). Any tool can write into them.')}>
       {dialog}
+      {st || note?.error ? null : (
+        <View testID="library-loading" className="flex-row py-3">
+          <Loader />
+        </View>
+      )}
       {(st?.libraries ?? []).map((l) => (
         <View key={l.id} testID={`library-${l.id}`} className="flex-row items-center gap-3 border-b-hairline border-border py-3">
           <Icon name={l.kind === 'books' ? 'book' : 'drive'} size={16} className="text-muted-foreground" />
@@ -235,15 +239,18 @@ export function LibrarySettings() {
         <NoteText note={note} testID="library-message" />
       </View>
       <SettingRow title={t('Look up details')} description={t('Covers, descriptions, tags and cast from AniList, MangaUpdates and MangaDex, a few series a minute.')}>
-        <Switch testID="metadata-switch" label={t('Look up details')} value={s?.metadata !== false} onValueChange={(v) => void setFlag({ metadata: v })} />
+        {/* no switch before the server says how it stands: one that guessed was one tap from saving the guess (1.51.1) */}
+        {s ? <Switch testID="metadata-switch" label={t('Look up details')} value={s.metadata !== false} onValueChange={(v) => void setFlag({ metadata: v })} /> : null}
       </SettingRow>
       <SettingRow title={t('Show 18+ series by default')} description={t('For accounts allowed 18+ that follow the server default. A new account hides 18+ until its reader chooses.')}>
-        <Switch
-          testID="adult-default"
-          label={t('Show 18+ series by default')}
-          value={!!s?.show_adult_default}
-          onValueChange={(v) => void setFlag({ show_adult_default: v })}
-        />
+        {s ? (
+          <Switch
+            testID="adult-default"
+            label={t('Show 18+ series by default')}
+            value={!!s.show_adult_default}
+            onValueChange={(v) => void setFlag({ show_adult_default: v })}
+          />
+        ) : null}
       </SettingRow>
       {s?.library_hook ? (
         <View className="gap-2 border-b-hairline border-border py-3">
@@ -260,6 +267,7 @@ export function LibrarySettings() {
           </View>
         </View>
       ) : null}
+      {todo ? (
       <View className="gap-1 pt-3" testID="needs-match">
         <Text variant="ui-strong">{todo.length ? t('Needs a match ({n})', { n: todo.length }) : t('Needs a match')}</Text>
         <Text variant="caption" className="text-muted-foreground">
@@ -276,6 +284,7 @@ export function LibrarySettings() {
           </Text>
         ) : null}
       </View>
+      ) : null}
     </SettingsCard>
   );
 }

@@ -20,6 +20,7 @@ const DEFAULT_STALE_MS = 15_000;
  * the server has answered since the screen came up (or could not be reached), for what must not act on an
  * old answer, such as the place a book opens at.
  * 1.47.0: `cutOff`: the last try did not reach the server, so what shows is what the device kept.
+ * 1.51.1: `current`: the data is this key's own, not the last key's that shows until this one's arrives.
  */
 export function useApi<T>(key: string, load: (client: Client, pull: boolean) => Promise<T>, staleMs = DEFAULT_STALE_MS) {
   const { client, handleError } = useSession();
@@ -120,5 +121,5 @@ export function useApi<T>(key: string, load: (client: Client, pull: boolean) => 
 
   const reload = useCallback((pull = false) => run(pull, false), [run]);
 
-  return { data, error, loading: loading && data === null, refreshing, checked: checkedKey === key, cutOff: cutOffKey === key, reload, setData };
+  return { data, error, loading: loading && data === null, refreshing, checked: checkedKey === key, cutOff: cutOffKey === key, current: held?.key === key, reload, setData };
 }
