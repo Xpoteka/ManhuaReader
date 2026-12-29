@@ -123,6 +123,14 @@ export default function Calendar() {
   // Local arrivals (fast SQLite / in-memory) load independently from ManhuaScraper and Chaptarr so slow
   // or offline external services never block opening the calendar, and warming shares the same keys.
   const local = useApi<AgendaLocal>(localKey, (c) => fetchAgendaLocal(c, hasBooks, Date.now(), scope), CALENDAR_FRESH_MS);
+  // another choice's days never stand in for this one's: the list would be placed on them, and stay blank
+  // where they were longer than its own (1.51.1)
+  const agenda = local.current ? local.data : null;
+  // what was asked for under one choice and comes after switching to the other is not for that one
+  const shown = useRef(localKey);
+  useEffect(() => {
+    shown.current = localKey;
+  }, [localKey]);
   // asked for all of it once: refreshes keep it whole, or the days under the reader would go
   const wholeExtras = useRef(false);
   const extras = useApi<AgendaExtras>(
@@ -132,14 +140,15 @@ export default function Calendar() {
   );
   // the weeks after the first two, once the reader comes near them (1.46.0)
   const { setData: setExtras } = extras;
-  const more = !!extras.data?.cal?.more;
+  const due = extras.current ? extras.data : null;
+  const more = !!due?.cal?.more;
   const askingMore = useRef(false);
   const loadLater = () => {
     if (!client || !more || askingMore.current) return;
     askingMore.current = true;
     wholeExtras.current = true;
     void fetchAgendaExtras(client, connected, chaptarr, false, Date.now(), true, scope)
-      .then((x) => x.cal && setExtras((cur) => (cur ? { ...cur, cal: x.cal } : x)))
+      .then((x) => x.cal && shown.current === localKey && setExtras((cur) => (cur ? { ...cur, cal: x.cal } : x)))
       .finally(() => (askingMore.current = false));
   };
   const { reload: reloadLocal } = local;
@@ -152,7 +161,7 @@ export default function Calendar() {
   const older = useMemo(() => (olderOf.key === localKey ? olderOf.pages : []), [olderOf, localKey]);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
-  const lastPage = older.length ? older[older.length - 1] : local.data?.first;
+  const lastPage = older.length ? older[older.length - 1] : agenda?.first;
   const cursor = lastPage?.more ? lastPage.before : null;
 
   const scroller = useRef<FlatList<Item>>(null);
@@ -160,18 +169,18 @@ export default function Calendar() {
   const keep = useRef<{ y: number; height: number } | null>(null); // where we were before older days were added above
   const placed = useRef<string | null>(null);
 
-  const days: ReleaseDay[] = useMemo(() => [...(local.data?.first.days ?? []), ...older.flatMap((p) => p.days)], [local.data, older]);
+  const days: ReleaseDay[] = useMemo(() => [...(agenda?.first.days ?? []), ...older.flatMap((p) => p.days)], [agenda, older]);
   const sections = useMemo(() => {
     void language; // its texts follow it
     // books that arrived before the oldest manhua day shown wait until those days load
     const oldest = cursor && days.length ? days.map((d) => d.day).sort()[0] : null;
-    const arrived = local.data?.arrived ?? [];
+    const arrived = agenda?.arrived ?? [];
     const books: AgendaBooks = {
       arrived: oldest ? arrived.filter((d) => d.day >= oldest) : arrived,
-      upcoming: extras.data?.upcoming ?? [],
+      upcoming: due?.upcoming ?? [],
     };
-    return timeline(days, extras.data?.cal ?? null, new Date(), books);
-  }, [days, local.data, extras.data, cursor, language]);
+    return timeline(days, due?.cal ?? null, new Date(), books);
+  }, [days, agenda, due, cursor, language]);
   const items = useMemo(() => pieces(sections), [sections]);
   const offsets = useMemo(() => {
     const o: number[] = [];
@@ -195,6 +204,7 @@ export default function Calendar() {
     setOlderError(null);
     try {
       const page = await client.releases(cursor, 14, scope);
+      if (shown.current !== localKey) return;
       keep.current = { y: at.current.y, height: at.current.height };
       setOlderOf({ key: localKey, pages: [...older, page] });
     } catch (e) {
@@ -206,21 +216,20 @@ export default function Calendar() {
 
   // open on Today, once per load of the page
   useEffect(() => {
-    if (todayY == null || !local.data || placed.current === localKey) return;
+    if (todayY == null || !agenda || placed.current === localKey) return;
     placed.current = localKey;
     scroller.current?.scrollToOffset({ offset: Math.max(0, todayY - 8), animated: false });
-  }, [todayY, local.data, localKey]);
+  }, [todayY, agenda, localKey]);
 
   // not enough days above Today to scroll up to: get more straight away
   useEffect(() => {
-    if (todayY != null && placed.current === localKey && cursor && !loadingOlder && !olderError && todayY < at.current.viewport) void loadOlder();
+    if (todayY != null && agenda && placed.current === localKey && cursor && !loadingOlder && !olderError && todayY < at.current.viewport) void loadOlder();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [todayY, cursor, localKey]);
 
-  if (local.error && !local.data) return <ErrorView title={t('The calendar did not load')} message={local.error} onRetry={() => void reload()} />;
-
-  const waiting = local.loading && !local.data;
-  const empty = !waiting && !days.length && sections.length === 1 && !sections[0].rows.length && !(extras.loading && (connected || chaptarr));
+  const waiting = !agenda;
+  const awaitingDue = (connected || chaptarr) && !due && !extras.error;
+  const empty = !waiting && !days.length && sections.length === 1 && !sections[0].rows.length && !awaitingDue;
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     at.current.y = e.nativeEvent.contentOffset.y;
@@ -286,7 +295,10 @@ export default function Calendar() {
           ) : null}
         </View>
       </View>
-      {waiting ? (
+      {waiting && local.error && local.checked ? (
+        // under the choice, so the other one can still be picked
+        <ErrorView title={t('The calendar did not load')} message={local.error} onRetry={() => void reload()} />
+      ) : waiting ? (
         <View style={column} className="flex-1 overflow-hidden" role="status" accessibilityLabel={t('Opening the calendar')} testID="calendar-waiting">
           <View className="justify-center" style={{ height: HEAD_H }}>
             <Skeleton className="h-5 w-24" />
@@ -305,6 +317,7 @@ export default function Calendar() {
       /* pulled down at the top of what is loaded: the days again, and what is due (1.21.0) */
       <PullToRefresh refreshing={refreshing} onRefresh={() => void reload(true)}>
         <FlatList
+          key={localKey} // each choice is a list of its own, opened on its own Today
           ref={scroller}
           testID="calendar"
           className="flex-1"

@@ -947,9 +947,14 @@ export class Library {
 
   // ------------------------------------------------------------------ reading the library
 
-  /** Something changed: lists are built again on next use. */
+  /**
+   * Something changed: lists are built again on next use. The old ones are let go of here, before that: with
+   * half a million chapters, the old list and the new one side by side do not fit in the server's memory (1.51.1).
+   */
   touch(): void {
     this.generation++;
+    this.base = null;
+    this.cache = null;
   }
 
   /** Goes up when a scan or an edit changed the folders' side. */
