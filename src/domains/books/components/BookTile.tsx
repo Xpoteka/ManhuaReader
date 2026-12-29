@@ -1,5 +1,4 @@
 /** A book on a shelf (1.6.0): its cover (square for audiobooks), how far the reader is, the Seal for My library. */
-import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { memo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
@@ -10,11 +9,13 @@ import { useSession } from '@/shared/session/session';
 import { stockFor, useColors } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
 
+import { noteBook } from '@/domains/series/services/known';
 import { sameCoverProps } from '@/domains/series/components/Cover';
 
 import { Badge } from '@/shared/ui/atoms/badge';
-import { Icon } from '@/shared/ui/atoms/icon';
 import { Progress } from '@/shared/ui/atoms/misc';
+import { ArrivingImage } from '@/shared/ui/molecules/Arriving';
+import { FormatMark, formatName } from '@/shared/ui/molecules/FormatMark';
 import { Obi } from '@/shared/ui/molecules/obi';
 import { Seal } from '@/shared/ui/atoms/seal';
 import { Text } from '@/shared/ui/atoms/text';
@@ -38,6 +39,7 @@ export const BookCover = memo(function BookCover({
   className,
   small,
   even,
+  mark = true,
 }: {
   b: Pick<BookCard, 'id' | 'kind' | 'title' | 'authors' | 'cover'>;
   style?: ViewStyle;
@@ -45,6 +47,8 @@ export const BookCover = memo(function BookCover({
   small?: boolean;
   /** A 2:3 tile like a series' (1.8.0): an audiobook's square art sits at its foot, over its stock. */
   even?: boolean;
+  /** Its format on the cover; a tile sets its own beside the 18+. */
+  mark?: boolean;
 }) {
   const { client } = useSession();
   const c = useColors();
@@ -71,22 +75,18 @@ export const BookCover = memo(function BookCover({
         ) : null}
       </View>
       {uri && !failed ? (
-        <Image
-          source={{ uri, cacheKey: `${client?.server}${b.cover}` }}
-          style={even && b.kind === 'audiobook' ? { position: 'absolute', left: 0, right: 0, bottom: 0, aspectRatio: 1 } : StyleSheet.absoluteFill}
-          contentFit="cover"
-          cachePolicy="memory-disk"
-          recyclingKey={uri}
-          decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
-          transition={150}
-          onError={() => setFailed(true)}
-        />
+        <ArrivingImage
+              of={uri}
+              source={{ uri, cacheKey: `${client?.server}${b.cover}` }}
+              style={even && b.kind === 'audiobook' ? { position: 'absolute', left: 0, right: 0, bottom: 0, aspectRatio: 1 } : StyleSheet.absoluteFill}
+              contentFit="cover"
+              cachePolicy="memory-disk"
+              recyclingKey={uri}
+              decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
+              onError={() => setFailed(true)}
+            />
       ) : null}
-      {b.kind === 'audiobook' && !small ? (
-        <View className="absolute bottom-1.5 right-1.5 rounded-full bg-black/70 p-1">
-          <Icon name="headphones" size={14} className="text-white" />
-        </View>
-      ) : null}
+      {mark && !small ? <FormatMark format={b.kind} className="absolute bottom-1.5 right-1.5" /> : null}
     </View>
   );
 }, sameCoverProps);
@@ -108,15 +108,19 @@ export const BookTile = memo(function BookTile({
   /** Among series (the mixed Library): 2:3 like theirs. */
   even?: boolean;
 }) {
+  const { client } = useSession();
   const p = b.progress;
   const fraction = p && !p.completed ? p.fraction : 0;
   return (
     <View style={{ width }} className="group">
       <Link href={`/book/${b.id}`} asChild>
-        <Pressable testID={`book-${b.id}`} accessibilityLabel={b.title} style={{ width }} className="gap-2">
+        <Pressable testID={`book-${b.id}`} onPressIn={() => noteBook(client, b)} accessibilityLabel={`${b.title}, ${formatName(b.kind)}`} style={{ width }} className="gap-2">
           <View className={cn('rounded-md', HOVER_LIFT)}>
-            <BookCover b={b} even={even} />
-            {b.adult ? <Badge variant="adult" label="18+" className="absolute left-1.5 top-1.5" /> : null}
+            <BookCover b={b} even={even} mark={false} />
+            <View className="absolute left-1.5 top-1.5 flex-row items-center gap-1">
+              {b.adult ? <Badge variant="adult" label="18+" /> : null}
+              <FormatMark format={b.kind} />
+            </View>
             {fraction > 0 ? <Progress variant="onart" value={fraction} /> : null}
           </View>
           <View className="gap-0.5">

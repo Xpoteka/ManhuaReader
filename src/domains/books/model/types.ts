@@ -1,5 +1,6 @@
 /** The books domain's data as the ManhuaReader server sends it (moved from src/shared/api/client.ts). */
 import type { RequestStatus } from '@/domains/requests/model/types';
+import type { SeriesCard } from '@/domains/series/model/types';
 
 // ---------------------------------------------------------------- books and audiobooks (1.6.0)
 
@@ -54,6 +55,8 @@ export type BookDetail = BookCard & {
   folder: string | null;
   /** The same book in the other form (its audiobook, its ebook). */
   other_formats: BookCard[];
+  /** The comic of the same title (1.50.0). */
+  comics?: SeriesCard[];
   /** The other books of its series here, in order. */
   series_books: BookCard[];
 };
@@ -79,6 +82,8 @@ export type UpcomingBook = {
   narrators: string[];
   has_file: boolean;
   cover: string | null;
+  /** Of an author or series in the reader's library (a server before 1.50.0 doesn't say). */
+  mine?: boolean;
 };
 
 /** A book or audiobook Chaptarr's lookup found, to ask for (1.10.0). */

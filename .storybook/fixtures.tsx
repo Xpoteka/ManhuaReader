@@ -3,10 +3,13 @@
  * .storybook/public (a few made-up covers), and made-up series, chapters and updates.
  */
 import type { Decorator } from '@storybook/react-native-web-vite';
+import type { ReactNode } from 'react';
 
 import { Client } from '../src/shared/api/client';
 import type { SeriesCard } from '../src/domains/series/model/types';
 import type { Update } from '../src/domains/calendar/model/types';
+import { PrefsProvider } from '../src/domains/settings/hooks/prefs';
+import { ThemeChoiceContext, useThemeChoice } from '../src/shared/lib/themeChoice';
 import { SessionContext, type SessionValue } from '../src/shared/session/session';
 
 export const client = new Client('', null);
@@ -24,10 +27,20 @@ const session: SessionValue = {
   handleError: (e) => (e instanceof Error ? e.message : String(e)),
 };
 
+/** The reader's settings, but in the theme the story asks for (preview.tsx), not the one of the settings. */
+function StoryPrefs({ children }: { children: ReactNode }) {
+  const theme = useThemeChoice();
+  return (
+    <PrefsProvider>
+      <ThemeChoiceContext.Provider value={theme}>{children}</ThemeChoiceContext.Provider>
+    </PrefsProvider>
+  );
+}
+
 /** Wraps a story in a signed-in session. */
 export const withSession: Decorator = (Story) => (
   <SessionContext.Provider value={session}>
-    <Story />
+    <StoryPrefs><Story /></StoryPrefs>
   </SessionContext.Provider>
 );
 

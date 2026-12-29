@@ -36,6 +36,7 @@ import { openingPlace } from '@/domains/reader/model/place';
 import { offlineChapter } from '@/domains/reader/services/offline';
 import { forgetOldPages } from '@/domains/reader/services/pictureCache';
 import { progressSaver } from '@/domains/reader/services/progress';
+import { warmedChapter } from '@/domains/reader/services/warmChapter';
 import { useReportReaderBars } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { subscribeReachability } from '@/shared/lib/connection';
@@ -43,6 +44,7 @@ import { withTimeout } from '@/shared/lib/async';
 import { useSession } from '@/shared/session/session';
 import { readerColors } from '@/shared/lib/theme';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** Something in the reader broke while drawing: try again, or back to where the reader came from. */
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
@@ -73,8 +75,11 @@ export default function ReaderRoute() {
   return <Reader key={opened.root} chapterId={opened.root} onFollow={follow} />;
 }
 
-/** A chapter open in the reader, and whether it comes from this device (downloaded / ring buffer) or the server. */
-type Seg = { chapter: ChapterDetail; offline: boolean };
+/**
+ * A chapter open in the reader, and whether it comes from this device (downloaded / ring buffer) or the server.
+ * `ready`: fetched before it was opened (warmChapter.ts), so its place may have moved since.
+ */
+type Seg = { chapter: ChapterDetail; offline: boolean; ready?: boolean };
 
 /** Quiet time after scrolling before chapters read long ago leave the strip (ms). */
 const TRIM_AFTER_MS = 1_500;
@@ -85,8 +90,11 @@ const LET_GO_MS = 150;
 const END_HEIGHT = 420;
 /** A chapter on this device waits this long at most for the server to say where it was left elsewhere (ms). */
 const PLACE_WAIT_MS = 500;
+/** A chapter fetched ahead waits less: what it was fetched with is minutes old at most (ms). */
+const READY_WAIT_MS = 150;
 
 function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapterId: number) => void }) {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const { prefs, setupFor, setSeriesMode, setSeriesDirection } = usePrefs();
   const { width, height } = useWindowDimensions();
@@ -139,6 +147,8 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     async (id: number): Promise<Seg> => {
       const local = await offlineChapter(id);
       if (local) return { chapter: local, offline: true };
+      const ready = warmedChapter(client, id);
+      if (ready) return { chapter: ready, offline: false, ready: true };
       return { chapter: await client!.chapter(id), offline: false };
     },
     [client],
@@ -160,17 +170,18 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       // read before the server is asked, so a place on its way there is not taken for an old one
       const kept = saver ? await saver.place(chapterId) : null;
       const seg = await fetchChapter(chapterId);
-      let server: Progress | null | undefined = seg.offline ? undefined : seg.chapter.progress;
-      if (seg.offline && client && (!kept || kept.sent)) {
-        server = await withTimeout(client.progress(chapterId), PLACE_WAIT_MS).then(
+      const fromHere = seg.offline || !!seg.ready;
+      let server: Progress | null | undefined = fromHere ? undefined : seg.chapter.progress;
+      if (fromHere && client && (!kept || kept.sent)) {
+        server = await withTimeout(client.progress(chapterId), seg.offline ? PLACE_WAIT_MS : READY_WAIT_MS).then(
           (r) => r.progress,
           () => undefined,
         );
       }
       if (server !== undefined) saver?.adopt(chapterId, server);
-      const at = startPlace(openingPlace(kept, server, seg.offline ? seg.chapter.progress : null), seg.chapter.pages.length);
+      const at = startPlace(openingPlace(kept, server, fromHere ? seg.chapter.progress : null), seg.chapter.pages.length);
       isOpen.current = true;
-      unsure.current = seg.offline && server === undefined && (!kept || kept.sent) ? at : null;
+      unsure.current = fromHere && server === undefined && (!kept || kept.sent) ? at : null;
       const initialMode = setupRef.current(seg.chapter.series_id, seg.chapter.series_type).mode;
       const initialItems = stripItems([seg.chapter], { expandSlices: initialMode === 'vertical' });
       const mapped = fromPageProgress(initialItems, 0, at.page, at.offset);
@@ -178,7 +189,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       setCurSeg(0);
       readingPlace.set({ seg: 0, page: at.page });
       setStart(mapped);
-      if (seg.offline) {
+      if (fromHere) {
         // fresher neighbours from the server when it is reachable
         client
           ?.chapter(chapterId)
@@ -195,9 +206,12 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             }
             setSegs((s) =>
               s.map((x, i) =>
-                i === 0
-                  ? { ...x, chapter: { ...x.chapter, series_type: remote.series_type ?? x.chapter.series_type, progress: remote.progress, prev: remote.prev, next: remote.next } }
-                  : x,
+                i !== 0
+                  ? x
+                  : // the file was replaced since it was fetched ahead: its new pages
+                    !x.offline && remote.version !== x.chapter.version
+                    ? { ...x, chapter: remote }
+                    : { ...x, chapter: { ...x.chapter, series_type: remote.series_type ?? x.chapter.series_type, progress: remote.progress, prev: remote.prev, next: remote.next } },
               ),
             );
           })
@@ -398,6 +412,14 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     [segs, items, openChapter],
   );
 
+  const seek = useCallback(
+    (seg: number, page: number) => {
+      wakeRef.current?.touch();
+      reader.current?.toItem(itemOf(items, seg, page), true);
+    },
+    [items],
+  );
+
   const toggleChrome = useCallback(() => {
     wakeRef.current?.touch();
     setChrome((v) => !v);
@@ -563,6 +585,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         onOpenChapter={openNow}
         onToggleMode={toggleMode}
         onToggleDirection={toggleDirection}
+        onSeek={seek}
         onBarHeight={setBarHeight}
       />
     </View>

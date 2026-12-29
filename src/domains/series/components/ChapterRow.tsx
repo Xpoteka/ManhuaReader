@@ -12,6 +12,7 @@ import { UnreadDot } from '@/shared/ui/atoms/stamp';
 import { Text } from '@/shared/ui/atoms/text';
 import { DotRow } from '@/shared/ui/atoms/tone';
 import { shortDate } from '@/shared/lib/dates';
+import { useWarmChapter } from '@/domains/reader/hooks/useWarmChapter';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/i18n/i18n';
 
@@ -30,6 +31,9 @@ export const ChapterRow = memo(function ChapterRow({
   wide,
   pad,
   toneColor,
+  away = false,
+  found = false,
+  onAway,
   onMenu,
 }: {
   ch: ChapterItem;
@@ -37,9 +41,15 @@ export const ChapterRow = memo(function ChapterRow({
   wide: boolean;
   pad: number;
   toneColor: string;
+  /** No connection, and not saved on this device: it cannot open now (1.47.0). */
+  away?: boolean;
+  /** Just jumped to: it stands out for a moment (1.49.0). */
+  found?: boolean;
+  onAway?: () => void;
   onMenu: (ch: ChapterItem) => void;
 }) {
   const read = !!ch.progress?.completed;
+  const warm = useWarmChapter();
   const place = placeText(ch);
   const isCurrent = !!place;
   const date = shortDate(ch.published_at);
@@ -49,15 +59,19 @@ export const ChapterRow = memo(function ChapterRow({
       <View
         className={cn(
           'min-h-[60px] flex-row items-center gap-3 py-2.5 pl-2 pr-1',
-          isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
+          found ? 'rounded-md bg-accent' : isCurrent ? 'rounded-md bg-seal-wash' : 'border-b-hairline border-border',
         )}>
         <Pressable
           testID={`chapter-${ch.id}`}
           role="link"
-          accessibilityLabel={read ? t('{chapter}, read', { chapter: chapterDisplay(ch) }) : chapterDisplay(ch)}
-          onPress={() => router.push(`/read/${ch.id}`)}
+          accessibilityLabel={
+            away ? t('{chapter}, not saved on this device', { chapter: chapterDisplay(ch) }) : read ? t('{chapter}, read', { chapter: chapterDisplay(ch) }) : chapterDisplay(ch)
+          }
+          aria-disabled={away}
+          onPressIn={() => (away ? undefined : warm(ch.id))}
+          onPress={() => (away ? onAway?.() : router.push(`/read/${ch.id}`))}
           onLongPress={() => onMenu(ch)}
-          className={cn('min-w-0 flex-1 flex-row items-center gap-3', Platform.select({ web: 'cursor-pointer' }))}>
+          className={cn('min-w-0 flex-1 flex-row items-center gap-3', away && 'opacity-40', Platform.select({ web: 'cursor-pointer' }))}>
           <View className="w-3.5 items-center">{read ? <Icon name="check" size={14} className="text-muted-foreground" /> : <UnreadDot />}</View>
           <View className="min-w-0 shrink gap-0.5">
             <Text numberOfLines={1} variant={read ? 'ui' : 'ui-strong'} className={read ? 'text-muted-foreground' : ''}>

@@ -2,7 +2,7 @@
 export const LIMIT_MB = 0;
 export const pictureCacheSupported = false;
 export function startPictureCache(): void {}
-export function notePage(_chapterId: number, _key: string): void {}
+export function notePage(_chapterId: number, _key: string, _ahead?: boolean): void {}
 export async function forgetOldPages(): Promise<number> {
   return 0;
 }

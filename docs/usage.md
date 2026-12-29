@@ -6,9 +6,9 @@ Home opens where you left off, in one row that you swipe sideways. First comes a
 
 Below that come rows of covers, each with **See more**:
 
-- **Just released**: what came out last, by its release date: series by the day their newest chapter came out, mixed with books and audiobooks by the day they were published. The same order as the Library's **Just released** sort. Under each cover: which chapter, and when.
-- **New on the server**: what arrived on your server last, whenever it came out: the newest chapter of each series, mixed with the books and audiobooks that arrived. The same order as the Library's **New on the server** sort.
-- **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, picked for you alone from what you read lately and most, your ratings, the mood your last reads show, the time of year and what you open or skip. Nothing to set: it learns as you read. Under each cover it says why.
+- **Just released**: what was published in the last 90 days, by its release date: series by the day their newest chapter came out, mixed with books and audiobooks. An old title does not show here because a file of it is new. Under each cover: which chapter, and when.
+- **New on the server**: titles added to your server last, whenever they came out, without what the row above already shows. Under each cover: how many chapters, and when.
+- **Discover manhua**, **Discover books** and **Discover audiobooks**: something new from your server, picked for you alone from what you read lately and most, your ratings, the mood your last reads show, the time of year and what you open or skip. Nothing to set: it learns as you read. Under each cover it says why. Of a book series it is the first volume you have not read. No title stands in two of these rows.
 - **Short reads** and **Read again**.
 
 **See more** opens the row in full on a page of its own, every row the same way: the whole list as covers, in the row's order, where the Seal on each cover adds it to your library. Back returns to Home.
@@ -23,11 +23,13 @@ Library holds both your shelf and everything on the server. **My library** / **E
 - **Everything** is all that is in the server's library folders. The Seal in the corner of a cover is stamped when the series is on your shelf and dashed when it isn't (on a computer it shows when you point at the cover). Tap it to add the series or take it out (taking it out asks first).
 - **Started** (1.45.0) is whatever you began to read, finished or not, in My library or not.
 
+The line above the covers counts what is shown out of all there is (**42 of 5,533**). When your server has books too, a small mark on each cover says whether it is a comic, an ebook or an audiobook.
+
 **Sort** has five orders, each ascending or descending: **A to Z**; **Just released**, by the day the newest chapter came out (what has no date comes last); **New on the server**, by when the newest chapter arrived on your server, whenever it came out; **Last read**, which lists only what you have read; **Most chapters**.
 
 **Filter** opens on a short page: **My library**, **Everything** or **Started**, **Unread** (only what has chapters waiting), **On this device** (apps), **18+ series** (shows or hides them) and, while they show, **Only 18+** (nothing else). Below are rows that each open their own page: **My status**, **Media**, **Released**, **Series status**, **Type**, **Genres**, **Tags**, **Staff** (authors, artists and everyone else credited) and **Studios and publishers**. Long pages have a search field. A row shows what is picked on its page; the arrow at the top or a swipe to the right goes back, **Clear** empties that page. Different kinds all have to match; within one kind any value does. The **Filter** button counts the filters that are on. On a computer they also stand beside it as chips (press one to turn it off); on a phone there is no room for that, so open **Filter** to see what is on.
 
-**Search** (the round button beside the bar in the apps, the Search row in the sidebar on the website, or the lens at the top right in a narrow window) searches this list. On a phone the search field takes the bar's place at the bottom until you close it with the round cross; on a computer it is at the top of the Library. It looks for every word you type in the titles (and a book's authors, narrators and series), forgiving a typo or two in longer words, and for series by their other titles, people and tags. It works together with **Filter** and **Sort**: it only looks through what they leave, in the order you chose. When you search My library and the rest of the server has more, the Library says how many and shows them with one press.
+**Search** (the round button beside the bar in the apps, the Search row in the sidebar on the website, or the lens at the top right in a narrow window) searches this list. On a phone the search field takes the bar's place at the bottom until you close it with the round cross; on a computer it is at the top of the Library. It looks for every word you type in the titles (and a book's authors, narrators and series), forgiving a typo or two in longer words, and for series by their other titles, people and tags. It works together with **Filter** and **Sort**: it only looks through what they leave, in the order you chose. When you search My library and the rest of the server has more, the Library says how many and shows them with one press. The same goes for what your filters hide: **5 found without filters** clears them. **Ask for …** only shows when your server really does not have it.
 
 A series can also be added or removed with **Add to library** on its page. Taking a series off your shelf asks first, and keeps its chapters on the server and your reading progress. When it also changes your linked AniList or MyAnimeList, the question says so.
 
@@ -51,9 +53,9 @@ An admin can have the whole author looked for (1.40.0): **Settings › Admin ›
 
 **Language of books** on the same page (1.41.0) decides which language is downloaded: books written in English in English, all others in the language chosen there. ManhuaReader tells by the oldest editions of an author's books, once per author. For a book translated from a third language that can be wrong; give the author a metadata profile with one language in Chaptarr, and it stays.
 
-## Updates
+## Calendar
 
-The newest chapters, by day, for your library or everything.
+What came in and what is expected, day by day, opening on Today. **My library** or **Whole server** at the top; it starts on yours once there is something in it. The line above the days says what comes next.
 
 ## Series
 
@@ -65,7 +67,8 @@ The red band across the page starts or continues where you are: the chapter in p
 - **⋮** at the top: mark all as read or unread (it asks first), save unread or all chapters to this device (apps), add to or remove from My library. Admins also find **Fix match and 18+** there: pick the AniList or MangaUpdates entry the details come from (or none), and mark the series 18+ or not by hand.
 - With ManhuaScraper connected, a line under the chapter count says what is still downloading, what no site has yet, and when the next chapter is expected.
 - **Keep on this device** (apps) saves new chapters of the series as they arrive.
-- **Newest first / Oldest first** switches the order.
+- **Newest first / Oldest first** switches the order. In a series with 25 chapters or more, the magnifying glass beside it goes to a chapter by its number, or to where you are.
+- **Also as a book / an audiobook** (under About), when your server has the same title in that form; a book's page has **Also as a comic**.
 - **Your rating**: tap 1 to 10. With AniList or MyAnimeList linked, the page also shows what each list says (status, chapter, score); **Change** picks another entry when the match is wrong.
 
 ## Lists (AniList, MyAnimeList)
@@ -84,6 +87,8 @@ In **Settings › Lists**, link your own AniList or MyAnimeList: you sign in on 
 | Turn a page | Paged: swipe, tap the left or right edge, the mouse wheel, or ← → on a computer. Vertical: just scroll (the edges do nothing there) |
 | Go on to the next chapter | Keep scrolling or turning: after the end card comes the next chapter, in the same reader |
 | Previous or next chapter | ⏮ ⏭ in the menu, the button on the end card, or ← → in vertical mode on a computer |
+| Go to a page | Drag the bar in the menu; you go there when you let go |
+| Zoom (Android) | Spread two fingers, or double tap; drag to look around |
 | Close | ← in the menu (or `Esc`) |
 
 The reader remembers the exact spot, not just the page: how far into a long page you were. Open the chapter again, on any device, and the same line is at the top of the screen. In paged mode, a page much longer than the screen (a webtoon strip) is shown wide and scrolls inside the page; turning first scrolls through it, then goes to the next page.
@@ -94,7 +99,17 @@ Reaching the last page marks a chapter read and shows what comes next: **To be c
 
 ## Saved on this device (Android and iOS)
 
-Saved chapters open without a connection. Save them from a chapter's menu, a series' menu, or with **Keep on this device** on a series. While chapters save, a band above the tab bar shows which one; tap it, the **On this device** chip in Library, or **Settings › On this device › Manage** to see what is saved by series with its size, cancel what is waiting or remove a series. **Tidy up after reading** (off until you turn it on) removes a chapter a week after you finish it. **Smart downloads** (off until you pick 3, 5 or 10, in **On this device**) saves every unread chapter of that many series from My library: the ones you read most recently, then those you have not started, never ones you marked finished or dropped. It looks when the app opens, when it comes back to the front and every 15 minutes, only off mobile data, and takes turns between the series so each one's next chapter saves first. Without a connection, Library shows what is on this device. Pages you read online are also cached for a while (clear it in **Settings › Server › Image cache**). The web app saves nothing: browsers can clear stored files at any time.
+Saved chapters open without a connection. Save them from a chapter's menu, a series' menu, or with **Keep on this device** on a series. While chapters save, a band above the tab bar shows which one; tap it, the **On this device** chip in Library, or **Settings › On this device › Manage** to see what is saved by series with its size, cancel what is waiting or remove a series.
+
+**Settings › On this device › Automatic saving** is the one place for what is saved by itself:
+
+- **Next chapters** (as it comes) keeps the next few chapters of the three series you read last ready. They leave once you have read on.
+- **All unread** saves every unread chapter of the series you are reading, in turns, so each one's next chapter saves first. Never of series you finished, dropped or paused.
+- **Off** saves nothing by itself; what is saved stays.
+
+**Storage limit** is for chapters saved by themselves: at the limit nothing more is saved, and nothing is removed. **Wi-Fi only** (on as it comes) saves nothing by itself on mobile data. **Tidy up after reading** (off until you turn it on) removes any chapter a week after you finish it. To keep one series whole, use **Keep on this device** on its page, under About. The app looks when it opens, when it comes back to the front and every 15 minutes.
+
+ Without a connection, Library shows what is on this device. Pages you read online are also cached for a while (clear it in **Settings › Server › Image cache**). The web app saves nothing: browsers can clear stored files at any time.
 
 ## Appearance
 

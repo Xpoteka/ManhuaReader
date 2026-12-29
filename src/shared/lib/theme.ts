@@ -5,65 +5,18 @@
  */
 import { colorScheme as nwColorScheme } from 'nativewind';
 import { useEffect } from 'react';
-import { useColorScheme } from 'react-native';
+import { Platform, useColorScheme } from 'react-native';
 
+import { type Colors, palette } from './palette';
 import { useThemeChoice } from './themeChoice';
 
-export { type ThemeChoice, ThemeChoiceContext, useThemeChoice } from './themeChoice';
+export { type Colors, palette } from './palette';
 
-export const palette = {
-  dark: {
-    bg: '#000000',
-    card: '#121211',
-    cardAlt: '#1e1d1b',
-    popover: '#1a1a18',
-    border: '#2a2927',
-    text: '#f4f1ea',
-    muted: '#a39e94',
-    ink: '#f4f1ea',
-    inkText: '#0c0b0a',
-    seal: '#d3381c',
-    sealText: '#ffffff',
-    sealInk: '#ff7a5c',
-    sealWash: '#35130b',
-    keyline: '#6b675f',
-    tone: '#3a3835',
-    toneStrong: '#6b675f',
-    danger: '#ff8597',
-    success: '#7fd1a0',
-    sidebar: '#0b0b0a',
-    stock: { sakura: '#4a2a2c', tamago: '#463c16', wakaba: '#25402b', sora: '#1f3a4a' },
-    overlay: 'rgba(0, 0, 0, 0.86)',
-  },
-  light: {
-    bg: '#fbfaf6',
-    card: '#ffffff',
-    cardAlt: '#efede6',
-    popover: '#ffffff',
-    border: '#dedad0',
-    text: '#1a1817',
-    muted: '#625d55',
-    ink: '#1a1817',
-    inkText: '#fbfaf6',
-    seal: '#d3381c',
-    sealText: '#ffffff',
-    sealInk: '#c02e13',
-    sealWash: '#fbe5dd',
-    keyline: '#1a1817',
-    tone: '#cbc7bc',
-    toneStrong: '#918c82',
-    danger: '#a3162e',
-    success: '#1f6b43',
-    sidebar: '#f3f1ea',
-    stock: { sakura: '#f7d9d6', tamago: '#f4e6a9', wakaba: '#d6e8ce', sora: '#cfe3ee' },
-    overlay: 'rgba(251, 250, 246, 0.9)',
-  },
-};
+export { type ThemeChoice, ThemeChoiceContext, useThemeChoice } from './themeChoice';
 
 /** The reader is black in both themes. */
 export const readerColors = { bg: '#000000', chrome: '#141413', text: '#f4f1ea', muted: '#a39e94' };
 
-export type Colors = typeof palette.dark;
 export type Stock = keyof Colors['stock'];
 export const STOCKS: Stock[] = ['sakura', 'tamago', 'wakaba', 'sora'];
 
@@ -88,9 +41,14 @@ export function useColors(): Colors {
 /** Keeps Tailwind's `dark:` classes and CSS variables on the theme chosen in Settings. */
 export function useSyncColorScheme(): boolean {
   const dark = useIsDark();
+  const choice = useThemeChoice();
+  // In the apps this overrides what React Native says the system is, for useColorScheme() too. "System" has to
+  // take that back: telling it the colours of the moment kept Night on until a restart (1.51.0). On the web the
+  // `dark` class is only for a name.
+  const scheme = Platform.OS !== 'web' && choice === 'system' ? 'system' : dark ? 'dark' : 'light';
   useEffect(() => {
-    nwColorScheme.set(dark ? 'dark' : 'light');
-  }, [dark]);
+    nwColorScheme.set(scheme);
+  }, [scheme]);
   return dark;
 }
 

@@ -6,13 +6,14 @@ import { randomBytes } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 
 import { type Accounts, maySeeAdult, MEDIA_TOKEN_HOURS, MIN_PASSWORD, publicUser, type Session, type User } from '../auth.ts';
+import { bookShelf } from '../bookroutes.ts';
 import type { Books } from '../books.ts';
 import type { Chaptarr } from '../chaptarr.ts';
 import type { Db } from '../db.ts';
 import { bool, type Ctx, HttpError, readJson, type Router, str } from '../http.ts';
 import { isLanguage, languages, msg } from '../i18n.ts';
 import type { Library } from '../library.ts';
-import { readingStats as readerTotals } from '../reading.ts';
+import { readingStats as readerTotals, shelfIds } from '../reading.ts';
 import type { Scraper } from '../scraper.ts';
 import { seriesAccess } from './shared.ts';
 
@@ -169,6 +170,8 @@ export function accountRoutes(router: Router, deps: AccountDeps): { setupCode: (
     scraper: scraper.configured,
     /** How many books and audiobooks this account can see (0 and 0: the apps hide Books). */
     books: bookCounts(u),
+    /** Series and books in their library (1.50.0): with something in it, the Calendar starts with that. */
+    on_shelf: shelfIds(db, u.id).size + bookShelf(db, u.id).size,
     /** Chaptarr is connected: upcoming books on the Calendar. */
     chaptarr: chaptarr.configured,
     recovery_codes_left: u.two_factor ? accounts.recoveryCodesLeft(u) : null,

@@ -1,9 +1,9 @@
 /** Settings › Language (1.24.0): the device's language, or one of the app's, for this account. */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 
-import { LANGUAGES, t } from '@/shared/i18n/i18n';
-import { AUTO, deviceLanguage, rememberPage, useLanguage } from '@/shared/i18n/language';
+import { ensureLanguage, LANGUAGES, t } from '@/shared/i18n/i18n';
+import { AUTO, deviceLanguage, useLanguage } from '@/shared/i18n/language';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
@@ -18,17 +18,26 @@ export function LanguageSettings() {
   const { choice, choose } = useLanguage();
   const { client } = useSession();
   const { me, setMe } = useMe();
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // the list is open: whatever is picked is there already (1.48.0)
+  useEffect(() => {
+    for (const l of LANGUAGES) void ensureLanguage(l.code).catch(() => {});
+  }, []);
 
   async function pick(next: string) {
     if (next === choice || busy) return;
-    setBusy(next);
+    setBusy(true);
     // the account keeps it (other devices take it too); a server before 1.24.0 just ignores it
-    // (the account's copy here changes too, or useAccountLanguage would switch straight back to it)
+    // (the account's copy here changes first, or useAccountLanguage would switch straight back to it)
     const language = next === AUTO ? null : next;
-    if (client && me) setMe(await client.updateMe({ language }).catch(() => ({ ...me, language })));
-    rememberPage('/settings/language');
+    if (me) setMe({ ...me, language });
     choose(next);
+    if (client && me) {
+      const saved = await client.updateMe({ language }).catch(() => null);
+      if (saved) setMe(saved);
+    }
+    setBusy(false);
   }
 
   const rows = [

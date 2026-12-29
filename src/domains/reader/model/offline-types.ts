@@ -15,11 +15,17 @@ export type OfflineEntry = {
   version: string;
   /** 'pinned' = explicit user offline save; 'ring' = automatic Commute Ring Buffer (auto-evicted after reading). */
   source?: 'pinned' | 'ring';
+  /** Saved by itself ("All unread", 1.49.0): counts towards the limit for automatic saving, and stays like a pinned one. */
+  auto?: boolean;
   /** Compression tier stored on disk. */
   quality?: OfflineQualityLevel;
 };
 
 export type OfflineIndex = Record<string, OfflineEntry>;
+
+/** What chapters saved by themselves take (1.49.0). */
+export const autoSavedBytes = (index: OfflineIndex): number =>
+  Object.values(index).reduce((n, e) => (e.auto || e.source === 'ring' ? n + e.bytes : n), 0);
 
 /** Downloaded chapters grouped by series, series A to Z, chapters in reading order. */
 export function groupBySeries(index: OfflineIndex): { seriesId: number; seriesTitle: string; chapters: OfflineEntry[]; bytes: number }[] {
@@ -112,13 +118,25 @@ export function staleEntries(index: OfflineIndex, folders: ChapterFolder[]): num
 }
 
 /** A chapter waiting to be downloaded. */
-export type QueueItem = { chapterId: number; label: string; seriesTitle: string };
+export type QueueItem = {
+  chapterId: number;
+  label: string;
+  seriesTitle: string;
+  /** Put here by automatic saving ("All unread"), not by the reader (1.49.0). */
+  auto?: boolean;
+};
+
+/** Whether a chapter queued by automatic saving may still be saved: the choice, the limit (MB, 0 = none) and Wi-Fi. */
+export function mayAutoSave(prefs: { autoSave: string; autoSaveMb: number; wifiOnlySync: boolean }, index: OfflineIndex, cellular: boolean): boolean {
+  if (prefs.autoSave !== 'all' || (prefs.wifiOnlySync && cellular)) return false;
+  return prefs.autoSaveMb === 0 || autoSavedBytes(index) < prefs.autoSaveMb * 1024 ** 2;
+}
 
 /** The download queue as it is kept on the device, so it goes on after the app was closed. */
 export type SavedQueue = { server: string; items: QueueItem[] };
 
 export function queueToSave(queue: QueueItem[], server: string | null | undefined): SavedQueue | null {
-  return queue.length && server ? { server, items: queue.map(({ chapterId, label, seriesTitle }) => ({ chapterId, label, seriesTitle })) } : null;
+  return queue.length && server ? { server, items: queue.map(({ chapterId, label, seriesTitle, auto }) => ({ chapterId, label, seriesTitle, ...(auto ? { auto } : null) })) } : null;
 }
 
 /** What to download again at start: the kept queue, when it is for this server, without chapters already saved. */

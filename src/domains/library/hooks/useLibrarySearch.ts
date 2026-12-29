@@ -76,7 +76,7 @@ export function useLibrarySearch({
   }, [stamp]);
 
   // The server also finds series by other titles, people and tags: asked a moment after typing stops.
-  const [server, setServer] = useState<{ q: string; result: SearchResult } | null>(null);
+  const [server, setServer] = useState<{ q: string; result: SearchResult | null } | null>(null);
   useEffect(() => {
     if (!client || query.length < 2) return;
     const ctl = new AbortController();
@@ -84,7 +84,10 @@ export function useLibrarySearch({
       client
         .search(query, ctl.signal)
         .then((result) => setServer({ q: query, result }))
-        .catch(() => {}); // offline, or an older server without a search: titles still work
+        .catch(() => {
+          // offline, or an older server without a search: titles still work
+          if (!ctl.signal.aborted) setServer({ q: query, result: null });
+        });
     }, 250);
     return () => {
       clearTimeout(timer);
@@ -94,7 +97,10 @@ export function useLibrarySearch({
   const extra = server && server.q === query ? server.result : null;
   const found = useMemo(() => (extra ? new Set(extra.series.map((s) => s.id)) : undefined), [extra]);
 
-  return { text, setText, searchOut, setSearchOut, query, field, stamp, extra, found };
+  /** The server has had its say about this search (or can't): only then is it known that it finds nothing. */
+  const answered = query.length < 2 || server?.q === query;
+
+  return { text, setText, searchOut, setSearchOut, query, field, stamp, extra, found, answered };
 }
 
 /**

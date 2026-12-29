@@ -3,8 +3,9 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 
 import type { PictureQuality } from '@/shared/lib/connection';
 import { DEFAULT_VIEW, type LibraryView, savedView } from '@/domains/library/model/library';
-import { load, save } from '@/shared/lib/store';
+import { loadRaw, save } from '@/shared/lib/store';
 import { type Direction, type ReaderStarts, readerSetup, type ReadingMode, savedStarts, DEFAULT_STARTS } from '../model/readerStart';
+import { type AutoSavePrefs, DEFAULT_AUTO_SAVE, savedAutoSave } from '../model/autoSave';
 import { type ThemeChoice, ThemeChoiceContext } from '@/shared/lib/themeChoice';
 
 export type { ThemeChoice };
@@ -16,12 +17,10 @@ export type BookTheme = 'paper' | 'sepia' | 'night';
 export type BookFlow = 'pages' | 'scroll';
 /** What the Library shows: manhua, ebooks or audiobooks (1.6.0). */
 export type LibraryKindPick = 'comics' | 'ebook' | 'audiobook';
-/** Compression level used for offline & Commute Ring Buffer downloads (docs/resilient-reading-paper.md §6.1). */
+/** Compression level used for saved chapters (docs/resilient-reading-paper.md §6.1). */
 export type OfflineQuality = 'compact' | 'balanced' | 'original';
-/** Maximum local storage budget (MB) reserved for the sliding-window Commute Ring Buffer (0 = off). */
-export type CommuteBufferMb = 0 | 50 | 100 | 200;
 
-export type Prefs = {
+export type Prefs = AutoSavePrefs & {
   /** How the reader starts, by the series' kind: manga paged right to left, manhwa and manhua vertical (1.36.0). */
   starts: ReaderStarts;
   /** Vertical mode: space between pages, in points. */
@@ -42,10 +41,10 @@ export type Prefs = {
   keep: Record<string, boolean>;
   /** "Tidy up after reading": a saved chapter leaves this device a week after it was finished. */
   tidyUp: boolean;
-  /** Smart downloads: every unread chapter of this many series from My library, the ones read last, is saved (0 = off; apps only). */
-  smartSeries: number;
   /** The Library's sort and filters. */
   libraryView: LibraryView;
+  /** The Calendar: my library or the whole server; null: mine once there is something in it (1.50.0). */
+  calendarScope: 'mine' | 'server' | null;
   /** Books: text size in percent, the page's colours, and the line spacing (1.6.0). */
   bookFont: number;
   bookTheme: BookTheme;
@@ -59,10 +58,6 @@ export type Prefs = {
   pictureQuality: PictureQuality;
   /** Offline saved-chapter quality: compact (720px lite), balanced (device-sized WebP/AVIF), or original scans. */
   offlineQuality: OfflineQuality;
-  /** Sliding-window Commute Ring Buffer storage ceiling in MB (0 disables background pre-staging). */
-  commuteBufferMb: CommuteBufferMb;
-  /** Restrict opportunistic background pre-staging & keep-on-device sync to unmetered Wi-Fi. */
-  wifiOnlySync: boolean;
   /** Optional OLED night dimming for bright comic pages to cut display power draw & glare. */
   darkPaper: boolean;
 };
@@ -79,8 +74,8 @@ export const DEFAULT_PREFS: Prefs = {
   railFolded: false,
   keep: {},
   tidyUp: false,
-  smartSeries: 0,
   libraryView: DEFAULT_VIEW,
+  calendarScope: null,
   bookFont: 100,
   bookTheme: 'paper',
   bookFlow: 'pages',
@@ -89,8 +84,7 @@ export const DEFAULT_PREFS: Prefs = {
   playerText: false,
   pictureQuality: 'auto',
   offlineQuality: 'balanced',
-  commuteBufferMb: 100,
-  wifiOnlySync: true,
+  ...DEFAULT_AUTO_SAVE,
   darkPaper: false,
 };
 
@@ -113,9 +107,11 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    // `mode` and `direction`: what an app before 1.36.0 saved, one for every series
-    load<Prefs & { mode?: unknown; direction?: unknown }>(KEY, DEFAULT_PREFS).then(({ mode, direction, ...p }) => {
-      setPrefs({ ...DEFAULT_PREFS, ...p, starts: savedStarts(p.starts, { mode, direction }), libraryView: savedView(p.libraryView) });
+    // `mode` and `direction`: what an app before 1.36.0 saved, one for every series; `commuteBufferMb` and
+    // `smartSeries`: before 1.49.0 (not `load`, whose defaults would hide that the new choice is missing)
+    type Old = { mode?: unknown; direction?: unknown; commuteBufferMb?: unknown; smartSeries?: unknown };
+    loadRaw<Partial<Prefs> & Old>(KEY, {}).then(({ mode, direction, commuteBufferMb, smartSeries, ...p }) => {
+      setPrefs({ ...DEFAULT_PREFS, ...p, ...savedAutoSave({ ...p, commuteBufferMb, smartSeries }), starts: savedStarts(p.starts, { mode, direction }), libraryView: savedView(p.libraryView) });
       setLoaded(true);
     });
   }, []);

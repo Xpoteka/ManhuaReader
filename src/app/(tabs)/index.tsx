@@ -1,8 +1,8 @@
 /**
  * Home (1.8.0): the greeting, then one row to go on with: the Bookmark for what was open last and the other
  * series and books in progress two to a column beside it. Below, Just released (series, ebooks and audiobooks
- * mixed, by the day they came out), New on the server (the same mix, by when it arrived), Discover for manhua,
- * books and audiobooks, then Short reads and Read again. Each row has "See more", which opens the row in full
+ * mixed, of the last three months), New on the server (the same mix, by when the title was added), Discover for
+ * manhua, books and audiobooks, then Short reads and Read again; a title is in one of them only (1.50.0). Each row has "See more", which opens the row in full
  * on a page of its own (1.17.0; some opened the Library before). Three moods: reading, all read, and the
  * first day with nothing on the shelf yet.
  */
@@ -26,35 +26,36 @@ import { Text } from '@/shared/ui/atoms/text';
 import type { BookCard } from '@/domains/books/model/types';
 import type { DiscoverEvent } from '@/domains/home/model/types';
 import type { SeriesCard } from '@/domains/series/model/types';
-import { dayLabel } from '@/shared/lib/dates';
+import { useWarmNext } from '@/domains/reader/hooks/useWarmChapter';
 import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import {
   arrivedLine,
   continueItems,
-  discover,
-  discoverBooks,
+  discoveryRows,
   forYouNote,
-  fromPicks,
   greeting,
   homeLine,
-  justReleased,
-  newOnServer,
   readAgain,
   releasedLine,
-  shortReads,
 } from '@/domains/home/model/home';
 import { WIDE_SCREEN } from '@/shared/lib/screen';
-import { cardKey, mixCards, type LibraryCard } from '@/domains/library/model/library';
+import { cardKey, type LibraryCard } from '@/domains/library/model/library';
 import { libraryHref, moreHref } from '@/domains/library/model/links';
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
+import { homeKey, loadHome } from '@/domains/home/services/loadHome';
+import { libraryKey, loadLibrary } from '@/domains/library/services/loadLibrary';
+import { useShown } from '@/shared/lib/useShown';
 import { useApi } from '@/shared/api/useApi';
-import { cached, load as loadOnce } from '@/shared/api/cache';
+import { cached, isFresh, load as loadOnce, restore } from '@/shared/api/cache';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
-const NO_BOOKS: BookCard[] = [];
-const isToday = (iso: string | null) => !!iso && dayLabel(iso) === t('Today');
+const DAY_MS = 86_400_000;
+/** The Library's list is asked for this long after Home shows (ms), and not when it is this fresh. */
+const AFTER_HOME_MS = 1_500;
+const LIBRARY_AHEAD_MS = 60_000;
 
 function HomeSkeleton({ wide }: { wide: boolean }) {
   const insets = useSafeAreaInsets();
@@ -91,6 +92,7 @@ function HomeSkeleton({ wide }: { wide: boolean }) {
 }
 
 export default function Home() {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const wide = width >= WIDE_SCREEN;
@@ -98,61 +100,44 @@ export default function Home() {
   const { account, client } = useSession();
   const downloads = useDownloadsIndex();
   const [search, setSearch] = useState('');
-  const [banner, setBanner] = useState<{ series: number; url: string | null } | null>(null);
+  const [banner, setBanner] = useState<{ series: number; path: string | null } | null>(null);
   const [mainW, setMainW] = useState(0);
   const { me, adultKey } = useMe();
   const hasBooks = !!(me?.books && me.books.ebooks + me.books.audiobooks > 0);
-  // Share the full library and books keys with Library & More so switching tabs never fetches or stores them twice.
-  const library = useApi(`library-${adultKey}`, (api) => api.library('server'));
-  const booksApi = useApi(`books-${adultKey}-${hasBooks}`, (api) =>
-    hasBooks ? api.books(undefined, 'server').catch(() => NO_BOOKS) : Promise.resolve(NO_BOOKS),
-  );
-  const feed = useApi(`home-feed-${adultKey}-${hasBooks}`, async (api) => {
-    const [cont, mine, bookCont] = await Promise.all([
-      api.continueReading(12),
-      loadOnce(api, 'updates-mine-100', () => api.updates(100, 'mine')),
-      // books (1.6.0) never stop Home from opening
-      hasBooks ? api.continueBooks(undefined, 20).catch(() => NO_BOOKS) : Promise.resolve(NO_BOOKS),
-    ]);
-    return { cont, mine, bookCont };
-  });
-  const data = useMemo(
-    () => (library.data && feed.data ? { all: library.data, books: booksApi.data ?? NO_BOOKS, ...feed.data } : null),
-    [library.data, booksApi.data, feed.data],
-  );
-  const error = library.error ?? feed.error;
-  const loading = (library.loading || feed.loading) && !data;
-  const refreshing = library.refreshing || feed.refreshing || booksApi.refreshing;
-  const reload = (pull = false) => Promise.all([library.reload(pull), feed.reload(pull), hasBooks ? booksApi.reload(pull) : Promise.resolve()]);
+  // one small answer with what the rows can show (1.46.0); an older server's lists are put together there
+  const home = useApi(homeKey(adultKey), (api) => loadHome(api, adultKey));
+  const { data, error, refreshing, reload } = home;
+  const loading = home.loading && !data;
+  const picks = data?.picks ?? null;
 
-  // For you (1.23.0): Discover picked for this reader by the server, from what they read and did. An older
-  // server (or none) leaves it null and Home picks as before. Asked apart, so it never holds Home up.
-  const forYou = useApi(`for-you-${adultKey}`, (api) => api.forYou(20).catch(() => null));
-  const picks = forYou.data ?? null;
-  // until the first answer, the Discover rows wait (rather than show other picks for a moment)
-  const picksPending = forYou.loading;
+  // The whole list is for the Library: fetched behind Home, so that opens at once too
+  const shown = !!data;
+  useEffect(() => {
+    if (!client || !shown) return;
+    const timer = setTimeout(() => {
+      const key = libraryKey(adultKey);
+      void (async () => {
+        await restore(client, key);
+        if (!isFresh(client, key, LIBRARY_AHEAD_MS)) await loadOnce(client, key, () => loadLibrary(client, key));
+      })().catch(() => {});
+    }, AFTER_HOME_MS);
+    return () => clearTimeout(timer);
+  }, [client, shown, adultKey]);
 
   const derived = useMemo(() => {
+    void language; // its texts follow it
     if (!data) return null;
-    const shelf = data.all.filter((s) => s.in_library);
-    const open = continueItems(data.cont, data.bookCont);
-    const cards = mixCards(data.all, data.books);
-    const none = picksPending ? [] : null;
+    const shelf = data.series.filter((s) => s.in_library);
+    const open = continueItems(data.cont, data.book_cont);
     return {
       shelf,
       open,
-      released: justReleased(cards),
-      arrived: newOnServer(cards),
-      waiting: shelf.reduce((n, s) => n + s.unread, 0),
-      newToday: data.mine.filter((u) => isToday(u.downloaded_at)).length,
-      discover: none ?? (picks ? fromPicks(picks.series, data.all) : discover(data.all, shelf).map((item) => ({ item, reason: '' }))),
-      ebooks: none ?? (picks ? fromPicks(picks.ebooks, data.books) : discoverBooks(data.books, 'ebook').map((item) => ({ item, reason: '' }))),
-      audiobooks: none ?? (picks ? fromPicks(picks.audiobooks, data.books) : discoverBooks(data.books, 'audiobook').map((item) => ({ item, reason: '' }))),
-      short: shortReads(data.all.filter((s) => !s.in_library)),
+      ...discoveryRows(data.series, data.books, picks),
       again: readAgain(shelf),
-      booksKept: data.books.some((b) => b.in_library),
     };
-  }, [data, picks, picksPending]);
+  }, [data, picks, language]);
+
+  useShown('home', !!derived);
 
   // What was on screen, for the picks to learn from without asking anything: the first covers of each
   // Discover row (what a phone shows without scrolling, and a little more), once for each answer
@@ -168,24 +153,28 @@ export default function Home() {
 
   // The Bookmark shows the series' artwork: its banner when it has one.
   const first = derived?.open[0];
+  useWarmNext(first?.kind === 'series' ? first.s.next?.id : null);
   const heroSeries = first?.kind === 'series' ? first.s.id : null;
-  const knownBanner = heroSeries !== null ? cached<string | null>(client, `banner-${heroSeries}`)?.data : undefined;
+  const sentBanner = heroSeries !== null && data?.banner?.series_id === heroSeries ? data.banner.path : undefined;
+  const knownBanner = sentBanner !== undefined ? sentBanner : heroSeries !== null ? cached<string | null>(client, `banner-${heroSeries}`)?.data : undefined;
+  const bannerPath = sentBanner === undefined && heroSeries !== null && banner?.series === heroSeries ? banner.path : (knownBanner ?? null);
   useEffect(() => {
-    if (!client || heroSeries === null) return;
-    // asked once per series: Home runs this again each time it comes back into view
+    if (!client || heroSeries === null || sentBanner !== undefined) return;
+    // asked once a day for a series: Home runs this again each time it comes back into view
     const key = `banner-${heroSeries}`;
-    if (cached(client, key)) return;
     let live = true;
-    loadOnce(client, key, async () => {
-      const d = await client.series(heroSeries);
-      return d.banner ? client.imageUrl(d.banner) : null;
-    })
-      .then((url) => live && setBanner({ series: heroSeries, url }))
-      .catch(() => {});
+    const show = (path: string | null) => live && setBanner({ series: heroSeries, path });
+    void (async () => {
+      await restore(client, key);
+      const known = cached<string | null>(client, key);
+      if (known) show(known.data);
+      if (known && Date.now() - known.at < DAY_MS) return;
+      show(await loadOnce(client, key, async () => (await client.series(heroSeries)).banner ?? null));
+    })().catch(() => {});
     return () => {
       live = false;
     };
-  }, [client, heroSeries]);
+  }, [client, heroSeries, sentBanner]);
 
   if (loading) return <HomeSkeleton wide={wide} />;
   if (error && !data) {
@@ -205,7 +194,7 @@ export default function Home() {
   }
   if (!data || !derived) return null;
 
-  const firstDay = derived.shelf.length === 0 && derived.open.length === 0 && !derived.booksKept;
+  const firstDay = data.on_shelf === 0 && derived.open.length === 0 && !data.books_kept;
   const allRead = !firstDay && derived.open.length === 0;
   const pad = wide ? 32 : 16;
   const tileW = wide ? 120 : 112;
@@ -220,8 +209,8 @@ export default function Home() {
         </Text>
         <Text variant="muted" testID="home-line">
           {firstDay
-            ? tn('{n} series on {server}', data.all.length, { server: host(account?.server) || t('your server') })
-            : homeLine(derived.newToday, derived.waiting)}
+            ? tn('{n} series on {server}', data.total, { server: host(account?.server) || t('your server') })
+            : homeLine(data.new_today, data.waiting)}
         </Text>
       </View>
       {wide ? (
@@ -248,7 +237,7 @@ export default function Home() {
     key,
     width: tileW,
     // the unread Stamp only for series on the shelf
-    node: <SeriesTile s={s} width={tileW} subtitle={subtitle} stamp={!!s.in_library} />,
+    node: <SeriesTile s={s} mark={hasBooks} width={tileW} subtitle={subtitle} stamp={!!s.in_library} />,
   });
   const bookTile = (b: BookCard, subtitle?: string): Tile => {
     // a square audiobook cover is a little wider than a 2:3 one, not as tall: rows stay light
@@ -263,7 +252,7 @@ export default function Home() {
   let top: ReactNode = null;
   if (firstDay) {
     // the series that arrived last
-    const start = derived.arrived.find((c) => !c.book) ?? data.all[0];
+    const start = derived.arrived.find((c) => !c.book) ?? data.series[0];
     top = start ? (
       <View className="gap-2">
         <SectionTitle title={t('Start here')} />
@@ -286,7 +275,7 @@ export default function Home() {
     top = (
       <ContinueRow
         items={derived.open}
-        art={heroSeries !== null && banner?.series === heroSeries ? banner.url : (knownBanner ?? null)}
+        art={bannerPath && client ? client.imageUrl(bannerPath) : null}
         wide={wide}
         pad={pad}
         width={mainW || width}
@@ -308,7 +297,7 @@ export default function Home() {
     <CoverRow
       {...row}
       title={t('New on the server')}
-      note={t('What arrived on your server last')}
+      note={t('Titles added last')}
       tiles={derived.arrived.map((c) => cardTile(c, arrivedLine(c)))}
       onMore={() => router.navigate(moreHref('new-on-server'))}
       testID="new-on-server"
@@ -368,10 +357,7 @@ export default function Home() {
     <PullToRefresh
       peek
       refreshing={refreshing}
-      onRefresh={() => {
-        void forYou.reload(true);
-        return reload(true);
-      }}>
+      onRefresh={() => reload(true)}>
       <ScrollView
         testID="home"
         className="flex-1 bg-background"

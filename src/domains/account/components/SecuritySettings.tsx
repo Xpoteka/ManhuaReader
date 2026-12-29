@@ -21,6 +21,7 @@ import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 import { locale, N_, t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 type Note = { text: string; error: boolean } | null;
 
@@ -78,6 +79,7 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
 
 /** Two-step sign-in: a code from an authenticator app after the password. */
 export function TwoFactorSettings() {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const { me, setMe } = useMe();
   const [password, setPassword] = useState('');
@@ -362,10 +364,13 @@ const EVENTS: Record<string, string> = {
   library_added: N_('Added a library folder'),
   library_removed: N_('Removed a library folder'),
   series_adult: N_('Changed 18+'),
+  series_merged: N_('Merged two series'),
+  series_unmerged: N_('Took a merged series apart'),
 };
 
 /** Public address, admin pages from the internet, and the security log. */
 export function AdminSecuritySettings() {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const { me } = useMe();
   const [settings, setSettings] = useState<ServerSettings | null>(null);
@@ -495,6 +500,7 @@ export function AdminSecuritySettings() {
 
 /** Series shown to accounts without 18+ that might be 18+: mark them, or say they aren't. */
 export function AdultCheckSettings() {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const [check, setCheck] = useState<AdultCheck | null>(null);
   const [note, setNote] = useState<Note>(null);

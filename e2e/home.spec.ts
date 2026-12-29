@@ -1,6 +1,24 @@
 /** Home: the rows, Continue, Discover, See more and an empty shelf. */
 import { expect, test } from './support/fixtures';
+import type { Page } from '@playwright/test';
 import { api } from './support/api';
+
+/**
+ * Home as on a server with more than a handful of series: twenty others came in today, and what the test
+ * server has is older. (A title is in one row only, so on three series the rows above leave Discover nothing.)
+ */
+async function moreOnTheServer(page: Page) {
+  await page.route(/\/api\/home(\?|$)/, async (route) => {
+    // (a page that goes away meanwhile takes its answer with it)
+    const res = await route.fetch().catch(() => null);
+    const home = await res?.json().catch(() => null);
+    if (!res || !home?.series) return route.abort().catch(() => {});
+    const old = (c: object) => ({ ...c, released_at: null, added_at: '2026-01-01T00:00:00Z' });
+    const now = new Date().toISOString();
+    const others = Array.from({ length: 20 }, (_x, i) => ({ ...home.series[0], id: 900 + i, title: `Other ${i}`, in_library: true, unread: 1, released_at: i ? null : now, added_at: now, poster: null }));
+    await route.fulfill({ response: res, json: { ...home, series: [...home.series.map(old), ...others], books: home.books.map(old) } }).catch(() => {});
+  });
+}
 
 test('Home: rows lead to the right place, and the artwork opens all chapters', async ({ page, app }, info) => {
   const all = await api('/api/library');
@@ -19,14 +37,15 @@ test('Home: rows lead to the right place, and the artwork opens all chapters', a
   await expect(covers('just-released').first()).toContainText('Long Strip');
   await expect(covers('just-released').first()).toContainText('Chapter 2, today');
   await expect(page.getByTestId('just-released')).toContainText('Paged Saga');
-  await expect(page.getByTestId('just-released')).toContainText('EPUB, '); // a book, by the day it was published
-  // right under it, New on the server: what arrived last first, whenever it came out
-  await expect(covers('new-on-server').first()).toContainText('Tower of Tests');
-  await expect(covers('new-on-server').first()).toContainText('Chapter 3, today');
+  // right under it, New on the server: the titles added last, without what the row above shows (1.50.0)
+  await expect(page.getByTestId('new-on-server')).toContainText('Tower of Tests');
+  await expect(page.getByTestId('new-on-server')).toContainText('3 chapters, today');
+  await expect(page.getByTestId('new-on-server')).not.toContainText('Long Strip');
   await expect(page.getByTestId('new-on-server')).toContainText('EPUB, today');
   const top = async (row: string) => (await page.getByTestId(row).boundingBox())!.y;
   expect(await top('just-released')).toBeLessThan(await top('new-on-server'));
-  expect(await top('new-on-server')).toBeLessThan(await top('discover'));
+  // both have a title in one of them only, and Discover has nothing left to add on a server this small
+  await expect(page.getByTestId('discover')).toHaveCount(0);
   await expect(page.getByTestId('new-on-shelf')).toHaveCount(0);
 
   // Home's search looks through everything, even after Library was left on My library
@@ -77,6 +96,7 @@ test('Home: one Continue row, the last open first, then series and books two to 
   await api(`/api/books/${epub.id}/progress`, { method: 'PUT', body: { fraction: 0.3 } });
   await api(`/api/books/${audio.id}/progress`, { method: 'PUT', body: { fraction: 0.2 } });
   await api(`/api/progress/${await second(tower.id)}`, { method: 'PUT', body: { page: 1, completed: false } }); // read last
+  await moreOnTheServer(page);
   await app.signIn();
 
   // the Bookmark is the series read last; the rest follow in columns of two, books among them
@@ -106,6 +126,7 @@ test('Discover is picked for the reader, says why, and learns from what was on s
   const picks = await api('/api/for-you?limit=20');
   expect(picks.series.length).toBeGreaterThan(0);
   const first = picks.series[0];
+  await moreOnTheServer(page);
   await app.signIn();
   const row = page.getByTestId('discover');
   await expect(row).toBeVisible();
@@ -123,6 +144,7 @@ test('Discover is picked for the reader, says why, and learns from what was on s
 test('See more opens the whole list, where a series can be added', async ({ page, app }) => {
   const paged = (await api('/api/library')).find((x: { title: string }) => x.title === 'Paged Saga');
   await api(`/api/shelf/${paged.id}`, { method: 'DELETE' });
+  await moreOnTheServer(page);
   await app.signIn();
   await page.getByTestId('discover-more').click();
   await expect(page.getByTestId('more-discover')).toBeVisible();
@@ -138,8 +160,9 @@ test('See more on every row opens a page of its own, in the order of the row, an
   const all = await api('/api/library');
   const strip = all.find((x: { title: string }) => x.title === 'Long Strip');
   const tower = all.find((x: { title: string }) => x.title === 'Tower of Tests');
-  const books: { id: number; kind: string; title: string; in_library: boolean }[] = await api('/api/books');
+  const books: { id: number; kind: string; title: string; in_library: boolean; series_index: number | null }[] = await api('/api/books');
   for (const b of books) await api(`/api/books/${b.id}/progress`, { method: 'DELETE' });
+  await moreOnTheServer(page);
   await app.signIn();
   const open = async (row: string, title: string) => {
     await page.getByTestId(`${row}-more`).click();
@@ -157,14 +180,13 @@ test('See more on every row opens a page of its own, in the order of the row, an
   let covers = await open('just-released', 'Just released');
   await expect(covers.first()).toHaveAttribute('data-testid', `series-${strip.id}`);
   await expect(covers.first()).toContainText('Chapter 2, today');
-  await expect(page.getByTestId('more-just-released')).toContainText('Tower of Tests');
-  await expect(page.getByTestId('more-just-released').locator('[data-testid^="book-"]').first()).toBeVisible();
+  await expect(page.getByTestId('more-just-released')).toContainText('Paged Saga');
+  await expect(page.getByTestId('more-just-released')).not.toContainText('Tower of Tests'); // came out over a year ago
   await back();
 
-  // New on the server: by arrival
+  // New on the server: by the day a title was added
   covers = await open('new-on-server', 'New on the server');
-  await expect(covers.first()).toHaveAttribute('data-testid', `series-${tower.id}`);
-  await expect(covers.first()).toContainText('Chapter 3, today');
+  await expect(page.getByTestId('more-new-on-server').getByTestId(`series-${tower.id}`)).toContainText('3 chapters, today');
   await expect(page.getByTestId('more-new-on-server')).toContainText('Audiobook, today');
   await back();
 
@@ -174,7 +196,8 @@ test('See more on every row opens a page of its own, in the order of the row, an
   await expect(covers).toHaveCount(audio.length);
   await back();
   covers = await open('discover-books', 'Discover books');
-  const ebooks = books.filter((b) => b.kind === 'ebook' && !b.in_library);
+  // (of a book series only the first volume not read: here only volumes 3 and 8 are on the server, 1.50.0)
+  const ebooks = books.filter((b) => b.kind === 'ebook' && !b.in_library && !((b.series_index ?? 0) > 1));
   await expect(covers).toHaveCount(ebooks.length);
   const id = Number((await covers.first().getAttribute('data-testid'))!.replace('book-', ''));
   await page.getByTestId(`toggle-book-${id}`).click();

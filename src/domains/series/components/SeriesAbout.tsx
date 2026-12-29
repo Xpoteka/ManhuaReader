@@ -9,6 +9,8 @@ import { Platform, Pressable, View } from 'react-native';
 
 import { usePersonLink } from '@/domains/people/components/People';
 import { Credits, Links, People, Related, Section, Tags } from './SeriesExtras';
+import { Strip } from './SeriesCard';
+import { BookTile } from '@/domains/books/components/BookTile';
 import { SeriesLists } from '@/domains/lists/components/SeriesLists';
 import { Button } from '@/shared/ui/molecules/button';
 import { Loader } from '@/shared/ui/atoms/loader';
@@ -74,6 +76,13 @@ function Fact({ label, value, wide, people, children }: { label: string; value?:
       )}
     </View>
   );
+}
+
+/** What the same title also is here (1.50.0). */
+function otherFormats(books: { kind: 'ebook' | 'audiobook' }[]): string {
+  const ebook = books.some((b) => b.kind === 'ebook');
+  if (!ebook) return t('Also as an audiobook');
+  return books.some((b) => b.kind === 'audiobook') ? t('Also as a book and an audiobook') : t('Also as a book');
 }
 
 export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide: boolean; pending: boolean; keep: Keep }) {
@@ -158,6 +167,18 @@ export function SeriesAbout({ s, wide, pending, keep }: { s: SeriesDetail; wide:
           </View>
           <Switch testID="keep-on-device" label={t('Keep on this device')} value={keep.kept} onValueChange={keep.onChange} />
         </View>
+      ) : null}
+
+      {s.books?.length ? (
+        <Section title={otherFormats(s.books)}>
+          <View testID="also-as">
+            <Strip>
+              {s.books.map((b) => (
+                <BookTile key={b.id} b={b} width={104} />
+              ))}
+            </Strip>
+          </View>
+        </Section>
       ) : null}
 
       {wide && cast.length && hasStaff ? (

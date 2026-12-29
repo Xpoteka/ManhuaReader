@@ -1,13 +1,23 @@
 /** The calendar agenda, and signing out. */
+import { api } from './support/api';
 import { expect, test } from './support/fixtures';
 
 test('calendar: one agenda, what arrived above Today and what is coming below it, and signing out', async ({ page, app }) => {
+  const all = (await api('/api/library')) as { id: number; title: string; in_library: boolean }[];
+  await api(`/api/shelf/${all.find((x) => x.title === 'Tower of Tests')!.id}`, { method: 'PUT' });
   await app.signIn();
   await app.nav.go('calendar');
   const agenda = page.getByTestId('calendar');
-  // no switches: everything on one list
-  await expect(page.getByTestId('calendar-coming')).toHaveCount(0);
-  await expect(page.getByTestId('calendar-mine')).toHaveCount(0);
+  // it starts with my library (1.50.0), and says what comes next above the list
+  await expect(page.getByTestId('calendar-mine')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('calendar-next')).toContainText('Next: Tower of Tests, Chapter 4, ');
+  await expect(agenda).toContainText('Chapter 4');
+  await expect(agenda).not.toContainText('Not Here Yet');
+  await page.getByTestId('calendar-next').click();
+  await expect(agenda.getByText('Chapter 4', { exact: true })).toBeInViewport();
+  // the whole server
+  await page.getByTestId('calendar-server').click();
+  await expect(page.getByTestId('calendar-server')).toHaveAttribute('aria-selected', 'true');
   // Today: what this server got today (the seed's chapters came 13 hours apart, so how many of them
   // fall on today depends on the time the test runs: only the newest is sure to)
   const today = page.getByTestId('agenda-day-today');

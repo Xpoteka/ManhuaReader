@@ -7,11 +7,11 @@ import { png } from './fixtures.ts';
 
 type AniMedia = Record<string, any>;
 
-async function listen(handler: (req: IncomingMessage, res: ServerResponse, body: string) => void): Promise<{ url: string; close: () => Promise<void> }> {
+async function listen(handler: (req: IncomingMessage, res: ServerResponse, body: string) => unknown): Promise<{ url: string; close: () => Promise<void> }> {
   const server: Server = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
-    req.on('end', () => handler(req, res, body));
+    req.on('end', () => void handler(req, res, body));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -317,6 +317,10 @@ export type FakeScraper = {
   catalogue: Record<string, AniMedia[]>;
   /** Sites whose search fails. */
   down: Set<string>;
+  /** What /api/calendar answers instead of its usual three entries. */
+  calendar?: { entries: AniMedia[]; watch: AniMedia[] };
+  /** How long /api/calendar takes (ms). */
+  delayMs?: number;
   close: () => Promise<void>;
 };
 
@@ -395,7 +399,8 @@ export async function fakeScraper(): Promise<FakeScraper> {
       last_release_at: null,
     },
   });
-  const s = await listen((req, res, body) => {
+  let me: FakeScraper;
+  const s = await listen(async (req, res, body) => {
     const url = new URL(req.url ?? '/', 'http://x');
     calls.push(`${req.method} ${url.pathname}${url.search}`);
     if (req.headers['x-api-key'] !== SCRAPER_KEY) return json(res, 401, { detail: 'Log in first' });
@@ -431,6 +436,8 @@ export async function fakeScraper(): Promise<FakeScraper> {
       return res.end(DOT_PNG);
     }
     if (p === '/api/calendar') {
+      if (me.delayMs) await new Promise((ok) => setTimeout(ok, me.delayMs));
+      if (me.calendar) return json(res, 200, { start: url.searchParams.get('start'), end: url.searchParams.get('end'), ...me.calendar });
       const e = (series_id: number, title: string) => ({
         series_id,
         title,
@@ -464,5 +471,6 @@ export async function fakeScraper(): Promise<FakeScraper> {
     }
     json(res, 404, { detail: 'Not Found' });
   });
-  return { url: s.url, calls, series, added, indexers, catalogue, down, close: s.close };
+  me = { url: s.url, calls, series, added, indexers, catalogue, down, close: s.close };
+  return me;
 }

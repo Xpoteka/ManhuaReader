@@ -16,6 +16,7 @@ import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 const MIN_PASSWORD = 8;
 
@@ -24,6 +25,7 @@ type AdultChoice = 'server' | 'show' | 'hide';
 const choiceOf = (me: Me): AdultChoice => (me.show_adult_choice === true ? 'show' : me.show_adult_choice === false ? 'hide' : 'server');
 
 export function AccountSettings() {
+  useLanguageStamp(); // its texts follow the language
   const { account, client, signOut, updateToken, handleError } = useSession();
   const { me, setMe, setShowAdult } = useMe();
   const [saving, setSaving] = useState(false);

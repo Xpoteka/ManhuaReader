@@ -30,6 +30,7 @@ import {
 import { useMe } from '@/shared/session/me';
 import { useSession } from '@/shared/session/session';
 import { useColors } from '@/shared/lib/theme';
+import { genreKey } from '@/shared/lib/genres';
 import { cn } from '@/shared/lib/utils';
 import { type Choice, FIRST, FilterValuePage } from './FilterValuePage';
 
@@ -41,6 +42,7 @@ import { Icon } from '@/shared/ui/atoms/icon';
 import { FilterChip } from '@/shared/ui/molecules/segmented';
 import { Text } from '@/shared/ui/atoms/text';
 import { N_, t, translated } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 export const RELEASED: { value: ReleasedWithin; label: string }[] = translated([
   { value: 'any', label: N_('Any time') },
@@ -161,6 +163,7 @@ export function FilterSheet(props: FilterSheetProps) {
 }
 
 function FilterSheetOpen({ visible, filters: current, series, shown, onChange, onClose, top, show, onHidden }: FilterSheetProps & { onHidden: () => void }) {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const { height } = useWindowDimensions();
   const c = useColors();
   // a tap lights its chip at once; the Library behind catches up without holding the finger (a transition)
@@ -229,7 +232,7 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
   const edgeStyle = useAnimatedStyle(() => ({ opacity: x.get() > 0.5 ? 1 : 0 }));
 
   const names = useFilterNames(visible);
-  const choices = useMemo(() => filterChoices(series), [series]);
+  const choices = useMemo(() => (void language, filterChoices(series)), [series, language]);
   const staffChoices = useMemo(() => (names ? creditChoices(names.staff, series) : []), [names, series]);
   const studioChoices = useMemo(() => (names ? creditChoices(names.studios, series) : []), [names, series]);
 
@@ -261,6 +264,9 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
       press: () => change(set(flipCredit(picked, who))),
       search: `${who.name} ${who.native ?? ''}`.toLowerCase(),
     }));
+
+  /** What is picked, written as the list has it: the same genre may have been saved under another spelling. */
+  const asListed = (values: [string, number][], picked: string[]) => picked.map((p) => values.find(([v]) => genreKey(v) === genreKey(p))?.[0] ?? p);
 
   // Each page: what is picked on it (for its row), how many values the library has for it, the page without
   // its picks, and its chips, made only for the page that is open (staff and tags run to thousands).
@@ -320,13 +326,13 @@ function FilterSheetOpen({ visible, filters: current, series, shown, onChange, o
       picked: filters.genres.map((v) => t(v)),
       values: choices.genres.length,
       clear: { ...filters, genres: [] },
-      choices: () => listed(choices.genres, filters.genres, (genres) => ({ ...filters, genres }), 'genre', t),
+      choices: () => listed(choices.genres, asListed(choices.genres, filters.genres), (genres) => ({ ...filters, genres }), 'genre', t),
     },
     tags: {
       picked: tags.map((v) => t(v)),
       values: choices.tags.length,
       clear: { ...filters, tags: [] },
-      choices: () => listed(choices.tags, tags, (next) => ({ ...filters, tags: next }), 'tag', t),
+      choices: () => listed(choices.tags, asListed(choices.tags, tags), (next) => ({ ...filters, tags: next }), 'tag', t),
     },
     staff: {
       picked: staff.map((c) => c.name),

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, View, type ListRenderItem } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ClockStrip } from '@/domains/shell/components/ClockStrip';
 import { BookTile } from '@/domains/books/components/BookTile';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
 import { useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
@@ -31,13 +32,15 @@ import { useSession } from '@/shared/session/session';
 import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
+import { libraryKey, loadLibrary } from '@/domains/library/services/loadLibrary';
 import { useApi } from '@/shared/api/useApi';
 import { N_, t, translatedMap } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** `needs`: which lists the page is made of. `when`: what is new about a cover, under it (the pages in order of time). */
 const KINDS: Record<MoreKind, { title: string; line: string; needs: ('series' | 'books')[]; when?: (c: LibraryCard) => string }> = translatedMap({
-  'just-released': { title: N_('Just released'), line: N_('By the day the newest chapter came out, the latest first'), needs: ['series', 'books'], when: releasedLine },
-  'new-on-server': { title: N_('New on the server'), line: N_('What arrived on your server last, first'), needs: ['series', 'books'], when: arrivedLine },
+  'just-released': { title: N_('Just released'), line: N_('Came out in the last three months, the latest first'), needs: ['series', 'books'], when: releasedLine },
+  'new-on-server': { title: N_('New on the server'), line: N_('By the day a title was added, the latest first'), needs: ['series', 'books'], when: arrivedLine },
   discover: { title: N_('Discover manhua'), line: N_('Picked for you from what you read lately and most, and the time of year'), needs: ['series'] },
   'discover-books': { title: N_('Discover books'), line: N_('Not started yet, picked for you from what you read'), needs: ['books'] },
   'discover-audiobooks': { title: N_('Discover audiobooks'), line: N_('Not started yet, picked for you from what you read and hear'), needs: ['books'] },
@@ -49,6 +52,7 @@ const NO_SERIES: SeriesCard[] = [];
 const NO_BOOKS: BookCard[] = [];
 
 export default function More() {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
   const params = useLocalSearchParams<{ kind: string }>();
@@ -66,7 +70,7 @@ export default function More() {
   const wantBooks = needs.includes('books') && hasBooks;
   // the Library's own lists under the Library's own keys; a list the page isn't made of is not asked for
   // (under a key of its own: never an empty list where the Library looks)
-  const series = useApi(wantSeries ? `library-${adultKey}` : 'more-no-series', (c) => (wantSeries ? c.library('server') : Promise.resolve(NO_SERIES)));
+  const series = useApi(wantSeries ? libraryKey(adultKey) : 'more-no-series', (c) => (wantSeries ? loadLibrary(c, libraryKey(adultKey)) : Promise.resolve(NO_SERIES)));
   const books = useApi(wantBooks ? `books-${adultKey}-${hasBooks}` : 'more-no-books', (c) =>
     wantBooks ? c.books(undefined, 'server') : Promise.resolve(NO_BOOKS),
   );
@@ -88,7 +92,7 @@ export default function More() {
   const why = useCallback((c: LibraryCard) => reasons.get(c.book ? `b${c.book.id}` : `s${c.id}`) || undefined, [reasons]);
   const seriesData = wantSeries ? series.data : NO_SERIES;
   const booksData = wantBooks ? books.data : NO_BOOKS;
-  const list = useMemo(() => (seriesData && booksData ? moreList(kind, seriesData, booksData, picks) : []), [seriesData, booksData, kind, picks]);
+  const list = useMemo(() => (language && seriesData && booksData ? moreList(kind, seriesData, booksData, picks) : []), [seriesData, booksData, kind, picks, language]);
   const subtitle = when ?? (picks ? why : undefined);
   // among series a book's cover is 2:3 like theirs; a page of audiobooks alone keeps them square
   const mixed = needs.length > 1;
@@ -102,9 +106,9 @@ export default function More() {
       item.book ? (
         <BookTile b={item.book} width={grid.tile} even={mixed} subtitle={subtitle?.(item)} onToggleLibrary={onToggleBook} pending={pendingBook === item.id} />
       ) : (
-        <SeriesTile s={item} width={grid.tile} subtitle={subtitle?.(item)} onToggleLibrary={onToggleSeries} pending={shelf.pending === item.id} />
+        <SeriesTile s={item} mark={hasBooks} width={grid.tile} subtitle={subtitle?.(item)} onToggleLibrary={onToggleSeries} pending={shelf.pending === item.id} />
       ),
-    [grid.tile, mixed, subtitle, onToggleBook, onToggleSeries, pendingBook, shelf.pending],
+    [hasBooks, grid.tile, mixed, subtitle, onToggleBook, onToggleSeries, pendingBook, shelf.pending],
   );
 
   async function toggleSeries(s: SeriesCard) {
@@ -181,6 +185,7 @@ export default function More() {
           renderItem={renderItem}
         />
       </PullToRefresh>
+      <ClockStrip />
       {dialog}
       {toast ? (
         <View className="absolute left-4 right-4 items-start" style={{ bottom: insets.bottom + 16 }} pointerEvents="none">

@@ -1,5 +1,10 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// Ports of their own (E2E_PORT, with the stand-ins beside it) and a folder of their own (E2E_ROOT) let two
+// runs go side by side: see scripts/e2e-parallel.mts.
+const port = Number(process.env.E2E_PORT ?? 8788);
+const scraperPort = Number(process.env.MANHUASCRAPER_PORT ?? 8787);
+
 /**
  * End-to-end tests of the web build, served by ManhuaReader's own server, which reads a small seeded
  * library folder (e2e/seed.mts) and upgrades a 0.9 database. A stand-in ManhuaScraper answers the
@@ -11,13 +16,16 @@ import { defineConfig, devices } from '@playwright/test';
  */
 export default defineConfig({
   testDir: 'e2e',
+  outputDir: process.env.E2E_OUTPUT ?? 'test-results',
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   timeout: 60_000,
   use: {
-    baseURL: 'http://localhost:8788',
+    baseURL: `http://localhost:${port}`,
     trace: 'off',
+    // a click on what never comes fails after this, not after the whole test's time
+    actionTimeout: 15_000,
     // a picture of the page when a test fails (test-results/, uploaded by CI)
     screenshot: 'only-on-failure',
     // a Chromium of your own (PW_CHROMIUM=/path/to/chrome) instead of the one `npx playwright install` fetches
@@ -32,13 +40,13 @@ export default defineConfig({
   webServer: [
     {
       command: 'node --disable-warning=ExperimentalWarning e2e/fake-scraper.mts',
-      url: 'http://127.0.0.1:8787/api/health',
+      url: `http://127.0.0.1:${scraperPort}/api/health`,
       reuseExistingServer: false,
       timeout: 60_000,
     },
     {
       command: 'bash e2e/start-reader.sh',
-      url: 'http://127.0.0.1:8788/healthz',
+      url: `http://127.0.0.1:${port}/healthz`,
       reuseExistingServer: false,
       timeout: 60_000,
     },

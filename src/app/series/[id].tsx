@@ -16,6 +16,7 @@ import { placeIn } from '@/domains/series/components/SeriesCard';
 import { SeriesAbout } from '@/domains/series/components/SeriesAbout';
 import { MatchSheet, ScraperLine } from '@/domains/series/components/SeriesAdmin';
 import { Sheet, SheetAction, useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
+import { Skeleton } from '@/shared/ui/atoms/misc';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
 import { IconButton } from '@/shared/ui/molecules/button';
 import { CaptionBox } from '@/shared/ui/molecules/caption-box';
@@ -28,35 +29,47 @@ import type { ChapterItem, SeriesDetail } from '@/domains/series/model/types';
 import { useDownloadsActions, useDownloadsStatus } from '@/domains/reader/hooks/downloads';
 import { loadSeries, useWithPlaces } from '@/domains/reader/hooks/usePlaces';
 import { MY_STATUSES } from '@/domains/library/model/library';
-import { volumeLabel } from '@/domains/series/model/metadata';
+import { chapterHeadings } from '@/domains/series/model/metadata';
 import { useMiniPlayerSpace } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 import { useShelf } from '@/domains/library/hooks/shelf';
-import { useColors } from '@/shared/lib/theme';
+import { stockFor, useColors } from '@/shared/lib/theme';
+import { useShown } from '@/shared/lib/useShown';
 import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
 import { useCountOpen } from '@/domains/series/hooks/opened';
 import { useSeriesActions } from '@/domains/series/hooks/useSeriesActions';
+import { useSavedSeries, useSlow, useWhenBackOnline } from '@/domains/reader/hooks/useSavedSeries';
+import { useWarmNext } from '@/domains/reader/hooks/useWarmChapter';
+import { knownSeries, seriesFromCard } from '@/domains/series/services/known';
+import { JumpSheet } from '@/domains/series/components/JumpSheet';
 import { ChapterRow } from '@/domains/series/components/ChapterRow';
 import { SeriesBadges, SeriesLibraryRow, SeriesTabs, SeriesTitleBlock, type SeriesTab } from '@/domains/series/components/SeriesHeading';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 type Row =
-  | { kind: 'tabs' | 'about' | 'scraper' | 'empty'; key: string }
+  | { kind: 'tabs' | 'about' | 'scraper' | 'offline' | 'empty' | 'waiting'; key: string }
   | { kind: 'volume'; key: string; label: string }
   | { kind: 'chapter'; key: string; ch: ChapterItem };
 
 type Tab = SeriesTab;
 
+/** From this many chapters on, the list has a way to one of them (a few screens on a phone). */
+const LONG_LIST = 25;
+/** How long the chapter jumped to stands out (ms). */
+const FOUND_MS = 2_500;
+
 export default function SeriesScreen() {
+  const language = useLanguageStamp(); // texts made in a useMemo follow it
   const c = useColors();
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
   const { width } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
   const seriesId = Number(id);
-  const { client, account } = useSession();
+  const { client, account, handleError } = useSession();
   useCountOpen('series', seriesId);
   const downloadsStatus = useDownloadsStatus();
   const downloadsActions = useDownloadsActions();
@@ -65,10 +78,23 @@ export default function SeriesScreen() {
   const shelf = useShelf();
   const [toast, say] = useToast();
   const [ask, dialog] = useConfirm();
-  const { data: loaded, error, loading, refreshing, reload, setData } = useApi(`series-${seriesId}`, (cl) => loadSeries(cl, seriesId));
+  const { data: answer, error, loading, refreshing, cutOff, reload, setData } = useApi(`series-${seriesId}`, (cl) => loadSeries(cl, seriesId));
+  // no connection and never opened here before: the page the saved chapters make (1.47.0), also while a
+  // request that will fail is still trying (1.49.0)
+  const slow = useSlow(!answer && !cutOff);
+  const saved = useSavedSeries(seriesId, downloadsStatus.index, !answer && (cutOff || slow));
+  const loaded = answer ?? saved;
+  useWhenBackOnline(() => void reload());
   // a chapter just read shows as read at once, before the server has answered (1.43.2)
   const data = useWithPlaces(loaded);
-  const art = useCoverUri(seriesId, data?.poster, width < 768 ? 'l' : null);
+  // until it is here: the page as the list it was opened from knows it (1.46.0)
+  const card = useMemo(() => (loaded ? null : knownSeries(client, seriesId)), [loaded, client, seriesId]);
+  const known = useMemo(() => (card ? seriesFromCard(card) : null), [card]);
+  const waiting = !data && !!known;
+  useShown('series', !!data || waiting);
+  useShown('series, all of it', !!data);
+  useWarmNext((data ?? known)?.next?.id);
+  const art = useCoverUri(seriesId, (data ?? known)?.poster, width < 768 ? 'l' : null);
   const [newestFirst, setNewestFirst] = useState(true);
   const [tab, setTab] = useState<Tab>('chapters');
   const [scrolled, setScrolled] = useState(false);
@@ -80,21 +106,34 @@ export default function SeriesScreen() {
     actions: SheetAction[];
   } | null>(null);
   const [matching, setMatching] = useState(false);
+  const jumpTries = useRef(0);
+  const [jumping, setJumping] = useState(false);
+  const [found, setFound] = useState<number | null>(null);
+  useEffect(() => {
+    if (found === null) return;
+    const timer = setTimeout(() => setFound(null), FOUND_MS);
+    return () => clearTimeout(timer);
+  }, [found]);
+  const savedCount = Object.values(downloads.index).filter((e) => e.seriesId === seriesId).length;
+  // only the app can save chapters: in the browser there is nothing to tell apart
+  const offline = cutOff && downloads.supported;
+  const sayAway = useCallback(() => say(t('Not saved on this device. It opens when you are connected again.')), [say]);
   const kept = !!prefs.keep[String(seriesId)];
   const { busy, notice, mark, toggleLibrary, setStatus } = useSeriesActions({ data, setData, reload, shelf, say, ask });
 
   const rows = useMemo(() => {
+    void language; // its texts follow it
     const list = data?.chapter_list ?? [];
     const out: Row[] = [];
-    let last: string | null | undefined;
-    for (const ch of newestFirst ? [...list].reverse() : list) {
-      const v = volumeLabel(ch);
-      if (v && v !== last) out.push({ kind: 'volume', key: `v-${ch.id}`, label: v });
-      last = v;
+    const ordered = newestFirst ? [...list].reverse() : list;
+    const headings = chapterHeadings(ordered);
+    for (const ch of ordered) {
+      const heading = headings.get(ch.id);
+      if (heading) out.push({ kind: 'volume', key: `v-${ch.id}`, label: heading });
       out.push({ kind: 'chapter', key: String(ch.id), ch });
     }
     return out;
-  }, [data, newestFirst]);
+  }, [data, newestFirst, language]);
 
   // the first look-up of artwork and details runs in the background on the server: ask again
   const pending = data?.metadata === 'pending';
@@ -106,7 +145,7 @@ export default function SeriesScreen() {
 
   // Keep on this device: unread chapters not on the device yet are saved when the series opens.
   useEffect(() => {
-    if (!kept || !data || !client || !downloads.supported) return;
+    if (!kept || !data || !client || !downloads.supported || cutOff) return;
     const missing = data.chapter_list.filter((ch) => !ch.progress?.completed && downloads.stateOf(ch.id) === 'none');
     if (missing.length)
       downloads.enqueue(
@@ -118,7 +157,7 @@ export default function SeriesScreen() {
         })),
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kept, data, client]);
+  }, [kept, data, client, cutOff]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
@@ -188,6 +227,17 @@ export default function SeriesScreen() {
               downloads.enqueue(client, [{ chapterId: ch.id, label: ch.label, seriesTitle: s.title }]),
           });
       }
+      if (account?.role === 'admin')
+        actions.push({
+          label: ch.aside ? t('Move to the main story') : t('Move to the side stories'),
+          icon: 'rows',
+          testID: 'chapter-side',
+          onPress: () =>
+            void client
+              .setChapterSide(ch.id, !ch.aside)
+              .then(() => reload())
+              .catch((e: unknown) => say(handleError(e))),
+        });
       setMenu({ title: `${s.title}, ${ch.label}`, actions });
     };
   });
@@ -199,10 +249,12 @@ export default function SeriesScreen() {
     if (top && scrollY.current > top) requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: top, animated: false }));
   }, []);
 
-  if (loading) return <Loading label={t('Opening the series')} />;
+  if (loading && !known) return <Loading label={t('Opening the series')} />;
+  if (error && !data && savedCount && cutOff) return <Loading label={t('Opening the series')} />;
   if (error && !data) return <ErrorView title={t('The series did not load')} message={error} onRetry={() => reload()} />;
-  if (!data || !client) return null;
-  const s: SeriesDetail = data;
+  const shown = data ?? known;
+  if (!shown || !client) return null;
+  const s: SeriesDetail = shown;
 
   /** The reader's own status, picked from the menu. */
   function pickStatus() {
@@ -306,6 +358,7 @@ export default function SeriesScreen() {
   }
 
   const next = s.next;
+  const awayId = (id: number) => offline && downloads.stateOf(id) !== 'done';
   const obi = next
     ? {
         label: placeIn(current) ? t('Continue {label}', { label: next.label }) : s.read === 0 ? t('Start reading {label}', { label: next.label }) : t('Read {label}', { label: next.label }),
@@ -314,9 +367,10 @@ export default function SeriesScreen() {
     : null;
   const savedHere = Object.values(downloads.index).filter((e) => e.seriesId === s.id);
   const savedBytes = savedHere.reduce((n, e) => n + e.bytes, 0);
-  const bannerUri = s.banner ? client.imageUrl(s.banner) : art.uri;
+  // the cover stands in only once it is known that there is no banner; till then its colour
+  const bannerUri = s.banner ? client.imageUrl(s.banner) : waiting ? null : art.uri;
 
-  const titleBlock = <SeriesTitleBlock s={s} wide={wide} />;
+  const titleBlock = <SeriesTitleBlock s={s} wide={wide} waiting={waiting} />;
 
   const badges = <SeriesBadges s={s} />;
 
@@ -328,7 +382,7 @@ export default function SeriesScreen() {
   // The cover reaches up into the banner; what stands beside it starts below the banner, so nothing sits on the artwork.
   const header = (
     <View testID="series-header" onLayout={(e) => (headerH.current = e.nativeEvent.layout.height)}>
-      <View style={{ height: bannerH }} className="overflow-hidden bg-muted" testID={s.banner ? 'banner' : undefined}>
+      <View style={{ height: bannerH, backgroundColor: s.color ?? c.stock[stockFor(s.id)] }} className="overflow-hidden" testID={s.banner ? 'banner' : undefined}>
         {bannerUri ? (
           <Image
             source={{
@@ -380,11 +434,13 @@ export default function SeriesScreen() {
           flush
           className="mt-7"
           style={{ paddingHorizontal: pad }}
-          onPress={() => router.push(`/read/${next!.id}`)}
+          quiet={awayId(next!.id)}
+          icon={awayId(next!.id) ? 'download' : undefined}
+          onPress={() => (awayId(next!.id) ? sayAway() : router.push(`/read/${next!.id}`))}
         />
-      ) : s.chapters ? (
+      ) : s.chapters && s.chapter_list.length ? (
         <View className="mt-7" style={{ paddingHorizontal: pad }}>
-          <Obi testID="read-again" quiet label={t('All read. Read again')} onPress={() => router.push(`/read/${s.chapter_list[0].id}`)} />
+          <Obi testID="read-again" quiet label={t('All read. Read again')} onPress={() => (awayId(s.chapter_list[0].id) ? sayAway() : router.push(`/read/${s.chapter_list[0].id}`))} />
         </View>
       ) : null}
     </View>
@@ -399,6 +455,7 @@ export default function SeriesScreen() {
       sortable={s.chapters > 1}
       newestFirst={newestFirst}
       onSort={() => setNewestFirst(!newestFirst)}
+      onJump={s.chapter_list.length >= LONG_LIST ? () => setJumping(true) : undefined}
     />
   );
 
@@ -408,7 +465,24 @@ export default function SeriesScreen() {
           { kind: 'tabs', key: 'tabs' },
           { kind: 'about', key: 'about' },
         ]
-      : [{ kind: 'tabs', key: 'tabs' }, { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
+      : waiting
+        ? [{ kind: 'tabs', key: 'tabs' }, ...Array.from({ length: Math.min(8, s.chapters) }, (_, i): Row => ({ kind: 'waiting', key: `w-${i}` }))]
+        : [{ kind: 'tabs', key: 'tabs' }, offline ? { kind: 'offline', key: 'offline' } : { kind: 'scraper', key: 'scraper' }, ...(rows.length ? rows : [{ kind: 'empty', key: 'empty' } as Row])];
+
+  /** Brings a chapter into view. The rows between are not drawn yet, so the list gets there in a few steps. */
+  const jumpTo = (chapterId: number) => {
+    setJumping(false);
+    const index = items.findIndex((r) => r.kind === 'chapter' && r.ch.id === chapterId);
+    if (index < 0) return;
+    setFound(chapterId);
+    jumpTries.current = 0;
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.35, animated: false });
+  };
+  const onJumpFailed = (at: { index: number; averageItemLength: number }) => {
+    if (jumpTries.current++ > 20) return;
+    listRef.current?.scrollToOffset({ offset: headerH.current + at.averageItemLength * at.index, animated: false });
+    setTimeout(() => listRef.current?.scrollToIndex({ index: at.index, viewPosition: 0.35, animated: false }), 80);
+  };
 
   return (
     <View className="flex-1 bg-background">
@@ -440,6 +514,7 @@ export default function SeriesScreen() {
           windowSize={7}
           removeClippedSubviews={Platform.OS === 'android'}
           onScroll={onScroll}
+          onScrollToIndexFailed={onJumpFailed}
           scrollEventThrottle={32}
           contentContainerStyle={{ paddingBottom: insets.bottom + 96 + miniSpace }}
           renderItem={({ item }) => {
@@ -468,6 +543,20 @@ export default function SeriesScreen() {
                   <ScraperLine seriesId={s.id} />
                 </View>
               );
+            if (item.kind === 'offline')
+              return (
+                <View style={inner} className="pt-4">
+                  <Text variant="muted" testID="series-offline">
+                    {savedCount ? t('No connection. Only the chapters saved on this device can be read now.') : t('No connection, and no chapter of this series is saved on this device.')}
+                  </Text>
+                </View>
+              );
+            if (item.kind === 'waiting')
+              return (
+                <View style={inner} className="py-3">
+                  <Skeleton className="h-9" />
+                </View>
+              );
             if (item.kind === 'empty')
               return (
                 <View style={inner} className="py-10">
@@ -483,7 +572,7 @@ export default function SeriesScreen() {
             }
             if (item.kind !== 'chapter') return null;
             const dl = downloads.supported ? downloads.stateOf(item.ch.id) : 'none';
-            return <ChapterRow ch={item.ch} dl={dl} wide={wide} pad={pad} toneColor={c.tone} onMenu={onChapterMenu} />;
+            return <ChapterRow ch={item.ch} dl={dl} wide={wide} pad={pad} toneColor={c.tone} away={offline && dl !== 'done'} found={found === item.ch.id} onAway={sayAway} onMenu={onChapterMenu} />;
           }}
         />
       </PullToRefresh>
@@ -498,6 +587,7 @@ export default function SeriesScreen() {
         <SavingBand />
       </View>
       <Sheet title={menu?.title} actions={menu?.actions ?? null} onClose={() => setMenu(null)} />
+      {jumping ? <JumpSheet chapters={s.chapter_list} here={s.next} onClose={() => setJumping(false)} onJump={jumpTo} /> : null}
       {matching ? <MatchSheet seriesId={s.id} title={s.title} onClose={() => setMatching(false)} onChanged={() => void reload()} /> : null}
       {dialog}
     </View>

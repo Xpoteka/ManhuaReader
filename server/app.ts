@@ -17,10 +17,12 @@ import { imageType } from './images.ts';
 import { COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, Shrinker } from './shrink.ts';
 import { AudioTranscoder } from './audiotranscode.ts';
 import { bookRoutes } from './bookroutes.ts';
+import { Editions } from './editions.ts';
 import { accountRoutes } from './routes/accounts.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { chapterRoutes } from './routes/chapters.ts';
 import { forYouRoutes } from './routes/foryou.ts';
+import { homeRoutes } from './routes/home.ts';
 import { libraryRoutes } from './routes/library.ts';
 import { libraryAdminRoutes } from './routes/libraryadmin.ts';
 import { listRoutes } from './routes/lists.ts';
@@ -258,7 +260,8 @@ export function createApp(opts: AppOptions) {
       void scraper.warmCalendar();
       void chaptarr.warmUpcoming();
     };
-    const first = setTimeout(warmCalendars, 2_000);
+    // (at once: somebody may open the Calendar right after a restart)
+    const first = setTimeout(warmCalendars, 0);
     first.unref?.();
     timeouts.push(first);
     timers.push(setInterval(warmCalendars, 10 * 60_000));
@@ -326,6 +329,7 @@ export function createApp(opts: AppOptions) {
     chaptarr,
     metadata,
     metadataOn,
+    hides,
     libraryRoots,
     mountInfo: opts.mountInfo,
     dataDir: opts.dataDir,
@@ -336,8 +340,10 @@ export function createApp(opts: AppOptions) {
 
   shelfRoutes(router, { db, library, lists, hides });
 
+  const editions = new Editions(library, books, (id) => metadata.detail(id).authors);
   seriesRoutes(router, {
     db,
+    editions,
     library,
     metadata,
     people,
@@ -357,13 +363,15 @@ export function createApp(opts: AppOptions) {
     timers.push(t);
   }
 
-  forYouRoutes(router, { db, library, books, metadata, people, hides });
+  const { picks } = forYouRoutes(router, { db, library, books, metadata, people, hides });
+
+  homeRoutes(router, { db, library, books, metadata, hides, picks });
 
   listRoutes(router, { db, settings, accounts, library, lists, hides });
 
   chapterRoutes(router, { db, library, lists, shrinker, hides });
 
-  bookRoutes(router, { db, books, chaptarr, hides, audio: audioTranscoder });
+  bookRoutes(router, { db, books, library, editions, chaptarr, hides, audio: audioTranscoder });
 
   // ------------------------------------------------------------------ requests
 

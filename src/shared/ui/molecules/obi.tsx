@@ -17,6 +17,7 @@ export function Obi({
   quiet,
   flush,
   onPress,
+  onPressIn,
   className,
   style,
   testID,
@@ -27,6 +28,7 @@ export function Obi({
   quiet?: boolean;
   flush?: boolean;
   onPress?: () => void;
+  onPressIn?: () => void;
   className?: string;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -38,6 +40,7 @@ export function Obi({
       role="button"
       accessibilityLabel={meta ? `${label}, ${meta}` : label}
       onPress={onPress}
+      onPressIn={onPressIn}
       style={style}
       className={cn(
         'min-h-14 w-full flex-row items-center gap-3 px-4 py-2 active:translate-y-px',

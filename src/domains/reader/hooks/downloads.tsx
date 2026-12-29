@@ -7,9 +7,12 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 
 import type { Client } from '@/shared/api/client';
 import { SessionContext } from '@/shared/session/session';
-import { cleanUpOffline, downloadChapter, loadIndex, offlineSupported, promoteChapter, removeChapter, warmOfflineCovers } from '../services/offline';
-import { NoSpaceError, queueToResume, queueToSave, type OfflineIndex, type QueueItem, type SavedQueue } from '../model/offline-types';
+import { byNewSeries } from '../model/merged';
+import { adoptMerged, cleanUpOffline, downloadChapter, loadIndex, offlineSupported, promoteChapter, removeChapter, warmOfflineCovers } from '../services/offline';
+import { progressSaver } from '../services/progress';
+import { mayAutoSave, NoSpaceError, queueToResume, queueToSave, type OfflineIndex, type QueueItem, type SavedQueue } from '../model/offline-types';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
+import { isCellular } from '@/shared/lib/connection';
 import { loadRaw, save } from '@/shared/lib/store';
 
 /** When each saved chapter was finished (ms), for "Tidy up after reading". */
@@ -39,7 +42,7 @@ type DownloadsValue = {
   refreshIndex: () => Promise<void>;
   cancelAll: () => void;
   isOffline: (chapterId: number) => boolean;
-  /** The reader finished a chapter: remembered for "Tidy up after reading" and conveyor-belt ring eviction. */
+  /** The reader finished a chapter: remembered for "Tidy up after reading" and for the next chapters saved by themselves. */
   markFinished: (chapterId: number) => void;
   stateOf: (chapterId: number) => 'none' | 'queued' | 'downloading' | 'done';
 };
@@ -86,7 +89,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   const server = session?.status === 'signedIn' ? (session.account?.server ?? null) : null;
   const sessionClient = session?.client ?? null;
 
-  const { prefs } = usePrefs();
+  const { prefs, update } = usePrefs();
 
   useEffect(() => {
     void (async () => {
@@ -118,6 +121,24 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     })();
   }, [ready, server]);
 
+  // An admin merged two folders of one title (1.50.0): what is saved of the one that went away goes along
+  const adopted = useRef(false);
+  useEffect(() => {
+    if (!ready || !sessionClient || adopted.current) return;
+    if (!Object.keys(index).length && !Object.keys(prefs.keep).length) return;
+    adopted.current = true;
+    void (async () => {
+      const merged = await sessionClient.merged();
+      if (!merged.series.length) return;
+      await progressSaver(sessionClient).moved(merged.chapters);
+      if (await adoptMerged(merged)) setIndex(await loadIndex());
+      const patch = { keep: byNewSeries(prefs.keep, merged), seriesMode: byNewSeries(prefs.seriesMode, merged), seriesDirection: byNewSeries(prefs.seriesDirection, merged) };
+      if (patch.keep !== prefs.keep || patch.seriesMode !== prefs.seriesMode || patch.seriesDirection !== prefs.seriesDirection) update(patch);
+    })().catch(() => {
+      // offline, or a server before 1.50.0: nothing was merged that this device could know of
+    });
+  }, [ready, sessionClient, index, prefs, update]);
+
   // Keep the queue on the device (not before the kept one came back, or it would be overwritten).
   useEffect(() => {
     if (!restored || !server) return;
@@ -147,7 +168,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         finished[String(chapterId)] = Date.now();
         await save(FINISHED_KEY, finished);
       }
-      // Conveyor-belt eviction: keep at most 1 completed Commute Ring Buffer chapter (N - 1) per series
+      // chapters saved ahead by themselves leave once read, but for the last one of each series
       const idx = await loadIndex();
       const finishedEntry = idx[String(chapterId)];
       if (!finishedEntry) return;
@@ -166,11 +187,17 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Work through the queue one chapter at a time.
-  const offlineQuality = prefs.offlineQuality;
+  const { offlineQuality, autoSave, autoSaveMb, wifiOnlySync } = prefs;
   useEffect(() => {
     const client = clientRef.current ?? sessionClient;
     if (!ready || active || queue.length === 0 || !client) return;
     const item = queue[0];
+    // saving by itself was turned off, reached its limit or is on mobile data now: what the reader asked for goes on
+    if (item.auto && !mayAutoSave({ autoSave, autoSaveMb, wifiOnlySync }, index, isCellular())) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- the queue is worked through here
+      setQueue((q) => q.filter((x) => !x.auto));
+      return;
+    }
     const abort = new AbortController();
     abortRef.current = abort;
     setActive({ ...item, done: 0, total: 0 });
@@ -188,7 +215,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
             setActive({ ...item, done, total });
           },
           abort.signal,
-          { quality: offlineQuality, source: 'pinned' },
+          { quality: offlineQuality, source: 'pinned', auto: item.auto },
         );
         setError(null);
       } catch (e) {
@@ -203,7 +230,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         setActive(null);
       }
     })();
-  }, [queue, active, ready, sessionClient, offlineQuality]);
+  }, [queue, active, ready, sessionClient, offlineQuality, index, autoSave, autoSaveMb, wifiOnlySync]);
 
   const enqueue = useCallback(
     (client: Client, items: QueueItem[]) => {
@@ -224,7 +251,10 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       if (toQueue.length) {
         setQueue((q) => {
           const have = new Set(q.map((x) => x.chapterId));
-          return [...q, ...toQueue.filter((x) => !have.has(x.chapterId))];
+          // the reader asked for a chapter that waited to be saved by itself: now it is theirs
+          const asked = new Set(toQueue.filter((x) => !x.auto).map((x) => x.chapterId));
+          const kept = q.map((x) => (x.auto && asked.has(x.chapterId) ? { ...x, auto: undefined } : x));
+          return [...kept, ...toQueue.filter((x) => !have.has(x.chapterId))];
         });
       }
     },

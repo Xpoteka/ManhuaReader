@@ -1,5 +1,4 @@
 /** The ways a series shows up in lists: SeriesTile, ContinueCard, Bookmark, UpdateRow, and a sideways Strip. */
-import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { memo, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, View, type ViewStyle } from 'react-native';
@@ -10,11 +9,18 @@ import { dayLabel } from '@/shared/lib/dates';
 import { cardSubtitle, readFraction } from '@/domains/library/model/library';
 import { cn } from '@/shared/lib/utils';
 
+import { useWarmChapter } from '@/domains/reader/hooks/useWarmChapter';
+
+import { noteSeries } from '../services/known';
+import { useSession } from '@/shared/session/session';
+
 import { BlankCover, Cover, useCoverUri } from './Cover';
 import { Badge } from '@/shared/ui/atoms/badge';
 import { CaptionBox } from '@/shared/ui/molecules/caption-box';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Progress } from '@/shared/ui/atoms/misc';
+import { ArrivingImage } from '@/shared/ui/molecules/Arriving';
+import { FormatMark, formatName } from '@/shared/ui/molecules/FormatMark';
 import { Obi } from '@/shared/ui/molecules/obi';
 import { Seal } from '@/shared/ui/atoms/seal';
 import { Stamp, UnreadDot } from '@/shared/ui/atoms/stamp';
@@ -40,6 +46,7 @@ export const SeriesTile = memo(function SeriesTile({
   saved,
   stamp = true,
   showEmptySeal,
+  mark,
 }: {
   s: Card;
   width: number;
@@ -50,16 +57,24 @@ export const SeriesTile = memo(function SeriesTile({
   saved?: number;
   stamp?: boolean;
   showEmptySeal?: boolean;
+  /** Among books: says that it is a comic (1.50.0). */
+  mark?: boolean;
 }) {
+  const { client } = useSession();
   const fraction = readFraction(s);
   const inLibrary = !!s.in_library;
   return (
     <View style={{ width }} className="group">
       <Link href={`/series/${s.id}`} asChild>
-        <Pressable testID={`series-${s.id}`} accessibilityLabel={s.title} style={{ width }} className="gap-2">
+        <Pressable testID={`series-${s.id}`} onPressIn={() => noteSeries(client, s)} accessibilityLabel={mark ? `${s.title}, ${formatName('comics')}` : s.title} style={{ width }} className="gap-2">
           <View className={cn('rounded-md', HOVER_LIFT)}>
             <Cover seriesId={s.id} poster={s.poster} title={s.title} width={width} />
-            {s.adult ? <Badge variant="adult" label="18+" className="absolute left-1.5 top-1.5" /> : null}
+            {s.adult || mark ? (
+              <View className="absolute left-1.5 top-1.5 flex-row items-center gap-1">
+                {s.adult ? <Badge variant="adult" label="18+" /> : null}
+                {mark ? <FormatMark format="comics" /> : null}
+              </View>
+            ) : null}
             {fraction > 0 && fraction < 1 && s.unread > 0 && s.read > 0 ? <Progress variant="onart" value={fraction} /> : null}
           </View>
           <View className="gap-0.5">
@@ -109,6 +124,7 @@ export function placeIn(next: Card['next']): string | null {
  */
 export function ContinueCard({ s, width, coverWidth = 56, style }: { s: Card; width?: number; coverWidth?: number; style?: ViewStyle }) {
   const next = s.next;
+  const warm = useWarmChapter();
   const place = placeIn(next);
   const inChapter = next?.progress && !next.progress.completed && next.progress.pages ? (next.progress.page + 1) / next.progress.pages : 0;
   return (
@@ -124,6 +140,7 @@ export function ContinueCard({ s, width, coverWidth = 56, style }: { s: Card; wi
       <Link href={next ? `/read/${next.id}` : `/series/${s.id}`} asChild>
         <Pressable
           testID={`continue-${s.id}-read`}
+          onPressIn={() => next && warm(next.id)}
           accessibilityLabel={t('Continue {title}', { title: s.title })}
           className={cn('min-w-0 flex-1 justify-between gap-2 self-stretch rounded-md py-0.5', Platform.select({ web: 'hover:opacity-80' }))}>
           <View className="gap-0.5">
@@ -171,16 +188,16 @@ export function Bookmark({
         <Pressable testID={testID ? `${testID}-series` : undefined} accessibilityLabel={t('Open {title}, all chapters', { title: s.title })} className="aspect-video overflow-hidden bg-muted">
           <BlankCover seriesId={s.id} plain={!!src} />
           {src ? (
-            <Image
-              source={{ uri: src, cacheKey: art ? undefined : cacheKey }}
-              recyclingKey={src}
-              decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              contentPosition={art ? 'center' : 'top'}
-              transition={150}
-              accessibilityIgnoresInvertColors
-            />
+            <ArrivingImage
+              of={src}
+                  source={{ uri: src, cacheKey: art ? undefined : cacheKey }}
+                  recyclingKey={src}
+                  decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
+                  style={StyleSheet.absoluteFill}
+                  contentFit="cover"
+                  contentPosition={art ? 'center' : 'top'}
+                  accessibilityIgnoresInvertColors
+                />
           ) : null}
           <View className="absolute bottom-2 left-2 right-2 flex-row items-end justify-between gap-2">
             <CaptionBox onart>{s.title}</CaptionBox>
@@ -214,10 +231,12 @@ export function Strip({ children, gap = 12 }: { children: ReactNode; gap?: numbe
 /** A new chapter: small cover, series, "Chapter 5, The ninth floor", the day (wide) and the seal dot or a tick. */
 export const UpdateRow = memo(function UpdateRow({ u, showDay, testID }: { u: Update; showDay?: boolean; testID?: string }) {
   const read = !!u.progress?.completed;
+  const warm = useWarmChapter();
   return (
     <Link href={`/read/${u.id}`} asChild>
       <Pressable
         testID={testID}
+        onPressIn={() => warm(u.id)}
         accessibilityLabel={read ? t('{series}, {chapter}, read', { series: u.series_title, chapter: u.label }) : `${u.series_title}, ${u.label}`}
         className={cn(
           'min-h-[52px] flex-row items-center gap-3 border-b-hairline border-border py-2 pl-2 pr-1',

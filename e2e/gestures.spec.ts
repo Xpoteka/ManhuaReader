@@ -3,7 +3,10 @@ import { expect, test } from './support/fixtures';
 
 test('pull to refresh on a phone: the main pages load again, under their own sign', async ({ page, app }, info) => {
   test.skip(info.project.name !== 'phone', 'touch only');
+  // the Library's list is fetched behind Home a moment after it shows (1.46.0): not what a pull asks for
+  const behind = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/library');
   await app.signIn();
+  await behind;
   const asked: string[] = [];
   page.on('request', (r) => {
     if (r.url().includes('/api/')) asked.push(new URL(r.url()).pathname);

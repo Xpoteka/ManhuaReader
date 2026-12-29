@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { IMAGE_EXT, imageSize } from './images.ts';
+import { placeSideStories } from './sidestories.ts';
 import { readEntry, readEntryAsync, withZip, type ZipEntry } from './zip.ts';
 
 // ---------------------------------------------------------------------- the shapes the API serves
@@ -36,6 +37,8 @@ export type Chapter = {
   label: string;
   pages: number | null;
   published_at: string | null;
+  /** A side story set after the main story, against its number in the files (1.47.0). */
+  aside?: boolean;
 };
 
 export type Series = {
@@ -175,6 +178,9 @@ export function adultAge(age: string | undefined): boolean {
   return !!age && /(adults only|18\+|x18|r18|mature 17\+ \(sexual\))/i.test(age);
 }
 
+/** Genres that mean 18+, for files that name them without an age rating (1.47.0; the metadata sites' are read in metadata.ts). */
+const adultGenre = (g: string) => /^(adult|hentai|pornographic|erotica|18\+|r-?18)$/i.test(g.trim());
+
 /** Natural order: "2.jpg" before "10.jpg". */
 /** Is the date `a` after `b`? Dates as the files give them: "2018", "2018-03-04" or a full time; one that is no date never is. */
 export function laterDate(a: string, b: string | undefined): boolean {
@@ -183,9 +189,28 @@ export function laterDate(a: string, b: string | undefined): boolean {
   return !b || x > Date.parse(b);
 }
 
+/**
+ * Are a series' chapter dates the days somebody uploaded them, not the days they came out (1.50.0)? So it is
+ * for a series that has ended when even its earliest chapter is dated years after the series began: a manga of
+ * 1992 scanned last week is not "Just released". One that still runs is believed: its newest chapter is new.
+ */
+export function datesAreUploads(status: string, year: number | string | null, first: string | null): boolean {
+  if (!first || !year || status.toLowerCase() === 'ongoing') return false;
+  return Number(first.slice(0, 4)) - Number(year) >= (status === 'unknown' ? 10 : 3);
+}
+
 export function naturalCompare(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 }
+
+/** A title as A to Z files it: without the quote marks, brackets and dots it may open with (1.47.0). */
+export function titleKey(title: string): string {
+  const c = title.charCodeAt(0);
+  if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return title;
+  return title.replace(/^[^\p{L}\p{N}]+/u, '') || title;
+}
+
+export const compareTitles = (a: string, b: string): number => naturalCompare(titleKey(a), titleKey(b)) || naturalCompare(a, b);
 
 /** The chapter number in a file name: "Solo Leveling - Ch. 0012.5.cbz" -> 12.5. */
 export function numberFromName(name: string): number | null {
@@ -436,6 +461,9 @@ function compactComic(c: ComicInfo | null): ComicLite | null {
   };
 }
 
+/** A folder that shows as part of another series (doubles.ts). */
+type MergedFolder = { id: number; into: number; side: SidecarLite | null; comic: ComicLite | null };
+
 /** One series as its folder has it, before the looked up details are laid over it. */
 type BaseSeries = {
   id: number;
@@ -446,6 +474,8 @@ type BaseSeries = {
   chapters: Chapter[];
   updated_at: string | null;
   released_at: string | null;
+  /** The earliest date among its chapters. */
+  first_released: string | null;
   released_chapter: string | null;
   arrived_chapter: string | null;
 };
@@ -466,7 +496,7 @@ export class Library {
     seriesIds: SeriesIds[];
   } | null = null;
   /** What the folders say, kept until a scan changes it: details looked up for one series must not reread every chapter. */
-  private base: { generation: number; series: BaseSeries[]; chapterSeries: Map<number, number>; scraperIds: Map<number, number> } | null = null;
+  private base: { generation: number; series: BaseSeries[]; chapterSeries: Map<number, number>; scraperIds: Map<number, number>; mergedInto: Map<number, number>; twins: Map<number, number>; merged: MergedFolder[] } | null = null;
   private generation = 0;
   private scanning: Promise<ScanStatus> | null = null;
   private again: Set<string> | 'all' | null = null;
@@ -934,6 +964,7 @@ export class Library {
       chapters: Chapter[];
       updated_at: string | null;
       released_at: string | null;
+      first_released: string | null;
       released_chapter: string | null;
       arrived_chapter: string | null;
     };
@@ -944,41 +975,54 @@ export class Library {
     const chapIter = this.db
       .prepare('SELECT id, series_id, file, number, title, volume, published_at, page_count, added_at FROM lib_chapters WHERE gone_at IS NULL ORDER BY series_id')
       .iterate() as Iterable<Pick<ChapterRow, 'id' | 'series_id' | 'file' | 'number' | 'title' | 'volume' | 'published_at' | 'page_count' | 'added_at'>>;
+    const byHand = new Map((this.db.prepare('SELECT chapter_id, side FROM chapter_side').all() as { chapter_id: number; side: number }[]).map((r) => [r.chapter_id, !!r.side]));
+    // folders an admin said are one title (doubles.ts): the chapters of both under the one they went into
+    const live = new Set((this.db.prepare('SELECT id FROM lib_series WHERE gone_at IS NULL').all() as { id: number }[]).map((r) => r.id));
+    const mergedInto = new Map(
+      (this.db.prepare('SELECT series_id, into_id FROM series_merge').all() as { series_id: number; into_id: number }[])
+        .filter((r) => live.has(r.into_id))
+        .map((r) => [r.series_id, r.into_id]),
+    );
+    const together = new Set([...mergedInto.keys(), ...mergedInto.values()]);
+    /** A chapter that is in both folders → the one that shows. */
+    const twins = new Map<number, number>();
+    type Found = { chapter: Chapter; file: string; added_at: string; key: string };
+    const held = new Map<number, Found[]>();
     let curSid: number | null = null;
-    let curRows: { chapter: Chapter; file: string; added_at: string }[] = [];
-    let curNewest: string | null = null;
-    let curReleased: string | null = null;
+    let curRows: Found[] = [];
+    const put = (sid: number, rows: Found[]) => {
+      placeSideStories(
+        rows.map((x) => x.chapter),
+        byHand,
+      );
+      rows.sort((a, b) => a.chapter.number - b.chapter.number || naturalCompare(a.file, b.file));
+      let newest: string | null = null;
+      let released: string | null = null;
+      let first: string | null = null;
+      for (const { chapter, added_at } of rows) {
+        const out = chapter.published_at;
+        if (!newest || added_at > newest) newest = added_at;
+        if (out && laterDate(out, released ?? undefined)) released = out;
+        if (out && (!first || out < first)) first = out;
+      }
+      const last = (is: (x: Found) => boolean) => {
+        for (let i = rows.length - 1; i >= 0; i--) if (is(rows[i])) return rows[i].chapter.label;
+        return null;
+      };
+      bySeries.set(sid, {
+        chapters: rows.map((x) => x.chapter),
+        updated_at: newest,
+        released_at: released,
+        first_released: first,
+        released_chapter: released ? last((x) => x.chapter.published_at === released) : null,
+        arrived_chapter: newest ? last((x) => x.added_at === newest) : null,
+      });
+    };
     const flushSeries = () => {
       if (curSid === null) return;
-      curRows.sort((a, b) => a.chapter.number - b.chapter.number || naturalCompare(a.file, b.file));
-      let releasedChapter: string | null = null;
-      let arrivedChapter: string | null = null;
-      if (curReleased) {
-        for (let i = curRows.length - 1; i >= 0; i--) {
-          if (curRows[i].chapter.published_at === curReleased) {
-            releasedChapter = curRows[i].chapter.label;
-            break;
-          }
-        }
-      }
-      if (curNewest) {
-        for (let i = curRows.length - 1; i >= 0; i--) {
-          if (curRows[i].added_at === curNewest) {
-            arrivedChapter = curRows[i].chapter.label;
-            break;
-          }
-        }
-      }
-      bySeries.set(curSid, {
-        chapters: curRows.map((x) => x.chapter),
-        updated_at: curNewest,
-        released_at: curReleased,
-        released_chapter: releasedChapter,
-        arrived_chapter: arrivedChapter,
-      });
+      if (together.has(curSid)) held.set(curSid, curRows);
+      else put(curSid, curRows);
       curRows = [];
-      curNewest = null;
-      curReleased = null;
     };
     for (const c of chapIter) {
       if (c.series_id !== curSid) {
@@ -994,21 +1038,39 @@ export class Library {
         pages: c.page_count,
         published_at: c.published_at,
       };
-      curRows.push({ chapter, file: c.file, added_at: c.added_at });
-      if (!curNewest || c.added_at > curNewest) curNewest = c.added_at;
-      if (c.published_at && laterDate(c.published_at, curReleased ?? undefined)) curReleased = c.published_at;
-      chapterSeries.set(c.id, c.series_id);
+      curRows.push({ chapter, file: c.file, added_at: c.added_at, key: c.number === null ? chapter.label.toLowerCase() : `#${c.number}` });
+      chapterSeries.set(c.id, mergedInto.get(c.series_id) ?? c.series_id);
     }
     flushSeries();
+    for (const into of new Set(mergedInto.values())) {
+      const rows = held.get(into) ?? [];
+      const have = new Map(rows.map((x) => [x.key, x.chapter.id]));
+      for (const [from, to] of mergedInto) {
+        if (to !== into) continue;
+        const more = (held.get(from) ?? []).filter((x) => {
+          const twin = have.get(x.key);
+          if (twin !== undefined) twins.set(x.chapter.id, twin);
+          return twin === undefined;
+        });
+        for (const x of more) have.set(x.key, x.chapter.id);
+        rows.push(...more);
+      }
+      put(into, rows);
+    }
     const scraperIds = new Map<number, number>();
     const series: BaseSeries[] = [];
+    const merged: MergedFolder[] = [];
     const seriesIter = this.db
       .prepare('SELECT id, title, sidecar, comic, added_at FROM lib_series WHERE gone_at IS NULL')
       .iterate() as Iterable<Pick<SeriesRow, 'id' | 'title' | 'sidecar' | 'comic' | 'added_at'>>;
     for (const row of seriesIter) {
       const ch = bySeries.get(row.id);
       const side = compactSidecar(json<Sidecar>(row.sidecar));
-      if (side?.scraper_series_id !== null && side?.scraper_series_id !== undefined) scraperIds.set(side.scraper_series_id, row.id);
+      if (side?.scraper_series_id !== null && side?.scraper_series_id !== undefined) scraperIds.set(side.scraper_series_id, mergedInto.get(row.id) ?? row.id);
+      if (mergedInto.has(row.id)) {
+        merged.push({ id: row.id, into: mergedInto.get(row.id)!, side, comic: compactComic(json<ComicInfo>(row.comic)) });
+        continue;
+      }
       series.push({
         id: row.id,
         title: row.title,
@@ -1018,12 +1080,13 @@ export class Library {
         chapters: ch?.chapters ?? [],
         updated_at: ch?.updated_at ?? null,
         released_at: ch?.released_at ?? null,
+        first_released: ch?.first_released ?? null,
         released_chapter: ch?.released_chapter ?? null,
         arrived_chapter: ch?.arrived_chapter ?? null,
       });
     }
-    series.sort((a, b) => naturalCompare(a.title, b.title));
-    this.base = { generation: this.generation, series, chapterSeries, scraperIds };
+    series.sort((a, b) => compareTitles(a.title, b.title));
+    this.base = { generation: this.generation, series, chapterSeries, scraperIds, mergedInto, twins, merged };
     return this.base;
   }
 
@@ -1032,24 +1095,33 @@ export class Library {
     const key = `${this.generation}:${this.meta?.version() ?? 0}`;
     if (this.cache?.key === key) return this.cache;
     const base = this.readBase();
-    const series: Series[] = base.series.map(({ side, comic, ...b }) => {
+    const isAdult = (id: number, side: SidecarLite | null, comic: ComicLite | null) => {
+      const facts = this.meta?.facts(id) ?? null;
+      return facts?.adult_override ?? (!!side?.adult || !!facts?.adult || !!comic?.adult || (comic?.genres ?? []).some(adultGenre));
+    };
+    // what an 18+ folder went into is 18+ too, unless an admin says otherwise
+    const adultInside = new Set(base.merged.filter((m) => isAdult(m.id, m.side, m.comic)).map((m) => m.into));
+    const series: Series[] = base.series.map(({ side, comic, first_released, ...b }) => {
       const facts = this.meta?.facts(b.id) ?? null;
-      const adult = facts?.adult_override ?? (!!side?.adult || !!facts?.adult || !!comic?.adult);
+      const adult = isAdult(b.id, side, comic) || (adultInside.has(b.id) && (facts?.adult_override ?? null) === null);
+      const status = facts?.status ?? side?.status ?? 'unknown';
+      const year = facts?.year ?? side?.year ?? comic?.year ?? null;
+      const dated = !datesAreUploads(status, year, first_released);
       return {
         id: b.id,
         title: b.title,
         cover: `/api/series/${b.id}/cover`,
         poster: facts?.poster ?? null,
         type: facts?.type ?? side?.type ?? null,
-        status: facts?.status ?? side?.status ?? 'unknown',
-        year: facts?.year ?? side?.year ?? comic?.year ?? null,
+        status,
+        year,
         genres: facts?.genres?.length ? facts.genres : (comic?.genres ?? []),
         adult,
         latest_chapter: facts?.latest_chapter ?? side?.latest_chapter ?? null,
         added_at: b.added_at,
         updated_at: b.updated_at,
-        released_at: b.released_at,
-        released_chapter: b.released_chapter,
+        released_at: dated ? b.released_at : null,
+        released_chapter: dated ? b.released_chapter : null,
         arrived_chapter: b.arrived_chapter,
         chapter_list: b.chapters,
       };
@@ -1072,7 +1144,8 @@ export class Library {
       if (merged.mangadex) siteIds.set(`mangadex:${String(merged.mangadex).toLowerCase()}`, s.id);
       return { id: s.id, title: s.title, alt_titles: [...alt], adult: s.adult, ids: merged };
     });
-    for (const { id: sid, side } of base.series) {
+    // (the ids of a folder that went into another one lead there)
+    for (const { id: sid, side } of [...base.series, ...base.merged.map((m) => ({ id: m.into, side: m.side }))]) {
       if (!side) continue;
       for (const [site, id] of Object.entries(side.ids)) {
         const k = `${site}:${String(id).toLowerCase()}`;
@@ -1098,6 +1171,34 @@ export class Library {
 
   seriesById(id: number): Series | null {
     return this.build().byId.get(id) ?? null;
+  }
+
+  /** Series that went into another one (doubles.ts) → that one. */
+  mergedInto(): ReadonlyMap<number, number> {
+    return this.readBase().mergedInto;
+  }
+
+  /** The chapter that shows for this one: itself, or its twin where two folders were merged. */
+  shownChapter(chapterId: number): number {
+    return this.readBase().twins.get(chapterId) ?? chapterId;
+  }
+
+  /** Every chapter that is behind another one since its folder was merged → that one. */
+  twins(): ReadonlyMap<number, number> {
+    return this.readBase().twins;
+  }
+
+  /** Two folders became one series, or came apart again. */
+  mergesChanged(): void {
+    this.touch();
+  }
+
+  /** The folders behind these series: themselves, and what went into them. */
+  private withMerged(ids: number[]): number[] {
+    const into = this.readBase().mergedInto;
+    if (!into.size) return ids;
+    const want = new Set(ids);
+    return [...ids, ...[...into].filter(([, to]) => want.has(to)).map(([from]) => from)];
   }
 
   seriesOfChapter(chapterId: number): Series | null {
@@ -1131,7 +1232,8 @@ export class Library {
   }
 
   /** Chapters added most recently, newest first. */
-  updates(limit: number, seriesIds?: number[]): Update[] {
+  updates(limit: number, ofSeries?: number[]): Update[] {
+    const seriesIds = ofSeries && this.withMerged(ofSeries);
     const where = seriesIds ? `AND c.series_id IN (${seriesIds.map(() => '?').join(',') || 'NULL'})` : '';
     const rows = this.db
       .prepare(
@@ -1141,7 +1243,7 @@ export class Library {
       .all(...(seriesIds ?? []), limit) as { id: number; series_id: number; added_at: string }[];
     const out: Update[] = [];
     for (const r of rows) {
-      const s = this.seriesById(r.series_id);
+      const s = this.seriesOfChapter(r.id);
       const c = s?.chapter_list.find((x) => x.id === r.id);
       if (!s || !c) continue;
       out.push({ ...c, series_id: s.id, series_title: s.title, adult: s.adult, cover: s.cover, poster: s.poster, downloaded_at: r.added_at });
@@ -1153,7 +1255,10 @@ export class Library {
    * The newest chapter of each series, the series whose chapters arrived last first. A series that got
    * fifty chapters at once is one entry, so a big download doesn't crowd out the rest.
    */
-  latestPerSeries(limit: number, seriesIds?: number[]): Update[] {
+  latestPerSeries(limit: number, ofSeries?: number[]): Update[] {
+    const seriesIds = ofSeries && this.withMerged(ofSeries);
+    const into = this.mergedInto();
+    const seen = new Set<number>();
     const where = seriesIds ? `AND c.series_id IN (${seriesIds.map(() => '?').join(',') || 'NULL'})` : '';
     const rows = this.db
       .prepare(
@@ -1163,7 +1268,8 @@ export class Library {
       .all(...(seriesIds ?? []), limit) as { series_id: number; at: string }[];
     const out: Update[] = [];
     for (const r of rows) {
-      const s = this.seriesById(r.series_id);
+      const s = this.seriesById(into.get(r.series_id) ?? r.series_id);
+      if (s && seen.has(s.id)) continue;
       const ids = new Set(
         (
           this.db.prepare('SELECT id FROM lib_chapters WHERE series_id = ? AND added_at = ? AND gone_at IS NULL').all(r.series_id, r.at) as { id: number }[]
@@ -1172,6 +1278,7 @@ export class Library {
       // the highest numbered of the chapters that came last
       const c = s ? [...s.chapter_list].reverse().find((x) => ids.has(x.id)) : undefined;
       if (!s || !c) continue;
+      seen.add(s.id);
       out.push({ ...c, series_id: s.id, series_title: s.title, adult: s.adult, cover: s.cover, poster: s.poster, downloaded_at: r.at });
     }
     return out;
@@ -1185,7 +1292,9 @@ export class Library {
    * Uses UTC ISO bounds on `lib_chapters.added_at` so SQLite seeks `lib_chapters_added` directly instead of
    * scanning every chapter with `date(c.added_at, ...)`.
    */
-  releases(before: string, days: number, tz: number, seriesIds?: number[]): { days: ReleaseDay[]; more: boolean } {
+  releases(before: string, days: number, tz: number, ofSeries?: number[]): { days: ReleaseDay[]; more: boolean } {
+    const seriesIds = ofSeries && this.withMerged(ofSeries);
+    const into = this.mergedInto();
     if (seriesIds && !seriesIds.length) return { days: [], more: false };
     const utcStartOfDay = (day: string): string => {
       const [y, m, d] = day.split('-').map(Number);
@@ -1228,10 +1337,11 @@ export class Library {
       if (!d) continue;
       const day = byDay.get(d) ?? new Map();
       byDay.set(d, day);
-      const g = day.get(r.series_id) ?? { ids: new Set<number>(), at: r.added_at };
+      const sid = into.get(r.series_id) ?? r.series_id;
+      const g = day.get(sid) ?? { ids: new Set<number>(), at: r.added_at };
       g.ids.add(r.id);
       if (r.added_at > g.at) g.at = r.added_at;
-      day.set(r.series_id, g);
+      day.set(sid, g);
     }
     const out: ReleaseDay[] = [];
     for (const day of picked) {
@@ -1260,8 +1370,16 @@ export class Library {
     return r ? { ...r, dir: join(r.lib_path, r.folder) } : null;
   }
 
+  /** An admin's word on whether a chapter is a side story; null: as its title and number say (1.47.0). */
+  setSide(chapterId: number, side: boolean | null): void {
+    if (side === null) this.db.prepare('DELETE FROM chapter_side WHERE chapter_id = ?').run(chapterId);
+    else this.db.prepare('INSERT INTO chapter_side (chapter_id, side) VALUES (?, ?) ON CONFLICT(chapter_id) DO UPDATE SET side = excluded.side').run(chapterId, side ? 1 : 0);
+    this.touch();
+  }
+
   /** A chapter with its pages (their sizes are read now if they never were) and its neighbours. */
-  chapter(id: number): ChapterDetail | null {
+  chapter(asked: number): ChapterDetail | null {
+    const id = this.shownChapter(asked);
     const row = this.chapterRow(id);
     const series = this.seriesOfChapter(id);
     if (!row || !series) return null;

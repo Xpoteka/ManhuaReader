@@ -27,15 +27,18 @@ export type SheetAction = { label: string; icon: IconName; onPress: () => void; 
 
 /** The page behind a sheet or a dialog: black at 45% with level 3 dots. Lies behind the sheet, never around it. */
 export function Scrim({ onPress, style }: { onPress: () => void; style?: SheetStyle }) {
+  // Android first lays a dialog out without the bars' space and then over the whole screen; the dots were drawn
+  // for the first of the two and stopped above the bottom bar (1.51.0)
+  const [height, setHeight] = useState(0);
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, style]}>
+    <Animated.View style={[StyleSheet.absoluteFill, style]} onLayout={Platform.OS === 'android' ? (e) => setHeight(e.nativeEvent.layout.height) : undefined}>
       <Pressable
         className="flex-1 bg-[hsl(var(--scrim)/0.45)]"
         onPress={onPress}
         accessibilityLabel={t('Close')}
         // the page behind doesn't scroll from here (web)
         style={Platform.OS === 'web' ? ({ touchAction: 'none' } as ViewStyle) : undefined}>
-        <Tone level={3} color="rgba(0,0,0,0.35)" />
+        <Tone key={height} level={3} color="rgba(0,0,0,0.35)" />
       </Pressable>
     </Animated.View>
   );
@@ -54,6 +57,8 @@ type FrameProps = {
   onBack?: () => boolean;
   children: ReactNode;
   testID?: string;
+  /** Colour tokens of its own (NativeWind's `vars`): a sheet over a book has the page's colours (1.51.0). */
+  tokens?: ViewStyle;
 };
 
 /**
@@ -70,7 +75,7 @@ export function SheetFrame(props: FrameProps) {
   return width >= WIDE_SCREEN ? <Panel {...props} /> : <BottomSheet {...props} />;
 }
 
-function Panel({ visible, onClose, onHidden, onBack, children, testID }: FrameProps) {
+function Panel({ visible, onClose, onHidden, onBack, children, testID, tokens }: FrameProps) {
   const c = useColors();
   const { width, height } = useWindowDimensions();
   const hidden = useRef(onHidden);
@@ -82,7 +87,7 @@ function Panel({ visible, onClose, onHidden, onBack, children, testID }: FramePr
     if (!visible && Platform.OS !== 'ios') hidden.current?.();
   }, [visible]);
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => (onBack?.() ? undefined : onClose())} onDismiss={() => hidden.current?.()}>
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => (onBack?.() ? undefined : onClose())} onDismiss={() => hidden.current?.()}>
       {/* a page's swipe back (SwipeBack) works in a panel too: an iPad, Android in a big window */}
       <GestureHandlerRootView style={{ flex: 1 }}>
         <View className="flex-1 items-center justify-center p-6">
@@ -90,7 +95,7 @@ function Panel({ visible, onClose, onHidden, onBack, children, testID }: FramePr
           <View
             testID={testID}
             className="rounded-[20px] border-rule border-foreground bg-popover p-2"
-            style={[lift(c), { width: panelWidth(width), maxHeight: height - 48 }]}>
+            style={[tokens, lift(c), { width: panelWidth(width), maxHeight: height - 48 }]}>
             {children}
           </View>
         </View>
@@ -99,7 +104,7 @@ function Panel({ visible, onClose, onHidden, onBack, children, testID }: FramePr
   );
 }
 
-function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: FrameProps) {
+function BottomSheet({ visible, onClose, onHidden, onBack, children, testID, tokens }: FrameProps) {
   const insets = useSafeAreaInsets();
   const { height: screen } = useWindowDimensions();
   const still = useReducedMotion();
@@ -147,7 +152,8 @@ function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: F
     (velocity = 0) => {
       if (leaving.current) return;
       leaving.current = true;
-      slideAway(velocity);
+      // not laid out yet: onLayout closes it, or its way up would undo this and the sheet stay for good (1.49.0)
+      if (measured.current) slideAway(velocity);
     },
     [slideAway],
   );
@@ -167,7 +173,7 @@ function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: F
     (e: LayoutChangeEvent) => {
       h.set(e.nativeEvent.layout.height);
       if (measured.current) return;
-      if (!want.current) return gone(); // closed again before it was ever shown
+      if (!want.current || leaving.current) return gone(); // closed again before it was ever shown
       measured.current = true;
       // the first time it is laid out: slide up from just below the screen's edge
       y.set(h.get());
@@ -191,7 +197,7 @@ function BottomSheet({ visible, onClose, onHidden, onBack, children, testID }: F
         <View className="flex-1 justify-end">
           <Scrim onPress={() => dismiss()} style={scrimStyle} />
           <SheetDrag y={y} height={h} onDismiss={dismiss} onLayout={onLayout} testID={testID} style={[{ maxHeight: screen - insets.top - 24 }, sheetStyle]}>
-            <View className="shrink rounded-t-xl border-t-rule border-foreground bg-popover p-2" style={{ paddingBottom: 16 + insets.bottom }}>
+            <View className="shrink rounded-t-xl border-t-rule border-foreground bg-popover p-2" style={[tokens, { paddingBottom: 16 + insets.bottom }]}>
               <View className="mb-2 mt-1 h-1 w-9 self-center rounded-full bg-foreground" />
               {children}
             </View>
@@ -278,7 +284,7 @@ export function useConfirm(): [(q: Question) => Promise<boolean>, ReactNode] {
     setQ(null);
   };
   const dialog = (
-    <Modal visible={!!q} transparent animationType="fade" onRequestClose={() => answer(false)}>
+    <Modal visible={!!q} transparent animationType="fade" statusBarTranslucent navigationBarTranslucent onRequestClose={() => answer(false)}>
       <View className="flex-1 items-center justify-center p-6">
         <Scrim onPress={() => answer(false)} />
         <View

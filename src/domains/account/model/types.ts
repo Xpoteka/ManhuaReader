@@ -99,6 +99,8 @@ export type Me = Omit<User, 'show_adult'> & {
   scraper?: boolean;
   /** Books and audiobooks this account can see (1.6.0); none: the apps hide Books. */
   books?: { ebooks: number; audiobooks: number };
+  /** Series and books in their library (1.50.0; older servers don't say). */
+  on_shelf?: number;
   /** Chaptarr is connected (1.6.0): upcoming books on the Calendar. */
   chaptarr?: boolean;
   /** Recovery codes not used yet (two-step sign-in on) (1.5.0). */

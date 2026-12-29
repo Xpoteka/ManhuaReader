@@ -68,4 +68,5 @@ test('a series can be added to My library', async ({ page, app }) => {
 
 - Only on one kind of screen: `test.skip(info.project.name !== 'phone', 'touch only')`.
 - A failed test leaves a picture of the page in `test-results/`; CI uploads it with the HTML report (`playwright-results`).
+- `npm run e2e:parallel` runs the same tests in parts side by side, each part with a server, library and database of its own (`scripts/e2e-parallel.mts`): about half the time. `npm run e2e:parallel -- home reading` runs only those specs.
 - `npm run e2e:ui` opens Playwright's UI to run and watch single tests. `PW_CHROMIUM=/path/to/chrome` uses a Chromium of your own.

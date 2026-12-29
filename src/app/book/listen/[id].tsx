@@ -7,7 +7,7 @@
  * with the book in one line above it and the controls below; on a wide screen it stands beside the player.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type LayoutChangeEvent, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,10 +24,13 @@ import { WIDE_SCREEN } from '@/shared/lib/screen';
 import { clock, usePlayer } from '@/domains/books/hooks/player';
 import { usePlayerActions } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
+import { bookFromCard, knownBook } from '@/domains/series/services/known';
+import { useSession } from '@/shared/session/session';
 import { useApi } from '@/shared/api/useApi';
 import { useColors } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 const RATES = [0.8, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2];
 const SLEEP = [10, 15, 30, 45, 60, 90];
@@ -80,6 +83,7 @@ function SeekBar({ value, onSeek, testID }: { value: number; onSeek: (fraction: 
 }
 
 export default function Listen() {
+  useLanguageStamp(); // its texts follow the language
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -87,7 +91,13 @@ export default function Listen() {
   const player = usePlayer();
   const actions = usePlayerActions();
   const { prefs, update } = usePrefs();
-  const { data, error, loading } = useApi(`book-${bookId}`, (cl) => cl.book(bookId));
+  const { client } = useSession();
+  const { data, error, loading, checked } = useApi(`book-${bookId}`, (cl) => cl.book(bookId));
+  // until it is here: the player with the cover and title the list knew (1.46.0)
+  const known = useMemo(() => {
+    const card = data ? null : knownBook(client, bookId);
+    return card ? bookFromCard(card) : null;
+  }, [data, client, bookId]);
   const [sheet, setSheet] = useState<'chapters' | 'speed' | 'sleep' | null>(null);
   const [mode, setMode] = useState<'chapter' | 'book'>('chapter');
   const started = useRef(false);
@@ -118,16 +128,19 @@ export default function Listen() {
 
   // opened straight from a link: start this book (at the account's place)
   useEffect(() => {
-    if (data && !started.current && player.book?.id !== data.id) {
+    // (not from what the device kept: another device may have listened on since)
+    if (data && checked && !started.current && player.book?.id !== data.id) {
       started.current = true;
       player.play(data);
     }
-  }, [data, player]);
+  }, [data, checked, player]);
 
-  if (loading) return <Loading label={t('Opening the audiobook')} />;
+  if (loading && !known) return <Loading label={t('Opening the audiobook')} />;
   if (error && !data) return <ErrorView title={t('The audiobook did not load')} message={error} onRetry={() => router.back()} />;
-  if (!data) return null;
-  const b = player.book?.id === data.id ? player.book : data;
+  const page = data ?? known;
+  if (!page) return null;
+  const waiting = !data;
+  const b = player.book?.id === page.id ? player.book : page;
   const back = () => (router.canGoBack() ? router.back() : router.replace(`/book/${b.id}`));
   const here = player.book?.id === b.id;
   const pos = here ? player.position : (b.progress?.position?.time ?? 0);
@@ -187,6 +200,7 @@ export default function Listen() {
         </Pressable>
         <Pressable
           testID="player-toggle"
+          disabled={waiting && !here}
           onPress={() => (here ? player.toggle() : player.play(b))}
           accessibilityLabel={here && player.playing ? t('Pause') : t('Play')}
           className="h-[72px] w-[72px] items-center justify-center rounded-full bg-seal active:opacity-85">
@@ -260,7 +274,7 @@ export default function Listen() {
     </ScrollView>
   );
 
-  const panel = <BookText book={b} position={pos} onSeek={seekTo} />;
+  const panel = waiting && !here ? <Loading label={t('Opening the audiobook')} /> : <BookText book={b} position={pos} onSeek={seekTo} />;
 
   return (
     <View className="flex-1 bg-background" testID="player">

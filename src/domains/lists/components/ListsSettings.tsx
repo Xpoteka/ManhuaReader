@@ -22,6 +22,7 @@ import { LIST_CONTENTS, LIST_STATUSES, accountName, contentOf, linkLine, listRef
 import { useSession } from '@/shared/session/session';
 import { cn } from '@/shared/lib/utils';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 type Note = { text: string; error: boolean } | null;
 
@@ -31,6 +32,7 @@ const same = (a: ListLink, b: ListLink) => (a.id != null && b.id != null ? a.id 
 
 /** `always`: on its own page, say so when there is nothing to link, instead of showing nothing. */
 export function ListsSettings({ always }: { always?: boolean } = {}) {
+  useLanguageStamp(); // its texts follow the language
   const { client, handleError } = useSession();
   const params = useLocalSearchParams<{ list?: string; linked?: string; account?: string; again?: string }>();
   const [links, setLinks] = useState<ListLink[] | null>(null);

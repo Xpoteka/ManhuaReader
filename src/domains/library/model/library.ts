@@ -5,6 +5,7 @@ import type { IconName } from '@/shared/ui/atoms/icon';
 
 import { holdsExactly, holdsWords, searchWords } from './search';
 import { N_, t, tn, translated } from '@/shared/i18n/i18n';
+import { genreKey, genreName, oneOfEach } from '@/shared/lib/genres';
 
 /**
  * How the Library is sorted (1.14.0). Each has its natural order; `reverse` flips it.
@@ -176,6 +177,9 @@ export function savedView(
   if (read === 'unread') filters.unread = true;
   const was: MyState[] = read === 'new' ? ['new', 'planning'] : read === 'reading' ? ['reading'] : read === 'finished' ? ['completed'] : [];
   if (was.length) filters.mine = [...new Set([...(filters.mine ?? []), ...was])];
+  // saved before 1.50.0 under another way of writing it
+  filters.genres = oneOfEach(filters.genres);
+  filters.tags = oneOfEach(filters.tags ?? []);
   const sort = SORTS.some((o) => o.value === v?.sort) ? v!.sort! : DEFAULT_VIEW.sort;
   return { ...DEFAULT_VIEW, ...v, sort, reverse: sort === v?.sort ? !!v.reverse : false, filters };
 }
@@ -200,6 +204,9 @@ function time(v: string | null | undefined): number | null {
 export const releasedOf = (s: LibraryCard): string | null => (s.released_at === undefined ? (s.updated_at ?? null) : s.released_at);
 /** When the newest chapter arrived on the server (a series without chapters: when it was found). */
 export const arrivedOf = (s: LibraryCard): string | null => s.updated_at ?? s.added_at ?? null;
+
+/** Is one of these genres (or tags) among the names, however either is written (1.50.0)? */
+const holds = (names: string[] | undefined, wanted: string[]) => !!names?.length && names.some((n) => wanted.some((w) => w === n || genreKey(w) === genreKey(n)));
 
 /** Is one of these people or studios credited on the card? (The server sends who is: `people`.) */
 const credits = (s: LibraryCard, list: Credited[]) => !!s.people?.length && list.some((c) => c.ids.some((id) => s.people!.includes(id)));
@@ -236,9 +243,9 @@ export function matches(s: LibraryCard, f: LibraryFilters, now = Date.now()): bo
   }
   if (f.status.length && !f.status.includes(normal(s.status))) return false;
   if (f.types.length && !f.types.includes(normal(s.type))) return false;
-  if (f.genres.length && !s.genres.some((g) => f.genres.includes(g))) return false;
+  if (f.genres.length && !holds(s.genres, f.genres)) return false;
   // a tag can also be a genre (MangaUpdates' categories): either counts
-  if (f.tags?.length && !f.tags.some((t) => s.tags?.includes(t) || s.genres.includes(t))) return false;
+  if (f.tags?.length && !holds(s.tags, f.tags) && !holds(s.genres, f.tags)) return false;
   if (f.staff?.length && !credits(s, f.staff)) return false;
   if (f.studios?.length && !credits(s, f.studios)) return false;
   return true;
@@ -260,27 +267,49 @@ export function filterChoices(all: LibraryCard[]): {
 } {
   // status and type say something about series only: a book has neither
   const list = all.filter((s) => mediaOf(s) === 'comics');
-  const count = (pick: (s: SeriesCard) => string[], from: LibraryCard[] = list) => {
+  const count = (pick: (s: SeriesCard) => string[]) => {
     const m = new Map<string, number>();
-    for (const s of from) for (const v of pick(s)) m.set(v, (m.get(v) ?? 0) + 1);
+    for (const s of list) for (const v of pick(s)) m.set(v, (m.get(v) ?? 0) + 1);
     return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  };
+  // (one name per genre: the app's own way of writing it, else the most common one)
+  const named = (pick: (s: SeriesCard) => string[] | undefined, from: LibraryCard[]): [string, number][] => {
+    const m = new Map<string, { n: number; ways: Map<string, number> }>();
+    for (const s of from) {
+      const own = new Map((pick(s) ?? []).map((v) => [genreKey(v), v]));
+      for (const [k, v] of own) {
+        const e = m.get(k) ?? m.set(k, { n: 0, ways: new Map() }).get(k)!;
+        e.n++;
+        e.ways.set(v, (e.ways.get(v) ?? 0) + 1);
+      }
+    }
+    return [...m.values()]
+      .map((e): [string, number] => [genreName([...e.ways].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0]), e.n])
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
   const mine = new Map<MyState, number>();
   for (const s of all) mine.set(myStateOf(s), (mine.get(myStateOf(s)) ?? 0) + 1);
   return {
     status: count((s) => [normal(s.status)]),
     types: count((s) => [normal(s.type)]),
-    genres: count((s) => s.genres, all),
+    genres: named((s) => s.genres, all),
     // where the reader stands: always in this order, only those something has
     mine: MY_STATES.map((m): [MyState, number] => [m.value, mine.get(m.value) ?? 0]).filter(([, n]) => n > 0),
-    tags: count((s) => s.tags ?? []),
+    tags: named((s) => s.tags, list),
     media: MEDIA.map((m): [MediaKind, number] => [m.value, all.filter((s) => mediaOf(s) === m.value).length]).filter(([, n]) => n > 0),
   };
 }
 
 /** A to Z, numbers in order ("Vol 2" before "Vol 10"); one collator, not a new one for each of thousands of comparisons. */
 let collator: Intl.Collator | null = null;
-export const compareTitles = (a: string, b: string) => (collator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })).compare(a, b);
+const collate = (a: string, b: string) => (collator ??= new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })).compare(a, b);
+/** A title as A to Z files it: without the quote marks, brackets and dots it may open with (1.47.0). */
+export function titleKey(title: string): string {
+  const c = title.charCodeAt(0);
+  if ((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return title;
+  return title.replace(/^[^\p{L}\p{N}]+/u, '') || title;
+}
+export const compareTitles = (a: string, b: string) => collate(titleKey(a), titleKey(b)) || collate(a, b);
 
 const asCards = new WeakMap<BookCard, LibraryCard>();
 /** bookAsCard, the same card each time for the same book (so the Library's tiles for it don't draw again). */

@@ -23,7 +23,7 @@ const GAP = 8;
 const LENS = 21;
 
 /** How the glass flows: quick to leave, and it gives a little as it settles. */
-export const FLOW: WithSpringConfig = { duration: 380, dampingRatio: 0.82 };
+export const FLOW: WithSpringConfig = { duration: 260, dampingRatio: 0.82 };
 
 export function BarShape({
   grow,

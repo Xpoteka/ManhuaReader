@@ -1072,6 +1072,12 @@ export class Metadata implements MetaSource {
   }
 
   /** The rich part of a series page, in the shape the apps know (ManhuaScraper 2.2.0's). */
+  /** The series' wide artwork, as a path to load it from; null: none. */
+  bannerPath(seriesId: number): string | null {
+    const url = this.data(seriesId)?.banner_url;
+    return url ? artPath(seriesId, 'banner', url) : null;
+  }
+
   detail(seriesId: number, lang = 'en') {
     const d = this.data(seriesId);
     const facts = new Map<number, number>();

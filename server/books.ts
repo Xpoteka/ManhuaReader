@@ -21,7 +21,7 @@ import { type Db, nowIso, tx } from './db.ts';
 import { type BookFacts, EBOOK_EXT, parseAbsJson, parseOpf, readEpub, readPdf, READABLE } from './ebook.ts';
 import { IMAGE_EXT } from './images.ts';
 import type { LibraryRow } from './library.ts';
-import { naturalCompare } from './library.ts';
+import { compareTitles, naturalCompare } from './library.ts';
 import { AUDIO_EXT, type AudioMark, probeAudio, type AudioTags, type EmbeddedPicture } from './media.ts';
 
 export type BookKind = 'ebook' | 'audiobook';
@@ -493,7 +493,7 @@ export class Books {
       .prepare("SELECT b.* FROM books b JOIN libraries l ON l.id = b.library_id WHERE b.gone_at IS NULL AND l.removed_at IS NULL AND l.kind = 'books'")
       .all() as BookRow[];
     const list = rows.map((r) => toBook(r));
-    list.sort((a, b) => naturalCompare(a.title, b.title));
+    list.sort((a, b) => compareTitles(a.title, b.title));
     this.cache = { generation: this.generation, list, byId: new Map(list.map((b) => [b.id, b])) };
     return this.cache;
   }

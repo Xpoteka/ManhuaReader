@@ -62,6 +62,8 @@ test('the series page shows a finished chapter as read at once, even while the s
   });
   await toEnd(page);
   await expect(page.getByTestId('end-card').first()).toContainText('Chapter 1, read');
+  // the browser has told the reader about the jump to the end (the card is drawn before that)
+  await expect(page.getByTestId('page-indicator-small')).toHaveText('4 / 4');
   await page.goBack();
   const from = Date.now();
   await expect(page.getByTestId('read-next')).toContainText('Chapter 2', { timeout: 2_000 });

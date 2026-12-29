@@ -4,13 +4,13 @@
  * form, the rest of its series here, and its files to download.
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { BookCover, BookTile } from '@/domains/books/components/BookTile';
+import { BookCover, BookTile, openHref } from '@/domains/books/components/BookTile';
 import { PullToRefresh } from '@/shared/ui/organisms/pull/PullToRefresh';
-import { Strip } from '@/domains/series/components/SeriesCard';
+import { SeriesTile, Strip } from '@/domains/series/components/SeriesCard';
 import { removalQuestion } from '@/domains/library/model/library';
 import { Sheet, type SheetAction, useConfirm } from '@/shared/ui/organisms/sheet/Sheet';
 import { ErrorView, Loading } from '@/shared/ui/organisms/states';
@@ -19,7 +19,7 @@ import { Balloon, useToast } from '@/shared/ui/molecules/balloon';
 import { Button, IconButton } from '@/shared/ui/molecules/button';
 import { CaptionBox } from '@/shared/ui/molecules/caption-box';
 import { Icon } from '@/shared/ui/atoms/icon';
-import { Progress } from '@/shared/ui/atoms/misc';
+import { Progress, Skeleton } from '@/shared/ui/atoms/misc';
 import { Obi } from '@/shared/ui/molecules/obi';
 import { SealMark } from '@/shared/ui/atoms/seal';
 import { Text } from '@/shared/ui/atoms/text';
@@ -30,8 +30,11 @@ import { useMiniPlayerSpace, usePlayerActions, usePlayingBook, usePlayingChapter
 import { useSession } from '@/shared/session/session';
 import { useApi } from '@/shared/api/useApi';
 import { cn } from '@/shared/lib/utils';
+import { bookFromCard, knownBook } from '@/domains/series/services/known';
+import { useShown } from '@/shared/lib/useShown';
 import { useCountOpen } from '@/domains/series/hooks/opened';
 import { t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 function size(bytes: number): string {
   if (bytes >= 1e9) return t('{n} GB', { n: (bytes / 1e9).toFixed(1) });
@@ -56,6 +59,7 @@ function obiFor(b: BookDetail, playingHere: boolean): { label: string; meta?: st
 }
 
 export default function BookScreen() {
+  useLanguageStamp(); // its texts follow the language
   const insets = useSafeAreaInsets();
   const miniSpace = useMiniPlayerSpace();
   const { width } = useWindowDimensions();
@@ -72,10 +76,19 @@ export default function BookScreen() {
   const [more, setMore] = useState(false);
   const { data, error, loading, refreshing, reload, setData } = useApi(`book-${bookId}`, (cl) => cl.book(bookId));
 
-  if (loading) return <Loading label={t('Opening the book')} />;
+  // until it is here: the page as the list it was opened from knows it (1.46.0)
+  const known = useMemo(() => {
+    const card = data ? null : knownBook(client, bookId);
+    return card ? bookFromCard(card) : null;
+  }, [data, client, bookId]);
+  useShown('book', !!data || !!known);
+
+  if (loading && !known) return <Loading label={t('Opening the book')} />;
   if (error && !data) return <ErrorView title={t('The book did not load')} message={error} onRetry={() => reload()} />;
-  if (!data || !client) return null;
-  const b = data;
+  const page = data ?? known;
+  if (!page || !client) return null;
+  const b: BookDetail = page;
+  const waiting = !data;
   const wide = width >= 760;
   const pad = wide ? Math.max(32, (width - 936) / 2) : 20;
   const coverW = b.kind === 'audiobook' ? (wide ? 240 : 180) : wide ? 200 : 150;
@@ -84,7 +97,9 @@ export default function BookScreen() {
   const back = () => (router.canGoBack() ? router.back() : router.replace('/library'));
 
   function open() {
-    if (b.kind === 'audiobook') {
+    // (not all of it here yet: the player loads the rest and starts by itself)
+    if (waiting) router.push(openHref(b));
+    else if (b.kind === 'audiobook') {
       if (!playingHere) playerActions.play(b, b.progress?.completed ? 0 : undefined);
       router.push(`/book/listen/${b.id}`);
     } else router.push(`/book/read/${b.id}`);
@@ -264,6 +279,17 @@ export default function BookScreen() {
               </View>
             ) : null}
 
+            {b.comics?.length ? (
+              <View className="gap-3" testID="also-comic">
+                <CaptionBox>{t('Also as a comic')}</CaptionBox>
+                <Strip>
+                  {b.comics.map((s) => (
+                    <SeriesTile key={s.id} s={s} width={120} mark stamp={!!s.in_library} />
+                  ))}
+                </Strip>
+              </View>
+            ) : null}
+
             {b.series_books.length ? (
               <View className="gap-3">
                 <CaptionBox>{t('More of {series}', { series: b.series })}</CaptionBox>
@@ -275,7 +301,14 @@ export default function BookScreen() {
               </View>
             ) : null}
 
-            <View className="gap-1">
+            {waiting ? (
+              <View className="gap-3">
+                <Skeleton className="h-24" />
+                <Skeleton className="h-10" />
+              </View>
+            ) : null}
+
+            <View className={cn('gap-1', waiting && 'hidden')}>
               <CaptionBox>{t('Files')}</CaptionBox>
               {b.files.slice(0, 40).map((f) => (
                 <Pressable

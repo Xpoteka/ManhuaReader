@@ -69,4 +69,6 @@ export type ReleaseCalendar = {
   entries: CalendarEntry[];
   /** Series that are late (delayed) or on a break (hiatus). */
   watch: WatchItem[];
+  /** More is due after `until`, not sent yet (1.46.0). */
+  more?: boolean;
 };

@@ -3,11 +3,12 @@ import { sizesHint } from '../artwork.ts';
 import type { User } from '../auth.ts';
 import type { Db } from '../db.ts';
 import { HttpError, int, revalidate, type Router } from '../http.ts';
-import { msg } from '../i18n.ts';
+import { msg, requestLanguage } from '../i18n.ts';
 import type { Library } from '../library.ts';
 import { artVersion, type Metadata } from '../metadata.ts';
 import { nameKey, type People, type PeopleRole } from '../people.ts';
 import { card, progressMap, shelfIds, shelfStatuses } from '../reading.ts';
+import { LibraryVersions } from '../slimlibrary.ts';
 import { keptSender, seriesAccess, sizeOf } from './shared.ts';
 
 export type LibraryDeps = {
@@ -22,6 +23,7 @@ export function libraryRoutes(router: Router, deps: LibraryDeps): void {
   const { db, library, metadata, people, hides } = deps;
   const { visibleSeries, seesSeries } = seriesAccess(library, hides);
   const sendKept = keptSender(metadata.art);
+  const versions = new LibraryVersions();
 
   // ------------------------------------------------------------------ the library
 
@@ -35,9 +37,13 @@ export function libraryRoutes(router: Router, deps: LibraryDeps): void {
     const pick = scope === 'mine' ? series.filter((s) => shelf.has(s.id)) : series.filter((s) => all || s.chapter_list.length);
     const statuses = shelfStatuses(db, ctx.user.id);
     const hide = hides(ctx.user);
+    const cards = pick.map((s) => ({ ...card(s, progress, shelf, statuses), tags: tagNames(s.id, hide), people: people.idsForSeries(s.id) }));
+    // 1.46.0: names said once, empty fields left out, and only what changed since the version the app has
+    if (ctx.url.searchParams.get('slim') === '1' && scope === 'server' && !all)
+      return versions.answer(ctx.user.id, `${requestLanguage(ctx.req)}${hide ? '' : '+'}`, cards, ctx.url.searchParams.get('since'));
     revalidate(ctx.res); // big and seldom changed: an unchanged list answers 304 (1.34.0)
     // `people`: who is credited (ids), for the Staff and Studios filters; their names come from /api/library/people (1.14.0)
-    return pick.map((s) => ({ ...card(s, progress, shelf, statuses), tags: tagNames(s.id, hide), people: people.idsForSeries(s.id) }));
+    return cards;
   });
 
   /** The names the Library's Staff and Studios filters offer (1.14.0): everyone credited on a series this user may see. */

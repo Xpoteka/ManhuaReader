@@ -1,6 +1,6 @@
 /**
- * The reader's chrome: the top bar (series and chapter, close), the bottom bar (page number and progress,
- * chapters, mode and direction) and, while they are hidden, the small page number. It listens to the page
+ * The reader's chrome: the top bar (series and chapter, close), the bottom bar (page number, a progress
+ * bar to drag, chapters, mode and direction) and, while they are hidden, the small page number. It listens to the page
  * being read itself (readingPlace.ts), so a page turn draws only the chrome again, not the strip of pages.
  */
 import { useEffect, useState } from 'react';
@@ -9,12 +9,13 @@ import type { EdgeInsets } from 'react-native-safe-area-context';
 
 import type { ChapterDetail } from '../model/types';
 import type { ReadingPlaceStore } from '../hooks/readingPlace';
-import { DotRow } from '@/shared/ui/atoms/tone';
 import { Icon, type IconName } from '@/shared/ui/atoms/icon';
 import { Text } from '@/shared/ui/atoms/text';
+import { Scrubber } from '@/shared/ui/molecules/Scrubber';
 import { readerColors } from '@/shared/lib/theme';
 import { cn } from '@/shared/lib/utils';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** Text in the bars' fixed-height buttons grows with the system text size only this far, so it is not cut off. */
 const CHROME_FONT_SCALE = 1.4;
@@ -83,6 +84,7 @@ export function ReaderChrome({
   onOpenChapter,
   onToggleMode,
   onToggleDirection,
+  onSeek,
   onBarHeight,
 }: {
   place: ReadingPlaceStore;
@@ -98,8 +100,11 @@ export function ReaderChrome({
   onOpenChapter: (chapterId: number) => void;
   onToggleMode: () => void;
   onToggleDirection: () => void;
+  /** The bar was dragged to another page of a chapter open in the strip. */
+  onSeek: (seg: number, page: number) => void;
   onBarHeight: (height: number) => void;
 }) {
+  useLanguageStamp(); // its texts follow the language
   const cur = useReadingPlace(place);
   const seg = segs[cur.seg] ?? segs[0];
   if (!seg) return null;
@@ -119,6 +124,25 @@ export function ReaderChrome({
       </View>
     );
   }
+  const bar = (
+    <View className="min-w-0 flex-1 px-2">
+      <Text variant="caption-strong" className="-mb-2 text-center text-reader-foreground" testID="page-indicator">
+        {page + 1} / {n}
+      </Text>
+      <Scrubber
+        testID="page-scrubber"
+        label={t('Page')}
+        index={page}
+        count={n}
+        rtl={direction === 'rtl' && mode === 'paged'}
+        say={(i) => `${i + 1} / ${n}`}
+        toneColor={readerColors.muted}
+        labelClass="bg-reader-foreground"
+        labelTextClass="text-black"
+        onSeek={(to) => onSeek(cur.seg, to)}
+      />
+    </View>
+  );
   return (
     <>
       <View
@@ -137,48 +161,44 @@ export function ReaderChrome({
       </View>
       <View
         onLayout={(e) => onBarHeight(Math.round(e.nativeEvent.layout.height))}
-        className="absolute bottom-0 left-0 right-0 flex-row items-center gap-1 border-t-hairline border-white/10 bg-reader-chrome px-2 pt-2"
+        className="absolute bottom-0 left-0 right-0 border-t-hairline border-white/10 bg-reader-chrome px-2 pt-2"
         style={{ paddingBottom: insets.bottom + 8 }}>
-        <ChromeButton
-          icon="skip-back"
-          label={t('Previous chapter')}
-          disabled={!chapter.prev}
-          onPress={() => chapter.prev && onOpenChapter(chapter.prev.id)}
-          testID="prev-chapter"
-        />
-        <View className="min-w-0 flex-1 gap-1.5 px-2">
-          <Text variant="caption-strong" className="text-center text-reader-foreground" testID="page-indicator">
-            {page + 1} / {n}
-          </Text>
-          <View className="relative h-1 w-full" role="progressbar" aria-valuenow={Math.round(((page + 1) / n) * 100)}>
-            <DotRow color={readerColors.muted} cell={4} radius={0.7} />
-            <View className="h-full rounded-full bg-seal" style={{ width: `${n ? ((page + 1) / n) * 100 : 0}%` }} />
-          </View>
-        </View>
-        <ChromeButton
-          icon="skip-forward"
-          label={t('Next chapter')}
-          disabled={!chapter.next}
-          onPress={() => chapter.next && onOpenChapter(chapter.next.id)}
-          testID="next-chapter-bar"
-        />
-        <View className="mx-1 h-6 w-px bg-white/15" />
-        <ChromeButton
-          testID="toggle-mode"
-          icon={mode === 'vertical' ? 'rows' : 'pages'}
-          label={mode === 'vertical' ? t('Vertical, switch to paged') : t('Paged, switch to vertical')}
-          text={wide ? (mode === 'vertical' ? t('Vertical') : t('Paged')) : undefined}
-          onPress={onToggleMode}
-        />
-        {mode === 'paged' ? (
+        {/* on a phone the bar has a line of its own: long enough to find a page on */}
+        {wide ? null : <View className="flex-row">{bar}</View>}
+        <View className="flex-row items-center gap-1">
           <ChromeButton
-            testID="toggle-direction"
-            icon="swap"
-            label={direction === 'ltr' ? t('Left to right, change direction') : t('Right to left, change direction')}
-            text={wide ? (direction === 'ltr' ? t('Left to right') : t('Right to left')) : undefined}
-            onPress={onToggleDirection}
+            icon="skip-back"
+            label={t('Previous chapter')}
+            disabled={!chapter.prev}
+            onPress={() => chapter.prev && onOpenChapter(chapter.prev.id)}
+            testID="prev-chapter"
           />
-        ) : null}
+          {wide ? bar : null}
+          <ChromeButton
+            icon="skip-forward"
+            label={t('Next chapter')}
+            disabled={!chapter.next}
+            onPress={() => chapter.next && onOpenChapter(chapter.next.id)}
+            testID="next-chapter-bar"
+          />
+          {wide ? <View className="mx-1 h-6 w-px bg-white/15" /> : <View className="flex-1" />}
+          <ChromeButton
+            testID="toggle-mode"
+            icon={mode === 'vertical' ? 'rows' : 'pages'}
+            label={mode === 'vertical' ? t('Vertical, switch to paged') : t('Paged, switch to vertical')}
+            text={wide ? (mode === 'vertical' ? t('Vertical') : t('Paged')) : undefined}
+            onPress={onToggleMode}
+          />
+          {mode === 'paged' ? (
+            <ChromeButton
+              testID="toggle-direction"
+              icon="swap"
+              label={direction === 'ltr' ? t('Left to right, change direction') : t('Right to left, change direction')}
+              text={wide ? (direction === 'ltr' ? t('Left to right') : t('Right to left')) : undefined}
+              onPress={onToggleDirection}
+            />
+          ) : null}
+        </View>
       </View>
     </>
   );

@@ -218,3 +218,55 @@ test('audiobooks: the text to read along, and the mini player on every screen wh
   await expect(page.getByTestId('text-none')).toHaveCount(0);
   await expect(page.getByTestId('player-title')).toHaveText('Two Discs');
 });
+
+test('formats: covers say what they open, and the comic and the book of one title lead to each other', async ({ page, app }) => {
+  const tower = (await api('/api/library')).find((x: { title: string }) => x.title === 'Tower of Tests');
+  const book = (await api('/api/books')).find((x: { kind: string }) => x.kind === 'ebook');
+  await page.route(`**/api/series/${tower.id}`, async (r) => {
+    const res = await r.fetch().catch(() => null);
+    if (res) await r.fulfill({ response: res, json: { ...(await res.json()), books: [book] } });
+  });
+  await page.route(`**/api/books/${book.id}`, async (r) => {
+    const res = await r.fetch().catch(() => null);
+    if (res) await r.fulfill({ response: res, json: { ...(await res.json()), comics: [tower] } });
+  });
+  await app.signIn();
+  await app.library.onServer('Tower of Tests');
+  await expect(page.getByTestId(`series-${tower.id}`).first().getByTestId('format-comics')).toBeVisible();
+  await page.goto(`/series/${tower.id}`);
+  await page.getByTestId('tab-about').click();
+  await page.getByTestId('also-as').getByTestId(`book-${book.id}`).click();
+  await expect(page).toHaveURL(new RegExp(`/book/${book.id}`));
+  await page.getByTestId('also-comic').getByTestId(`series-${tower.id}`).click();
+  await expect(page).toHaveURL(new RegExp(`/series/${tower.id}`));
+});
+
+test('an ebook\'s bars and menu have the colours of its page, whatever the app has (1.51.0)', async ({ page, app }) => {
+  const epub = (await api('/api/books')).find((b: { kind: string; title: string }) => b.kind === 'ebook' && b.title === 'A Parade of Horribles');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await app.signIn();
+  await page.goto(`/book/read/${epub.id}`);
+  const ground = (id: string) =>
+    page.getByTestId(id).evaluate((el) => {
+      for (let e: Element | null = el; e; e = e.parentElement) {
+        const c = getComputedStyle(e).backgroundColor;
+        if (c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return c;
+      }
+      return null;
+    });
+  const look = page.getByTestId('look-sheet');
+  await page.getByTestId('reader-look').click();
+  await page.getByTestId('theme-night').click();
+  await expect.poll(() => ground('reader-back')).toBe('rgb(0, 0, 0)');
+  await expect.poll(() => ground('font-size')).toMatch(/^rgb\(2\d, 2\d, 2\d\)$/);
+  await expect(page.getByTestId('font-size')).toHaveCSS('color', /^rgb\(23\d, 22\d, 2[12]\d\)$/);
+  await page.getByTestId('theme-sepia').click();
+  await expect.poll(() => ground('reader-back')).toMatch(/^rgb\(24\d, 23\d, 21\d\)$/);
+  await page.getByTestId('theme-paper').click();
+  await expect.poll(() => ground('reader-back')).toMatch(/^rgb\(25\d, 2[45]\d, 24\d\)$/);
+  // (react-native-web hears Escape once the panel has faded in)
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(look).toBeHidden({ timeout: 600 });
+  }).toPass();
+});

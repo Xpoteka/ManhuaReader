@@ -11,6 +11,7 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import * as worker from 'pdfjs-dist/legacy/build/pdf.worker.mjs';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
 
@@ -43,6 +44,7 @@ export default function PdfView({
   onError: (message: string) => Promise<void>;
   dom?: import('expo/dom').DOMProps;
 }) {
+  useLanguageStamp(); // its texts follow the language
   const scroller = useRef<HTMLDivElement>(null);
   const [pages, setPages] = useState<{ w: number; h: number }[]>([]);
   const doc = useRef<pdfjs.PDFDocumentProxy | null>(null);

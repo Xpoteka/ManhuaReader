@@ -257,6 +257,23 @@ export class ProgressSaver {
     void this.sync();
   }
 
+  /** Chapters that show as another one now (an admin merged two folders, 1.50.0): the later place of the two stays, under the new number. */
+  async moved(chapters: { from: number; to: number }[]): Promise<void> {
+    await this.sync();
+    let some = false;
+    for (const { from, to } of chapters) {
+      const p = this.places[String(from)];
+      if (!p || from === to) continue;
+      const there = this.places[String(to)];
+      if (!there || there.at < p.at) this.places[String(to)] = p;
+      this.drop(String(from), p.at);
+      some = true;
+    }
+    if (!some) return;
+    this.changed();
+    await this.sync();
+  }
+
   /** Chapters marked read or unread by hand: the places kept here no longer count. */
   forget(chapterIds: number[]): void {
     for (const n of chapterIds) {

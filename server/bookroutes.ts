@@ -2,6 +2,10 @@
  * The books API (1.6.0): ebooks and audiobooks from book libraries, each account's place in them and
  * its shelf, files streamed with Range (audio seeks), and Chaptarr's upcoming books when connected.
  */
+import { type Editions, norm, titleForms } from './editions.ts';
+import type { Library } from './library.ts';
+import { card, progressMap, shelfIds, shelfStatuses } from './reading.ts';
+import { seriesAccess } from './routes/shared.ts';
 import type { ServerResponse } from 'node:http';
 
 import type { User } from './auth.ts';
@@ -66,25 +70,6 @@ export function bookCard(b: Book, progress: Map<number, BookProgress>, shelf: Se
   };
 }
 
-const norm = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-
-/** The ways a book's title is written: as it is, without "(Unabridged)" and the like, and with its subtitle. */
-function titleForms(b: Book): Set<string> {
-  const out = new Set([norm(b.title), norm(b.title.replace(/\s*[([][^)\]]*[)\]]\s*/g, ' '))]);
-  if (b.subtitle) out.add(norm(`${b.title} ${b.subtitle}`));
-  // "A Parade of Horribles: Dungeon Crawler Carl, Book 8" is "A Parade of Horribles" when what follows only places it
-  const m = /^(.+?)\s*(?::|\s[-–—]\s)\s*(.+)$/.exec(b.title);
-  if (m && (/\b(book|volume|vol|part|band|buch)\s*\d+\b|\ba novel\b|\bunabridged\b/i.test(m[2]) || (b.series && norm(m[2]).includes(norm(b.series)))))
-    out.add(norm(m[1]));
-  out.delete('');
-  return out;
-}
-
 /** The same book in two forms (an ebook and its audiobook): a title in common, and an author when both name one. */
 export function sameBook(a: Book, b: Book): boolean {
   const forms = titleForms(a);
@@ -133,8 +118,12 @@ export async function sendFile(ctx: Ctx, path: string, type: string, opts: { dow
   return HANDLED;
 }
 
-export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptarr: Chaptarr; hides: (u: User) => boolean; audio?: AudioTranscoder }) {
-  const { db, books, chaptarr, hides, audio } = deps;
+export function bookRoutes(
+  router: Router,
+  deps: { db: Db; books: Books; library: Library; editions: Editions; chaptarr: Chaptarr; hides: (u: User) => boolean; audio?: AudioTranscoder },
+) {
+  const { db, books, library, editions, chaptarr, hides, audio } = deps;
+  const { seesSeries } = seriesAccess(library, hides);
 
   const visible = (u: User) => (hides(u) ? books.all().filter((b) => !b.adult) : books.all());
 
@@ -142,6 +131,11 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const b = books.byId(id);
     if (!b || (b.adult && hides(u))) throw new HttpError(404, msg('Book not found'));
     return b;
+  }
+
+  function seriesCards(u: User, ids: number[]) {
+    const [progress, shelf, statuses] = [progressMap(db, u.id, ids), shelfIds(db, u.id), shelfStatuses(db, u.id)];
+    return ids.map((id) => card(library.seriesById(id)!, progress, shelf, statuses));
   }
 
   const kindParam = (ctx: Ctx): BookKind | null => {
@@ -219,7 +213,14 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
     const fresh = ctx.url.searchParams.get('fresh') === '1';
     try {
       const hide = hides(ctx.user);
-      const items = (await chaptarr.upcoming(start, end, fresh)).filter((b) => !(hide && b.adult));
+      // `mine` (1.50.0): of an author or a series the reader has a book of in their library
+      const shelf = bookShelf(db, ctx.user.id);
+      const kept = visible(ctx.user).filter((b) => shelf.has(b.id));
+      const authors = new Set(kept.flatMap((b) => b.authors.map(norm)));
+      const series = new Set(kept.flatMap((b) => (b.series ? [norm(b.series)] : [])));
+      const items = (await chaptarr.upcoming(start, end, fresh))
+        .filter((b) => !(hide && b.adult))
+        .map((b) => ({ ...b, mine: (!!b.author && authors.has(norm(b.author))) || (!!b.series && series.has(norm(b.series))) }));
       revalidate(ctx.res);
       return { connected: true, items };
     } catch (e) {
@@ -251,6 +252,7 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
           .sort((x, y) => (x.series_index ?? 1e9) - (y.series_index ?? 1e9) || x.title.localeCompare(y.title))
           .map((o) => bookCard(o, progress, shelf))
       : [];
+    const comics = editions.comicsOf(b).filter(seesSeries(ctx.user));
     const { folder, ...rest } = b;
     return {
       ...rest,
@@ -259,6 +261,8 @@ export function bookRoutes(router: Router, deps: { db: Db; books: Books; chaptar
       folder: ctx.user.role === 'admin' ? folder : null,
       progress: p ?? null,
       other_formats: others.map((o) => bookCard(o, progress, shelf)),
+      // the comic of the same title (1.50.0)
+      comics: comics.length ? seriesCards(ctx.user, comics) : [],
       series_books: seriesBooks,
     };
   });

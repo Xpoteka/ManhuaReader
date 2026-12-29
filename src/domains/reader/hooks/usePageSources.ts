@@ -20,6 +20,7 @@ import { itemOf, stripItemHeight, type StripItem } from '../model/layout';
 import { keepOpenChapters } from '../model/openChapters';
 import { pageSource, type PageSource, pageVariant, withVariant } from '../services/pageSource';
 import { notePage } from '../services/pictureCache';
+import { isFetched, warmVariant } from '../services/warmChapter';
 import type { ReadingPlace, ReadingPlaceStore } from './readingPlace';
 import type { Client } from '@/shared/api/client';
 import {
@@ -76,7 +77,8 @@ export function usePageSources({
     (key: string, pageWidth: number | null | undefined, tierOverride?: PageTier) => {
       let v = variants.current.get(key);
       if (v === undefined) {
-        v = pageVariant(pageWidth, shownPoints, PixelRatio.get(), tierOverride ?? pageQuality());
+        // what was fetched before the chapter was opened is what is shown (1.46.0)
+        v = warmVariant(key, shownPoints) ?? pageVariant(pageWidth, shownPoints, PixelRatio.get(), tierOverride ?? pageQuality());
         variants.current.set(key, v);
       }
       return v;
@@ -192,9 +194,9 @@ export function usePageSources({
           continue;
         }
         // Check if already prefetched under its chosen URI
-        const existingVar = variants.current.get(it.key);
+        const existingVar = variants.current.get(it.key) ?? warmVariant(it.key, shownPoints);
         const existingUri = existingVar !== undefined ? pageSource(client, withVariant(it.slice ? it.slice.url : it.data.url, existingVar)).uri : null;
-        if (existingUri && prefetched.current.has(existingUri)) {
+        if (existingUri && (prefetched.current.has(existingUri) || isFetched(existingUri))) {
           if (scanningCached) cachedPxAhead += h;
           continue;
         }

@@ -56,12 +56,18 @@ import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { useSession } from '@/shared/session/session';
 import { askSeriesRemoval } from '@/domains/library/services/removal';
 import { useShelf } from '@/domains/library/hooks/shelf';
+import { fetchPicturesAhead } from '@/shared/lib/aheadPictures';
 import { useShelfGrid } from '@/domains/library/hooks/useShelfGrid';
 import { type LibraryParams, useLibrarySearch, useLibrarySearchBar } from '@/domains/library/hooks/useLibrarySearch';
 import { useLibraryCards } from '@/domains/library/hooks/useLibraryCards';
-import { t, tn } from '@/shared/i18n/i18n';
+import { num, t, tn } from '@/shared/i18n/i18n';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
+
+/** Rows of covers fetched ahead of the last one in sight. */
+const ROWS_AHEAD = 12;
 
 export default function Library() {
+  useLanguageStamp(); // its texts follow the language
   const { account, client } = useSession();
   const { me, adultKey } = useMe();
   const { prefs, update } = usePrefs();
@@ -83,14 +89,14 @@ export default function Library() {
   const keyboardOffset = useSearchBarKeyboardOffset();
   const [pendingBook, setPendingBook] = useState<number | null>(null);
 
-  const { text, setText, query, searchOut, setSearchOut, field, stamp, extra, found } = useLibrarySearch({
+  const { text, setText, query, searchOut, setSearchOut, field, stamp, extra, found, answered } = useLibrarySearch({
     params,
     view,
     setLibraryView: (libraryView) => update({ libraryView }),
     client,
   });
 
-  const { series, books, hasBooks, savedBySeries, offline, all, shelfCount, startedCount, scope, onDevice, pool, shown, shownView, outside } = useLibraryCards({
+  const { total, unfiltered, series, books, hasBooks, savedBySeries, offline, all, shelfCount, startedCount, scope, onDevice, pool, shown, shownView, outside } = useLibraryCards({
     view,
     query,
     found,
@@ -114,6 +120,21 @@ export default function Library() {
     ready: !series.loading,
   });
 
+  // the covers after the last row in sight, before a quick flick gets there (1.46.0)
+  const ahead = useRef<(last: number) => void>(() => {});
+  useEffect(() => {
+    ahead.current = (last) =>
+      fetchPicturesAhead(
+        client,
+        shown.slice(last + 1, last + 1 + grid.cols * ROWS_AHEAD).map((s) => (s.book ? s.book.cover : s.poster || `/api/series/${s.id}/cover`)),
+        grid.tile,
+      );
+  });
+  const [onVisible] = useState(() => ({ viewableItems }: { viewableItems: { index?: number | null }[] }) => {
+    const last = viewableItems[viewableItems.length - 1]?.index;
+    if (last !== null && last !== undefined) ahead.current(last);
+  });
+
   // The grid's tiles are drawn again only when their own card changes (1.11.0): the handlers they get stay
   // the same objects, and what they do is looked up when pressed.
   const act = useRef<{ series: (s: SeriesCard) => Promise<void>; book: (b: BookCard) => Promise<void> } | null>(null);
@@ -128,6 +149,7 @@ export default function Library() {
       return (
         <SeriesTile
           s={item}
+          mark={hasBooks}
           width={grid.tile}
           saved={saved}
           stamp={!offline}
@@ -137,7 +159,7 @@ export default function Library() {
         />
       );
     },
-    [grid.tile, offline, onToggleBook, onToggleSeries, pendingBook, savedBySeries, shelf.pending],
+    [grid.tile, hasBooks, offline, onToggleBook, onToggleSeries, pendingBook, savedBySeries, shelf.pending],
   );
 
   async function toggleSeries(s: SeriesCard) {
@@ -174,6 +196,12 @@ export default function Library() {
   if (error && !data && !offline) return <ErrorView message={error} onRetry={() => void series.reload()} />;
 
   const where = grid.wide ? host(account?.server) || t('the server') : t('the server');
+  const filterCount = activeFilters(shownView.filters);
+  const counts = { shown: num(shown.length), n: num(total) };
+  const partLine =
+    scope === 'mine' ? t('{shown} of {n} in My library', counts) : scope === 'started' ? t('{shown} of {n} you started', counts) : t('{shown} of {n} on {where}', { ...counts, where });
+  // with a filter on (or an order that lists only a part) the line says how many are left of how many
+  const part = !offline && !query && (filterCount > 0 || shown.length < total);
   const line = offline
     ? tn('Offline, {n} series on this device', savedBySeries.size)
     : query
@@ -182,13 +210,17 @@ export default function Library() {
         : scope === 'started'
           ? tn('“{query}” in what you started, {n} found', shown.length, { query })
           : tn('“{query}” in Everything on {where}, {n} found', shown.length, { query, where })
-      : scope === 'mine'
-        ? t('My library, {shelfCount} of {n} on {where}', { shelfCount, n: all.length, where })
-        : scope === 'started'
-          ? t('What you started, {startedCount} of {n} on {where}', { startedCount, n: all.length, where })
-          : t('Everything on {where}, {n}', { where, n: all.length });
+      : part
+        ? partLine
+        : scope === 'mine'
+          ? t('My library, {shelfCount} of {n} on {where}', { shelfCount: num(shelfCount), n: num(all.length), where })
+          : scope === 'started'
+            ? t('What you started, {startedCount} of {n} on {where}', { startedCount: num(startedCount), n: num(all.length), where })
+            : t('Everything on {where}, {n}', { where, n: num(all.length) });
   const sortNow = SORTS.find((o) => o.value === view.sort) ?? SORTS[0];
-  const filterCount = activeFilters(shownView.filters);
+  const showUnfiltered = () => setView({ filters: NO_FILTERS, ...(unfiltered?.everywhere ? { scope: 'server' } : {}) });
+  // to ask for something, the server must really not have it: nothing here, outside My library or behind a filter
+  const lacking = answered && !!query && shown.length === 0 && outside === 0 && !unfiltered;
   const askFor = (q: string) => router.push({ pathname: '/requests', params: q ? { q } : {} });
   const reload = (pull?: boolean) => {
     void series.reload(pull);
@@ -198,9 +230,9 @@ export default function Library() {
   // At the top of the Filter sheet: which library; and in its Show group, what this device and this account show.
   const filterTop = !offline ? (
     <Group title={t('Library')}>
-      <FilterChip testID="scope-mine" label={t('My library {shelfCount}', { shelfCount })} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
-      <FilterChip testID="scope-server" label={t('Everything {n}', { n: all.length })} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
-      <FilterChip testID="scope-started" label={t('Started {startedCount}', { startedCount })} active={scope === 'started'} onPress={() => setView({ scope: 'started' })} />
+      <FilterChip testID="scope-mine" label={t('My library {shelfCount}', { shelfCount: num(shelfCount) })} active={scope === 'mine'} onPress={() => setView({ scope: 'mine' })} />
+      <FilterChip testID="scope-server" label={t('Everything {n}', { n: num(all.length) })} active={scope === 'server'} onPress={() => setView({ scope: 'server' })} />
+      <FilterChip testID="scope-started" label={t('Started {startedCount}', { startedCount: num(startedCount) })} active={scope === 'started'} onPress={() => setView({ scope: 'started' })} />
     </Group>
   ) : null;
   const filterShow = (
@@ -288,6 +320,17 @@ export default function Library() {
           onPress={() => setView({ scope: 'server' })}
         />
       ) : null}
+      {unfiltered && shown.length > 0 ? (
+        <Button
+          testID="search-unfiltered"
+          variant="link"
+          size="sm"
+          icon="filter"
+          className="self-start"
+          title={tn('{n} found without filters', unfiltered.count)}
+          onPress={showUnfiltered}
+        />
+      ) : null}
       {query && people.length ? <PeopleStrip people={people} total={extra?.people_total ?? people.length} query={query} /> : null}
       {shelf.error ? (
         <Text className="text-destructive" variant="ui">
@@ -316,6 +359,7 @@ export default function Library() {
             initialNumToRender={4}
             maxToRenderPerBatch={3}
             windowSize={7}
+            onViewableItemsChanged={onVisible}
             removeClippedSubviews={Platform.OS === 'android'}
             keyboardShouldPersistTaps="handled"
             // In a browser "on-drag" means any scroll at all, also the one the list makes by itself when the search
@@ -353,18 +397,24 @@ export default function Library() {
                   text={
                     outside > 0
                       ? tn('Nothing in My library. The rest of the server has {n}.', outside)
-                      : canAsk && query.trim()
-                        ? t('Try another search, turn off a filter, or ask for it.')
-                        : t('Try another search, or turn off a filter.')
+                      : unfiltered
+                        ? t('Your filters hide what this search finds.')
+                        : canAsk && lacking
+                          ? t('Try another search, or ask for it.')
+                          : filterCount
+                            ? t('Try another search, or turn off a filter.')
+                            : t('Try another search.')
                   }>
                   <View className="flex-row flex-wrap justify-center gap-2">
                     {outside > 0 ? (
                       <Button testID="search-everything" icon="server" title={tn('Show {n} from everything', outside)} onPress={() => setView({ scope: 'server' })} />
                     ) : null}
-                    {activeFilters(view.filters) ? (
+                    {unfiltered ? (
+                      <Button testID="search-unfiltered" icon="filter" title={tn('{n} found without filters', unfiltered.count)} onPress={showUnfiltered} />
+                    ) : activeFilters(view.filters) ? (
                       <Button testID="no-match-clear" variant="outline" title={t('Clear filters')} onPress={() => setFilters(NO_FILTERS)} />
                     ) : null}
-                    {canAsk && query.trim() ? (
+                    {canAsk && lacking ? (
                       <Button testID="no-match-ask" icon="plus" title={t('Ask for {query}', { query: query.trim() })} onPress={() => askFor(query.trim())} />
                     ) : null}
                   </View>

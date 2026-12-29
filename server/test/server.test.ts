@@ -482,6 +482,21 @@ describe('reading progress and my library', () => {
 });
 
 describe('18+ per account', () => {
+  test('a new reader sees none before choosing it, whatever the server default (1.47.0)', async () => {
+    const { admin } = await twoUsers(r);
+    await r.call('PUT', '/api/settings', { token: admin, body: { show_adult_default: true } });
+    const made = await r.call('POST', '/api/users', { token: admin, body: { username: 'newcomer', password: 'long enough 1', allow_adult: true } });
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const token = (await r.call('POST', '/api/login', { body: { username: 'newcomer', password: 'long enough 1' } })).body.token;
+    const me = (await r.call('GET', '/api/me', { token })).body;
+    assert.equal(me.show_adult, false);
+    for (const path of ['/api/library?scope=server', '/api/home', '/api/for-you', '/api/updates', '/api/releases?days=30&tz=0'])
+      assert.ok(!JSON.stringify((await r.call('GET', path, { token })).body).includes('Night Garden'), path);
+    await r.call('PUT', '/api/me', { token, body: { show_adult: true } });
+    assert.ok(JSON.stringify((await r.call('GET', '/api/library?scope=server', { token })).body).includes('Night Garden'));
+    await r.call('PUT', '/api/settings', { token: admin, body: { show_adult_default: false } });
+  });
+
   test('readers only when allowed; their own choice; the server default', async () => {
     const { admin, reader, readerId } = await twoUsers(r);
     const titles = async (t: string) => (await r.call('GET', '/api/library', { token: t })).body.map((s: { title: string }) => s.title);
@@ -495,6 +510,9 @@ describe('18+ per account', () => {
     assert.equal((await titles(reader)).includes('Night Garden'), false);
     await r.call('PUT', '/api/settings', { token: admin, body: { show_adult_default: true } });
     assert.ok((await titles(reader)).includes('Night Garden'));
+    // the admin never chose: hidden, until they follow the server default
+    assert.equal((await titles(admin)).includes('Night Garden'), false);
+    await r.call('PUT', '/api/me', { token: admin, body: { reset_show_adult: true } });
     assert.ok((await titles(admin)).includes('Night Garden'));
     await r.call('PUT', `/api/users/${readerId}`, { token: admin, body: { allow_adult: false } });
     assert.equal((await titles(reader)).includes('Night Garden'), false);

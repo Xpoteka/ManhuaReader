@@ -1,6 +1,8 @@
 /** A series' page: its details and chapters, its cover (and smaller copies), its pictures and what ManhuaScraper says about it. */
 import type { User } from '../auth.ts';
+import { bookCard, bookProgressMap, bookShelf } from '../bookroutes.ts';
 import type { Db } from '../db.ts';
+import type { Editions } from '../editions.ts';
 import { HANDLED, HttpError, int, openFile, type Router, sendOpenFile } from '../http.ts';
 import { msg, requestLanguage } from '../i18n.ts';
 import { imageType } from '../images.ts';
@@ -15,6 +17,7 @@ import { keptSender, sendBytes, sendFile, seriesAccess, sizeOf } from './shared.
 
 export type SeriesDeps = {
   db: Db;
+  editions: Editions;
   library: Library;
   metadata: Metadata;
   people: People;
@@ -29,7 +32,7 @@ export type SeriesDeps = {
 };
 
 export function seriesRoutes(router: Router, deps: SeriesDeps): void {
-  const { db, library, metadata, people, lists, scraper, shrinker, hides, coverSource } = deps;
+  const { db, editions, library, metadata, people, lists, scraper, shrinker, hides, coverSource } = deps;
   const { seriesOr404, seesSeries } = seriesAccess(library, hides);
   const sendKept = keptSender(metadata.art);
 
@@ -52,15 +55,18 @@ export function seriesRoutes(router: Router, deps: SeriesDeps): void {
         .filter((x) => x.adult)
         .map((x) => x.id),
     );
+    const books = editions.booksOf(id).filter((b) => !(hide && b.adult));
     return {
       ...d,
       ...card(s, progress, shelf, shelfStatuses(db, ctx.user.id)),
       credits: people.forSeries(id, seesSeries(ctx.user)),
+      // the ebooks and audiobooks of the same title (1.50.0)
+      books: books.length ? books.map((b) => bookCard(b, bookProgressMap(db, ctx.user.id), bookShelf(db, ctx.user.id))) : [],
       total_chapters: Math.max(s.chapter_list.length, s.latest_chapter ? Math.floor(s.latest_chapter) : 0),
       my_rating: lists.rating(ctx.user.id, id),
       tags: d.tags.filter((t) => !(hide && t.adult)).map(({ adult: _a, ...t }) => t),
       relations: d.relations.filter((r) => !(hide && (r.adult || (r.series_id !== null && adultIds.has(r.series_id))))).map(({ adult: _a, ...r }) => r),
-      chapter_list: s.chapter_list.map((c) => ({ ...brief(c, progress)!, pages: c.pages, published_at: c.published_at })),
+      chapter_list: s.chapter_list.map((c) => ({ ...brief(c, progress)!, pages: c.pages, published_at: c.published_at, ...(c.aside ? { aside: true } : {}) })),
     };
   });
 

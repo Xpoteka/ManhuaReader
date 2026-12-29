@@ -6,12 +6,14 @@
  * The page on screen is plain state, not a scroll position: only a turn changes it, so a window that
  * changes size (a phone's address bar, the status bar coming and going) can never move the reader.
  * A page much longer than the screen (a webtoon strip) is shown as wide as the screen allows and
- * scrolls inside its page; turning first scrolls through it. On iOS a page can be pinch-zoomed.
+ * scrolls inside its page; turning first scrolls through it. A page can be pinch-zoomed: on iOS by the
+ * system's scroll view, on Android with the gestures here (1.49.0), where a double tap zooms too.
  *
  * Swipe transitions run on Reanimated shared values (and Gesture.Pan on native UI thread) so page
  * turns stay smooth even while the next scan decodes.
  */
 import { forwardRef, memo, type ReactNode, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLanguageStamp } from '@/shared/i18n/stamp';
 import {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -27,7 +29,9 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { Easing, type SharedValue, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { clampTo, pictureSize, reach, TAP_ZOOM, type Zoom, ZOOM_SNAP, zoomAround } from '../model/zoom';
 import { isTall, pageHeight, Place, StripItem, tapZone } from '../model/layout';
+import { type Tap, useDoubleTap } from '../hooks/useDoubleTap';
 import type { PageSlice } from '../model/types';
 import type { PageSource } from '../services/pageSource';
 import { PageImage } from './PageImage';
@@ -67,6 +71,19 @@ type Scroller = { y: number; contentHeight: number; scrollTo: (y: number, animat
 
 const SLIDE_TIMING = { duration: 200, easing: Easing.out(Easing.cubic) };
 const SPRING_BACK = { damping: 24, stiffness: 320, mass: 0.8 };
+
+/** The apps zoom by themselves only on iOS; a browser zooms the whole page. */
+const ZOOMS = Platform.OS === 'android';
+const NO_ZOOM: Zoom = { scale: 1, x: 0, y: 0 };
+
+/** The page on screen, zoomed (Android). */
+const Zoomable = memo(function Zoomable({ zoom, width, height, children }: { zoom: SharedValue<Zoom>; width: number; height: number; children: ReactNode }) {
+  const style = useAnimatedStyle(() => {
+    const z = zoom.get();
+    return { transform: [{ translateX: z.x }, { translateY: z.y }, { scale: z.scale }] };
+  }, [zoom]);
+  return <Animated.View style={[{ width, height }, style]}>{children}</Animated.View>;
+});
 
 const SlotFrame = memo(function SlotFrame({
   drag,
@@ -119,6 +136,7 @@ const SlotPage = memo(function SlotPage({
   contentHeight,
   initialY,
   onPress,
+  zoom,
   register,
   onY,
   zoomed,
@@ -134,12 +152,15 @@ const SlotPage = memo(function SlotPage({
   darkPaper?: boolean;
   contentHeight: number;
   initialY: number;
-  onPress: (pageX: number) => void;
+  onPress: (pageX: number, pageY: number) => void;
+  /** The zoom, for the page on screen (Android). */
+  zoom?: SharedValue<Zoom>;
   register: (key: string, s: Scroller | null) => void;
   onY: (key: string, y: number) => void;
   zoomed: SharedValue<boolean>;
   onPageLoaded?: (key: string) => void;
 }) {
+  useLanguageStamp(); // its texts follow the language
   const scroll = useRef<ScrollViewInstance>(null);
   const state = useRef<Scroller>({
     y: initialY,
@@ -211,10 +232,24 @@ const SlotPage = memo(function SlotPage({
           state.current.y = e.nativeEvent.contentOffset.y;
           onY(key, state.current.y);
         }}>
-        <Pressable testID={testID} style={{ width, height: contentHeight }} onPress={(e) => onPress(e.nativeEvent.pageX)}>
+        <Pressable testID={testID} style={{ width, height: contentHeight }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
           {image}
         </Pressable>
       </ScrollView>
+    );
+  }
+  if (ZOOMS) {
+    const pressable = (
+      <Pressable testID={testID} style={{ width, height }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
+        {image}
+      </Pressable>
+    );
+    return zoom ? (
+      <Zoomable zoom={zoom} width={width} height={height}>
+        {pressable}
+      </Zoomable>
+    ) : (
+      pressable
     );
   }
   return (
@@ -229,7 +264,7 @@ const SlotPage = memo(function SlotPage({
       scrollEnabled={Platform.OS === 'ios'}
       onScroll={Platform.OS === 'ios' ? (e) => zoomed.set((e.nativeEvent.zoomScale ?? 1) > 1.01) : undefined}
       scrollEventThrottle={64}>
-      <Pressable testID={testID} style={{ width, height }} onPress={(e) => onPress(e.nativeEvent.pageX)}>
+      <Pressable testID={testID} style={{ width, height }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
         {image}
       </Pressable>
     </ScrollView>
@@ -241,6 +276,7 @@ export const PagedReader = memo(
     { items, source, sliceSource, width, height, maxWidth, rtl, darkPaper, start, tapToTurn, renderEnd, onPlace, onTap, onEdge, onScrollStart, onPageLoaded },
     ref,
   ) {
+    useLanguageStamp(); // its texts follow the language
     const [index, setIndex] = useState(() => Math.min(Math.max(start.index, 0), Math.max(0, items.length - 1)));
     /** The item opened at its saved place; once the reader turns, pages open at their start (or end, going back). */
     const [opened, setOpened] = useState(index);
@@ -248,6 +284,7 @@ export const PagedReader = memo(
     const drag = useSharedValue(0);
     const animating = useSharedValue(false);
     const zoomed = useSharedValue(false);
+    const zoom = useSharedValue<Zoom>(NO_ZOOM);
     const indexSV = useSharedValue(index);
     const countSV = useSharedValue(items.length);
     const widthSV = useSharedValue(width);
@@ -281,7 +318,8 @@ export const PagedReader = memo(
     useLayoutEffect(() => {
       drag.set(0);
       zoomed.set(false);
-    }, [index, drag, zoomed]);
+      zoom.set(NO_ZOOM);
+    }, [index, drag, zoomed, zoom]);
 
     const report = useCallback(
       (i: number, y?: number) => {
@@ -395,9 +433,8 @@ export const PagedReader = memo(
     }, [items.length, index, slide]);
 
     // Native (iOS/Android): 100% UI-thread pan gesture via RNGH + Reanimated worklets
-    const nativePan = useMemo(
-      () =>
-        Gesture.Pan()
+    const nativePan = useMemo(() => {
+      const pan = Gesture.Pan()
           .activeOffsetX([-12, 12])
           .failOffsetY([-12, 12])
           .onStart(() => {
@@ -440,8 +477,71 @@ export const PagedReader = memo(
               drag.set(still ? 0 : withSpring(0, SPRING_BACK));
               if (far && target < 0) scheduleOnRN(notifyPrevEdge);
             }
-          }),
-      [animating, zoomed, indexSV, countSV, signSV, widthSV, drag, still, finishSlide, notifyScrollStart, notifyPrevEdge],
+          });
+      // two fingers zoom, and a zoomed page is dragged (below)
+      if (ZOOMS)
+        pan.maxPointers(1).onTouchesDown((_, m) => {
+          if (zoomed.get()) m.fail();
+        });
+      return pan;
+    }, [animating, zoomed, indexSV, countSV, signSV, widthSV, drag, still, finishSlide, notifyScrollStart, notifyPrevEdge]);
+
+    // Android: spread two fingers to zoom, drag a zoomed page (1.49.0)
+    const current = items[index];
+    const picture = useMemo(() => pictureSize(current?.kind === 'page' ? current.data : null, width, height), [current, width, height]);
+    const zoomable = ZOOMS && current?.kind === 'page' && !geometry(current).tall;
+    const from = useSharedValue<Zoom & { fx: number; fy: number }>({ ...NO_ZOOM, fx: 0, fy: 0 });
+    const gesture = useMemo(() => {
+      if (!ZOOMS) return nativePan;
+      const screen = { w: width, h: height };
+      const pinch = Gesture.Pinch()
+        .enabled(zoomable)
+        .onStart((e) => {
+          from.set({ ...zoom.get(), fx: e.focalX, fy: e.focalY });
+          scheduleOnRN(notifyScrollStart);
+        })
+        .onUpdate((e) => {
+          if (animating.get() || e.numberOfPointers < 2) return;
+          const f = from.get();
+          const z = zoomAround(f, e.scale, { x: f.fx, y: f.fy }, { x: e.focalX, y: e.focalY }, screen, picture);
+          zoom.set(z);
+          zoomed.set(z.scale > 1.01);
+        })
+        .onEnd(() => {
+          if (zoom.get().scale >= ZOOM_SNAP) return;
+          zoomed.set(false);
+          zoom.set(still ? NO_ZOOM : withTiming(NO_ZOOM, SLIDE_TIMING));
+        });
+      const move = Gesture.Pan()
+        .enabled(zoomable)
+        .maxPointers(1)
+        .minDistance(6)
+        .onTouchesDown((_, m) => {
+          if (!zoomed.get()) m.fail();
+        })
+        .onStart(() => {
+          from.set({ ...zoom.get(), fx: 0, fy: 0 });
+        })
+        .onUpdate((e) => {
+          const f = from.get();
+          zoom.set({
+            scale: f.scale,
+            x: clampTo(f.x + e.translationX, reach(picture.w, screen.w, f.scale)),
+            y: clampTo(f.y + e.translationY, reach(picture.h, screen.h, f.scale)),
+          });
+        });
+      return Gesture.Simultaneous(pinch, Gesture.Race(move, nativePan));
+    }, [nativePan, zoomable, width, height, picture, zoom, zoomed, from, animating, still, notifyScrollStart]);
+
+    /** A double tap: closer to where it was, or back. */
+    const zoomTo = useCallback(
+      (at: Tap) => {
+        const near = zoomed.get();
+        const z = near ? NO_ZOOM : zoomAround(NO_ZOOM, TAP_ZOOM, at, at, { w: width, h: height }, picture);
+        zoomed.set(!near);
+        zoom.set(live.current.still ? z : withTiming(z, SLIDE_TIMING));
+      },
+      [zoomed, zoom, width, height, picture],
     );
 
     // Web: PanResponder drives the exact same Reanimated shared value so CDP touch swipes work seamlessly
@@ -501,13 +601,19 @@ export const PagedReader = memo(
       return () => el.removeEventListener('wheel', onWheel);
     }, [turn]);
 
-    const onPress = useCallback(
-      (pageX: number) => {
-        const zone = tapToTurn ? tapZone(pageX, width, rtl) : 'menu';
-        if (zone === 'menu') onTap();
+    const onSingle = useCallback(
+      ({ x }: Tap) => {
+        const zone = tapToTurn ? tapZone(x, width, rtl) : 'menu';
+        if (zone === 'menu' || zoomed.get()) onTap(); // a zoomed page stays, whatever is tapped
         else turn(zone);
       },
-      [tapToTurn, width, rtl, onTap, turn],
+      [tapToTurn, width, rtl, onTap, turn, zoomed],
+    );
+    const tap = useDoubleTap(onSingle, zoomTo);
+    const onPress = useCallback(
+      // at the edges pages turn at once
+      (x: number, y: number) => tap({ x, y }, !zoomable || (tapToTurn && tapZone(x, width, rtl) !== 'menu' && !zoomed.get())),
+      [tap, zoomable, tapToTurn, width, rtl, zoomed],
     );
 
     const slots: number[] = [];
@@ -528,7 +634,7 @@ export const PagedReader = memo(
               height={height}
               testID={k === index ? 'paged-current' : undefined}>
               {it.kind === 'end' ? (
-                <Pressable testID={`end-slot-${it.seg}`} style={{ width, height, justifyContent: 'center' }} onPress={(e) => onPress(e.nativeEvent.pageX)}>
+                <Pressable testID={`end-slot-${it.seg}`} style={{ width, height, justifyContent: 'center' }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
                   {renderEnd(it)}
                 </Pressable>
               ) : it.kind === 'page' ? (
@@ -544,6 +650,7 @@ export const PagedReader = memo(
                   contentHeight={contentHeight}
                   initialY={initialY}
                   onPress={onPress}
+                  zoom={ZOOMS && k === index ? zoom : undefined}
                   register={register}
                   onY={onY}
                   zoomed={zoomed}
@@ -556,6 +663,6 @@ export const PagedReader = memo(
       </View>
     );
 
-    return Platform.OS === 'web' ? content : <GestureDetector gesture={nativePan}>{content}</GestureDetector>;
+    return Platform.OS === 'web' ? content : <GestureDetector gesture={gesture}>{content}</GestureDetector>;
   }),
 );

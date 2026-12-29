@@ -18,7 +18,8 @@ import { Text } from '@/shared/ui/atoms/text';
 import { connectionNote, useLite } from '@/shared/lib/connection';
 import { useDownloadsIndex } from '@/domains/reader/hooks/downloads';
 import { useMe } from '@/shared/session/me';
-import { formatBytes } from '@/domains/reader/model/offline-types';
+import { AutoSaveCard } from './AutoSave';
+import { autoSavedBytes, formatBytes } from '@/domains/reader/model/offline-types';
 import { DEFAULT_PREFS, usePrefs } from '../hooks/prefs';
 import { clearPictures, keptBytes, LIMIT_MB } from '@/domains/reader/services/pictureCache';
 import { useSession } from '@/shared/session/session';
@@ -180,9 +181,7 @@ export function DeviceSettings() {
   if (!downloads.supported) return null;
   const saved = Object.values(downloads.index);
   const pinned = saved.filter((e) => e.source !== 'ring');
-  const ring = saved.filter((e) => e.source === 'ring');
   const savedBytes = pinned.reduce((n, e) => n + e.bytes, 0);
-  const ringBytes = ring.reduce((n, e) => n + e.bytes, 0);
   const clear = () => {
     setClearing(true);
     void clearPictures()
@@ -214,7 +213,8 @@ export function DeviceSettings() {
         <SettingRow
           title={t('Offline quality')}
           description={t('Compact and Balanced keep chapters 5 to 10 times smaller on this device.')}
-          below>
+          below
+          last>
           <Segmented
             label={t('Offline quality')}
             value={prefs.offlineQuality}
@@ -226,38 +226,14 @@ export function DeviceSettings() {
             ]}
           />
         </SettingRow>
-        <SettingRow
-          title={t('Commute buffer')}
-          description={
-            prefs.commuteBufferMb === 0
-              ? t('Off. Turn on to keep the next chapters of active series ready for trains and tunnels.')
-              : t('{used} of {limit} MB used. Automatically stages the next chapters of active series and removes old ones once read.', {
-                  used: formatBytes(ringBytes),
-                  limit: prefs.commuteBufferMb,
-                })
-          }
-          below>
-          <Segmented
-            label={t('Commute buffer')}
-            value={prefs.commuteBufferMb}
-            onChange={(commuteBufferMb) => update({ commuteBufferMb })}
-            options={[
-              { value: 0, label: t('Off'), testID: 'commute-buffer-0' },
-              { value: 50, label: '50 MB', testID: 'commute-buffer-50' },
-              { value: 100, label: '100 MB', testID: 'commute-buffer-100' },
-              { value: 200, label: '200 MB', testID: 'commute-buffer-200' },
-            ]}
-          />
-        </SettingRow>
-        <SettingRow
-          title={t('Wi-Fi only auto-save')}
-          description={t('Pre-stages commute chapters only on Wi-Fi so mobile battery and data stay untouched.')}>
-          <Switch testID="pref-wifi-only-sync" label={t('Wi-Fi only auto-save')} value={prefs.wifiOnlySync} onValueChange={(v) => update({ wifiOnlySync: v })} />
-        </SettingRow>
-        <SettingRow title={t('Tidy up after reading')} description={t('A chapter leaves this device a week after you finish it.')} last>
-          <Switch label={t('Tidy up after reading')} value={prefs.tidyUp} onValueChange={(v) => update({ tidyUp: v })} />
-        </SettingRow>
       </SettingsCard>
+      <AutoSaveCard
+        value={prefs}
+        used={autoSavedBytes(downloads.index)}
+        whole={Object.values(prefs.keep).filter(Boolean).length}
+        tidyUp={prefs.tidyUp}
+        onChange={update}
+      />
     </View>
   );
 }

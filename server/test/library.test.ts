@@ -9,7 +9,7 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { hashPassword } from '../auth.ts';
 import { openDb } from '../db.ts';
 import { imageSize } from '../images.ts';
-import { adultAge, deriveChapter, numberFromName, parseComicInfo } from '../library.ts';
+import { adultAge, compareTitles, datesAreUploads, deriveChapter, numberFromName, parseComicInfo } from '../library.ts';
 import { bestScore, normalize } from '../matching.ts';
 import { listEntries, readEntry } from '../zip.ts';
 import { fakeMeta, type FakeMeta } from './fakemeta.ts';
@@ -75,6 +75,11 @@ describe('files', () => {
     const gif = Buffer.concat([Buffer.from('GIF89a'), Buffer.from([0x40, 0x01, 0xf0, 0x00]), Buffer.alloc(10)]);
     assert.deepEqual(imageSize(gif), { width: 320, height: 240 });
     assert.equal(imageSize(Buffer.from('nothing')), null);
+  });
+
+  test('A to Z passes over quote marks and punctuation in front (1.47.0)', () => {
+    const list = ['Zero', '“Banana” Fish', '...Apple', '(Un)lucky', 'Cherry', '???', '《Aria》'];
+    assert.deepEqual([...list].sort(compareTitles), ['???', '...Apple', '《Aria》', '“Banana” Fish', 'Cherry', '(Un)lucky', 'Zero']);
   });
 
   test('ComicInfo.xml, chapter numbers and 18+ age ratings', () => {
@@ -453,4 +458,40 @@ describe('metadata', () => {
     assert.equal((await r.call('GET', '/api/series/3', { token: admin })).body.description, before);
     assert.match(r.app.metadata.row(3)!.error ?? '', /can't reach/);
   });
+
+  test('side stories: placed after the ending with their reading places, and an admin decides by hand (1.47.0)', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-side-'));
+    mkdirSync(join(lib, 'Ended'));
+    const chapters = [1, 2, 3, 1.1, 2.1].map((n) => ({ file: `Ended - Ch. ${n}.cbz`, number: n, title: n % 1 ? `Side Story ${Math.floor(n)}` : null }));
+    for (const c of chapters) writeFileSync(join(lib, 'Ended', c.file), cbz(`e${c.number}`, 2));
+    writeJson(join(lib, 'Ended', 'manhua.json'), sidecar({ title: 'Ended', chapters }));
+    const r = await readerServer({ lib, legacyIds: false });
+    const { admin, reader } = await twoUsers(r);
+    type Ch = { id: number; label: string; aside?: boolean; progress: { completed: boolean } | null };
+    const sid = (await r.call('GET', '/api/library', { token: admin })).body[0].id;
+    const list = async () => (await r.call('GET', `/api/series/${sid}`, { token: reader })).body.chapter_list as Ch[];
+    let now = await list();
+    assert.deepEqual(now.map((c) => c.label), ['Chapter 1', 'Chapter 2', 'Chapter 3', 'Side Story 1', 'Side Story 2']);
+    const side = now[3];
+    await r.call('POST', '/api/progress', { token: reader, body: { chapter_ids: [side.id], read: true } });
+    assert.equal((await r.call('PUT', `/api/chapters/${side.id}/side`, { token: reader, body: { side: false } })).status, 403);
+    assert.equal((await r.call('PUT', `/api/chapters/${side.id}/side`, { token: admin, body: { side: false } })).status, 200);
+    now = await list();
+    assert.equal(now[1].id, side.id);
+    assert.equal(now[1].label, 'Chapter 1.1');
+    assert.equal(now[1].progress?.completed, true, 'the finished mark stays with the chapter');
+    await r.call('PUT', `/api/chapters/${side.id}/side`, { token: admin, body: { side: null } });
+    now = await list();
+    assert.deepEqual([now[3].id, now[3].aside, now[3].progress?.completed], [side.id, true, true]);
+    await r.close();
+  });
+});
+
+test('dates of a scan are not the days a series came out (1.50.0)', () => {
+  assert.equal(datesAreUploads('completed', 1992, '2026-12-20'), true, 'a manga of 1992 scanned last week');
+  assert.equal(datesAreUploads('completed', 2015, '2015-04-01'), false, 'ran for years and has its own dates');
+  assert.equal(datesAreUploads('ongoing', 1997, '2018-01-01'), false, 'still runs: its newest chapter is new');
+  assert.equal(datesAreUploads('unknown', 2021, '2026-01-01'), false);
+  assert.equal(datesAreUploads('unknown', 1992, '2026-01-01'), true);
+  assert.equal(datesAreUploads('completed', null, '2026-01-01'), false);
 });

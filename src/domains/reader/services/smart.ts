@@ -1,16 +1,18 @@
 /**
- * Smart downloads (apps): the unread chapters of the series in My library the reader is on are saved by
- * themselves (model/smartDownloads.ts picks them). The watcher looks when the app starts, when it comes back
- * to the front, and every 15 minutes while it is open; never on mobile data, where a whole backlog would
- * eat the reader's plan (what is already queued goes on as usual).
+ * Automatic saving, "All unread" (apps): the unread chapters of the series in My library the reader is on
+ * are saved by themselves (model/smartDownloads.ts picks them). The watcher looks when the app starts, when
+ * it comes back to the front, and every 15 minutes while it is open; not on mobile data with "Wi-Fi only",
+ * and not once the limit is reached.
  */
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { useDownloadsActions } from '../hooks/downloads';
 import { seriesToSmartSave, takeTurns, unreadToSave } from '../model/smartDownloads';
+import { mayAutoSave } from '../model/offline-types';
+import { loadIndex } from './offline';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
-import { connectionNote } from '@/shared/lib/connection';
+import { isCellular, isOnline } from '@/shared/lib/connection';
 import { useSession } from '@/shared/session/session';
 
 const EVERY_MS = 15 * 60_000;
@@ -19,17 +21,18 @@ export function useSmartDownloads() {
   const { client, status } = useSession();
   const { prefs } = usePrefs();
   const { supported, enqueue, getStateOf } = useDownloadsActions();
-  const count = prefs.smartSeries;
-  const active = supported && status === 'signedIn' && !!client && count > 0;
+  const { autoSave, autoSaveMb, autoSaveSeries: count, wifiOnlySync } = prefs;
+  const active = supported && status === 'signedIn' && !!client && autoSave === 'all';
 
   useEffect(() => {
     if (!active || !client) return;
     let stopped = false;
     let looking = false;
     const look = async () => {
-      if (looking || connectionNote() === 'cellular') return;
+      if (looking || !isOnline()) return;
       looking = true;
       try {
+        if (!mayAutoSave({ autoSave, autoSaveMb, wifiOnlySync }, await loadIndex(), isCellular())) return;
         const picked = seriesToSmartSave(await client.library('mine'), count);
         const lists = [];
         for (const card of picked) {
@@ -41,7 +44,7 @@ export function useSmartDownloads() {
           }
         }
         const items = takeTurns(lists);
-        if (!stopped && items.length) enqueue(client, items);
+        if (!stopped && items.length) enqueue(client, items.map((x) => ({ ...x, auto: true })));
       } catch {
         // offline or the server is away: the next look tries again
       } finally {
@@ -56,7 +59,7 @@ export function useSmartDownloads() {
       clearInterval(timer);
       sub.remove();
     };
-  }, [active, client, count, enqueue, getStateOf]);
+  }, [active, client, count, autoSave, autoSaveMb, wifiOnlySync, enqueue, getStateOf]);
 }
 
 /** Mounted as a sibling leaf so watcher updates never re-render the root navigator or ThemeProvider. */

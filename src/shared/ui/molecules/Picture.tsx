@@ -18,11 +18,11 @@ import { PixelRatio, Platform, StyleSheet } from 'react-native';
 
 import type { Client } from '@/shared/api/client';
 import { lite } from '@/shared/lib/connection';
+import { ArrivingImage } from './Arriving';
 import { pickSize } from '@/shared/lib/pictures';
 import { useSession } from '@/shared/session/session';
 
 const RETRY_MS = 1_500;
-const TRANSITION = { duration: 150, skipOnCacheHit: 'all' } as const;
 
 /**
  * For what draws a Picture: whether this picture could not be loaded (so it shows what stands in for it:
@@ -91,29 +91,26 @@ export const Picture = memo(function Picture({
     [],
   );
   if (!effectiveSource || n >= 2) return null;
-  return (
-    <Image
-      // the second try asks again under another address (a failed address may be remembered as failed)
-      source={effectiveSource}
-      placeholder={first}
-      placeholderContentFit="cover"
-      style={StyleSheet.absoluteFill}
-      contentFit="cover"
-      cachePolicy="memory-disk"
-      recyclingKey={uri}
-      decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
-      priority={priority}
-      transition={TRANSITION}
-      accessibilityIgnoresInvertColors
-      onError={() => {
-        if (n === 0) {
-          if (timer.current) clearTimeout(timer.current);
-          timer.current = setTimeout(() => setFails({ uri, n: 1 }), RETRY_MS);
-        } else {
-          setFails({ uri, n: 2 });
-          gone.current?.();
-        }
-      }}
-    />
-  );
+  const image = {
+    // the second try asks again under another address (a failed address may be remembered as failed)
+    source: effectiveSource,
+    style: StyleSheet.absoluteFill,
+    contentFit: 'cover',
+    cachePolicy: 'memory-disk',
+    recyclingKey: uri,
+    decodeFormat: Platform.OS === 'android' ? 'rgb' : undefined,
+    priority,
+    accessibilityIgnoresInvertColors: true,
+    onError: () => {
+      if (n === 0) {
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(() => setFails({ uri, n: 1 }), RETRY_MS);
+      } else {
+        setFails({ uri, n: 2 });
+        gone.current?.();
+      }
+    },
+  } as const;
+  // with a small copy in front there is always something to see
+  return first ? <Image {...image} placeholder={first} placeholderContentFit="cover" /> : <ArrivingImage {...image} of={uri} placeholder={null} />;
 });
