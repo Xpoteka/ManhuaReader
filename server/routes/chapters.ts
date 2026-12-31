@@ -131,13 +131,23 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
   ): void {
     const cur = pages[index];
     if (cur?.[0] && currentCrops && currentCrops.length > 1) {
-      shrinker.ahead(
-        `page:${chapterId}:${version}:${index}`,
-        imageType(cur[0]),
-        { width: targetWidth, quality, crop: currentCrops[0], format: explicit ?? 'webp' },
-        source(index),
-        currentCrops,
-      );
+      const [curName, curW, curH] = cur;
+      const curType = imageType(curName);
+      const curKey = `page:${chapterId}:${version}:${index}`;
+      if (explicit === 'avif') {
+        const curAvifCrops = currentCrops.filter((c) => canAvif(curW, curH, targetWidth, c));
+        if (curAvifCrops.length > 0) {
+          shrinker.ahead(curKey, curType, { width: targetWidth, quality, crop: curAvifCrops[0], format: 'avif' }, source(index), curAvifCrops);
+        }
+      } else {
+        shrinker.ahead(curKey, curType, { width: targetWidth, quality, crop: currentCrops[0], format: explicit ?? 'webp' }, source(index), currentCrops);
+        if (!explicit && acceptsAvif) {
+          const curAvifCrops = currentCrops.filter((c) => canAvif(curW, curH, targetWidth, c));
+          if (curAvifCrops.length > 0) {
+            shrinker.ahead(curKey, curType, { width: targetWidth, quality, crop: curAvifCrops[0], format: 'avif' }, source(index), curAvifCrops);
+          }
+        }
+      }
     }
     const layouts = loadLayouts(chapterId, version);
     for (let i = index + 1; i < Math.min(pages.length, index + 3); i++) {
@@ -153,15 +163,24 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         .map((sl) => ({ y: sl.y, h: sl.h }));
       const nextKey = `page:${chapterId}:${version}:${i}`;
       if (nextCrops && nextCrops.length > 0) {
-        shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextCrops[0], format: explicit ?? 'webp' }, source(i), nextCrops);
-        if (!explicit && acceptsAvif) {
+        if (explicit === 'avif') {
           const nextAvifCrops = nextCrops.filter((c) => canAvif(nextW, nextH, targetWidth, c));
           if (nextAvifCrops.length > 0) {
             shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextAvifCrops[0], format: 'avif' }, source(i), nextAvifCrops);
           }
+        } else {
+          shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextCrops[0], format: explicit ?? 'webp' }, source(i), nextCrops);
+          if (!explicit && acceptsAvif) {
+            const nextAvifCrops = nextCrops.filter((c) => canAvif(nextW, nextH, targetWidth, c));
+            if (nextAvifCrops.length > 0) {
+              shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextAvifCrops[0], format: 'avif' }, source(i), nextAvifCrops);
+            }
+          }
         }
       } else {
-        shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+        if (explicit !== 'avif' || canAvif(nextW, nextH, targetWidth)) {
+          shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+        }
         if (!explicit && acceptsAvif && canAvif(nextW, nextH, targetWidth)) {
           shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, format: 'avif' }, source(i));
         }
@@ -309,10 +328,11 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         return sendBytes(ctx, Buffer.alloc(0), want.format === 'avif' ? 'image/avif' : want.format === 'jxl' ? 'image/jxl' : 'image/webp', cache, shrunkTag);
       }
 
+      const getSiblings = want.format === 'avif' ? pageCrops?.filter((c) => canAvif(pageW, pageH, targetWidth, c)) : pageCrops;
       const got =
         cachedAvif && cachedAvif !== 'original'
           ? cachedAvif
-          : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit, pageCrops);
+          : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit, getSiblings);
 
       // Background pre-warm AVIF copy for AVIF-capable clients (never blocks live WebP!)
       if (!explicit && avifAllowed && !cachedAvif) {
@@ -327,7 +347,9 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
           if (!next?.[0]) continue;
           const [nextName, nextW, nextH] = next;
           const nextType = imageType(nextName);
-          shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+          if (explicit !== 'avif' || canAvif(nextW, nextH, targetWidth)) {
+            shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+          }
           if (!explicit && acceptsAvif && canAvif(nextW, nextH, targetWidth)) {
             shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: 'avif' }, source(i));
           }
@@ -535,8 +557,8 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
   router.post('/api/progress', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
     const read = bool(body.read, 'read') ?? true;
-    const ids = new Set(Array.isArray(body.chapter_ids) ? body.chapter_ids.filter((x): x is number => Number.isInteger(x)).map((x) => library.shownChapter(x)) : []);
     const series = visibleSeries(ctx.user);
+    const ids = new Set(Array.isArray(body.chapter_ids) ? body.chapter_ids.filter((x): x is number => Number.isInteger(x)).map((x) => library.shownChapter(x)) : []);
     const picked: { id: number; series_id: number; pages: number | null }[] = [];
     if (body.series_id !== undefined && body.series_id !== null) {
       const sid = int(body.series_id as number, 'series_id');

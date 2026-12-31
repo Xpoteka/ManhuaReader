@@ -403,6 +403,139 @@ describe('Shrinker', () => {
     }
   });
 
+  test('batches WebP slices in 1 decode, queues AVIF/JXL slices individually so live WebP preempts & waitForQuiet pauses remaining idle slices (1.52.1)', async () => {
+    const crops = [
+      { y: 0, h: 1000 },
+      { y: 1000, h: 1200 },
+      { y: 2200, h: 1100 },
+    ];
+    const events: string[] = [];
+    let webpBatchCalls = 0;
+    let extBatchCalls = 0;
+    let webpSingleCalls = 0;
+    let avifSingleCalls = 0;
+    let releaseAvif0!: () => void;
+    let avif0Started!: () => void;
+    let avif0Failed!: (err: Error) => void;
+    const avif0Gate = new Promise<void>((r) => (releaseAvif0 = r));
+    const avif0Ready = new Promise<void>((resolve, reject) => {
+      avif0Started = resolve;
+      avif0Failed = reject;
+    });
+
+    const convert: Convert = async (_data, want) => {
+      const fmt = want.format ?? 'webp';
+      if (fmt === 'webp') {
+        webpSingleCalls++;
+        events.push(`webp-single:${want.crop?.y ?? 'full'}`);
+        return new Uint8Array(12);
+      }
+      avifSingleCalls++;
+      const tag = `${fmt}:${want.crop?.y ?? 'full'}`;
+      events.push(tag);
+      if (fmt === 'avif' && want.crop?.y === 0) {
+        avif0Started();
+        await avif0Gate;
+      }
+      return { out: new Uint8Array(10 + (want.crop?.h ?? 0) / 100), type: fmt === 'jxl' ? 'image/jxl' : 'image/avif' };
+    };
+    convert.batch = async (_data, want, batchCrops) => {
+      const fmt = want.format ?? 'webp';
+      if (fmt === 'webp') {
+        webpBatchCalls++;
+        events.push(`webp-batch:${batchCrops.length}`);
+      } else {
+        extBatchCalls++;
+        events.push(`${fmt}-batch:${batchCrops.length}`);
+        avif0Failed(new Error(`unexpected convertBatch for ${fmt}`));
+      }
+      return batchCrops.map((c) => new Uint8Array(10 + c.h / 100));
+    };
+
+    const s = new Shrinker({ dataDir: dir(), quiet: true, quietMs: 250, convert });
+    try {
+      // 1) WebP get() and ahead() with multiple sibling crops STILL dispatch a single convertBatch job (1 decode each)
+      let getReads = 0;
+      const webpGet = await s.get('webp-get', 'image/png', { width: 480, quality: 82, crop: crops[0] }, () => (getReads++, big), 'page', false, crops);
+      assert.notEqual(webpGet, 'original');
+      assert.equal(getReads, 1);
+      assert.equal(webpBatchCalls, 1);
+      assert.equal(webpSingleCalls, 0);
+      for (const crop of crops) assert.notEqual(s.find('webp-get', { width: 480, quality: 82, crop }), null);
+
+      let aheadReads = 0;
+      s.ahead('webp-ahead', 'image/png', { width: 480, quality: 82, crop: crops[0] }, () => (aheadReads++, big), crops);
+      const aheadDeadline = Date.now() + 1_000;
+      while (Date.now() < aheadDeadline && !s.find('webp-ahead', { width: 480, quality: 82, crop: crops[2] })) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      assert.equal(aheadReads, 1);
+      assert.equal(webpBatchCalls, 2);
+      assert.equal(webpSingleCalls, 0);
+      for (const crop of crops) assert.notEqual(s.find('webp-ahead', { width: 480, quality: 82, crop }), null);
+
+      // 2) AVIF ahead() with multiple sibling crops dispatches individual convert jobs (never convertBatch);
+      //    a live WebP page arriving while AVIF slice 0 is running preempts slices 1..2 immediately,
+      //    and waitForQuiet() defers slices 1..2 until quietMs elapses!
+      events.length = 0;
+      s.ahead('avif-bg', 'image/png', { width: 480, quality: 82, crop: crops[0], format: 'avif' }, () => big, crops);
+      // Calling ahead() again with the same crops deduplicates cleanly (no duplicate AVIF jobs)
+      s.ahead('avif-bg', 'image/png', { width: 480, quality: 82, crop: crops[0], format: 'avif' }, () => big, crops);
+      await avif0Ready;
+      assert.equal(extBatchCalls, 0);
+
+      // While AVIF slice 0 is running, a live WebP page request arrives
+      s.asked();
+      const liveCrops = [
+        { y: 0, h: 900 },
+        { y: 900, h: 900 },
+      ];
+      const liveReq = s.get('live-webp', 'image/png', { width: 480, quality: 82, crop: liveCrops[0] }, () => big, 'page', false, liveCrops);
+      releaseAvif0();
+      const liveRes = await liveReq;
+      assert.notEqual(liveRes, 'original');
+
+      // Live WebP batch preempted immediately after AVIF slice 0, and remaining idle AVIF slices stay paused during quietMs
+      assert.deepEqual(events, ['avif:0', 'webp-batch:2']);
+      await new Promise((r) => setTimeout(r, 100));
+      assert.deepEqual(events, ['avif:0', 'webp-batch:2'], 'waitForQuiet() must keep remaining idle AVIF slices paused while reading');
+
+      // Once quietMs (250 ms) elapses, remaining AVIF slices 1 and 2 finish individually
+      const quietDeadline = Date.now() + 1_000;
+      while (Date.now() < quietDeadline && events.length < 4) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.deepEqual(events, ['avif:0', 'webp-batch:2', 'avif:1000', 'avif:2200']);
+      assert.equal(extBatchCalls, 0);
+      assert.equal(avifSingleCalls, 3);
+      for (const crop of crops) {
+        const cached = s.find('avif-bg', { width: 480, quality: 82, crop, format: 'avif' });
+        assert.ok(cached && cached !== 'original', `AVIF crop y=${crop.y} should be cached`);
+      }
+
+      // 3) Explicit get() with AVIF/JXL + siblings also avoids convertBatch, returns requested slice's promise,
+      //    and keeps non-requested siblings at idle rank (paused by waitForQuiet) while promoting a requested sibling
+      events.length = 0;
+      s.asked();
+      const avifMid = await s.get('avif-explicit', 'image/png', { width: 480, quality: 82, crop: crops[1], format: 'avif' }, () => big, 'page', true, crops);
+      assert.ok(avifMid !== 'original' && avifMid.size === 10 + crops[1].h / 100);
+      assert.equal(extBatchCalls, 0);
+      assert.deepEqual(events, ['avif:1000'], 'only the requested explicit AVIF slice runs while reading; siblings stay idle');
+
+      // Requesting sibling slice 2 promotes ONLY slice 2 out of the idle queue (slice 0 stays paused!)
+      const avifBot = await s.get('avif-explicit', 'image/png', { width: 480, quality: 82, crop: crops[2], format: 'avif' }, () => big, 'page', true, crops);
+      assert.ok(avifBot !== 'original' && avifBot.size === 10 + crops[2].h / 100);
+      assert.deepEqual(events, ['avif:1000', 'avif:2200']);
+
+      // JXL also runs per-slice without convertBatch
+      const jxlTop = await s.get('jxl-explicit', 'image/png', { width: 480, quality: 82, crop: crops[0], format: 'jxl' }, () => big, 'page', true, crops);
+      assert.ok(jxlTop !== 'original' && jxlTop.type === 'image/jxl');
+      assert.equal(extBatchCalls, 0);
+    } finally {
+      await s.close();
+    }
+  });
+
   test('batch-slices tall PNG and WebP strips in one real wasm-vips pass and caches all sibling slices (1.52.1)', async () => {
     const s = new Shrinker({ dataDir: dir(), quiet: true });
     try {
@@ -1014,6 +1147,89 @@ describe('single-pass batch slicing, slice pre-warming & async ZIP reads (1.52.1
     } finally {
       r.app.library.page = origSyncPage;
       r.app.library.pageAsync = origAsyncPage;
+    }
+  });
+
+  test('AVIF slice pre-warming from chapter page route queues per-slice idle jobs strictly within canAvif()', async () => {
+    const origAhead = r.app.shrinker.ahead.bind(r.app.shrinker);
+    const aheadCalls: { key: string; fmt: string; crop?: { y: number; h: number }; siblings?: { y: number; h: number }[] }[] = [];
+    r.app.shrinker.ahead = ((key, type, want, source, siblings) => {
+      aheadCalls.push({ key, fmt: want.format ?? 'webp', crop: want.crop, siblings });
+      return origAhead(key, type, want, source, siblings);
+    }) as typeof r.app.shrinker.ahead;
+
+    try {
+      // Request slice 0 with AVIF capability; pages are 400x3600 with 3x1200 slices (all within canAvif)
+      const res = await fetch(`${r.url}/api/chapters/880/pages/0?v=${version}&slice=0&w=480&token=${token}`, {
+        headers: { 'X-MR-Codecs': 'avif,webp' },
+      });
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), 'image/webp');
+
+      const avifCalls = aheadCalls.filter((c) => c.fmt === 'avif');
+      assert.ok(avifCalls.length >= 3, `expected AVIF prewarm calls for current + upcoming pages, got ${avifCalls.length}`);
+      // Wait for any idle WebP pre-warming of pages 1 and 2 to settle (if test runs standalone)
+      const webpDeadline = Date.now() + 5_000;
+      while (Date.now() < webpDeadline) {
+        if (
+          r.app.shrinker.find(`page:880:${version}:1`, { width: 480, quality: 82, crop: { y: 2400, h: 1200 } }) &&
+          r.app.shrinker.find(`page:880:${version}:2`, { width: 480, quality: 82, crop: { y: 2400, h: 1200 } })
+        ) {
+          break;
+        }
+        await new Promise((res2) => setTimeout(res2, 25));
+      }
+      // Every queued AVIF job in shrinker.pending must be an individual slice (no AVIF convertBatch):
+      // page 0 (3 slices) + page 1 (3 slices) + page 2 (3 slices) = 9 individual AVIF jobs waiting for quiet!
+      assert.equal(r.app.shrinker.pending, 9, `expected 9 individual idle AVIF slice jobs queued, got ${r.app.shrinker.pending}`);
+
+      // Oversized explicit ?fmt=avif slice prewarm must NOT queue siblings exceeding canAvif()
+      // Add an oversized crop entry to page 0 layout (400px * 25000px = 10M px > MAX_AVIF_PIXELS)
+      const origLayout = r.app.db
+        .prepare('SELECT thumbhash, slices FROM page_layouts WHERE chapter_id = 880 AND version = ? AND page_index = 0')
+        .get(version) as { thumbhash: string; slices: string };
+      try {
+        const mixedSlices = JSON.stringify([
+          { kind: 'img', y: 0, h: 1200, slice: 0, thumbhash: 'S0' },
+          { kind: 'img', y: 1200, h: 25000, slice: 1, thumbhash: 'BIG' },
+          { kind: 'img', y: 2400, h: 1200, slice: 2, thumbhash: 'S2' },
+        ]);
+        r.app.db
+          .prepare('UPDATE page_layouts SET slices = ? WHERE chapter_id = 880 AND version = ? AND page_index = 0')
+          .run(mixedSlices, version);
+        aheadCalls.length = 0;
+        const origGet = r.app.shrinker.get.bind(r.app.shrinker);
+        const getSiblingsSeen: ({ y: number; h: number }[] | undefined)[] = [];
+        r.app.shrinker.get = ((key, type, want, source, kind, ahead, siblings) => {
+          getSiblingsSeen.push(siblings);
+          return origGet(key, type, want, source, kind, ahead, siblings);
+        }) as typeof r.app.shrinker.get;
+        try {
+          const explicitRes = await fetch(`${r.url}/api/chapters/880/pages/0?v=${version}&slice=0&w=480&fmt=avif&token=${token}`);
+          assert.equal(explicitRes.status, 200);
+          assert.equal(explicitRes.headers.get('content-type'), 'image/avif');
+          // Neither get() nor prewarmSlices() should pass the oversized 25000px slice for AVIF
+          assert.equal(
+            getSiblingsSeen.some((sibs) => sibs?.some((c) => c.h === 25000)),
+            false,
+            'explicit AVIF get() must filter sibling crops by canAvif()',
+          );
+          const curAvifAhead = aheadCalls.filter((c) => c.key === `page:880:${version}:0` && c.fmt === 'avif');
+          assert.equal(
+            curAvifAhead.some((c) => c.crop?.h === 25000 || c.siblings?.some((s) => s.h === 25000)),
+            false,
+            'prewarmSlices() must filter AVIF sibling crops by canAvif()',
+          );
+        } finally {
+          r.app.shrinker.get = origGet;
+        }
+      } finally {
+        r.app.db
+          .prepare('UPDATE page_layouts SET slices = ? WHERE chapter_id = 880 AND version = ? AND page_index = 0')
+          .run(origLayout.slices, version);
+      }
+    } finally {
+      r.app.shrinker.ahead = origAhead;
     }
   });
 });

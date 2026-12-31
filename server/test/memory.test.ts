@@ -323,3 +323,83 @@ test('merged twin chapters resolve to the shown chapter after library.touch() wi
     await s.close();
   }
 });
+
+test('POST /api/progress bulk mark-as-read warms index before shownChapter() on a cold library (1.52.1)', async () => {
+  const lib = mkdtempSync(join(tmpdir(), 'mr-bulk-cold-'));
+  const makeFolder = (folder: string, title: string, numbers: number[], pages: number) => {
+    mkdirSync(join(lib, folder));
+    for (const n of numbers) writeFileSync(join(lib, folder, `Chapter ${n}.cbz`), cbz(`${folder} ${n}`, pages));
+    writeJson(
+      join(lib, folder, 'manhua.json'),
+      sidecar({ title, chapters: numbers.map((n) => ({ file: `Chapter ${n}.cbz`, number: n })) }),
+    );
+  };
+  makeFolder('Regular', 'Regular', [1, 2, 3], 5);
+  makeFolder('Keep', 'Keep', [1, 2], 4);
+  makeFolder('Twin', 'Twin', [2, 3], 6);
+
+  const s = await readerServer({ lib, legacyIds: false });
+  try {
+    const { admin, reader } = await twoUsers(s);
+    const byTitle = new Map(s.app.library.allSeries().map((x) => [x.title, x]));
+    const regular = byTitle.get('Regular')!;
+    const keep = byTitle.get('Keep')!;
+    const twin = byTitle.get('Twin')!;
+
+    const reg1 = regular.chapter_list.find((c) => c.number === 1)!.id;
+    const reg2 = regular.chapter_list.find((c) => c.number === 2)!.id;
+    const keepCh2 = keep.chapter_list.find((c) => c.number === 2)!.id;
+    const twinCh2 = twin.chapter_list.find((c) => c.number === 2)!.id;
+    const twinCh3 = twin.chapter_list.find((c) => c.number === 3)!.id;
+
+    assert.equal((await s.call('POST', '/api/admin/doubles/merge', { token: admin, body: { from: twin.id, into: keep.id } })).status, 200);
+
+    const COLD_SHOWN_RE = /JOIN series_merge m ON m\.series_id = c\.series_id/i;
+    const { db } = s.app;
+    const origPrepare = db.prepare.bind(db);
+    const coldShownQueries: string[] = [];
+    db.prepare = (sql: string) => {
+      if (COLD_SHOWN_RE.test(sql)) coldShownQueries.push(sql.trim());
+      return origPrepare(sql);
+    };
+
+    try {
+      // Cold library bulk mark-as-read with both regular and merged twin chapter IDs
+      s.app.library.touch();
+      const markOn = await s.call('POST', '/api/progress', {
+        token: reader,
+        body: { chapter_ids: [reg1, reg2, twinCh2, twinCh3], read: true },
+      });
+      assert.equal(markOn.status, 200);
+      assert.equal(markOn.body.changed, 4);
+      assert.deepEqual(coldShownQueries, [], 'visibleSeries() must warm index before shownChapter() so zero per-chapter SQLite fallback queries run');
+
+      const rowsOn = db
+        .prepare('SELECT chapter_id, completed FROM progress ORDER BY chapter_id')
+        .all() as { chapter_id: number; completed: number }[];
+      assert.deepEqual(
+        rowsOn.map((row) => ({ ...row })),
+        [reg1, reg2, keepCh2, twinCh3].sort((a, b) => a - b).map((id) => ({ chapter_id: id, completed: 1 })),
+      );
+
+      // Cold library bulk mark-as-unread also works cleanly without per-chapter SQLite fallback queries
+      s.app.library.touch();
+      const markOff = await s.call('POST', '/api/progress', {
+        token: reader,
+        body: { chapter_ids: [reg1, reg2, twinCh2, twinCh3], read: false },
+      });
+      assert.equal(markOff.status, 200);
+      assert.equal(markOff.body.changed, 4);
+      assert.deepEqual(coldShownQueries, []);
+
+      const rowsOff = db
+        .prepare('SELECT chapter_id, completed FROM progress WHERE completed = 1')
+        .all() as { chapter_id: number; completed: number }[];
+      assert.deepEqual(rowsOff, []);
+    } finally {
+      db.prepare = origPrepare;
+    }
+  } finally {
+    await s.close();
+  }
+});

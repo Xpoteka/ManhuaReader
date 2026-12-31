@@ -406,7 +406,7 @@ type ConvertBatchQueueJob = {
   items: BatchItem[];
   source: Source;
   rank: Rank;
-  ext: boolean;
+  ext: false;
 };
 
 type AnalyzeQueueJob = {
@@ -567,9 +567,10 @@ export class Shrinker {
   /**
    * The copy of the picture named `key` (a name that changes when the picture does) that `want` asks for.
    * `source` reads the picture, only when the copy has to be made. When `siblings` is supplied alongside a
-   * `want.crop`, all missing slices of the page are decoded and cached in one pass while deduplicating
-   * concurrent sibling requests. Waits a moment at most (`kind`, or `WAIT_MS.crop` for live slices): when
-   * the copy isn't there by then, 'original', and the copy is still made for the next time.
+   * `want.crop`, missing WebP slices of the page are decoded and cached in one batch pass while deduplicating
+   * concurrent sibling requests; extended formats (AVIF/JXL) queue per-slice so live WebP always preempts.
+   * Waits a moment at most (`kind`, or `WAIT_MS.crop` for live slices): when the copy isn't there by then,
+   * 'original', and the copy is still made for the next time.
    */
   async get(
     key: string,
@@ -669,6 +670,7 @@ export class Shrinker {
       this.line.splice(this.line.indexOf(job), 1);
       job.rank = rank;
       this.enqueue(job);
+      void this.work();
     }
   }
 
@@ -723,12 +725,25 @@ export class Shrinker {
       }
       return Promise.resolve(this.find(key, want) ?? 'original');
     }
-    if (targets.length === 1) {
-      const single = this.make(key, targets[0].want, source, rank);
-      if (targets[0].fileId === reqFile.id) return single;
-      return this.waiting.get(reqFile.id) ?? Promise.resolve(this.find(key, want) ?? 'original');
+    // Batch ONLY fast WebP slices in one decode pass; extended formats (AVIF/JXL) are slow per slice,
+    // so queue each slice individually via make() so urgent live WebP/crop/analyze requests preempt
+    // between single slices and waitForQuiet() pauses remaining idle AVIF work as soon as reading resumes.
+    if (ext || targets.length === 1) {
+      let reqPromise: Promise<Shrunk> | undefined;
+      for (const t of targets) {
+        const itemRank: Rank = ext && t.fileId !== reqFile.id ? 'idle' : rank;
+        const p = this.make(key, t.want, source, itemRank);
+        if (t.fileId === reqFile.id) reqPromise = p;
+      }
+      if (reqPromise) return reqPromise;
+      const waiting = this.waiting.get(reqFile.id);
+      if (waiting) {
+        this.promote(reqFile.id, rank);
+        return waiting;
+      }
+      return Promise.resolve(this.find(key, want) ?? 'original');
     }
-    if (this.waitingFor(rank, ext) >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
+    if (this.waitingFor(rank, false) >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
       this.skipped++;
       return Promise.resolve('original');
     }
@@ -743,7 +758,7 @@ export class Shrinker {
       items.push({ want: t.want, fileId: t.fileId, done: resolveItem });
       if (t.fileId === reqFile.id) reqPromise = p;
     }
-    this.enqueue({ kind: 'convertBatch', key, baseWant, items, source, rank, ext });
+    this.enqueue({ kind: 'convertBatch', key, baseWant, items, source, rank, ext: false });
     void this.work();
     return reqPromise ?? this.waiting.get(reqFile.id) ?? Promise.resolve(this.find(key, want) ?? 'original');
   }
