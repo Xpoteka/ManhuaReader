@@ -15,7 +15,8 @@ Branch: `fix/1.52.1-loading-and-form-factor` (from `origin/main` `v1.52.0`, comm
 
 - [x] **2.1 Single-pass multi-slice decode, server slice pre-warming & `Shrinker` tuning** — Batch-crop and cache all slices of a tall page in one decode pass in `shrinkworker.ts`/`shrink.ts` (O(S²) → O(S)); pre-warm upcoming slices in `chapters.ts`; raise live `crop` wait timeout (`WAIT_MS`) to 12 s and `QUIET_MS` to 90 s; do not permanently disable `Shrinker` on a single corrupt image crash; use `library.pageAsync` instead of sync `library.page` in `Shrinker` closures.
   - Done (`f7ed5a6`): Added single-decode `convertBatch`/`makeBatch` with sibling dedup & priority promotion, `prewarmSlices` for upcoming tall pages, `WAIT_MS.crop = 12_000`, `QUIET_MS = 90_000`, `MAX_BOOT_FAILURES = 3`, and async `library.pageAsync` sources. Verified with typecheck, lint, and `npm run test:server` (301/301).
-- [ ] **2.2 Prevent `library.touch()` from blocking page/progress serving on 500k-chapter libraries** — Add fast indexed SQLite `chapterAccess(id)` lookup in `server/library.ts` and use it in `server/routes/chapters.ts` page & progress endpoints so `touch()` never triggers a multi-second synchronous `readBase()` rebuild on active page loads.
+- [x] **2.2 Prevent `library.touch()` from blocking page/progress serving on 500k-chapter libraries** — Add fast indexed SQLite `chapterAccess(id)` lookup in `server/library.ts` and use it in `server/routes/chapters.ts` page & progress endpoints so `touch()` never triggers a multi-second synchronous `readBase()` rebuild on active page loads.
+  - Done (`7492159`): Added O(1) warm / direct-SQLite cold `Library.chapterAccess(id)` & `shownChapter(id)` preserving all 18+ and merge-twin rules, wired into `chapters.ts` page/progress routes. Verified with typecheck, lint, and `npm run test:server` (304/304, incl. `memory.test.ts`).
 
 ## Phase 3 — Android OkHttp/Glide concurrency, auto-downloads & cover visibility
 
