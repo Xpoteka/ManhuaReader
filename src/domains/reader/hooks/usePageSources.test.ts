@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react';
 import { Image } from 'expo-image';
+import { PixelRatio, Platform } from 'react-native';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Client } from '@/shared/api/client';
+import { fetchPicturesAhead, forgetAhead } from '@/shared/lib/aheadPictures';
 import { resetConnection } from '@/shared/lib/connection';
 import { stripItems } from '../model/layout';
 import type { ChapterDetail, Page, PageSlice } from '../model/types';
-import { forgetLoads } from '../services/pictureLoads';
-import { forgetWarm } from '../services/warmChapter';
+import { forgetLoads, showing } from '../services/pictureLoads';
+import { forgetWarm, warmChapter } from '../services/warmChapter';
 import { createReadingPlace } from './readingPlace';
 import { usePageSources } from './usePageSources';
 
@@ -57,13 +59,16 @@ const settle = async (ms = 40) => {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  Platform.OS = 'ios';
   resetConnection();
   forgetLoads();
   forgetWarm();
+  forgetAhead();
   vi.mocked(Image.prefetch).mockImplementation(async () => true);
 });
 
 afterEach(() => {
+  Platform.OS = 'ios';
   vi.useRealTimers();
   vi.mocked(Image.prefetch).mockImplementation(async () => true);
 });
@@ -318,7 +323,6 @@ describe('usePageSources', () => {
       ...client,
       chapter: vi.fn(async () => ({ ...segs[0].chapter, progress: { page: 1, offset: 0, pages: 2, completed: false, updated_at: null } })),
     } as unknown as Client;
-    const { warmChapter } = await import('../services/warmChapter');
     await warmChapter(warmClient, 8, { width: 400, height: 800, mode: () => 'paged' });
     vi.mocked(Image.prefetch).mockClear();
 
@@ -330,5 +334,131 @@ describe('usePageSources', () => {
     await settle();
     expect(prefetchedUrls()).toEqual([]);
     unmount();
+  });
+
+  it('on Android yields PrefetchLine while anyShowing() is true and resumes 1 at a time once visible pages finish', async () => {
+    Platform.OS = 'android';
+    const client = makeClient();
+    const pages: Page[] = [0, 1, 2, 3, 4].map((index) => ({
+      index,
+      width: 800,
+      height: 1200,
+      url: `/api/chapters/10/pages/${index}?v=a`,
+    }));
+    const segs = [{ chapter: makeChapter(10, pages), offline: false }];
+    const items = stripItems(
+      segs.map((s) => s.chapter),
+      { expandSlices: false },
+    );
+    const place = createReadingPlace({ seg: 0, page: 0 });
+
+    const resolvers = new Map<string, (ok: boolean) => void>();
+    vi.mocked(Image.prefetch).mockImplementation((u) => new Promise((r) => resolvers.set(String(u), r)));
+
+    // Visible page 0 is currently loading on screen
+    const donePage0 = showing('http://s/api/chapters/10/pages/0?v=a&w=800');
+    const { result, unmount } = renderHook(() =>
+      usePageSources({ client, segs, items, shownPoints: 400, viewportHeight: 800, place }),
+    );
+    await settle();
+
+    // Must not start any prefetch while a visible page is loading on Android
+    expect(prefetchedUrls()).toEqual([]);
+
+    // Visible page 0 finishes: subscribeShowing + onPageLoaded wake planSoon -> starts ONLY 1 prefetch (PARALLEL = 1)
+    act(() => {
+      donePage0();
+      result.current.onPageLoaded('10:0');
+    });
+    await settle();
+    expect(prefetchedUrls()).toHaveLength(1);
+    expect(prefetchedUrls()[0]).toContain('pages/1?v=a');
+
+    // A new visible page starts loading mid-prefetch: settling page 1 must NOT start page 2 while paused
+    const donePage2 = showing('http://s/api/chapters/10/pages/2?v=a&w=800');
+    await act(async () => {
+      resolvers.get(prefetchedUrls()[0])!(true);
+      await vi.advanceTimersByTimeAsync(40);
+    });
+    expect(prefetchedUrls()).toHaveLength(1);
+
+    // Visible page 2 finishes (loaded on screen): resumes and skips already-loaded page 2, starting page 3!
+    act(() => {
+      donePage2();
+      result.current.onPageLoaded('10:2');
+    });
+    await settle();
+    expect(prefetchedUrls()).toHaveLength(2);
+    expect(prefetchedUrls()[1]).toContain('pages/3?v=a');
+
+    unmount();
+  });
+
+  it('skips actively showing pages on iOS so PageImage owns them while prefetching further ahead', async () => {
+    const client = makeClient();
+    const pages: Page[] = [0, 1, 2, 3].map((index) => ({
+      index,
+      width: 800,
+      height: 1200,
+      url: `/api/chapters/11/pages/${index}?v=a`,
+    }));
+    const segs = [{ chapter: makeChapter(11, pages), offline: false }];
+    const items = stripItems(
+      segs.map((s) => s.chapter),
+      { expandSlices: false },
+    );
+    const place = createReadingPlace({ seg: 0, page: 0 });
+
+    const resolvers = new Map<string, (ok: boolean) => void>();
+    vi.mocked(Image.prefetch).mockImplementation((u) => new Promise((r) => resolvers.set(String(u), r)));
+
+    // Pre-compute page 1 URI via a showing claim matching default variant for width 800 at shownPoints 400
+    const { pageSource, pageVariant, withVariant } = await import('../services/pageSource');
+    const page1Uri = pageSource(client, withVariant(pages[1].url, pageVariant(800, 400, PixelRatio.get(), 'normal'))).uri;
+    const donePage1 = showing(page1Uri);
+
+    const { unmount } = renderHook(() =>
+      usePageSources({ client, segs, items, shownPoints: 400, viewportHeight: 800, place }),
+    );
+    const urls = prefetchedUrls();
+    expect(urls.some((u) => u.includes('pages/1?v=a'))).toBe(false);
+    expect(urls.some((u) => u.includes('pages/2?v=a'))).toBe(true);
+    expect(urls.some((u) => u.includes('pages/3?v=a'))).toBe(true);
+
+    donePage1();
+    unmount();
+  });
+
+  it('pauses warmChapter and aheadPictures while mounted and resumes both on unmount', async () => {
+    const { Client: RealClient } = await import('@/shared/api/client');
+    const coverClient = new RealClient('http://s', 'tok');
+    const client = makeClient();
+    const pages: Page[] = [{ index: 0, width: 800, height: 1200, url: '/api/chapters/12/pages/0?v=a' }];
+    const segs = [{ chapter: makeChapter(12, pages), offline: false }];
+    const items = stripItems(
+      segs.map((s) => s.chapter),
+      { expandSlices: false },
+    );
+    const place = createReadingPlace({ seg: 0, page: 0 });
+
+    const { unmount } = renderHook(() =>
+      usePageSources({ client, segs, items, shownPoints: 400, viewportHeight: 800, place }),
+    );
+    await settle();
+    vi.mocked(Image.prefetch).mockClear();
+
+    // While reader is mounted, both aheadPictures and warmChapter must be paused
+    fetchPicturesAhead(coverClient, ['/api/series/1/cover'], 112);
+    const warmApi = vi.fn(async () => makeChapter(99, [{ index: 0, width: 800, height: 1200, url: '/api/chapters/99/pages/0?v=a' }]));
+    await warmChapter({ ...client, chapter: warmApi } as unknown as Client, 99, { width: 400, height: 800, mode: () => 'paged' });
+    expect(warmApi).not.toHaveBeenCalled();
+    expect(prefetchedUrls()).toEqual([]);
+
+    // After unmount, both resume accepting work
+    unmount();
+    fetchPicturesAhead(coverClient, ['/api/series/1/cover'], 112);
+    expect(prefetchedUrls().some((u) => u.includes('/api/series/1/cover'))).toBe(true);
+    await warmChapter({ ...client, chapter: warmApi } as unknown as Client, 99, { width: 400, height: 800, mode: () => 'paged' });
+    expect(warmApi).toHaveBeenCalledTimes(1);
   });
 });

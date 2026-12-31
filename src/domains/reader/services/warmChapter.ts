@@ -19,7 +19,7 @@ import { WARM_PICTURES, warmItems } from '../model/warm';
 import { offlineChapter } from './offline';
 import { type PageSource, pageSource, pageVariant, withVariant } from './pageSource';
 import { notePage } from './pictureCache';
-import { fetchAhead, isShowing } from './pictureLoads';
+import { anyShowing, fetchAhead, isShowing } from './pictureLoads';
 import { progressSaver } from './progress';
 import { cached, keep, load } from '@/shared/api/cache';
 import type { Client } from '@/shared/api/client';
@@ -43,6 +43,12 @@ const variants = new Map<string, string>();
 /** Pictures on the device (their addresses). */
 const ready = new Set<string>();
 const busy = new Set<string>();
+let paused = false;
+
+/** Pauses chapter pre-warming while the reader is open so it never competes with active page loads. */
+export function setWarmPaused(now: boolean): void {
+  paused = now;
+}
 
 function trim(m: { size: number; keys(): IterableIterator<string>; delete(k: string): boolean }) {
   for (const k of m.keys()) {
@@ -74,6 +80,7 @@ export function forgetWarm(): void {
   variants.clear();
   ready.clear();
   busy.clear();
+  paused = false;
 }
 
 /**
@@ -81,11 +88,14 @@ export function forgetWarm(): void {
  * data too; one that was only touched is not. Never fails: the reader says what is wrong when it is opened.
  */
 export async function warmChapter(client: Client | null, id: number, screen: WarmScreen, sure = false): Promise<void> {
-  if (!client || !isOnline() || (isCellular() && !sure)) return;
+  if (!client || paused || anyShowing() || !isOnline() || (isCellular() && !sure)) return;
   try {
     if (await offlineChapter(id)) return; // on this device already
+    if (paused || anyShowing()) return;
     const chapter = warmedChapter(client, id) ?? (await load(client, chapterKey(id), () => client.chapter(id)));
+    if (paused || anyShowing()) return;
     const kept = await progressSaver(client).place(id);
+    if (paused || anyShowing()) return;
     const at = startPlace(openingPlace(kept, chapter.progress), chapter.pages.length);
     const items = stripItems([chapter], { expandSlices: screen.mode(chapter) === 'vertical' });
     const quality = pageQuality();
@@ -116,12 +126,18 @@ export async function warmChapter(client: Client | null, id: number, screen: War
       }
     }
     trim(variants);
-    // one after the other, the page it opens at first
-    for (const src of todo) {
-      // the reader was opened meanwhile and loads this page itself
-      const ok = !isShowing(src.uri) && (await fetchAhead(src));
-      busy.delete(src.uri);
-      if (ok) ready.add(src.uri);
+    const remaining = new Set(todo.map((s) => s.uri));
+    try {
+      // one after the other, the page it opens at first; stop as soon as the reader opens or loads a visible page
+      for (const src of todo) {
+        if (paused || anyShowing()) break;
+        const ok = !isShowing(src.uri) && (await fetchAhead(src));
+        busy.delete(src.uri);
+        remaining.delete(src.uri);
+        if (ok) ready.add(src.uri);
+      }
+    } finally {
+      for (const uri of remaining) busy.delete(uri);
     }
     trim(ready);
   } catch {

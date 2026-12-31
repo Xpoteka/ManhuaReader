@@ -14,7 +14,7 @@
  *   what a page on the screen loads itself is left to it (`pictureLoads.ts`).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PixelRatio } from 'react-native';
+import { PixelRatio, Platform } from 'react-native';
 
 import type { ChapterDetail, PageSlice } from '../model/types';
 import { bufferSeconds, decideAbr, VelocityTracker } from '../model/abr';
@@ -23,11 +23,12 @@ import { keepOpenChapters } from '../model/openChapters';
 import { pageSource, type PageSource, pageVariant, withVariant } from '../services/pageSource';
 import { setPagesLoading } from '../services/pagesLoading';
 import { notePage } from '../services/pictureCache';
-import { anyShowing, isShowing } from '../services/pictureLoads';
+import { anyShowing, isShowing, subscribeShowing } from '../services/pictureLoads';
 import { PrefetchLine } from '../services/prefetchLine';
-import { isWarm, warmVariant } from '../services/warmChapter';
+import { isWarm, setWarmPaused, warmVariant } from '../services/warmChapter';
 import type { ReadingPlaceStore } from './readingPlace';
 import type { Client } from '@/shared/api/client';
+import { setAheadPicturesPaused } from '@/shared/lib/aheadPictures';
 import {
   errorRate,
   isCellular,
@@ -279,6 +280,7 @@ export function usePageSources({
 
     if (!uncached.length) {
       bursting.current = false;
+      line.want([]);
       return;
     }
 
@@ -326,9 +328,15 @@ export function usePageSources({
       notePage(chapterId, src.cacheKey ?? src.uri);
       ahead.push(src);
     }
+    // On Android, yield prefetch starts while visible on-screen pages are still loading so <PageImage> keeps full OkHttp/Glide priority.
+    const pause = Platform.OS === 'android' && anyShowing();
+    if (pause) line.setPaused(true);
     const idle = line.active === 0;
+    // Replace queued line before unpausing so stale items that just finished on screen are never started.
+    let started = line.want(ahead);
+    if (!pause) started += line.setPaused(false);
     // Piggyback pending reading progress onto this active radio wake
-    if (line.want(ahead) > 0 && idle) onBurstRef.current?.();
+    if (started > 0 && idle) onBurstRef.current?.();
 
     const again = line.nextTry();
     if (retryTimer.current) clearTimeout(retryTimer.current);
@@ -337,8 +345,14 @@ export function usePageSources({
 
   useEffect(() => {
     planRef.current = plan;
-    plan();
+    // On Android, debounce the initial plan slightly so mounted <PageImage> views register showing() before prefetching starts.
+    if (Platform.OS === 'android') planSoon();
+    else plan();
     const unsubPlace = place.subscribe(planSoon);
+    const unsubShowing = subscribeShowing((nowShowing) => {
+      if (Platform.OS === 'android' && nowShowing) line.setPaused(true);
+      planSoon();
+    });
     const unsubNet = subscribeReachability((nowOnline) => {
       if (nowOnline) {
         consecutiveErrors.current = 0;
@@ -352,6 +366,7 @@ export function usePageSources({
     });
     return () => {
       unsubPlace();
+      unsubShowing();
       unsubNet();
       for (const timer of [deferTimer, planTimer, retryTimer]) {
         if (timer.current) clearTimeout(timer.current);
@@ -360,14 +375,18 @@ export function usePageSources({
     };
   }, [place, plan, planSoon, line]);
 
-  // the reader was left: nothing more is fetched, and automatic saving goes on
-  useEffect(
-    () => () => {
+  // Pause background chapter warming and cover prefetching while the reader is open;
+  // on leave, stop fetching ahead and let background work resume.
+  useEffect(() => {
+    setWarmPaused(true);
+    setAheadPicturesPaused(true);
+    return () => {
       line.stop();
       setPagesLoading(false);
-    },
-    [line],
-  );
+      setWarmPaused(false);
+      setAheadPicturesPaused(false);
+    };
+  }, [line]);
 
   return { source, sliceSource, onPageLoaded, recordScrollY, onReading };
 }

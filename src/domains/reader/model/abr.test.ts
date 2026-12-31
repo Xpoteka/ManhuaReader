@@ -34,10 +34,10 @@ describe('buffer-driven ABR & burst-and-sleep controller', () => {
     expect(decideAbr({ ...empty, throughputKBps: 180, qualityPref: 'best' }).tier).toBe('best');
   });
 
-  it('with nothing ahead on any other connection fetches a full burst at the usual quality', () => {
-    expect(decideAbr({ ...empty, throughputKBps: null })).toMatchObject({ mode: 'panic', tier: 'normal', maxItems: 8 });
-    expect(decideAbr({ ...empty, throughputKBps: 3_000 })).toMatchObject({ tier: 'normal', maxItems: 8 });
-    expect(decideAbr({ ...empty, throughputKBps: null, cellular: true })).toMatchObject({ tier: 'lite', maxItems: 8 });
+  it('with nothing ahead on any other connection fetches a bounded panic batch at the usual quality', () => {
+    expect(decideAbr({ ...empty, throughputKBps: null })).toMatchObject({ mode: 'panic', tier: 'normal', maxItems: 4 });
+    expect(decideAbr({ ...empty, throughputKBps: 3_000 })).toMatchObject({ tier: 'normal', maxItems: 4 });
+    expect(decideAbr({ ...empty, throughputKBps: null, cellular: true })).toMatchObject({ tier: 'lite', maxItems: 4 });
     expect(decideAbr({ ...empty, throughputKBps: 3_000, qualityPref: 'saver' }).tier).toBe('lite');
   });
 

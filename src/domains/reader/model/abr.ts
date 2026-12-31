@@ -7,7 +7,7 @@
  *   - SLEEP:  buffer >= 150 s (or >= 180 s while bursting) -> zero network fetches, radio sleeps.
  *   - BURST:  buffer < 45 s -> fetch one coalesced burst up to 180 s buffer, piggybacking progress.
  *   - PANIC:  buffer < 12 s (every chapter starts here) -> on a connection known to be slow the next 2 items,
- *             ultra-lite; else a full burst at the usual quality (1.52.0).
+ *             ultra-lite; else a bounded batch (PANIC_ITEMS = 4) at the usual quality (1.52.1).
  *   - DEFER:  high error rate (> 0.4) with >= 20 s safety buffer -> exponential backoff to avoid cell-edge TX burn.
  */
 import type { PageTier, PictureQuality } from '@/shared/lib/connection';
@@ -50,7 +50,7 @@ export const BURST_LOW_WATER_S = 45;
 export const PANIC_S = 12;
 /** Slower than this (kB/s) with nothing ahead: lighter pictures, two at a time. */
 export const SLOW_KBPS = 400;
-export const PANIC_ITEMS = 8;
+export const PANIC_ITEMS = 4;
 export const DEFER_MIN_BUFFER_S = 20;
 export const DEFER_ERROR_RATE = 0.4;
 
@@ -64,7 +64,8 @@ export function decideAbr(input: AbrInput): AbrDecision {
   }
 
   // Little or nothing ahead. Only a connection that is known to be slow is helped by lighter pictures: on any
-  // other the way out is to fetch more at once (1.52.0; it was 2 lighter ones, whatever the connection)
+  // other fetch a bounded initial batch (4) at the usual quality so cold opens don't flood Android's decode
+  // pool; burst mode refills up to 8–12 once buffer is healthy (1.52.1).
   if (bufferSeconds < PANIC_S) {
     const slow = throughputKBps !== null && throughputKBps < SLOW_KBPS;
     const tier: PageTier = slow && qualityPref !== 'best' ? 'ultra' : pickTier(qualityPref, cellular, throughputKBps);

@@ -2,7 +2,8 @@ import { Image } from 'expo-image';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Client } from '@/shared/api/client';
-import { forgetWarm, isWarm, refreshWarmedChapter, warmChapter, warmedChapter, warmVariant, type WarmScreen } from './warmChapter';
+import { forgetLoads, showing } from './pictureLoads';
+import { forgetWarm, isWarm, refreshWarmedChapter, setWarmPaused, warmChapter, warmedChapter, warmVariant, type WarmScreen } from './warmChapter';
 
 const net = vi.hoisted(() => ({ cellular: false, online: true }));
 vi.mock('@/shared/lib/connection', async (orig) => ({
@@ -32,6 +33,7 @@ const prefetched = () => vi.mocked(Image.prefetch).mock.calls.map(([u]) => /page
 
 beforeEach(() => {
   forgetWarm();
+  forgetLoads();
   net.cellular = false;
   net.online = true;
   saved.ids = [];
@@ -147,5 +149,61 @@ describe('warmChapter', () => {
     vi.mocked(Image.prefetch).mockClear();
     await warmChapter(client, 9, screen);
     expect(vi.mocked(Image.prefetch)).not.toHaveBeenCalled();
+  });
+
+  it('does not start when paused for an open reader, and resumes once unpaused', async () => {
+    const { client, chapter } = make();
+    setWarmPaused(true);
+    await warmChapter(client, 5, screen);
+    expect(chapter).not.toHaveBeenCalled();
+    expect(vi.mocked(Image.prefetch)).not.toHaveBeenCalled();
+
+    setWarmPaused(false);
+    await warmChapter(client, 5, screen);
+    expect(chapter).toHaveBeenCalledTimes(1);
+    expect(prefetched()).toEqual(['0', '1', '2']);
+  });
+
+  it('stops mid-loop when the reader opens and releases unstarted pages from busy so they can warm later', async () => {
+    const { client } = make();
+    let resolveFirst!: (ok: boolean) => void;
+    vi.mocked(Image.prefetch).mockImplementationOnce(() => new Promise<boolean>((r) => (resolveFirst = r)));
+
+    const warming = warmChapter(client, 5, screen);
+    // Wait until page 0 prefetch is in flight
+    await vi.waitFor(() => expect(vi.mocked(Image.prefetch)).toHaveBeenCalledTimes(1));
+
+    // Reader opens mid-loop before page 0 resolves
+    setWarmPaused(true);
+    resolveFirst(true);
+    await warming;
+
+    // Only page 0 was fetched; pages 1 & 2 were never started
+    expect(prefetched()).toEqual(['0']);
+
+    // Once reader closes, pages 1 & 2 are NOT stuck in busy and warm cleanly
+    setWarmPaused(false);
+    vi.mocked(Image.prefetch).mockClear();
+    await warmChapter(client, 5, screen);
+    expect(prefetched()).toEqual(['1', '2']);
+  });
+
+  it('yields mid-loop when a visible reader page starts loading (anyShowing)', async () => {
+    const { client } = make();
+    let resolveFirst!: (ok: boolean) => void;
+    vi.mocked(Image.prefetch).mockImplementationOnce(() => new Promise<boolean>((r) => (resolveFirst = r)));
+
+    const warming = warmChapter(client, 5, screen);
+    await vi.waitFor(() => expect(vi.mocked(Image.prefetch)).toHaveBeenCalledTimes(1));
+
+    const release = showing('http://s/api/chapters/99/pages/0?v=a');
+    resolveFirst(true);
+    await warming;
+    expect(prefetched()).toEqual(['0']);
+
+    release();
+    vi.mocked(Image.prefetch).mockClear();
+    await warmChapter(client, 5, screen);
+    expect(prefetched()).toEqual(['1', '2']);
   });
 });

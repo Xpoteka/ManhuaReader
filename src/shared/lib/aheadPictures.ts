@@ -1,7 +1,8 @@
 /**
  * Covers of the next rows, fetched before they scroll in (1.46.0). A list draws a few screens ahead by itself,
  * a few rows at a time; a quick flick outruns that, and showed blocks of colour. Fetched here they only have to
- * be drawn. Each picture once, never on mobile data or a slow connection.
+ * be drawn. Each picture once, never on mobile data or a slow connection, bounded to a few concurrent fetches
+ * and paused while the comic reader is open so covers never starve visible pages (1.52.1).
  */
 import { Image } from 'expo-image';
 import { PixelRatio, Platform } from 'react-native';
@@ -10,30 +11,82 @@ import type { Client } from '@/shared/api/client';
 import { lite } from './connection';
 import { pickSize } from './pictures';
 
+type Queued = {
+  cacheKey: string;
+  uri: string;
+  token: string | null;
+};
+
 const asked = new Set<string>();
 const MOST = 1_000;
+/** Maximum concurrent cover prefetches so visible images always keep OkHttp/Glide headroom. */
+export const MAX_CONCURRENT = 3;
+
+let queue: Queued[] = [];
+let active = 0;
+let paused = false;
+let epoch = 0;
+
+function pump(): void {
+  if (paused || lite()) {
+    queue = [];
+    return;
+  }
+  while (active < MAX_CONCURRENT && queue.length > 0) {
+    const next = queue.shift()!;
+    if (asked.has(next.cacheKey)) continue;
+    asked.add(next.cacheKey);
+    while (asked.size > MOST) asked.delete(asked.keys().next().value!);
+    active++;
+    const gen = epoch;
+    const got =
+      Platform.OS === 'web' || !next.token
+        ? Image.prefetch(next.uri, 'disk')
+        : Image.prefetch(next.uri, { cachePolicy: 'disk', headers: { Authorization: `Bearer ${next.token}` } });
+    void got
+      .catch(() => false)
+      .finally(() => {
+        if (gen !== epoch) return;
+        active = Math.max(0, active - 1);
+        pump();
+      });
+  }
+}
+
+/** Pauses (and clears pending) cover prefetches while e.g. the comic reader is open; resumes accepting requests when false. */
+export function setAheadPicturesPaused(now: boolean): void {
+  paused = now;
+  if (now) queue = [];
+}
 
 /** `paths`: API paths of pictures shown `width` points wide. Never fails. */
 export function fetchPicturesAhead(client: Client | null, paths: (string | null | undefined)[], width: number): void {
-  if (!client || lite()) return;
-  const uris: string[] = [];
+  if (!client || paused || lite()) return;
+  const next: Queued[] = [];
+  const seen = new Set<string>();
   for (const path of paths) {
     if (!path) continue;
     const pic = client.picture(path, pickSize(path, width, PixelRatio.get()).size);
-    if (asked.has(pic.cacheKey)) continue;
-    asked.add(pic.cacheKey);
+    if (asked.has(pic.cacheKey) || seen.has(pic.cacheKey)) continue;
+    seen.add(pic.cacheKey);
     // Kept under the key `Picture` looks for: in the apps that is the address without the token, so there the
     // sign-in goes in a header (a prefetch can't be given a key of its own)
-    uris.push(Platform.OS === 'web' ? pic.uri : pic.cacheKey);
+    next.push({
+      cacheKey: pic.cacheKey,
+      uri: Platform.OS === 'web' ? pic.uri : pic.cacheKey,
+      token: client.token ?? null,
+    });
   }
-  while (asked.size > MOST) asked.delete(asked.keys().next().value!);
-  if (!uris.length) return;
-  const got =
-    Platform.OS === 'web' || !client.token
-      ? Image.prefetch(uris, 'disk')
-      : Image.prefetch(uris, { cachePolicy: 'disk', headers: { Authorization: `Bearer ${client.token}` } });
-  void got.catch(() => false);
+  // Drop stale queued covers from earlier scroll positions; keep queue bounded to the latest scroll neighborhood
+  queue = next;
+  pump();
 }
 
-/** Tests start with nothing fetched. */
-export const forgetAhead = () => asked.clear();
+/** Tests start with nothing fetched or queued. */
+export function forgetAhead(): void {
+  epoch++;
+  asked.clear();
+  queue = [];
+  active = 0;
+  paused = false;
+}
