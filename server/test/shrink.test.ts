@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import { crc32, deflateSync } from 'node:zlib';
 
+import { openDb } from '../db.ts';
 import { imageSize } from '../images.ts';
 import { canAvif, canRead, type Convert, MAX_BOOT_FAILURES, pageWidth, QUIET_MS, Shrinker, WAIT_MS } from '../shrink.ts';
-import { crc32, deflateSync } from 'node:zlib';
 
 import { makeLibrary, sidecar, writeJson, zip } from './fixtures.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
@@ -535,26 +537,272 @@ describe('Shrinker', () => {
     }
   });
 
-  test('non-crop thumbnailBuffer preserves raw orientation (no_rotate) on EXIF-rotated scans in both lossy and VP8L paths (1.52.1)', async () => {
+  test('EXIF-rotated PNGs auto-rotate upright in both lossy VP8 and lossless VP8L paths (1.52.1)', async () => {
     const s = new Shrinker({ dataDir: dir(), quiet: true });
     try {
       const rotatedColor = noisy(200, 400, [pngChunk('eXIf', EXIF_ORIENTATION_6)]);
-      assert.deepEqual(imageSize(rotatedColor), { width: 200, height: 400 });
+      assert.deepEqual(imageSize(rotatedColor), { width: 400, height: 200 });
       const colorOut = await s.get('exif-color', 'image/png', { width: 480, quality: 82 }, () => rotatedColor, 'page');
       assert.ok(colorOut !== 'original');
       const colorBuf = readFileSync(colorOut.path);
       assert.equal(colorBuf.toString('latin1', 12, 16), 'VP8 ');
-      assert.deepEqual(imageSize(colorBuf), { width: 200, height: 400 });
+      assert.deepEqual(imageSize(colorBuf), { width: 400, height: 200 });
 
       const rotatedBw = cleanBwPng(200, 400, [pngChunk('eXIf', EXIF_ORIENTATION_6)]);
-      assert.deepEqual(imageSize(rotatedBw), { width: 200, height: 400 });
+      assert.deepEqual(imageSize(rotatedBw), { width: 400, height: 200 });
       const bwOut = await s.get('exif-bw', 'image/png', { width: 480, quality: 82 }, () => rotatedBw, 'page');
       assert.ok(bwOut !== 'original');
       const bwBuf = readFileSync(bwOut.path);
       assert.equal(bwBuf.toString('latin1', 12, 16), 'VP8L');
-      assert.deepEqual(imageSize(bwBuf), { width: 200, height: 400 });
+      assert.deepEqual(imageSize(bwBuf), { width: 400, height: 200 });
     } finally {
       await s.close();
+    }
+  });
+
+  test('crop cache key bump (c2) ignores legacy pre-fix slice files while keeping non-crop cache hits (1.52.1)', async () => {
+    const dataDir = dir();
+    const s = new Shrinker({ dataDir, quiet: true, convert: async () => new Uint8Array(10) });
+    try {
+      const key = 'page:1:v1:0';
+      // Plant a legacy non-crop cache file (must STILL hit) and a legacy `|c0,1200` crop file (must MISS).
+      const plant = (rawKey: string) => {
+        const id = createHash('sha1').update(rawKey).digest('hex');
+        const sub = join(dataDir, 'shrunk', id.slice(0, 2));
+        mkdirSync(sub, { recursive: true });
+        writeFileSync(join(sub, `${id}.webp`), Buffer.from('LEGACY'));
+      };
+      plant(`${key}|480|82`);
+      plant(`${key}|480|82|c0,1200`);
+      const nonCrop = s.find(key, { width: 480, quality: 82 });
+      assert.ok(nonCrop && nonCrop !== 'original', 'existing non-crop cache must still hit');
+      assert.equal(s.find(key, { width: 480, quality: 82, crop: { y: 0, h: 1200 } }), null, 'legacy |c0,1200 crop cache must miss');
+    } finally {
+      await s.close();
+    }
+  });
+});
+
+describe('EXIF orientation end-to-end with real JPEGs, TIFF fallback & DB migration 20 (1.52.1)', () => {
+  /** Encodes noisy/patterned buffers into real EXIF-rotated JPEGs & TIFFs in a one-shot wasm-vips helper process. */
+  function buildExifFixtures(workDir: string): {
+    regularJpg: Buffer;
+    tallCoverJpg: Buffer;
+    tallSliceJpg: Buffer;
+    regularTiff: Buffer;
+    tallTiff: Buffer;
+  } {
+    const script = join(workDir, 'make-exif-fixtures.mjs');
+    writeFileSync(
+      script,
+      `
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+const { default: Vips } = await import(process.argv[3]);
+
+const outDir = process.argv[2];
+const vips = await Vips({ dynamicLibraries: [] });
+vips.concurrency(1);
+vips.Cache.max(0);
+
+const EXIF6 = Buffer.from([
+  0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+  0x00, 0x01,
+  0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00,
+]);
+
+function injectApp1(jpg) {
+  const payload = Buffer.concat([Buffer.from('Exif\\0\\0', 'latin1'), EXIF6]);
+  const len = Buffer.alloc(2);
+  len.writeUInt16BE(payload.length + 2);
+  return Buffer.concat([jpg.subarray(0, 2), Buffer.from([0xff, 0xe1]), len, payload, jpg.subarray(2)]);
+}
+
+function noisyRgb(w, h, blackXRange) {
+  const buf = randomBytes(w * h * 3);
+  if (blackXRange) {
+    const [x0, x1] = blackXRange;
+    for (let y = 0; y < h; y++) {
+      buf.fill(0, (y * w + x0) * 3, (y * w + x1) * 3);
+    }
+  }
+  return vips.Image.newFromMemory(buf, w, h, 3, 'uchar');
+}
+
+// 1) Regular portrait page stored rotated 90° CCW on disk (raw 1200x800 + ori 6 -> upright 800x1200)
+const reg = noisyRgb(1200, 800);
+writeFileSync(join(outDir, 'regular.jpg'), injectApp1(Buffer.from(reg.jpegsaveBuffer({ Q: 95 }))));
+reg.delete();
+
+// 2) Tall webtoon cover stored rotated (raw 1800x600 + ori 6 -> upright 600x1800, height > width*1.8)
+const cov = noisyRgb(1800, 600);
+writeFileSync(join(outDir, 'cover.jpg'), injectApp1(Buffer.from(cov.jpegsaveBuffer({ Q: 95 }))));
+cov.delete();
+
+// 3) Tall sliceable strip stored rotated (raw 3000x600 + ori 6 -> upright 600x3000)
+// Raw x in [1200..1520) (16 px JPEG MCU-aligned) becomes upright horizontal black gutter at y in [1200..1520) after 90° CW rotation!
+const tall = noisyRgb(3000, 600, [1200, 1520]);
+writeFileSync(join(outDir, 'tall.jpg'), injectApp1(Buffer.from(tall.jpegsaveBuffer({ Q: 95 }))));
+tall.delete();
+
+// 4) Orientation-6 TIFFs (exercise dimensionsOf() libvips fallback since imageSize() returns null for TIFF)
+const regTiff = noisyRgb(1200, 600);
+regTiff.setInt('orientation', 6);
+writeFileSync(join(outDir, 'regular.tif'), Buffer.from(regTiff.tiffsaveBuffer()));
+regTiff.delete();
+
+const tallTiff = noisyRgb(3000, 600, [1200, 1500]);
+tallTiff.setInt('orientation', 6);
+writeFileSync(join(outDir, 'tall.tif'), Buffer.from(tallTiff.tiffsaveBuffer()));
+tallTiff.delete();
+
+process.exit(0);
+`,
+    );
+    execFileSync(process.execPath, [script, workDir, import.meta.resolve('wasm-vips')], { stdio: 'inherit' });
+    return {
+      regularJpg: readFileSync(join(workDir, 'regular.jpg')),
+      tallCoverJpg: readFileSync(join(workDir, 'cover.jpg')),
+      tallSliceJpg: readFileSync(join(workDir, 'tall.jpg')),
+      regularTiff: readFileSync(join(workDir, 'regular.tif')),
+      tallTiff: readFileSync(join(workDir, 'tall.tif')),
+    };
+  }
+
+  let fx: ReturnType<typeof buildExifFixtures>;
+  let shrinker: Shrinker;
+
+  before(() => {
+    const workDir = mkdtempSync(join(tmpdir(), 'mr-exif-e2e-'));
+    fx = buildExifFixtures(workDir);
+    shrinker = new Shrinker({ dataDir: mkdtempSync(join(tmpdir(), 'mr-exif-cache-')), quiet: true });
+  });
+
+  after(() => shrinker.close());
+
+  test('orientation-6 regular JPEG page and covers produce upright dimensions and outputs', async () => {
+    // imageSize() reports upright portrait dimensions
+    assert.deepEqual(imageSize(fx.regularJpg), { width: 800, height: 1200 });
+    assert.deepEqual(imageSize(fx.tallCoverJpg), { width: 600, height: 1800 });
+
+    // analyze() on short upright 800x1200 page -> thumbhash, no slices
+    const regLayout = await shrinker.analyze('exif-reg', 'image/jpeg', () => fx.regularJpg);
+    assert.ok(regLayout && typeof regLayout.thumbhash === 'string' && regLayout.thumbhash.length >= 20);
+    assert.equal(regLayout.slices, null);
+
+    // make() non-crop page at w=480 -> upright 480x720 (never sideways 480x320!)
+    const pageOut = await shrinker.get('exif-reg-page', 'image/jpeg', { width: 480, quality: 82 }, () => fx.regularJpg, 'page');
+    assert.ok(pageOut !== 'original' && pageOut.type === 'image/webp');
+    assert.deepEqual(imageSize(readFileSync(pageOut.path)), { width: 480, height: 720 });
+
+    // make() portrait cover at w=230 -> upright 230x345
+    const regCoverOut = await shrinker.get('exif-reg-cov', 'image/jpeg', { width: 230, quality: 82, cover: true }, () => fx.regularJpg, 'cover');
+    assert.ok(regCoverOut !== 'original' && regCoverOut.type === 'image/webp');
+    assert.deepEqual(imageSize(readFileSync(regCoverOut.path)), { width: 230, height: 345 });
+
+    // make() tall webtoon cover (upright 600x1800, height > width*1.8) -> top-cropped upright 230x345
+    const tallCoverOut = await shrinker.get('exif-tall-cov', 'image/jpeg', { width: 230, quality: 82, cover: true }, () => fx.tallCoverJpg, 'cover');
+    assert.ok(tallCoverOut !== 'original' && tallCoverOut.type === 'image/webp');
+    assert.deepEqual(imageSize(readFileSync(tallCoverOut.path)), { width: 230, height: 345 });
+  });
+
+  test('orientation-6 tall sliceable JPEG works across analyze(), single-crop make(), and multi-slice makeBatch()', async () => {
+    assert.deepEqual(imageSize(fx.tallSliceJpg), { width: 600, height: 3000 });
+
+    // analyze() rotates upright, plans slices summing to 3000, and detects the rotated black gutter at y~1200..1500
+    const layout = await shrinker.analyze('exif-tall', 'image/jpeg', () => fx.tallSliceJpg);
+    assert.ok(layout && Array.isArray(layout.slices) && layout.slices.length >= 3, 'tall ori-6 JPEG must be sliced');
+    const totalH = layout.slices.reduce((sum, sl) => sum + sl.h, 0);
+    assert.equal(totalH, 3000);
+    const gutter = layout.slices.find((sl) => sl.kind === 'gutter');
+    assert.ok(gutter && gutter.color === '#000000' && gutter.y >= 1180 && gutter.y <= 1220 && gutter.h >= 260, `expected rotated black gutter near y=1200, got ${JSON.stringify(gutter)}`);
+
+    // Single-crop make() on orientation-6 tall JPEG (exercises sequential->random fallback + autorot + upright crop)
+    const singleTop = await shrinker.get('exif-tall-single', 'image/jpeg', { width: 480, quality: 82, crop: { y: 0, h: 1200 } }, () => fx.tallSliceJpg, 'page');
+    const singleGutter = await shrinker.get('exif-tall-single', 'image/jpeg', { width: 480, quality: 82, crop: { y: 1200, h: 320 } }, () => fx.tallSliceJpg, 'page');
+    assert.ok(singleTop !== 'original' && singleGutter !== 'original');
+    assert.deepEqual(imageSize(readFileSync(singleTop.path)), { width: 480, height: 960 });
+    assert.deepEqual(imageSize(readFileSync(singleGutter.path)), { width: 480, height: 256 });
+    // Pixel-orientation sanity check: the upright y=1200..1520 crop is solid black (< 1 KB), while noisy panel is > 50 KB
+    assert.ok(singleGutter.size < 1_000, `expected solid black gutter slice to be tiny, got ${singleGutter.size} B`);
+    assert.ok(singleTop.size > 50_000, `expected noisy panel slice to be large, got ${singleTop.size} B`);
+
+    // Multi-slice makeBatch() on orientation-6 tall JPEG -> 1 read, all 3 slices upright with rotated pixels
+    const crops = [
+      { y: 0, h: 1200 },
+      { y: 1200, h: 320 },
+      { y: 1520, h: 1480 },
+    ];
+    let reads = 0;
+    const readTall = async () => {
+      reads++;
+      return fx.tallSliceJpg;
+    };
+    const batchMid = await shrinker.get('exif-tall-batch', 'image/jpeg', { width: 480, quality: 82, crop: crops[1] }, readTall, 'page', false, crops);
+    assert.equal(reads, 1);
+    assert.ok(batchMid !== 'original');
+    assert.deepEqual(imageSize(readFileSync(batchMid.path)), { width: 480, height: 256 });
+    assert.ok(batchMid.size < 1_000, `batch gutter slice should be solid black (<1 KB), got ${batchMid.size} B`);
+
+    const batchTop = shrinker.find('exif-tall-batch', { width: 480, quality: 82, crop: crops[0] });
+    const batchBot = shrinker.find('exif-tall-batch', { width: 480, quality: 82, crop: crops[2] });
+    assert.ok(batchTop && batchTop !== 'original' && batchBot && batchBot !== 'original');
+    assert.deepEqual(imageSize(readFileSync(batchTop.path)), { width: 480, height: 960 });
+    assert.deepEqual(imageSize(readFileSync(batchBot.path)), { width: 480, height: 1184 });
+    assert.ok(batchTop.size > 50_000 && batchBot.size > 50_000);
+  });
+
+  test('dimensionsOf() libvips fallback auto-rotates orientation-6 TIFFs in make() and analyze()', async () => {
+    assert.equal(imageSize(fx.regularTiff), null);
+    assert.equal(imageSize(fx.tallTiff), null);
+
+    const tiffOut = await shrinker.get('exif-tiff-reg', 'image/tiff', { width: 480, quality: 82 }, () => fx.regularTiff, 'page');
+    assert.ok(tiffOut !== 'original' && tiffOut.type === 'image/webp');
+    assert.deepEqual(imageSize(readFileSync(tiffOut.path)), { width: 480, height: 960 });
+
+    const tiffLayout = await shrinker.analyze('exif-tiff-tall', 'image/tiff', () => fx.tallTiff);
+    assert.ok(tiffLayout && Array.isArray(tiffLayout.slices) && tiffLayout.slices.length >= 3);
+    assert.equal(
+      tiffLayout.slices.reduce((sum, sl) => sum + sl.h, 0),
+      3000,
+    );
+  });
+
+  test('DB migration 20 resets lib_chapters.sized and clears page_layouts while preserving user data', () => {
+    const dbPath = join(mkdtempSync(join(tmpdir(), 'mr-mig20-')), 'reader.db');
+    const old = openDb(dbPath, 19);
+    old.prepare("INSERT INTO users (id, username, role, created_at) VALUES (1, 'owner', 'admin', '2026-12-01T00:00:00Z')").run();
+    old.prepare("INSERT INTO libraries (id, path, added_at) VALUES (1, '/lib', '2026-12-01T00:00:00Z')").run();
+    old.prepare("INSERT INTO lib_series (id, library_id, folder, title, added_at) VALUES (10, 1, 'S', 'S', '2026-12-01T00:00:00Z')").run();
+    old
+      .prepare(
+        "INSERT INTO lib_chapters (id, series_id, file, kind, size, mtime, pages, page_count, sized, added_at) VALUES (100, 10, '1.cbz', 'zip', 10, 1, '[[\"001.jpg\",1200,800]]', 1, 1, '2026-12-01T00:00:00Z'), (101, 10, '2.cbz', 'zip', 10, 1, '[[\"001.jpg\",null,null]]', 1, 0, '2026-12-01T00:00:00Z')",
+      )
+      .run();
+    old.prepare("INSERT INTO page_layouts (chapter_id, page_index, version, thumbhash, slices) VALUES (100, 0, 'v1', 'HASH', '[]')").run();
+    old.prepare("INSERT INTO progress (user_id, chapter_id, series_id, page, pages, completed, updated_at) VALUES (1, 100, 10, 0, 1, 0, '2026-12-01T00:00:00Z')").run();
+    old.close();
+
+    const db = openDb(dbPath);
+    try {
+      const uv = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      assert.ok(uv >= 20, `expected user_version >= 20, got ${uv}`);
+      const chapters = db.prepare('SELECT id, sized FROM lib_chapters ORDER BY id').all() as { id: number; sized: number }[];
+      assert.deepEqual(
+        chapters.map((c) => ({ ...c })),
+        [
+          { id: 100, sized: 0 },
+          { id: 101, sized: 0 },
+        ],
+      );
+      const layoutCount = (db.prepare('SELECT COUNT(*) AS n FROM page_layouts').get() as { n: number }).n;
+      assert.equal(layoutCount, 0);
+      const progCount = (db.prepare('SELECT COUNT(*) AS n FROM progress').get() as { n: number }).n;
+      assert.equal(progCount, 1);
+    } finally {
+      db.close();
     }
   });
 });

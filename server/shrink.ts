@@ -539,7 +539,7 @@ export class Shrinker {
 
   private file(key: string, want: Want): { path: string; mark: string; id: string; mime: string } {
     const fmt: OutputFormat = want.format ?? 'webp';
-    const cropTag = want.crop ? `|c${want.crop.y},${want.crop.h}` : '';
+    const cropTag = want.crop ? `|c2:${want.crop.y},${want.crop.h}` : '';
     const fmtTag = fmt === 'webp' ? '' : `|${fmt}`;
     const id = createHash('sha1').update(`${key}|${want.width}|${want.quality}${want.cover ? '|cover' : ''}${cropTag}${fmtTag}`).digest('hex');
     const sub = join(this.dir, id.slice(0, 2));

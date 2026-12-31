@@ -32,6 +32,9 @@ type Img = {
   heifsaveBuffer(o?: Record<string, unknown>): Uint8Array;
   jxlsaveBuffer(o?: Record<string, unknown>): Uint8Array;
   writeToMemory(): Uint8Array;
+  autorot(): Img;
+  getTypeof(name: string): number;
+  getInt(name: string): number;
   colourspace(space: string): Img;
   crop(left: number, top: number, width: number, height: number): Img;
   linear(a: number, b: number): Img;
@@ -109,16 +112,51 @@ function toBuffer(d: Uint8Array): Buffer {
   return Buffer.isBuffer(d) ? d : Buffer.from(d.buffer, d.byteOffset, d.byteLength);
 }
 
-/** Image dimensions without decoding pixels (fast JS header parse, lazy libvips fallback for TIFF/etc.). */
+function orientationOf(img: Img): number {
+  return img.getTypeof('orientation') ? img.getInt('orientation') : 1;
+}
+
+/**
+ * Loads `data` auto-rotated upright and frees both raw and rotated handles once `fn` returns.
+ * When `preferSequential` is true, tries sequential streaming for top-down orientations (1–2);
+ * orientations 3–8 reverse scanline order or transpose axes, which overflows libvips's sequential
+ * line cache on tall strips, so those fall straight back to random access without noisy tile errors.
+ */
+function withUpright<T>(vips: Vips, data: Uint8Array, preferSequential: boolean, fn: (img: Img) => T): T {
+  if (preferSequential) {
+    let raw: Img | null = null;
+    let rot: Img | null = null;
+    try {
+      raw = vips.Image.newFromBuffer(data, '', { access: 'sequential' });
+      const ori = orientationOf(raw);
+      if (ori <= 2) {
+        rot = ori === 2 ? raw.autorot() : raw;
+        return fn(rot);
+      }
+    } catch {
+      // Fall through to random access if sequential access is rejected by the loader.
+    } finally {
+      if (rot && rot !== raw) rot.delete();
+      raw?.delete();
+    }
+  }
+  const raw = vips.Image.newFromBuffer(data);
+  let rot: Img | null = null;
+  try {
+    const ori = orientationOf(raw);
+    rot = ori >= 2 && ori <= 8 ? raw.autorot() : raw;
+    return fn(rot);
+  } finally {
+    if (rot && rot !== raw) rot.delete();
+    raw.delete();
+  }
+}
+
+/** Upright image dimensions without decoding pixels (fast JS header parse, lazy libvips fallback for TIFF/etc.). */
 function dimensionsOf(vips: Vips, data: Uint8Array): { width: number; height: number } {
   const fast = imageSize(toBuffer(data));
   if (fast && fast.width > 0 && fast.height > 0) return fast;
-  const head = vips.Image.newFromBuffer(data);
-  try {
-    return { width: head.width, height: head.height };
-  } finally {
-    head.delete();
-  }
+  return withUpright(vips, data, false, (img) => ({ width: img.width, height: img.height }));
 }
 
 function toRgba(img: Img): { rgba: Uint8Array; w: number; h: number } {
@@ -212,7 +250,7 @@ function analyzeContentFromImg(img: Img): ImageStats {
 }
 
 function analyzeContentFromBuffer(vips: Vips, data: Uint8Array): ImageStats {
-  const small = vips.Image.thumbnailBuffer(data, 96, { height: 2000, size: 'down', no_rotate: true });
+  const small = vips.Image.thumbnailBuffer(data, 96, { height: 2000, size: 'down' });
   try {
     return measureContent(small, small.bands);
   } finally {
@@ -329,52 +367,32 @@ function makeBatch(vips: Vips, job: ConvertBatchJob): { out: Uint8Array; type: s
   // Single crop or WebP strip: sequential access avoids duplicating libwebp's decoded buffer (~70 MB lower RSS).
   // Multi-crop JPEG/PNG/TIFF: libvips sequential loaders reject a 2nd sink evaluation at tile boundaries,
   // whereas default random access decodes the strip once with flat, bounded RSS across all slices.
-  if (indexed.length === 1 || isWebpBuffer(job.data)) {
-    let raw: Img | null = null;
-    try {
-      raw = vips.Image.newFromBuffer(job.data, '', { access: 'sequential' });
-      return extractBatch(raw, indexed, job, requestedFmt);
-    } catch {
-      // Fall through to random access if sequential multi-crop is rejected by the loader.
-    } finally {
-      raw?.delete();
-    }
-  }
-  const raw = vips.Image.newFromBuffer(job.data);
-  try {
-    return extractBatch(raw, indexed, job, requestedFmt);
-  } finally {
-    raw.delete();
-  }
+  const preferSequential = indexed.length === 1 || isWebpBuffer(job.data);
+  return withUpright(vips, job.data, preferSequential, (img) => extractBatch(img, indexed, job, requestedFmt));
 }
 
 function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
   const requestedFmt: OutputFormat = job.format ?? 'webp';
 
   if (job.crop) {
+    const crop = job.crop;
     // Stream-crop directly from source buffer so a 20,000 px strip is NEVER materialized whole in RAM.
-    let raw: Img;
-    try {
-      raw = vips.Image.newFromBuffer(job.data, '', { access: 'sequential' });
-    } catch {
-      raw = vips.Image.newFromBuffer(job.data);
-    }
-    let cropped: Img | null = null;
-    let resized: Img | null = null;
-    let mat: Img | null = null;
-    try {
-      const y = Math.max(0, Math.min(job.crop.y, raw.height - 1));
-      const h = Math.max(1, Math.min(job.crop.h, raw.height - y));
-      cropped = raw.crop(0, y, raw.width, h);
-      if (job.width > 0 && cropped.width > job.width) {
-        resized = cropped.resize(job.width / cropped.width);
+    const mat = withUpright(vips, job.data, true, (img) => {
+      let cropped: Img | null = null;
+      let resized: Img | null = null;
+      try {
+        const y = Math.max(0, Math.min(crop.y, img.height - 1));
+        const h = Math.max(1, Math.min(crop.h, img.height - y));
+        cropped = img.crop(0, y, img.width, h);
+        if (job.width > 0 && cropped.width > job.width) {
+          resized = cropped.resize(job.width / cropped.width);
+        }
+        return (resized ?? cropped).copyMemory();
+      } finally {
+        resized?.delete();
+        cropped?.delete();
       }
-      mat = (resized ?? cropped).copyMemory();
-    } finally {
-      resized?.delete();
-      cropped?.delete();
-      raw.delete();
-    }
+    });
     try {
       return encodeCrop(mat, job.data.length, job.quality, !!job.cover, requestedFmt);
     } finally {
@@ -382,16 +400,15 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
     }
   }
 
-  // Non-crop: inspect dimensions without decoding pixels, probe content on a tiny <= 96 px thumbnail,
-  // then stream thumbnailBuffer straight into the encoder without materializing a full uncompressed copy.
-  // Keep `no_rotate: true` so output orientation matches `imageSize()` and `analyze()` on EXIF-rotated scans.
+  // Non-crop: inspect upright dimensions without decoding pixels, probe content on a tiny <= 96 px thumbnail,
+  // then stream thumbnailBuffer (which auto-rotates upright by default) straight into the strip: true encoder.
   const dim = dimensionsOf(vips, job.data);
-  let options: Record<string, unknown> = { height: 10_000_000, size: 'down', no_rotate: true };
+  let options: Record<string, unknown> = { height: 10_000_000, size: 'down' };
   let outW = Math.min(dim.width, job.width);
   let outH = dim.width > 0 ? Math.round(dim.height * (outW / dim.width)) : dim.height;
   if (job.cover && dim.height > dim.width * 1.8) {
     outH = Math.round(job.width * 1.5);
-    options = { height: outH, crop: 'low', size: 'down', no_rotate: true };
+    options = { height: outH, crop: 'low', size: 'down' };
   }
 
   const fmt = effectiveFormat(requestedFmt, outW, outH);
@@ -421,7 +438,7 @@ function analyze(vips: Vips, job: AnalyzeJob): { thumbhash: string; slices: Page
   const dim = dimensionsOf(vips, job.data);
   if (dim.height <= SLICE_MIN_HEIGHT) {
     // Short page: only needs a <= 48 px shrink-on-load thumbnail for its ThumbHash
-    const tiny = vips.Image.thumbnailBuffer(job.data, 48, { height: 48, size: 'down', no_rotate: true });
+    const tiny = vips.Image.thumbnailBuffer(job.data, 48, { height: 48, size: 'down' });
     try {
       return { thumbhash: thumbHashOf(tiny), slices: null };
     } finally {
@@ -430,7 +447,7 @@ function analyze(vips: Vips, job: AnalyzeJob): { thumbhash: string; slices: Page
   }
 
   // Tall strip: shrink-on-load to <= 160x1500 (~700 KB in RAM) for row variance, page ThumbHash, and slice ThumbHashes.
-  const rawScan = vips.Image.thumbnailBuffer(job.data, 160, { height: 1500, size: 'down', no_rotate: true });
+  const rawScan = vips.Image.thumbnailBuffer(job.data, 160, { height: 1500, size: 'down' });
   const scan = rawScan.copyMemory();
   rawScan.delete();
   try {
