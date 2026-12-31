@@ -6,7 +6,7 @@
  *
  * Everything the apps call is under /api (see docs/server.md). Anything else is the web app.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 
@@ -14,7 +14,7 @@ import { Accounts, hidesAdult, type Session, type User } from './auth.ts';
 import { type Db, Settings } from './db.ts';
 import { type Ctx, HANDLED, HttpError, Router, sendJson, sendWholeFile } from './http.ts';
 import { imageType } from './images.ts';
-import { COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, Shrinker } from './shrink.ts';
+import { COVER_QUALITY, COVER_SIZES, COVER_WIDTH, type CoverSize, MAX_LINE, Shrinker } from './shrink.ts';
 import { AudioTranscoder } from './audiotranscode.ts';
 import { bookRoutes } from './bookroutes.ts';
 import { Editions } from './editions.ts';
@@ -89,6 +89,8 @@ export type AppOptions = {
   shrink?: boolean;
   /** Make the covers' smaller copies ahead of time, after a start and a scan (off in the tests). */
   shrinkAhead?: boolean;
+  /** Wait before startup cover pre-warming begins (ms, default 20_000; tests can lower it). */
+  shrinkAheadDelayMs?: number;
   /** The most the smaller copies may take on the disk (MANHUAREADER_SHRUNK_MAX_MB); the least used go first. */
   shrunkBudgetBytes?: number;
 };
@@ -163,6 +165,7 @@ const ROBOTS = 'User-agent: *\nDisallow: /\n';
 
 export function createApp(opts: AppOptions) {
   const { db, version } = opts;
+  let closed = false;
   const settings = new Settings(db);
   const accounts = new Accounts(db);
   const scraperConfig = () => ({
@@ -182,7 +185,7 @@ export function createApp(opts: AppOptions) {
     defaultPaths: opts.libraryPaths,
     onChange: (ids) => {
       metadata.schedule(2_000);
-      if (opts.shrinkAhead) void coversAhead(ids);
+      if (opts.shrinkAhead && !closed) void coversAhead(ids);
       // new series get their credits; changed ones without metadata read their ComicInfo.xml again
       people.invalidate();
       people.backfill();
@@ -220,13 +223,15 @@ export function createApp(opts: AppOptions) {
   const shrinker = new Shrinker({ dataDir: opts.dataDir, enabled: opts.shrink ?? true, quiet: opts.quiet, budgetBytes: opts.shrunkBudgetBytes });
   const audioTranscoder = new AudioTranscoder(opts.dataDir);
 
-  /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
-  function coverSource(id: number): { key: string; type: string; read: () => Buffer | null } | null {
-    const stamp = library.coverStamp(id);
-    if (!stamp) return null;
-    const read = () => {
-      const c = library.cover(id);
-      return !c ? null : 'path' in c ? readFileSync(c.path) : c.data;
+  /** A cover, named so that the name changes when the cover does, and read asynchronously only when a copy is made (1.52.2). */
+  async function coverSourceAsync(id: number): Promise<{ key: string; type: string; read: () => Promise<Buffer | null> } | null> {
+    if (closed) return null;
+    const stamp = await library.coverStampAsync(id);
+    if (!stamp || closed) return null;
+    const read = async () => {
+      if (closed) return null;
+      const c = await library.coverAsync(id);
+      return c ? c.data : null;
     };
     return { key: stamp.key, type: imageType(stamp.name), read };
   }
@@ -234,21 +239,33 @@ export function createApp(opts: AppOptions) {
   /** The smaller copies of these series' covers, made ahead of time so lists never wait for one. */
   async function coversAhead(ids: number[]): Promise<void> {
     for (let i = 0; i < ids.length; i++) {
-      // a few at a time: a big library is looked at without holding the server up
-      if (i % 50 === 49) await new Promise((r) => setImmediate(r));
-      const src = coverSource(ids[i]);
-      if (!src) continue;
-      for (const size of COVER_SIZES.split('') as CoverSize[]) shrinker.ahead(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read);
+      if (closed || !shrinker.enabled || shrinker.pending >= MAX_LINE) return;
+      // Yield every few series so large libraries never stall HTTP requests.
+      if (i > 0 && i % 5 === 0) await new Promise((r) => setImmediate(r));
+      if (closed || !shrinker.enabled || shrinker.pending >= MAX_LINE) return;
+      const src = await coverSourceAsync(ids[i]);
+      if (!src || closed || !shrinker.enabled) continue;
+      for (const size of COVER_SIZES.split('') as CoverSize[]) {
+        if (shrinker.pending >= MAX_LINE) return;
+        shrinker.ahead(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read);
+      }
     }
-  }
-  if (opts.shrinkAhead) {
-    // every cover once after a start (those made before are only looked at), behind what anybody asks for
-    const t = setTimeout(() => void coversAhead(library.allSeries().map((s) => s.id)), 20_000);
-    t.unref?.();
   }
   const lists = new ListSync({ db, settings, library, services: services(opts.trackerUrls ?? DEFAULT_URLS), pushDelayMs: opts.listPushDelayMs });
   const timers: ReturnType<typeof setInterval>[] = [];
   const timeouts: ReturnType<typeof setTimeout>[] = [];
+  if (opts.shrinkAhead) {
+    // Wait for the initial scan to finish first (no HDD head contention) and read series ids directly from SQLite (no readBase rebuild).
+    const t = setTimeout(() => {
+      void (async () => {
+        await library.idle();
+        if (closed || !shrinker.enabled) return;
+        await coversAhead(library.allSeriesIds());
+      })();
+    }, opts.shrinkAheadDelayMs ?? 20_000);
+    t.unref?.();
+    timeouts.push(t);
+  }
   if (opts.listSyncEveryMs) timers.push(setInterval(() => void lists.syncAll(), opts.listSyncEveryMs));
   if (opts.scanEveryMs) timers.push(setInterval(() => void library.scan(), opts.scanEveryMs));
   // books: the same quick look; Chaptarr's details once an hour (new books also ask right after their scan)
@@ -351,7 +368,7 @@ export function createApp(opts: AppOptions) {
     scraper,
     shrinker,
     hides,
-    coverSource,
+    coverSource: coverSourceAsync,
     metadataBackground: opts.metadataBackground,
   });
 
@@ -494,6 +511,7 @@ export function createApp(opts: AppOptions) {
   }
 
   function close(): void {
+    closed = true;
     for (const t of timeouts) clearTimeout(t);
     for (const t of timers) clearInterval(t);
     lists.stop();

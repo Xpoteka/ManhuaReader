@@ -1,4 +1,6 @@
 /** A series' page: its details and chapters, its cover (and smaller copies), its pictures and what ManhuaScraper says about it. */
+import { join } from 'node:path';
+
 import type { User } from '../auth.ts';
 import { bookCard, bookProgressMap, bookShelf } from '../bookroutes.ts';
 import type { Db } from '../db.ts';
@@ -25,8 +27,8 @@ export type SeriesDeps = {
   scraper: Scraper;
   shrinker: Shrinker;
   hides: (u: User) => boolean;
-  /** A cover, named so that the name changes when the cover does, and read only when a copy is made. */
-  coverSource: (id: number) => { key: string; type: string; read: () => Buffer | null } | null;
+  /** A cover, named so that the name changes when the cover does, and read asynchronously only when a copy is made. */
+  coverSource: (id: number) => Promise<{ key: string; type: string; read: () => Promise<Buffer | null> } | null>;
   /** Metadata is looked up in the background (AppOptions.metadataBackground). */
   metadataBackground?: boolean;
 };
@@ -77,7 +79,7 @@ export function seriesRoutes(router: Router, deps: SeriesDeps): void {
     // a smaller copy (1.25.0): `?size=s|m|l`, 100, 230 or 480 pixels wide
     const size = ctx.url.searchParams.get('size');
     if (size === 's' || size === 'm' || size === 'l') {
-      const src = coverSource(id);
+      const src = await coverSource(id);
       if (!src) throw new HttpError(404, msg('No cover yet'));
       const got = await shrinker.get(src.key, src.type, { width: COVER_WIDTH[size], quality: COVER_QUALITY, cover: true }, src.read, 'cover');
       if (got !== 'original') {
@@ -85,19 +87,20 @@ export function seriesRoutes(router: Router, deps: SeriesDeps): void {
         if (sent) return sent;
       }
     }
-    const c = library.cover(id);
-    if (!c) throw new HttpError(404, msg('No cover yet'));
-    if ('path' in c) {
-      const file = await openFile(c.path);
+    const f = library.seriesFiles(id);
+    if (f?.cover) {
+      const file = await openFile(join(f.path, f.cover));
       if (!file) throw new HttpError(404, msg('No cover yet'));
       const etag = `"c${id}-${file.size}-${Math.floor(file.mtimeMs)}"`;
       if (ctx.req.headers['if-none-match'] === etag) {
         await file.handle.close();
-        return sendBytes(ctx, Buffer.alloc(0), imageType(c.name), cache, etag);
+        return sendBytes(ctx, Buffer.alloc(0), imageType(f.cover), cache, etag);
       }
-      sendOpenFile(ctx.res, file, 200, { 'Content-Type': imageType(c.name), 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
+      sendOpenFile(ctx.res, file, 200, { 'Content-Type': imageType(f.cover), 'Content-Length': file.size, 'Cache-Control': cache, ETag: etag });
       return HANDLED;
     }
+    const c = await library.coverAsync(id);
+    if (!c) throw new HttpError(404, msg('No cover yet'));
     return sendBytes(ctx, c.data, imageType(c.name), cache);
   });
 

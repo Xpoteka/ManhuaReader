@@ -7,8 +7,11 @@ import { after, before, test } from 'node:test';
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 
-import { cbz, sidecar, writeJson } from './fixtures.ts';
+import { cbz, png, sidecar, writeJson } from './fixtures.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
+import { openDb } from '../db.ts';
+import { Library } from '../library.ts';
+import { COVER_QUALITY, COVER_WIDTH, MAX_LINE } from '../shrink.ts';
 
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc') as () => void;
@@ -399,6 +402,190 @@ test('POST /api/progress bulk mark-as-read warms index before shownChapter() on 
     } finally {
       db.prepare = origPrepare;
     }
+  } finally {
+    await s.close();
+  }
+});
+
+test('allSeriesIds(), coverStampAsync(), and coverAsync() keep cold cache cold across folder, chapter, and merged covers (1.52.2)', async () => {
+  const lib = mkdtempSync(join(tmpdir(), 'mr-cold-covers-'));
+  mkdirSync(join(lib, 'Folder Cover'));
+  writeFileSync(join(lib, 'Folder Cover', 'cover.png'), png(100, 150, 'fc'));
+  writeFileSync(join(lib, 'Folder Cover', 'Chapter 1.cbz'), cbz('fc1', 2));
+
+  mkdirSync(join(lib, 'Page Cover'));
+  writeFileSync(join(lib, 'Page Cover', 'Chapter 2.cbz'), cbz('pc2', 2));
+  writeFileSync(join(lib, 'Page Cover', 'Chapter 1.cbz'), cbz('pc1', 2));
+
+  mkdirSync(join(lib, 'Merged Extra'));
+  writeFileSync(join(lib, 'Merged Extra', 'Chapter 0.cbz'), cbz('me0', 2));
+
+  const s = await readerServer({ lib, legacyIds: false });
+  try {
+    const { admin } = await twoUsers(s);
+    const byTitle = new Map(s.app.library.allSeries().map((x) => [x.title, x]));
+    const folderCover = byTitle.get('Folder Cover')!;
+    const pageCover = byTitle.get('Page Cover')!;
+    const mergedExtra = byTitle.get('Merged Extra')!;
+
+    assert.equal((await s.call('POST', '/api/admin/doubles/merge', { token: admin, body: { from: mergedExtra.id, into: pageCover.id } })).status, 200);
+    // Warm expectations before going cold
+    const expectedIds = s.app.library
+      .allSeries()
+      .map((x) => x.id)
+      .sort((a, b) => a - b);
+    const expectedFolderStamp = s.app.library.coverStamp(folderCover.id);
+    const expectedPageStamp = s.app.library.coverStamp(pageCover.id);
+
+    s.app.library.touch();
+    const spy = spyFullScans(s);
+    try {
+      const ids = s.app.library.allSeriesIds().sort((a, b) => a - b);
+      assert.deepEqual(ids, expectedIds);
+
+      const folderStamp = await s.app.library.coverStampAsync(folderCover.id);
+      const pageStamp = await s.app.library.coverStampAsync(pageCover.id);
+      assert.deepEqual(folderStamp, expectedFolderStamp);
+      assert.deepEqual(pageStamp, expectedPageStamp);
+
+      const folderData = await s.app.library.coverAsync(folderCover.id);
+      const pageData = await s.app.library.coverAsync(pageCover.id);
+      assert.ok(folderData && folderData.data.length > 0);
+      assert.ok(pageData && pageData.data.length > 0);
+
+      assert.deepEqual(spy.fullScans, [], 'allSeriesIds(), coverStampAsync(), and coverAsync() must not trigger readBase()');
+    } finally {
+      spy.restore();
+    }
+  } finally {
+    await s.close();
+  }
+});
+
+test('startup shrinkAhead waits for library.idle(), keeps readBase() cold, and handles close() safely (1.52.2)', async () => {
+  const lib = mkdtempSync(join(tmpdir(), 'mr-shrink-ahead-'));
+  mkdirSync(join(lib, 'Alpha'));
+  writeFileSync(join(lib, 'Alpha', 'cover.png'), png(600, 900, 'alpha-cover'));
+  writeFileSync(join(lib, 'Alpha', 'Chapter 1.cbz'), cbz('a1', 1));
+  mkdirSync(join(lib, 'Beta'));
+  writeFileSync(join(lib, 'Beta', 'Chapter 1.cbz'), cbz('b1', 1));
+
+  // Pre-seed DB so the startup scan sees unchanged folders (testing the startup timer path cleanly, not onChange)
+  const db = openDb(':memory:');
+  await new Library({ db, defaultPaths: [lib] }).scan();
+
+  // Part 1: startup shrinkAhead waits for library.idle(), does not rebuild readBase(), and pre-warms covers
+  const s = await readerServer({ db, lib, legacyIds: false, scan: false, shrinkAhead: true, shrinkAheadDelayMs: 25 });
+  try {
+    const events: string[] = [];
+    const origStamp = s.app.library.coverStampAsync.bind(s.app.library);
+    s.app.library.coverStampAsync = async (id: number) => {
+      events.push(`stamp:${id}`);
+      return await origStamp(id);
+    };
+
+    let releaseScan!: () => void;
+    const origScanFolder = s.app.library.scanFolder.bind(s.app.library);
+    let gated = false;
+    s.app.library.scanFolder = async (l, folder) => {
+      if (!gated) {
+        gated = true;
+        await new Promise<void>((res) => (releaseScan = res));
+        events.push('scan-done');
+      }
+      return await origScanFolder(l, folder);
+    };
+
+    const spy = spyFullScans(s);
+    try {
+      const scanPromise = s.app.library.scan();
+      // Let the 25 ms startup timer fire while scan is still held
+      await new Promise((res) => setTimeout(res, 60));
+      assert.equal(events.length, 0, 'startup coversAhead must wait for library.idle() before reading covers');
+
+      releaseScan();
+      await scanPromise;
+      const end = Date.now() + 5_000;
+      while (events.filter((e) => e.startsWith('stamp:')).length < 2 && Date.now() < end) {
+        await new Promise((res) => setTimeout(res, 20));
+      }
+      assert.equal(events[0], 'scan-done', 'scan must finish before startup coverStampAsync runs');
+      assert.equal(events.filter((e) => e.startsWith('stamp:')).length, 2, `expected startup stamps, got ${JSON.stringify(events)}`);
+      assert.deepEqual(spy.fullScans, [], 'startup coversAhead must not trigger readBase()');
+
+      const alphaId = s.app.library.allSeriesIds()[0];
+      const stamp = await origStamp(alphaId);
+      assert.ok(stamp);
+      const waitCache = Date.now() + 5_000;
+      while (!s.app.shrinker.find(stamp.key, { width: COVER_WIDTH.s, quality: COVER_QUALITY, cover: true }) && Date.now() < waitCache) {
+        await new Promise((res) => setTimeout(res, 25));
+      }
+      assert.ok(s.app.shrinker.find(stamp.key, { width: COVER_WIDTH.s, quality: COVER_QUALITY, cover: true }) !== null);
+    } finally {
+      spy.restore();
+    }
+  } finally {
+    await s.close();
+  }
+
+  // Part 2: closing the app while startup coversAhead is waiting on library.idle() must not touch a closed DB
+  const s2 = await readerServer({ lib, legacyIds: false, scan: false, shrinkAhead: true, shrinkAheadDelayMs: 10 });
+  let releaseIdleScan!: () => void;
+  const origScanFolder2 = s2.app.library.scanFolder.bind(s2.app.library);
+  let gated2 = false;
+  s2.app.library.scanFolder = async (l, folder) => {
+    if (!gated2) {
+      gated2 = true;
+      await new Promise<void>((res) => (releaseIdleScan = res));
+    }
+    return await origScanFolder2(l, folder);
+  };
+  const scan2 = s2.app.library.scan();
+  await new Promise((res) => setTimeout(res, 35)); // startup timer fired and is now awaiting library.idle()
+  const closing = s2.close();
+  releaseIdleScan();
+  await scan2;
+  await closing;
+  // Let any post-idle microtasks settle — no unhandled DB-closed errors may occur
+  await new Promise((res) => setTimeout(res, 30));
+});
+
+test('coversAhead stops calling coverStampAsync once shrinker.pending reaches MAX_LINE (1.52.2)', async () => {
+  const lib = mkdtempSync(join(tmpdir(), 'mr-cap-ahead-'));
+  const totalSeries = Math.ceil(MAX_LINE / 3) + 25; // > MAX_LINE / 3 sizes
+  const sample = png(120, 180, 'cap');
+  for (let i = 1; i <= totalSeries; i++) {
+    const dir = join(lib, `Series ${String(i).padStart(3, '0')}`);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'cover.png'), sample);
+  }
+  const db = openDb(':memory:');
+  await new Library({ db, defaultPaths: [lib] }).scan();
+
+  const s = await readerServer({ db, lib, legacyIds: false, scan: false, shrinkAhead: true, shrinkAheadDelayMs: 25 });
+  try {
+    // Hold the first shrink job in coverAsync so queued jobs accumulate in shrinker.line without spawning wasm-vips
+    let releaseRead!: () => void;
+    const holdRead = new Promise<void>((res) => (releaseRead = res));
+    s.app.library.coverAsync = async () => {
+      await holdRead;
+      return null;
+    };
+    let stamped = 0;
+    const origStamp = s.app.library.coverStampAsync.bind(s.app.library);
+    s.app.library.coverStampAsync = async (id: number) => {
+      stamped++;
+      return await origStamp(id);
+    };
+
+    const end = Date.now() + 5_000;
+    while (s.app.shrinker.pending < MAX_LINE && Date.now() < end) {
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    await new Promise((res) => setTimeout(res, 80));
+    assert.equal(s.app.shrinker.pending, MAX_LINE);
+    assert.ok(stamped < totalSeries, `expected coversAhead to stop at MAX_LINE (${MAX_LINE}), stamped ${stamped}/${totalSeries}`);
+    releaseRead();
   } finally {
     await s.close();
   }

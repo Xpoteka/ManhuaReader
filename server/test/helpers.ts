@@ -51,6 +51,10 @@ export type ReaderOptions = {
   libraryRoots?: string[];
   /** A mountinfo file (see folders.ts); default: one that lists nothing. */
   mountInfo?: string;
+  /** Pre-warm covers ahead of time (default false in tests). */
+  shrinkAhead?: boolean;
+  /** Delay before startup cover pre-warming (ms, default 20_000). */
+  shrinkAheadDelayMs?: number;
 };
 
 export const CHAPTARR_KEY = 'chaptarr-test-key';
@@ -82,6 +86,8 @@ export async function readerServer(opts: ReaderOptions = {}): Promise<Reader> {
     metadataGaps: { anilist: 0, mangaupdates: 0, mangadex: 0 },
     metadataBackground: false,
     quiet: true,
+    shrinkAhead: opts.shrinkAhead,
+    shrinkAheadDelayMs: opts.shrinkAheadDelayMs,
     libraryRoots: opts.libraryRoots,
     mountInfo: opts.mountInfo ?? '/nonexistent/mountinfo',
   });
