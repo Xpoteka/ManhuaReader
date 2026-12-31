@@ -332,7 +332,8 @@ export const VerticalReader = memo(
         initialNumToRender={Platform.OS === 'web' ? 3 : 2}
         maxToRenderPerBatch={Platform.OS === 'web' ? 4 : 2}
         windowSize={readerWindow(Platform.OS)}
-        removeClippedSubviews={Platform.OS === 'android'}
+        // Keep off-screen windowSize cells attached so Glide measures them and Android Reanimated zoom stays intact
+        removeClippedSubviews={false}
         extraData={readingSeg}
         onScroll={onScroll}
         onScrollBeginDrag={() => {
@@ -399,6 +400,7 @@ const PageCell = memo(function PageCell({
           darkPaper={darkPaper}
           width={pageWidth}
           height={height}
+          isSlice={!!item.slice}
           testID={testID}
           onSize={onSize}
           onLoaded={onLoaded}

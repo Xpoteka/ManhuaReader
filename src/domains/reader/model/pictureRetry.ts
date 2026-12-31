@@ -17,3 +17,23 @@ export const STALE_MS = 2_000;
 export function retryDelay(failures: number): number | null {
   return RETRY_MS[failures - 1] ?? null;
 }
+
+/**
+ * Maximum allowed ratio factor between a loaded slice's aspect ratio and its box's aspect ratio.
+ * Catches a poisoned cache or fallback returning a whole tall page into a short slice box.
+ */
+export const SLICE_RATIO_LIMIT = 2.5;
+
+/** Whether a loaded image's aspect ratio is wildly mismatched for a sliced page box. */
+export function isSliceRatioMismatch(
+  expectedWidth: number | undefined,
+  expectedHeight: number | undefined,
+  actualWidth: number | undefined,
+  actualHeight: number | undefined,
+): boolean {
+  if (!expectedWidth || !expectedHeight || !actualWidth || !actualHeight) return false;
+  if (expectedWidth <= 0 || expectedHeight <= 0 || actualWidth <= 0 || actualHeight <= 0) return false;
+  const actualRatio = actualHeight / actualWidth;
+  const expectedRatio = expectedHeight / expectedWidth;
+  return actualRatio / expectedRatio > SLICE_RATIO_LIMIT || expectedRatio / actualRatio > SLICE_RATIO_LIMIT;
+}

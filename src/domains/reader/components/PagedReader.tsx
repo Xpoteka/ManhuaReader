@@ -209,6 +209,7 @@ const SlotPage = memo(function SlotPage({
             darkPaper={darkPaper}
             width={pageWidth}
             height={sh}
+            isSlice
             onLoaded={onPageLoaded}
           />
         );
