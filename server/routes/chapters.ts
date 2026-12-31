@@ -15,7 +15,7 @@ import type { Library, PageInfo } from '../library.ts';
 import type { ListSync } from '../listsync.ts';
 import { buildPackHeader, PACK_ENTRY_BYTES, PACK_HEADER_BYTES, type PackEntry, WHOLE_PAGE_SLICE } from '../pack.ts';
 import { advanceStatus, brief, markRead, progressJson, progressMap, saveProgress } from '../reading.ts';
-import { AHEAD_PAGES, canAvif, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Rank, type Shrinker, type Want } from '../shrink.ts';
+import { AHEAD_PAGES, canAvif, type CropRect, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Rank, type Shrinker, type Want } from '../shrink.ts';
 import { type PageSlice, SLICE_MIN_HEIGHT } from '../slice.ts';
 import { sendBytes, sendFile, seriesAccess } from './shared.ts';
 
@@ -98,7 +98,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     const layout = await shrinker.analyze(
       `layout:${chapterId}:${version}:${pageIndex}`,
       imageType(name),
-      () => library.page(chapterId, pageIndex)?.data ?? null,
+      () => library.pageAsync(chapterId, pageIndex).then((p) => p?.data ?? null),
       rank,
     );
     if (layout) saveLayout(chapterId, version, pageIndex, layout);
@@ -114,6 +114,59 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         await ensurePageLayout(chapterId, version, i, 'idle');
       }
     })();
+  }
+
+  /** Pre-warms remaining sibling slices of the current page and up to 2 upcoming pages already in `page_layouts`. */
+  function prewarmSlices(
+    chapterId: number,
+    version: string,
+    index: number,
+    pages: [string, number | null, number | null][],
+    targetWidth: number,
+    quality: number,
+    explicit: OutputFormat | null,
+    acceptsAvif: boolean,
+    source: (i: number) => () => Promise<Buffer | null>,
+    currentCrops?: CropRect[],
+  ): void {
+    const cur = pages[index];
+    if (cur?.[0] && currentCrops && currentCrops.length > 1) {
+      shrinker.ahead(
+        `page:${chapterId}:${version}:${index}`,
+        imageType(cur[0]),
+        { width: targetWidth, quality, crop: currentCrops[0], format: explicit ?? 'webp' },
+        source(index),
+        currentCrops,
+      );
+    }
+    const layouts = loadLayouts(chapterId, version);
+    for (let i = index + 1; i < Math.min(pages.length, index + 3); i++) {
+      const next = pages[i];
+      if (!next?.[0]) continue;
+      const [nextName, nextW, nextH] = next;
+      const nextType = imageType(nextName);
+      if (!shrinker.reads(nextType)) continue;
+      const nextLayout = layouts.get(i);
+      if (!nextLayout) continue;
+      const nextCrops = nextLayout.slices
+        ?.filter((sl): sl is Extract<PageSlice, { kind: 'img' }> => sl.kind === 'img')
+        .map((sl) => ({ y: sl.y, h: sl.h }));
+      const nextKey = `page:${chapterId}:${version}:${i}`;
+      if (nextCrops && nextCrops.length > 0) {
+        shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextCrops[0], format: explicit ?? 'webp' }, source(i), nextCrops);
+        if (!explicit && acceptsAvif) {
+          const nextAvifCrops = nextCrops.filter((c) => canAvif(nextW, nextH, targetWidth, c));
+          if (nextAvifCrops.length > 0) {
+            shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextAvifCrops[0], format: 'avif' }, source(i), nextAvifCrops);
+          }
+        }
+      } else {
+        shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+        if (!explicit && acceptsAvif && canAvif(nextW, nextH, targetWidth)) {
+          shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, format: 'avif' }, source(i));
+        }
+      }
+    }
   }
 
   function decoratePage(page: PageInfo, layout: PageLayout | undefined, allowSlices = true) {
@@ -217,7 +270,8 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       if (!entry?.[0]) throw new HttpError(404, msg('No such page'));
       const [name, pageW, pageH] = entry;
       const mime = imageType(name);
-      let crop: { y: number; h: number } | undefined;
+      let crop: CropRect | undefined;
+      let pageCrops: CropRect[] | undefined;
       if (sliceNum !== null) {
         if (!shrinker.enabled || !shrinker.reads(mime)) {
           throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
@@ -226,10 +280,13 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         const foundSlice = layout?.slices?.find((sl) => sl.kind === 'img' && sl.slice === sliceNum);
         if (!foundSlice || foundSlice.kind !== 'img') throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
         crop = { y: foundSlice.y, h: foundSlice.h };
+        pageCrops = layout?.slices
+          ?.filter((sl): sl is Extract<PageSlice, { kind: 'img' }> => sl.kind === 'img')
+          .map((sl) => ({ y: sl.y, h: sl.h }));
       }
       const targetWidth = pageWidth(w || 1080);
       const baseKey = `page:${id}:${v}:${index}`;
-      const source = (i: number) => () => library.page(id, i)?.data ?? null;
+      const source = (i: number) => () => library.pageAsync(id, i).then((p) => p?.data ?? null);
       const ahead = /prefetch/i.test(String(ctx.req.headers['purpose'] ?? ctx.req.headers['sec-purpose'] ?? ''));
       const avifAllowed = acceptsAvif && canAvif(pageW, pageH, targetWidth, crop);
 
@@ -252,11 +309,15 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         return sendBytes(ctx, Buffer.alloc(0), want.format === 'avif' ? 'image/avif' : want.format === 'jxl' ? 'image/jxl' : 'image/webp', cache, shrunkTag);
       }
 
-      const got = cachedAvif && cachedAvif !== 'original' ? cachedAvif : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit);
+      const got =
+        cachedAvif && cachedAvif !== 'original'
+          ? cachedAvif
+          : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit, pageCrops);
 
       // Background pre-warm AVIF copy for AVIF-capable clients (never blocks live WebP!)
       if (!explicit && avifAllowed && !cachedAvif) {
-        shrinker.ahead(baseKey, mime, avifWant, source(index));
+        const avifCrops = pageCrops?.filter((c) => canAvif(pageW, pageH, targetWidth, c));
+        shrinker.ahead(baseKey, mime, avifWant, source(index), avifCrops);
       }
       // Pre-warm next pages (WebP fast line, plus AVIF extended line for pages within the AVIF pixel budget)
       if (sliceNum === null) {
@@ -275,7 +336,12 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       if (got !== 'original') {
         const vary: Record<string, string> = !explicit ? { Vary: 'Accept, X-MR-Codecs' } : {};
         const sent = await sendFile(ctx, got.path, got.type, cache, shrunkTag, vary);
-        if (sent) return sent;
+        if (sent) {
+          if (sliceNum !== null && shrinker.enabled) {
+            prewarmSlices(id, v, index, meta.pages, targetWidth, quality, explicit, acceptsAvif, source, pageCrops);
+          }
+          return sent;
+        }
       }
       // The whole page must never stand in for a slice of it: the app would keep it for good (1.52.0 / 1.52.1).
       if (crop) {
@@ -351,7 +417,14 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
                 const got =
                   cachedAvif && cachedAvif !== 'original'
                     ? cachedAvif
-                    : await shrinker.get(`page:${id}:${c.version}:${p.index}`, origMime, want, () => library.page(id, p.index)?.data ?? null, 'page', true);
+                    : await shrinker.get(
+                        `page:${id}:${c.version}:${p.index}`,
+                        origMime,
+                        want,
+                        () => library.pageAsync(id, p.index).then((pg) => pg?.data ?? null),
+                        'page',
+                        true,
+                      );
                 if (got !== 'original') {
                   data = readFileSync(got.path);
                   mime = got.type;

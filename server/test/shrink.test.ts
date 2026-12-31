@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { imageSize } from '../images.ts';
-import { canAvif, canRead, pageWidth, Shrinker } from '../shrink.ts';
+import { canAvif, canRead, type Convert, MAX_BOOT_FAILURES, pageWidth, QUIET_MS, Shrinker, WAIT_MS } from '../shrink.ts';
 import { crc32, deflateSync } from 'node:zlib';
 
 import { makeLibrary, sidecar, writeJson, zip } from './fixtures.ts';
@@ -211,10 +211,252 @@ describe('Shrinker', () => {
   const big = noisy(600, 900);
   const dir = () => mkdtempSync(join(tmpdir(), 'mr-shrink-'));
 
-  test('without wasm-vips every picture goes as it is', async () => {
-    const s = new Shrinker({ dataDir: dir(), quiet: true, convert: () => Promise.reject(new Error('wasm-vips could not be loaded: no')) });
-    assert.equal(await s.get('a', 'image/png', { width: 100, quality: 80 }, () => big, 'cover'), 'original');
-    assert.equal(s.enabled, false);
+  test('WAIT_MS and QUIET_MS defaults give live crops 12 s and quiet AVIF 90 s (1.52.1)', async () => {
+    assert.equal(WAIT_MS.cover, 1_500);
+    assert.equal(WAIT_MS.page, 4_000);
+    assert.equal(WAIT_MS.crop, 12_000);
+    assert.equal(QUIET_MS, 90_000);
+
+    const s = new Shrinker({
+      dataDir: dir(),
+      quiet: true,
+      waitMs: { cover: 25, page: 40, crop: 250 },
+      convert: async () => {
+        await new Promise((r) => setTimeout(r, 90));
+        return new Uint8Array(10);
+      },
+    });
+    try {
+      // Non-crop page times out at waitMs.page (40 ms) and falls back to 'original'
+      const pageRes = await s.get('slow-page', 'image/png', { width: 480, quality: 82 }, () => big, 'page');
+      assert.equal(pageRes, 'original');
+      // Wait for that background convert to finish so the queue is clear
+      await new Promise((r) => setTimeout(r, 80));
+      // Live crop waits up to waitMs.crop (250 ms) and succeeds at 90 ms instead of bouncing early
+      const cropRes = await s.get('slow-crop', 'image/png', { width: 480, quality: 82, crop: { y: 0, h: 400 } }, () => big, 'page');
+      assert.notEqual(cropRes, 'original');
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('recovers from transient worker crashes and only disables after consecutive boot failures (1.52.1)', async () => {
+    assert.equal(MAX_BOOT_FAILURES, 3);
+    let mode: 'crash' | 'corrupt' | 'boot' | 'ok' = 'crash';
+    const s = new Shrinker({
+      dataDir: dir(),
+      quiet: true,
+      convert: async () => {
+        if (mode === 'crash') throw new Error('image worker exited (SIGKILL)');
+        if (mode === 'corrupt') throw new Error('wasm-vips: corrupt image header');
+        if (mode === 'boot') throw new Error('wasm-vips could not be loaded: no');
+        return new Uint8Array(10);
+      },
+    });
+    try {
+      // Transient OOM/SIGKILL crashes never disable Shrinker
+      for (let i = 0; i < 4; i++) {
+        assert.equal(await s.get(`crash-${i}`, 'image/png', { width: 100, quality: 80 }, () => big, 'page'), 'original');
+        assert.equal(s.enabled, true);
+      }
+      // Single bad image whose message starts with 'wasm-vips' never disables Shrinker
+      mode = 'corrupt';
+      for (let i = 0; i < 4; i++) {
+        assert.equal(await s.get(`corrupt-${i}`, 'image/png', { width: 100, quality: 80 }, () => big, 'page'), 'original');
+        assert.equal(s.enabled, true);
+      }
+      // Extended codec (AVIF) boot failures never disable Shrinker
+      mode = 'boot';
+      for (let i = 0; i < 4; i++) {
+        assert.equal(await s.get(`avif-boot-${i}`, 'image/png', { width: 100, quality: 80, format: 'avif' }, () => big, 'page'), 'original');
+        assert.equal(s.enabled, true);
+      }
+      // 2 consecutive fast boot failures leave Shrinker enabled, and a success resets the counter
+      assert.equal(await s.get('boot-1', 'image/png', { width: 100, quality: 80 }, () => big, 'cover'), 'original');
+      assert.equal(await s.get('boot-2', 'image/png', { width: 100, quality: 80 }, () => big, 'cover'), 'original');
+      assert.equal(s.enabled, true);
+
+      mode = 'ok';
+      assert.notEqual(await s.get('recover', 'image/png', { width: 100, quality: 80 }, () => big, 'cover'), 'original');
+      assert.equal(s.enabled, true);
+
+      // 3 consecutive fast boot failures disable Shrinker
+      mode = 'boot';
+      assert.equal(await s.get('boot-3', 'image/png', { width: 100, quality: 80 }, () => big, 'cover'), 'original');
+      assert.equal(s.enabled, true);
+      assert.equal(await s.get('boot-4', 'image/png', { width: 100, quality: 80 }, () => big, 'cover'), 'original');
+      assert.equal(s.enabled, true);
+      assert.equal(await s.get('boot-5', 'image/png', { width: 100, quality: 80 }, () => big, 'cover'), 'original');
+      assert.equal(s.enabled, false);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('accepts async source closures in get, ahead, batch, and analyze (1.52.1)', async () => {
+    const convert: Convert = async () => new Uint8Array(12);
+    convert.analyze = async () => ({ thumbhash: 'ASYNC_HASH', slices: null });
+    const s = new Shrinker({ dataDir: dir(), quiet: true, convert });
+    try {
+      const asyncBig = async () => {
+        await new Promise((r) => setTimeout(r, 5));
+        return big;
+      };
+      const asyncNull = async () => null;
+      const got = await s.get('async-1', 'image/png', { width: 480, quality: 82 }, asyncBig, 'page');
+      assert.notEqual(got, 'original');
+      assert.equal(await s.get('async-null', 'image/png', { width: 480, quality: 82 }, asyncNull, 'page'), 'original');
+
+      const layout = await s.analyze('async-layout', 'image/png', asyncBig);
+      assert.deepEqual(layout, { thumbhash: 'ASYNC_HASH', slices: null });
+
+      const crops = [
+        { y: 0, h: 100 },
+        { y: 100, h: 200 },
+      ];
+      const batchGot = await s.get('async-batch', 'image/png', { width: 480, quality: 82, crop: crops[0] }, asyncBig, 'page', false, crops);
+      assert.notEqual(batchGot, 'original');
+      assert.notEqual(s.find('async-batch', { width: 480, quality: 82, crop: crops[1] }), null);
+
+      s.ahead('async-ahead', 'image/png', { width: 480, quality: 82 }, asyncBig);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.notEqual(s.find('async-ahead', { width: 480, quality: 82 }), null);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('deduplicates concurrent sibling slice requests into a single batch job and promotes idle batches (1.52.1)', async () => {
+    let batchCalls = 0;
+    let reads = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const convert: Convert = async () => {
+      await gate;
+      return new Uint8Array(10);
+    };
+    convert.batch = async (_data, _want, crops) => {
+      batchCalls++;
+      await gate;
+      // Distinct sizes so each slice maps cleanly back to its own crop
+      return crops.map((c) => new Uint8Array(c.h / 10));
+    };
+    const s = new Shrinker({ dataDir: dir(), quiet: true, convert });
+    try {
+      const crops = [
+        { y: 0, h: 1000 },
+        { y: 1000, h: 1500 },
+        { y: 2500, h: 1200 },
+      ];
+      const read = async () => {
+        reads++;
+        return big;
+      };
+      const reqs = crops.map((crop) => s.get('dedup-page', 'image/png', { width: 480, quality: 82, crop }, read, 'page', false, crops));
+      release();
+      const results = await Promise.all(reqs);
+      assert.equal(reads, 1);
+      assert.equal(batchCalls, 1);
+      assert.equal(s.made, 3);
+      for (let i = 0; i < crops.length; i++) {
+        const res = results[i];
+        assert.ok(res !== 'original');
+        assert.equal(res.size, crops[i].h / 10);
+      }
+
+      // Priority promotion: idle batch queued behind an active job jumps ahead of another idle job when live slice joins
+      const order: string[] = [];
+      let release2!: () => void;
+      const gate2 = new Promise<void>((r) => (release2 = r));
+      let promoBatchCalls = 0;
+      const convert2: Convert = async (_d, want) => {
+        await gate2;
+        order.push(`single-${want.width}`);
+        return new Uint8Array(10);
+      };
+      convert2.batch = async (_d, want, batchCrops) => {
+        promoBatchCalls++;
+        order.push(`batch-${want.width}`);
+        return batchCrops.map(() => new Uint8Array(15));
+      };
+      const s2 = new Shrinker({ dataDir: dir(), quiet: true, convert: convert2 });
+      try {
+        const hold = s2.get('hold', 'image/png', { width: 100, quality: 80 }, () => big, 'page');
+        s2.ahead('other-idle', 'image/png', { width: 200, quality: 80 }, () => big);
+        s2.ahead('promo-page', 'image/png', { width: 300, quality: 80, crop: crops[0] }, () => big, crops);
+        // Live request joins slice 2 of the queued idle batch and promotes it ahead of 'other-idle'
+        const liveSlice = s2.get('promo-page', 'image/png', { width: 300, quality: 80, crop: crops[2] }, () => big, 'page', false, crops);
+        release2();
+        const [holdRes, liveRes] = await Promise.all([hold, liveSlice]);
+        assert.notEqual(holdRes, 'original');
+        assert.notEqual(liveRes, 'original');
+        await new Promise((r) => setTimeout(r, 80));
+        assert.equal(promoBatchCalls, 1);
+        assert.deepEqual(order, ['single-100', 'batch-300', 'single-200']);
+      } finally {
+        await s2.close();
+      }
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('batch-slices tall PNG and WebP strips in one real wasm-vips pass and caches all sibling slices (1.52.1)', async () => {
+    const s = new Shrinker({ dataDir: dir(), quiet: true });
+    try {
+      const tallPng = noisy(400, 4500);
+      const crops = [
+        { y: 0, h: 1200 },
+        { y: 1200, h: 1800 },
+        { y: 3000, h: 1500 },
+      ];
+      let pngReads = 0;
+      const readPng = async () => {
+        pngReads++;
+        return tallPng;
+      };
+      // Request middle slice (slice 1) with all siblings -> single decode caches all 3 slices
+      const mid = await s.get('tall-png', 'image/png', { width: 480, quality: 82, crop: crops[1] }, readPng, 'page', false, crops);
+      assert.ok(mid !== 'original' && mid.type === 'image/webp');
+      assert.equal(pngReads, 1);
+      assert.equal(s.made, 3);
+      assert.deepEqual(imageSize(readFileSync(mid.path)), { width: 400, height: 1800 });
+
+      // Sibling slices 0 and 2 are instant disk hits with exact dimensions (no second read)
+      const top = await s.get('tall-png', 'image/png', { width: 480, quality: 82, crop: crops[0] }, readPng, 'page', false, crops);
+      const bot = await s.get('tall-png', 'image/png', { width: 480, quality: 82, crop: crops[2] }, readPng, 'page', false, crops);
+      assert.equal(pngReads, 1);
+      assert.ok(top !== 'original' && bot !== 'original');
+      assert.deepEqual(imageSize(readFileSync(top.path)), { width: 400, height: 1200 });
+      assert.deepEqual(imageSize(readFileSync(bot.path)), { width: 400, height: 1500 });
+
+      // Also test downscaling during batch-slice (400 -> 200 wide)
+      let scaledReads = 0;
+      const scaled = await s.get('tall-png', 'image/png', { width: 200, quality: 82, crop: crops[2] }, async () => (scaledReads++, tallPng), 'page', false, crops);
+      assert.ok(scaled !== 'original');
+      assert.equal(scaledReads, 1);
+      assert.deepEqual(imageSize(readFileSync(scaled.path)), { width: 200, height: 750 });
+      const scaledTop = s.find('tall-png', { width: 200, quality: 82, crop: crops[0] });
+      assert.ok(scaledTop && scaledTop !== 'original');
+      assert.deepEqual(imageSize(readFileSync(scaledTop.path)), { width: 200, height: 600 });
+
+      // Also test real WebP source strip (sequential path)
+      const fullWebp = await s.get('tall-webp-src', 'image/png', { width: 480, quality: 82 }, () => tallPng, 'page');
+      assert.ok(fullWebp !== 'original');
+      const tallWebp = readFileSync(fullWebp.path);
+      let webpReads = 0;
+      const wMid = await s.get('tall-webp', 'image/webp', { width: 480, quality: 82, crop: crops[1] }, async () => (webpReads++, tallWebp), 'page', false, crops);
+      assert.ok(wMid !== 'original');
+      assert.equal(webpReads, 1);
+      assert.deepEqual(imageSize(readFileSync(wMid.path)), { width: 400, height: 1800 });
+      const wTop = s.find('tall-webp', { width: 480, quality: 82, crop: crops[0] });
+      const wBot = s.find('tall-webp', { width: 480, quality: 82, crop: crops[2] });
+      assert.ok(wTop && wTop !== 'original' && wBot && wBot !== 'original');
+      assert.deepEqual(imageSize(readFileSync(wTop.path)), { width: 400, height: 1200 });
+      assert.deepEqual(imageSize(readFileSync(wBot.path)), { width: 400, height: 1500 });
+    } finally {
+      await s.close();
+    }
   });
 
   test('types it does not read go as they are, without loading anything', async () => {
@@ -431,6 +673,99 @@ describe('slice form-factor & un-croppable guards (1.52.1)', () => {
     } finally {
       r.app.shrinker.get = origGet;
       r.app.shrinker.enabled = true;
+    }
+  });
+});
+
+describe('single-pass batch slicing, slice pre-warming & async ZIP reads (1.52.1)', () => {
+  let r: Reader;
+  let token: string;
+  let version: string;
+
+  before(async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-batch-slice-'));
+    const seriesDir = join(lib, 'Tall Webtoon');
+    mkdirSync(seriesDir, { recursive: true });
+    writeFileSync(
+      join(seriesDir, 'Chapter 1.cbz'),
+      zip([
+        { name: '001.png', data: noisy(400, 3600) },
+        { name: '002.png', data: noisy(400, 3600) },
+        { name: '003.png', data: noisy(400, 3600) },
+      ]),
+    );
+    writeJson(
+      join(seriesDir, 'manhua.json'),
+      sidecar({
+        title: 'Tall Webtoon',
+        scraperId: 88,
+        chapters: [{ file: 'Chapter 1.cbz', number: 1, scraper_chapter_id: 880 }],
+      }),
+    );
+    r = await readerServer({ lib });
+    token = (await twoUsers(r)).reader;
+    r.app.shrinker.enabled = false;
+    const init = (await r.call('GET', '/api/chapters/880', { token })).body;
+    version = init.version;
+    const slicesJson = JSON.stringify([
+      { kind: 'img', y: 0, h: 1200, slice: 0, thumbhash: 'S0' },
+      { kind: 'img', y: 1200, h: 1200, slice: 1, thumbhash: 'S1' },
+      { kind: 'img', y: 2400, h: 1200, slice: 2, thumbhash: 'S2' },
+    ]);
+    const ins = r.app.db.prepare(
+      'INSERT OR REPLACE INTO page_layouts (chapter_id, version, page_index, thumbhash, slices) VALUES (?, ?, ?, ?, ?)',
+    );
+    for (const idx of [0, 1, 2]) ins.run(880, version, idx, `H${idx}`, slicesJson);
+    r.app.shrinker.enabled = true;
+  });
+
+  after(() => r.close());
+
+  test('serving slice 0 batch-caches sibling slices, pre-warms next pages slices, and uses async ZIP reads', async () => {
+    const origSyncPage = r.app.library.page.bind(r.app.library);
+    const origAsyncPage = r.app.library.pageAsync.bind(r.app.library);
+    let syncCalls = 0;
+    let asyncCalls = 0;
+    r.app.library.page = ((...args: Parameters<typeof origSyncPage>) => {
+      syncCalls++;
+      return origSyncPage(...args);
+    }) as typeof r.app.library.page;
+    r.app.library.pageAsync = (async (...args: Parameters<typeof origAsyncPage>) => {
+      asyncCalls++;
+      return origAsyncPage(...args);
+    }) as typeof r.app.library.pageAsync;
+
+    try {
+      const res = await fetch(`${r.url}/api/chapters/880/pages/0?v=${version}&slice=0&w=480&token=${token}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get('content-type'), 'image/webp');
+      const buf = Buffer.from(await res.arrayBuffer());
+      assert.deepEqual(imageSize(buf), { width: 400, height: 1200 });
+
+      // Sibling slices 1 & 2 of page 0 are already cached on disk immediately from the single batch pass
+      const p0s1 = r.app.shrinker.find(`page:880:${version}:0`, { width: 480, quality: 82, crop: { y: 1200, h: 1200 } });
+      const p0s2 = r.app.shrinker.find(`page:880:${version}:0`, { width: 480, quality: 82, crop: { y: 2400, h: 1200 } });
+      assert.ok(p0s1 && p0s1 !== 'original', 'page 0 slice 1 should be cached immediately');
+      assert.ok(p0s2 && p0s2 !== 'original', 'page 0 slice 2 should be cached immediately');
+
+      // Wait for idle pre-warming of upcoming pages 1 and 2 to complete
+      const deadline = Date.now() + 5_000;
+      const p1Want = { width: 480, quality: 82, crop: { y: 2400, h: 1200 } };
+      const p2Want = { width: 480, quality: 82, crop: { y: 2400, h: 1200 } };
+      while (Date.now() < deadline) {
+        if (r.app.shrinker.find(`page:880:${version}:1`, p1Want) && r.app.shrinker.find(`page:880:${version}:2`, p2Want)) break;
+        await new Promise((res2) => setTimeout(res2, 50));
+      }
+      assert.ok(r.app.shrinker.find(`page:880:${version}:1`, { width: 480, quality: 82, crop: { y: 0, h: 1200 } }), 'page 1 slice 0 pre-warmed');
+      assert.ok(r.app.shrinker.find(`page:880:${version}:1`, p1Want), 'page 1 slice 2 pre-warmed');
+      assert.ok(r.app.shrinker.find(`page:880:${version}:2`, p2Want), 'page 2 slice 2 pre-warmed');
+
+      // Zero synchronous library.page() calls; each of the 3 pages was read asynchronously once!
+      assert.equal(syncCalls, 0);
+      assert.equal(asyncCalls, 3);
+    } finally {
+      r.app.library.page = origSyncPage;
+      r.app.library.pageAsync = origAsyncPage;
     }
   });
 });

@@ -20,18 +20,21 @@ import { readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { MAX_AVIF_PIXELS, type OutputFormat, type WorkerMode } from './shrinkworker.ts';
+import { type CropRect, MAX_AVIF_PIXELS, type OutputFormat, type WorkerMode } from './shrinkworker.ts';
 import type { PageSlice } from './slice.ts';
 
 export { MAX_AVIF_PIXELS };
-export type { OutputFormat, WorkerMode };
+export type { CropRect, OutputFormat, WorkerMode };
+
+/** Reads source image bytes on demand, synchronously or asynchronously off the event loop. */
+export type Source = () => Buffer | null | Promise<Buffer | null>;
 
 /** What a copy should be: at most this many pixels wide, quality (1-100), optional vertical slice crop & format. */
 export type Want = {
   width: number;
   quality: number;
   cover?: boolean;
-  crop?: { y: number; h: number };
+  crop?: CropRect;
   format?: OutputFormat;
 };
 
@@ -71,17 +74,19 @@ export function canAvif(width: number | null | undefined, height: number | null 
   return outW * outH <= MAX_AVIF_PIXELS;
 }
 
-/** How long a request waits for its copy before the picture itself is sent instead (ms). */
-const WAIT_MS = { cover: 1_500, page: 4_000 };
+/** How long a request waits for its copy before falling back (or 503 on live slice crops) (ms). */
+export const WAIT_MS = { cover: 1_500, page: 4_000, crop: 12_000 } as const;
 /** The same for a page a phone loads ahead: nobody looks at it yet. */
 const WAIT_AHEAD_MS = 20_000;
 /** A copy made ahead of time leaves the line free this long after it, so a request never queues behind many. */
 const IDLE_GAP_MS = 30;
 /**
  * AVIF copies, which take far longer than WebP ones, are made once nobody has asked for a page for this long
- * (1.52.0): one that is being made can't be interrupted, and the page somebody waits for stood behind it.
+ * (1.52.0 / 1.52.1): one that is being made can't be interrupted, and the page somebody waits for stood behind it.
  */
-export const QUIET_MS = 15_000;
+export const QUIET_MS = 90_000;
+/** Consecutive `wasm-vips` boot/load failures before permanently disabling shrinking for the process. */
+export const MAX_BOOT_FAILURES = 3;
 /** Shut down the idle image child process after this long so WASM memory drops to 0 MB on idle. */
 export const DEFAULT_IDLE_EXIT_MS = 30_000;
 /** Recycle the child process once its RSS crosses this budget (bytes) so peak container memory stays under 500 MB. */
@@ -112,8 +117,9 @@ const FORMAT_EXT: Record<OutputFormat, string> = { webp: 'webp', avif: 'avif', j
 const FORMAT_MIME: Record<OutputFormat, string> = { webp: 'image/webp', avif: 'image/avif', jxl: 'image/jxl' };
 
 export type ConvertResult = Uint8Array | { out: Uint8Array; type: string };
-/** Makes a copy: image bytes (and optional MIME type). `analyze` computes ThumbHash + slices. */
+/** Makes a copy: image bytes (and optional MIME type). `batch` crops multiple slices in one decode; `analyze` computes ThumbHash + slices. */
 export type Convert = ((data: Buffer, want: Want) => Promise<ConvertResult>) & {
+  batch?: (data: Buffer, want: Omit<Want, 'crop'>, crops: CropRect[]) => Promise<ConvertResult[]>;
   analyze?: (data: Buffer) => Promise<PageLayout | null>;
   close?: () => Promise<void>;
   /** Diagnostic hook for tests: active child process info, or null when exited/idle. */
@@ -139,6 +145,7 @@ type WorkerMessage = {
   id?: number;
   out?: Uint8Array;
   type?: string;
+  batch?: { out: Uint8Array; type: string }[];
   layout?: PageLayout;
   error?: string;
   rss?: number;
@@ -272,6 +279,7 @@ export function childConvert(opts: ChildPoolOptions = {}): Convert {
         if (!p) return;
         pending.delete(m.id!);
         if (m.layout) p.resolve(m.layout);
+        else if (m.batch) p.resolve(m.batch);
         else if (m.out) p.resolve({ out: m.out, type: m.type ?? 'image/webp' });
         else p.reject(new Error(m.error ?? 'failed'));
       });
@@ -285,7 +293,7 @@ export function childConvert(opts: ChildPoolOptions = {}): Convert {
     });
   }
 
-  function runSerialized<T>(need: WorkerMode, msg: Record<string, unknown>): Promise<T> {
+  function runSerialized<T>(need: WorkerMode, msg: Record<string, unknown>, weight = 1): Promise<T> {
     const task = chain.then(async (): Promise<T> => {
       if (closed) throw new Error('closed');
       clearIdle();
@@ -309,7 +317,7 @@ export function childConvert(opts: ChildPoolOptions = {}): Convert {
             }
           });
         });
-        cur.jobsDone++;
+        cur.jobsDone += weight;
         const limit = cur.mode === 'fast' ? maxRss.fast : maxRss.ext;
         const cap = cur.mode === 'fast' ? recycleAfter.fast : recycleAfter.ext;
         if (cur.rss >= limit || cur.jobsDone >= cap) {
@@ -345,6 +353,20 @@ export function childConvert(opts: ChildPoolOptions = {}): Convert {
       format: want.format ?? 'webp',
     });
 
+  convert.batch = (data, want, crops) =>
+    runSerialized<{ out: Uint8Array; type: string }[]>(
+      modeFor(want.format),
+      {
+        kind: 'convertBatch',
+        data,
+        width: want.width,
+        quality: want.quality,
+        crops,
+        format: want.format ?? 'webp',
+      },
+      Math.max(1, crops.length),
+    );
+
   convert.analyze = (data) => runSerialized<PageLayout>('fast', { kind: 'analyze', data });
 
   convert.close = async () => {
@@ -363,23 +385,40 @@ export function childConvert(opts: ChildPoolOptions = {}): Convert {
 type ConvertQueueJob = {
   kind: 'convert';
   key: string;
+  fileId: string;
   want: Want;
-  source: () => Buffer | null;
+  source: Source;
   rank: Rank;
   ext: boolean;
   done: (r: Shrunk) => void;
 };
 
+type BatchItem = {
+  want: Want;
+  fileId: string;
+  done: (r: Shrunk) => void;
+};
+
+type ConvertBatchQueueJob = {
+  kind: 'convertBatch';
+  key: string;
+  baseWant: Omit<Want, 'crop'>;
+  items: BatchItem[];
+  source: Source;
+  rank: Rank;
+  ext: boolean;
+};
+
 type AnalyzeQueueJob = {
   kind: 'analyze';
   key: string;
-  source: () => Buffer | null;
+  source: Source;
   rank: Rank;
   ext: false;
   done: (r: PageLayout | null) => void;
 };
 
-type Job = ConvertQueueJob | AnalyzeQueueJob;
+type Job = ConvertQueueJob | ConvertBatchQueueJob | AnalyzeQueueJob;
 
 /** Lower priority number runs first: now > soon > idle fast (WebP/analyze) > idle ext (background AVIF). */
 function priorityOf(j: Pick<Job, 'rank' | 'ext'>): number {
@@ -398,6 +437,8 @@ export class Shrinker {
   private analyzing = new Map<string, Promise<PageLayout | null>>();
   private quiet: boolean;
   private quietMs: number;
+  private waitMs: { cover: number; page: number; crop: number };
+  private bootFailures = 0;
   /** When a page was last asked for. */
   private askedAt = 0;
   private quietTimer: ReturnType<typeof setTimeout> | null = null;
@@ -412,11 +453,21 @@ export class Shrinker {
   private pruning: Promise<number> | null = null;
 
   /** `convert` stands in for wasm-vips (tests). */
-  constructor(opts: { dataDir: string; enabled?: boolean; quiet?: boolean; convert?: Convert; budgetBytes?: number; idleMs?: number; quietMs?: number }) {
+  constructor(opts: {
+    dataDir: string;
+    enabled?: boolean;
+    quiet?: boolean;
+    convert?: Convert;
+    budgetBytes?: number;
+    idleMs?: number;
+    quietMs?: number;
+    waitMs?: Partial<{ cover: number; page: number; crop: number }>;
+  }) {
     this.dir = join(opts.dataDir, 'shrunk');
     this.enabled = opts.enabled ?? true;
     this.quiet = !!opts.quiet;
     this.quietMs = opts.quietMs ?? QUIET_MS;
+    this.waitMs = { ...WAIT_MS, ...opts.waitMs };
     this.convert = opts.convert ?? childConvert({ idleMs: opts.idleMs });
     this.budget = opts.budgetBytes ?? DEFAULT_BUDGET_BYTES;
   }
@@ -515,17 +566,32 @@ export class Shrinker {
 
   /**
    * The copy of the picture named `key` (a name that changes when the picture does) that `want` asks for.
-   * `source` reads the picture, only when the copy has to be made. Waits a moment at most (`kind`): when
+   * `source` reads the picture, only when the copy has to be made. When `siblings` is supplied alongside a
+   * `want.crop`, all missing slices of the page are decoded and cached in one pass while deduplicating
+   * concurrent sibling requests. Waits a moment at most (`kind`, or `WAIT_MS.crop` for live slices): when
    * the copy isn't there by then, 'original', and the copy is still made for the next time.
    */
-  async get(key: string, type: string, want: Want, source: () => Buffer | null, kind: 'cover' | 'page', ahead = false): Promise<Shrunk> {
+  async get(
+    key: string,
+    type: string,
+    want: Want,
+    source: Source,
+    kind: 'cover' | 'page',
+    ahead = false,
+    siblings?: CropRect[],
+  ): Promise<Shrunk> {
     if (!this.enabled || !canRead(type)) return 'original';
     const found = this.find(key, want);
     if (found) return found;
-    const work = this.make(key, want, source, ahead ? 'soon' : 'now');
+    const rank: Rank = ahead ? 'soon' : 'now';
+    const work =
+      want.crop && siblings && siblings.length > 1
+        ? this.makeBatch(key, want, siblings, source, rank)
+        : this.make(key, want, source, rank);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutMs = ahead ? WAIT_AHEAD_MS : want.crop ? this.waitMs.crop : this.waitMs[kind];
     const late = new Promise<Shrunk>((resolve) => {
-      timer = setTimeout(() => resolve('original'), ahead ? WAIT_AHEAD_MS : WAIT_MS[kind]);
+      timer = setTimeout(() => resolve('original'), timeoutMs);
     });
     try {
       return await Promise.race([work, late]);
@@ -539,14 +605,19 @@ export class Shrinker {
     this.askedAt = Date.now();
   }
 
-  /** Makes a copy ahead of time, after the ones somebody waits for. */
-  ahead(key: string, type: string, want: Want, source: () => Buffer | null): void {
-    if (!this.enabled || !canRead(type) || this.find(key, want)) return;
+  /** Makes a copy (or all missing sibling slices in one batch) ahead of time, after the ones somebody waits for. */
+  ahead(key: string, type: string, want: Want, source: Source, siblings?: CropRect[]): void {
+    if (!this.enabled || !canRead(type)) return;
+    if (want.crop && siblings && siblings.length > 1) {
+      void this.makeBatch(key, want, siblings, source, 'idle');
+      return;
+    }
+    if (this.find(key, want)) return;
     void this.make(key, want, source, 'idle');
   }
 
   /** Computes ThumbHash and optional gutter-aligned slice plan for a page (deduplicated per key, priority-queued). */
-  analyze(key: string, type: string, source: () => Buffer | null, rank: Rank = 'now'): Promise<PageLayout | null> {
+  analyze(key: string, type: string, source: Source, rank: Rank = 'now'): Promise<PageLayout | null> {
     if (!this.enabled || !canRead(type) || !this.convert.analyze) return Promise.resolve(null);
     const existing = this.analyzing.get(key);
     if (existing) {
@@ -575,10 +646,7 @@ export class Shrinker {
     this.enabled = false;
     if (this.quietTimer) clearTimeout(this.quietTimer);
     this.quietTimer = null;
-    for (const j of this.line.splice(0)) {
-      if (j.kind === 'analyze') j.done(null);
-      else j.done('original');
-    }
+    this.drainLine();
     await this.convert.close?.();
   }
 
@@ -591,37 +659,93 @@ export class Shrinker {
     return want.format === 'avif' || want.format === 'jxl';
   }
 
-  private make(key: string, want: Want, source: () => Buffer | null, rank: Rank): Promise<Shrunk> {
+  private promote(fileId: string, rank: Rank): void {
+    const job = this.line.find(
+      (j) =>
+        (j.kind === 'convert' && j.fileId === fileId) ||
+        (j.kind === 'convertBatch' && j.items.some((it) => it.fileId === fileId)),
+    );
+    if (job && ORDER[rank] < ORDER[job.rank]) {
+      this.line.splice(this.line.indexOf(job), 1);
+      job.rank = rank;
+      this.enqueue(job);
+    }
+  }
+
+  private make(key: string, want: Want, source: Source, rank: Rank): Promise<Shrunk> {
     const f = this.file(key, want);
     const ext = this.isExtended(want);
     const had = this.waiting.get(f.id);
     if (had) {
-      const job = this.line.find(
-        (j): j is ConvertQueueJob =>
-          j.kind === 'convert' &&
-          j.key === key &&
-          j.want.width === want.width &&
-          j.want.quality === want.quality &&
-          !!j.want.cover === !!want.cover &&
-          (j.want.format ?? 'webp') === (want.format ?? 'webp') &&
-          j.want.crop?.y === want.crop?.y &&
-          j.want.crop?.h === want.crop?.h,
-      );
-      if (job && ORDER[rank] < ORDER[job.rank]) {
-        this.line.splice(this.line.indexOf(job), 1);
-        job.rank = rank;
-        this.enqueue(job);
-      }
+      this.promote(f.id, rank);
       return had;
     }
     if (this.waitingFor(rank, ext) >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
       this.skipped++;
       return Promise.resolve('original');
     }
-    const p = new Promise<Shrunk>((done) => this.enqueue({ kind: 'convert', key, want, source, rank, ext, done })).finally(() => this.waiting.delete(f.id));
+    const p = new Promise<Shrunk>((done) => this.enqueue({ kind: 'convert', key, fileId: f.id, want, source, rank, ext, done })).finally(() =>
+      this.waiting.delete(f.id),
+    );
     this.waiting.set(f.id, p);
     void this.work();
     return p;
+  }
+
+  private makeBatch(key: string, want: Want, siblings: CropRect[], source: Source, rank: Rank): Promise<Shrunk> {
+    const reqFile = this.file(key, want);
+    const ext = this.isExtended(want);
+    if (rank !== 'idle') {
+      const had = this.waiting.get(reqFile.id);
+      if (had) {
+        this.promote(reqFile.id, rank);
+        return had;
+      }
+    }
+    const baseWant: Omit<Want, 'crop'> = { width: want.width, quality: want.quality, cover: want.cover, format: want.format };
+    const seen = new Set<string>();
+    const targets: { want: Want; fileId: string }[] = [];
+    const candidates: CropRect[] = want.crop ? [want.crop, ...siblings] : [...siblings];
+    for (const crop of candidates) {
+      const itemWant: Want = { ...baseWant, crop };
+      const f = this.file(key, itemWant);
+      if (seen.has(f.id)) continue;
+      seen.add(f.id);
+      if (this.find(key, itemWant) !== null) continue;
+      if (this.waiting.has(f.id)) continue;
+      targets.push({ want: itemWant, fileId: f.id });
+    }
+    if (targets.length === 0) {
+      const waiting = this.waiting.get(reqFile.id);
+      if (waiting) {
+        this.promote(reqFile.id, rank);
+        return waiting;
+      }
+      return Promise.resolve(this.find(key, want) ?? 'original');
+    }
+    if (targets.length === 1) {
+      const single = this.make(key, targets[0].want, source, rank);
+      if (targets[0].fileId === reqFile.id) return single;
+      return this.waiting.get(reqFile.id) ?? Promise.resolve(this.find(key, want) ?? 'original');
+    }
+    if (this.waitingFor(rank, ext) >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
+      this.skipped++;
+      return Promise.resolve('original');
+    }
+    const items: BatchItem[] = [];
+    let reqPromise: Promise<Shrunk> | undefined;
+    for (const t of targets) {
+      let resolveItem!: (r: Shrunk) => void;
+      const p = new Promise<Shrunk>((done) => {
+        resolveItem = done;
+      }).finally(() => this.waiting.delete(t.fileId));
+      this.waiting.set(t.fileId, p);
+      items.push({ want: t.want, fileId: t.fileId, done: resolveItem });
+      if (t.fileId === reqFile.id) reqPromise = p;
+    }
+    this.enqueue({ kind: 'convertBatch', key, baseWant, items, source, rank, ext });
+    void this.work();
+    return reqPromise ?? this.waiting.get(reqFile.id) ?? Promise.resolve(this.find(key, want) ?? 'original');
   }
 
   /** In the line after those of the same priority or higher. */
@@ -642,26 +766,29 @@ export class Shrinker {
         if (job.kind === 'analyze') {
           let layout: PageLayout | null = null;
           try {
-            const data = job.source();
-            if (data?.length && this.convert.analyze) layout = await this.convert.analyze(data);
-          } catch (e) {
-            const message = (e as Error).message;
-            if (message.startsWith('wasm-vips')) {
-              if (!this.quiet) console.error(`Smaller pictures are off: ${message}`);
-              this.off();
+            const data = await job.source();
+            if (data?.length && this.convert.analyze) {
+              layout = await this.convert.analyze(data);
+              this.bootFailures = 0;
             }
+          } catch (e) {
+            this.handleError(e, job.key, false);
           }
           job.done(layout);
+        } else if (job.kind === 'convertBatch') {
+          let results: Shrunk[] = job.items.map(() => 'original');
+          try {
+            results = await this.runBatch(job);
+          } catch (e) {
+            this.handleError(e, job.key, job.ext);
+          }
+          for (let i = 0; i < job.items.length; i++) job.items[i].done(results[i] ?? 'original');
         } else {
           let result: Shrunk = 'original';
           try {
             result = await this.run(job);
           } catch (e) {
-            const message = (e as Error).message;
-            if (message.startsWith('wasm-vips')) {
-              if (!this.quiet) console.error(`Smaller pictures are off: ${message}`);
-              if (!job.ext) this.off();
-            } else if (!this.quiet) console.error(`Could not make a smaller copy of ${job.key}:`, message);
+            this.handleError(e, job.key, job.ext);
           }
           job.done(result);
         }
@@ -669,6 +796,23 @@ export class Shrinker {
       }
     } finally {
       this.working = false;
+    }
+  }
+
+  private handleError(e: unknown, label: string, ext: boolean): void {
+    const message = (e as Error).message ?? String(e);
+    if (message.startsWith('wasm-vips could not be loaded')) {
+      if (!ext) {
+        this.bootFailures++;
+        if (this.bootFailures >= MAX_BOOT_FAILURES) {
+          if (!this.quiet) console.error(`Smaller pictures are off after ${this.bootFailures} boot failures: ${message}`);
+          this.off();
+          return;
+        }
+      }
+      if (!this.quiet) console.error(`Image worker failed to start (${this.bootFailures}/${MAX_BOOT_FAILURES}): ${message}`);
+    } else if (!this.quiet) {
+      console.error(`Could not make a smaller copy of ${label}:`, message);
     }
   }
 
@@ -690,28 +834,30 @@ export class Shrinker {
     return this.line.reduce((n, j) => (j.rank === 'idle' && j.ext ? n : n + 1), 0);
   }
 
-  /** wasm-vips can't be loaded: every picture goes as it is from now on. */
-  private off(): void {
-    this.enabled = false;
+  private drainLine(): void {
     for (const j of this.line.splice(0)) {
       if (j.kind === 'analyze') j.done(null);
+      else if (j.kind === 'convertBatch') for (const it of j.items) it.done('original');
       else j.done('original');
     }
   }
 
-  private async run(job: ConvertQueueJob): Promise<Shrunk> {
-    const data = job.source();
-    if (!data?.length) return 'original';
-    const raw = await this.convert(data, job.want);
+  /** wasm-vips can't be loaded after repeated attempts: every picture goes as it is from now on. */
+  private off(): void {
+    this.enabled = false;
+    this.drainLine();
+  }
+
+  private storeConverted(key: string, want: Want, sourceLen: number, raw: ConvertResult): Shrunk {
     const out = raw instanceof Uint8Array ? raw : raw.out;
-    const requested = this.file(job.key, job.want);
+    const requested = this.file(key, want);
     const mime = raw instanceof Uint8Array ? requested.mime : raw.type;
     // If the worker downgraded an oversized AVIF to WebP to stay under RAM budget, store under the actual format.
     const actualFmt: OutputFormat = mime === 'image/avif' ? 'avif' : mime === 'image/jxl' ? 'jxl' : 'webp';
-    const f = mime === requested.mime ? requested : this.file(job.key, { ...job.want, format: actualFmt });
+    const f = mime === requested.mime ? requested : this.file(key, { ...want, format: actualFmt });
     mkdirSync(join(f.path, '..'), { recursive: true });
     // a copy that saves less than a tenth isn't worth a second file — EXCEPT for slices, where crop output is always needed!
-    if (!job.want.crop && out.length >= data.length * 0.9) {
+    if (!want.crop && out.length >= sourceLen * 0.9) {
       writeFileSync(f.mark, '');
       this.kept++;
       return 'original';
@@ -722,5 +868,32 @@ export class Shrinker {
     this.made++;
     if (this.made % 500 === 0) void this.prune();
     return { path: f.path, type: mime, size: out.length, key: f.id.slice(0, 16) };
+  }
+
+  private async run(job: ConvertQueueJob): Promise<Shrunk> {
+    const data = await job.source();
+    if (!data?.length) return 'original';
+    const raw = await this.convert(data, job.want);
+    this.bootFailures = 0;
+    return this.storeConverted(job.key, job.want, data.length, raw);
+  }
+
+  private async runBatch(job: ConvertBatchQueueJob): Promise<Shrunk[]> {
+    const data = await job.source();
+    if (!data?.length) return job.items.map(() => 'original');
+    const crops = job.items.map((it) => it.want.crop!);
+    let rawResults: ConvertResult[];
+    if (this.convert.batch) {
+      rawResults = await this.convert.batch(data, job.baseWant, crops);
+    } else {
+      rawResults = [];
+      for (const it of job.items) rawResults.push(await this.convert(data, it.want));
+    }
+    this.bootFailures = 0;
+    return job.items.map((it, idx) => {
+      const raw = rawResults[idx];
+      if (!raw) return 'original';
+      return this.storeConverted(job.key, it.want, data.length, raw);
+    });
   }
 }

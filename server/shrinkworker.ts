@@ -14,6 +14,8 @@
  *   <2 ms content classifier on a <= 96 px shrink-on-load thumbnail (clean digital B&W -> VP8L lossless;
  *   scanned B&W -> 1-band grayscale + conservative levels clamping [18..238] -> [0..255]; color ->
  *   smart_subsample on high-contrast/text pages, or AVIF/JXL when requested).
+ * - `kind: 'convertBatch'`: decodes a tall strip once and crops/encodes all requested vertical slices in
+ *   ascending `y` order, releasing each slice's pixels before moving to the next (O(S) instead of O(S²)).
  * - `kind: 'analyze'`: computes per-page or per-slice 25-byte ThumbHash + gutter-aligned vertical slices &
  *   virtual collapsed gutters from a <= 160x1500 shrink-on-load preview (~700 KB instead of 100+ MB).
  */
@@ -60,6 +62,8 @@ export type WorkerMode = 'fast' | 'heif' | 'jxl';
  */
 export const MAX_AVIF_PIXELS = 4_500_000;
 
+export type CropRect = { y: number; h: number };
+
 export type ConvertJob = {
   kind?: 'convert';
   id: number;
@@ -67,7 +71,17 @@ export type ConvertJob = {
   width: number;
   quality: number;
   cover?: boolean;
-  crop?: { y: number; h: number };
+  crop?: CropRect;
+  format?: OutputFormat;
+};
+
+export type ConvertBatchJob = {
+  kind: 'convertBatch';
+  id: number;
+  data: Uint8Array;
+  width: number;
+  quality: number;
+  crops: CropRect[];
   format?: OutputFormat;
 };
 
@@ -78,7 +92,7 @@ export type AnalyzeJob = {
 };
 
 export type ShutdownJob = { kind: 'shutdown' };
-export type WorkerJob = ConvertJob | AnalyzeJob | ShutdownJob;
+export type WorkerJob = ConvertJob | ConvertBatchJob | AnalyzeJob | ShutdownJob;
 
 type ImageStats = {
   isMono: boolean;
@@ -212,7 +226,7 @@ function effectiveFormat(fmt: OutputFormat, outW: number, outH: number): OutputF
   return fmt;
 }
 
-function encodeTarget(img: Img, job: ConvertJob, stats: ImageStats | null, fmt: OutputFormat): { out: Uint8Array; type: string } {
+function encodeTarget(img: Img, quality: number, stats: ImageStats | null, fmt: OutputFormat): { out: Uint8Array; type: string } {
   // Scanned B&W manga with noisy off-white paper -> 1-band grayscale + conservative levels clamp [18..238] -> [0..255]
   let target = img;
   let ownedTarget = false;
@@ -228,21 +242,109 @@ function encodeTarget(img: Img, job: ConvertJob, stats: ImageStats | null, fmt: 
 
   try {
     if (fmt === 'avif' && mode === 'heif') {
-      const avifQ = stats?.isMono ? (job.quality <= 50 ? 40 : 55) : job.quality <= 50 ? 45 : job.quality <= 65 ? 55 : 65;
+      const avifQ = stats?.isMono ? (quality <= 50 ? 40 : 55) : quality <= 50 ? 45 : quality <= 65 ? 55 : 65;
       return { out: target.heifsaveBuffer({ Q: avifQ, compression: 'av1', effort: 2, strip: true }), type: 'image/avif' };
     }
     if (fmt === 'jxl' && mode === 'jxl') {
-      const distance = job.quality <= 50 ? 3.0 : job.quality <= 65 ? 2.2 : 1.5;
+      const distance = quality <= 50 ? 3.0 : quality <= 65 ? 2.2 : 1.5;
       return { out: target.jxlsaveBuffer({ distance, effort: 4, strip: true }), type: 'image/jxl' };
     }
     const useSharpYuv = !stats?.isMono && (stats?.highContrastEdges ?? 0) > 0.06;
     const effort = stats?.isMono ? 3 : 2;
     return {
-      out: target.webpsaveBuffer({ Q: job.quality, effort, smart_subsample: useSharpYuv, strip: true }),
+      out: target.webpsaveBuffer({ Q: quality, effort, smart_subsample: useSharpYuv, strip: true }),
       type: 'image/webp',
     };
   } finally {
     if (ownedTarget) target.delete();
+  }
+}
+
+function encodeCrop(
+  mat: Img,
+  sourceLen: number,
+  quality: number,
+  cover: boolean,
+  requestedFmt: OutputFormat,
+): { out: Uint8Array; type: string } {
+  const fmt = effectiveFormat(requestedFmt, mat.width, mat.height);
+  const stats = cover ? null : analyzeContentFromImg(mat);
+  if (stats?.isMono && stats.paperNoise < 1.8 && stats.uniqueTones <= 48 && fmt === 'webp') {
+    const lossless = mat.webpsaveBuffer({ lossless: true, effort: 4, strip: true });
+    if (lossless.length < sourceLen * 0.65) return { out: lossless, type: 'image/webp' };
+  }
+  return encodeTarget(mat, quality, stats, fmt);
+}
+
+function isWebpBuffer(data: Uint8Array): boolean {
+  return (
+    data.length >= 12 &&
+    data[0] === 0x52 &&
+    data[1] === 0x49 &&
+    data[2] === 0x46 &&
+    data[3] === 0x46 &&
+    data[8] === 0x57 &&
+    data[9] === 0x45 &&
+    data[10] === 0x50 &&
+    data[11] === 0x46
+  );
+}
+
+function extractBatch(
+  raw: Img,
+  indexed: { crop: CropRect; idx: number }[],
+  job: ConvertBatchJob,
+  requestedFmt: OutputFormat,
+): { out: Uint8Array; type: string }[] {
+  const results = new Array<{ out: Uint8Array; type: string }>(job.crops.length);
+  for (const { crop, idx } of indexed) {
+    let cropped: Img | null = null;
+    let resized: Img | null = null;
+    let mat: Img | null = null;
+    try {
+      const y = Math.max(0, Math.min(crop.y, raw.height - 1));
+      const h = Math.max(1, Math.min(crop.h, raw.height - y));
+      cropped = raw.crop(0, y, raw.width, h);
+      if (job.width > 0 && cropped.width > job.width) {
+        resized = cropped.resize(job.width / cropped.width);
+      }
+      mat = (resized ?? cropped).copyMemory();
+    } finally {
+      resized?.delete();
+      cropped?.delete();
+    }
+    try {
+      results[idx] = encodeCrop(mat, job.data.length, job.quality, false, requestedFmt);
+    } finally {
+      mat.delete();
+    }
+  }
+  return results;
+}
+
+function makeBatch(vips: Vips, job: ConvertBatchJob): { out: Uint8Array; type: string }[] {
+  if (job.crops.length === 0) return [];
+  const requestedFmt: OutputFormat = job.format ?? 'webp';
+  const indexed = job.crops.map((crop, idx) => ({ crop, idx })).sort((a, b) => a.crop.y - b.crop.y);
+  // Single crop or WebP strip: sequential access avoids duplicating libwebp's decoded buffer (~70 MB lower RSS).
+  // Multi-crop JPEG/PNG/TIFF: libvips sequential loaders reject a 2nd sink evaluation at tile boundaries,
+  // whereas default random access decodes the strip once with flat, bounded RSS across all slices.
+  if (indexed.length === 1 || isWebpBuffer(job.data)) {
+    let raw: Img | null = null;
+    try {
+      raw = vips.Image.newFromBuffer(job.data, '', { access: 'sequential' });
+      return extractBatch(raw, indexed, job, requestedFmt);
+    } catch {
+      // Fall through to random access if sequential multi-crop is rejected by the loader.
+    } finally {
+      raw?.delete();
+    }
+  }
+  const raw = vips.Image.newFromBuffer(job.data);
+  try {
+    return extractBatch(raw, indexed, job, requestedFmt);
+  } finally {
+    raw.delete();
   }
 }
 
@@ -274,13 +376,7 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
       raw.delete();
     }
     try {
-      const fmt = effectiveFormat(requestedFmt, mat.width, mat.height);
-      const stats = job.cover ? null : analyzeContentFromImg(mat);
-      if (stats?.isMono && stats.paperNoise < 1.8 && stats.uniqueTones <= 48 && fmt === 'webp') {
-        const lossless = mat.webpsaveBuffer({ lossless: true, effort: 4, strip: true });
-        if (lossless.length < job.data.length * 0.65) return { out: lossless, type: 'image/webp' };
-      }
-      return encodeTarget(mat, job, stats, fmt);
+      return encodeCrop(mat, job.data.length, job.quality, !!job.cover, requestedFmt);
     } finally {
       mat.delete();
     }
@@ -315,7 +411,7 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
 
   const thumb = vips.Image.thumbnailBuffer(job.data, job.width, options);
   try {
-    return encodeTarget(thumb, job, stats, fmt);
+    return encodeTarget(thumb, job.quality, stats, fmt);
   } finally {
     thumb.delete();
   }
@@ -389,6 +485,9 @@ if (typeof process.send === 'function') {
         if (job.kind === 'analyze') {
           const layout = analyze(vips, job);
           send({ id: job.id, layout, rss: process.memoryUsage().rss });
+        } else if (job.kind === 'convertBatch') {
+          const batch = makeBatch(vips, job);
+          send({ id: job.id, batch, rss: process.memoryUsage().rss });
         } else {
           const { out, type } = make(vips, job);
           send({ id: job.id, out, type, rss: process.memoryUsage().rss });
