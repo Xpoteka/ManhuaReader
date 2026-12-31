@@ -292,10 +292,13 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     [],
   );
 
+  /** Tells the loading ahead which picture is being read (usePageSources, below). */
+  const readingRef = useRef<(index: number) => void>(() => {});
   const onPlace = useCallback(
     (p: Place) => {
       wakeRef.current?.touch();
       place.current = p;
+      readingRef.current(p.reading);
       const it = items[p.index];
       const reading = items[p.reading];
       if (!it || !reading) return;
@@ -367,7 +370,10 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   const shownPoints = prefs.maxWidth ? Math.min(width, prefs.maxWidth) : width;
   const onBurst = useCallback(() => saver?.flushIfPending(), [saver]);
-  const { source, sliceSource, onPageLoaded, recordScrollY } = usePageSources({ client, segs, items, shownPoints, place: readingPlace, onBurst });
+  const { source, sliceSource, onPageLoaded, recordScrollY, onReading } = usePageSources({ client, segs, items, shownPoints, place: readingPlace, onBurst });
+  useEffect(() => {
+    readingRef.current = onReading;
+  }, [onReading]);
 
   // pages of older chapters read online leave the phone when advancing during binge reading and when the reader closes
   useEffect(() => {

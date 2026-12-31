@@ -4,15 +4,19 @@
  * - Memoized strictly so iOS never re-decodes an unchanged page/slice texture.
  * - Renders inline 25-byte ThumbHash placeholders natively via `expo-image` with zero extra RTT.
  * - Reports transport errors into `meter.error` so the ABR controller reacts immediately to dead zones.
+ * - A picture that fails or hangs is asked for again by itself, then with a tap (usePictureRetry, 1.52.0).
  * - Supports optional low-luminance OLED `darkPaper` night mode.
  */
 import { Image } from 'expo-image';
-import { memo, useEffect, useMemo } from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import { memo, useCallback, useEffect, useMemo } from 'react';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { meter } from '@/shared/lib/connection';
 import { t } from '@/shared/i18n/i18n';
-import type { PageSource } from '../services/pageSource';
+import { Icon } from '@/shared/ui/atoms/icon';
+import { Text } from '@/shared/ui/atoms/text';
+import { usePictureRetry } from '../hooks/usePictureRetry';
+import { again, type PageSource } from '../services/pageSource';
 import { isWarm } from '../services/warmChapter';
 import { shown } from '@/shared/lib/timing';
 
@@ -38,6 +42,8 @@ type Props = {
 
 export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash, darkPaper, width, height, testID, onSize, onLoaded }: Props) {
   useEffect(() => () => meter.cancel(itemKey), [itemKey]);
+  const onFailed = useCallback(() => meter.error(itemKey), [itemKey]);
+  const { turn, waiting, gaveUp, heard, loaded, failed, tapped } = usePictureRetry(src.uri, onFailed);
 
   // a picture fetched before the chapter was opened is there at once: nothing stands in for it (1.46.0)
   const placeholder = useMemo(() => (thumbhash && !isWarm(src.uri) ? { thumbhash } : undefined), [thumbhash, src.uri]);
@@ -48,10 +54,12 @@ export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash
       : { opacity: 0.78 }
     : undefined;
 
-  return (
+  const asked = useMemo(() => again(src, turn), [src, turn]);
+  const image = (
     <Image
+      key={turn}
       testID={testID}
-      source={src}
+      source={waiting ? null : asked}
       placeholder={placeholder}
       placeholderContentFit="contain"
       style={nightStyle ? [baseStyle, nightStyle as never] : baseStyle}
@@ -60,16 +68,42 @@ export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash
       cachePolicy="disk"
       decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
       transition={0}
-      onLoadStart={() => meter.start(itemKey)}
-      onProgress={(e) => meter.progress(itemKey, e.total)}
+      onLoadStart={() => {
+        if (waiting) return;
+        meter.start(itemKey);
+        heard();
+      }}
+      onProgress={(e) => {
+        meter.progress(itemKey, e.total, e.loaded);
+        heard();
+      }}
       onLoad={(e) => {
+        loaded();
         meter.end(itemKey, e.cacheType);
         shown('page');
         onLoaded?.(itemKey);
         if (onSize && e.source.width && e.source.height) onSize(itemKey, e.source.width, e.source.height);
       }}
-      onError={() => meter.error(itemKey)}
+      onError={failed}
       accessibilityLabel={t('Page {n}', { n: page + 1 })}
     />
+  );
+  if (!gaveUp) return image;
+  return (
+    <>
+      {image}
+      <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center' }]}>
+        <Pressable
+          testID={`retry-${itemKey}`}
+          role="button"
+          onPress={tapped}
+          className="min-h-11 flex-row items-center gap-2 rounded-full bg-reader-chrome px-5 py-3 active:opacity-80">
+          <Icon name="refresh" size={18} className="text-reader-foreground" />
+          <Text variant="ui" className="text-reader-foreground">
+            {t('Tap to retry')}
+          </Text>
+        </Pressable>
+      </View>
+    </>
   );
 });

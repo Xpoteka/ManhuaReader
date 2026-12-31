@@ -10,16 +10,16 @@
  * fetched. The apps say the pictures are for later (`Purpose: prefetch`), so the server makes them after
  * whatever somebody waits for.
  */
-import { Image } from 'expo-image';
-import { PixelRatio, Platform } from 'react-native';
+import { PixelRatio } from 'react-native';
 
 import { startPlace, stripItems } from '../model/layout';
 import { openingPlace } from '../model/place';
 import type { ChapterDetail } from '../model/types';
 import { warmItems } from '../model/warm';
 import { offlineChapter } from './offline';
-import { pageSource, pageVariant, withVariant } from './pageSource';
+import { type PageSource, pageSource, pageVariant, withVariant } from './pageSource';
 import { notePage } from './pictureCache';
+import { fetchAhead, isShowing } from './pictureLoads';
 import { progressSaver } from './progress';
 import { cached, load } from '@/shared/api/cache';
 import type { Client } from '@/shared/api/client';
@@ -54,8 +54,6 @@ function trim(m: { size: number; keys(): IterableIterator<string>; delete(k: str
 const variantKey = (itemKey: string, width: number) => `${itemKey}|${Math.round(width)}`;
 /** The copy of a picture that was fetched ahead at this width, if any: the reader shows that one. */
 export const warmVariant = (itemKey: string, width: number): string | undefined => variants.get(variantKey(itemKey, width));
-/** This picture is on the device, or on its way there. */
-export const isFetched = (uri: string): boolean => ready.has(uri) || busy.has(uri);
 /** This picture is on the device: it shows at once, without a stand-in. */
 export const isWarm = (uri: string): boolean => ready.has(uri);
 
@@ -85,13 +83,13 @@ export async function warmChapter(client: Client | null, id: number, screen: War
     const at = startPlace(openingPlace(kept, chapter.progress), chapter.pages.length);
     const items = stripItems([chapter], { expandSlices: screen.mode(chapter) === 'vertical' });
     const quality = pageQuality();
-    const todo: { uri: string; headers?: Record<string, string> }[] = [];
+    const todo: PageSource[] = [];
     for (const it of warmItems(items, at, screen.width, screen.height)) {
       const key = variantKey(it.key, screen.width);
       const variant = variants.get(key) ?? pageVariant(it.data.width, screen.width, PixelRatio.get(), quality);
       variants.set(key, variant);
       const src = pageSource(client, withVariant(it.slice ? it.slice.url : it.data.url, variant));
-      if (isFetched(src.uri)) continue;
+      if (ready.has(src.uri) || busy.has(src.uri)) continue;
       busy.add(src.uri);
       notePage(id, src.cacheKey ?? src.uri, true);
       todo.push(src);
@@ -99,11 +97,8 @@ export async function warmChapter(client: Client | null, id: number, screen: War
     trim(variants);
     // one after the other, the page it opens at first
     for (const src of todo) {
-      const got =
-        Platform.OS === 'web'
-          ? Image.prefetch(src.uri, 'disk')
-          : Image.prefetch(src.uri, { cachePolicy: 'disk', headers: { ...src.headers, Purpose: 'prefetch' } });
-      const ok = await got.catch(() => false);
+      // the reader was opened meanwhile and loads this page itself
+      const ok = !isShowing(src.uri) && (await fetchAhead(src));
       busy.delete(src.uri);
       if (ok) ready.add(src.uri);
     }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   clientCodecs,
@@ -105,6 +105,41 @@ describe('picture quality and network telemetry', () => {
     meter.start('unmounted');
     meter.cancel('unmounted');
     expect(meter.size()).toBe(0);
+  });
+
+  describe('what a loaded page says about the speed', () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+    /** A page of `bytes`: the server takes `wait` ms, the bytes after the first 8 kB `body` ms, drawing it 300 ms. */
+    const load = (bytes: number, wait: number, body: number) => {
+      meter.start('p');
+      vi.advanceTimersByTime(wait);
+      meter.progress('p', bytes, body ? 8_000 : bytes);
+      if (body) {
+        vi.advanceTimersByTime(body);
+        meter.progress('p', bytes, bytes);
+      }
+      vi.advanceTimersByTime(300);
+      meter.end('p', 'none');
+    };
+
+    it('small pages that waited for the server do not make a good connection slow', () => {
+      for (let i = 0; i < 5; i++) load(30_000, 600, 0);
+      expect(throughputKBps()).toBeNull();
+      expect(pageQuality()).toBe('normal');
+      expect(errorRate()).toBe(0);
+    });
+
+    it('counts neither the wait before nor the drawing after', () => {
+      load(508_000, 900, 100);
+      expect(throughputKBps()).toBeCloseTo(5_000, 0);
+    });
+
+    it('a slow connection is still found out', () => {
+      load(208_000, 50, 1_000);
+      expect(throughputKBps()).toBeCloseTo(200, 0);
+      expect(pageQuality()).toBe('lite');
+    });
   });
 
   it('advertises valid codec capabilities', () => {

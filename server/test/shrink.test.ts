@@ -114,6 +114,31 @@ describe('Shrinker', () => {
     assert.deepEqual(order, [1, 4, 3, 2]);
   });
 
+  test('AVIF copies are made once nobody asks for pages any more, and do not hold up the others', async () => {
+    const order: string[] = [];
+    const s = new Shrinker({
+      dataDir: dir(),
+      quiet: true,
+      quietMs: 200,
+      convert: async (_d, want) => {
+        order.push(`${want.format ?? 'webp'}${want.width}`);
+        return new Uint8Array(10);
+      },
+    });
+    s.asked();
+    s.ahead('a', 'image/png', { width: 1, quality: 80, format: 'avif' }, () => big);
+    s.ahead('b', 'image/png', { width: 2, quality: 80 }, () => big);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.deepEqual(order, ['webp2']);
+    s.asked(); // the next page: quiet starts again
+    await s.get('c', 'image/png', { width: 3, quality: 80 }, () => big, 'page');
+    await new Promise((r) => setTimeout(r, 130));
+    assert.deepEqual(order, ['webp2', 'webp3']);
+    await new Promise((r) => setTimeout(r, 250));
+    assert.deepEqual(order, ['webp2', 'webp3', 'avif1']);
+    await s.close();
+  });
+
   const big = noisy(600, 900);
   const dir = () => mkdtempSync(join(tmpdir(), 'mr-shrink-'));
 

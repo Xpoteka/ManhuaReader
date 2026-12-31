@@ -87,3 +87,42 @@ test('reading settings: dark paper at night toggles cleanly and persists across 
   await page.getByTestId('pref-dark-paper').click();
   await expect(page.getByTestId('pref-dark-paper')).toHaveAttribute('aria-checked', 'false');
 });
+
+test('a page that fails to load is asked for again by itself, and appears', async ({ page, app }) => {
+  await app.signIn();
+  const saga = (await api('/api/library')).find((s: { title: string }) => s.title === 'Paged Saga');
+  const id = (await api(`/api/series/${saga.id}`)).chapter_list[0].id;
+  let failed = 0;
+  let through = 0;
+  await page.route(new RegExp(`/api/chapters/${id}/pages/0\\b`), (route) => {
+    if (failed < 2) {
+      failed++;
+      return route.abort();
+    }
+    through++;
+    return route.continue();
+  });
+  await page.goto(`/read/${id}`);
+  const drawn = () => page.getByTestId('page-0').locator('img').evaluateAll((els) => els.some((e) => (e as HTMLImageElement).naturalWidth > 100));
+  await expect.poll(drawn, { timeout: 15_000 }).toBe(true);
+  expect(failed).toBe(2);
+  expect(through).toBeGreaterThanOrEqual(1);
+});
+
+test('a long strip has its next pictures here before they are scrolled to, each fetched once', async ({ page, app }) => {
+  await app.signIn();
+  const strip = (await api('/api/library')).find((s: { title: string }) => s.title === 'Long Strip');
+  const id = (await api(`/api/series/${strip.id}`)).chapter_list[0].id;
+  const asked: string[] = [];
+  page.on('requestfinished', async (r) => {
+    const u = new URL(r.url());
+    if (u.pathname.startsWith(`/api/chapters/${id}/pages/`) && (await r.sizes().catch(() => null))?.responseBodySize) asked.push(`${u.pathname}:${u.searchParams.get('slice')}`);
+  });
+  await page.goto(`/read/${id}`);
+  await expect(page.getByTestId('page-0')).toBeVisible();
+  // every page, to the end of the chapter, without a scroll (page 2 is not on the screen yet, in 2 slices)
+  const pages = () => new Set(asked.map((a) => a.split(':')[0])).size;
+  await expect.poll(pages, { timeout: 15_000 }).toBe(3);
+  await expect.poll(() => new Set(asked).size).toBeGreaterThanOrEqual(4);
+  expect(asked.length).toBe(new Set(asked).size);
+});
