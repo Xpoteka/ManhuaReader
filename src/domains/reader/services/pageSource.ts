@@ -57,3 +57,12 @@ export function pageSource(client: Client, url: string): PageSource {
     headers: { Authorization: `Bearer ${client.token}`, 'X-MR-Codecs': clientCodecs() },
   };
 }
+
+/**
+ * The same picture asked for again (1.52.0). Android's loader joins a request to one under way for the same
+ * address and headers, also when that one hangs; a header of its own makes it a new request. The picture is
+ * kept on the device under its address, as before.
+ */
+export function again(src: PageSource, turn: number): PageSource {
+  return turn > 0 && Platform.OS === 'android' ? { ...src, headers: { ...src.headers, 'X-MR-Try': String(turn) } } : src;
+}

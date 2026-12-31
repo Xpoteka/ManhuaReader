@@ -385,6 +385,8 @@ Replace ManhuaReader's 2-state byte-threshold heuristic (`connection.ts`) with a
 | **PANIC (Imminent Stall)** | $T_{\text{buf}} < 12\text{ s}$ | `ultra-lite` (`480–720 px`, `Q=45`, or `360 px` preview) | `AbortController.abort()` any non-immediate prefetch; fetch immediate next 2 slices at maximum priority; render ThumbHash instantly. |
 | **DEFER (Blackout / Severe Loss)** | $r_{\text{err}} > 0.4$ and $T_{\text{buf}} > 20\text{ s}$ | — | Exponential backoff (`2 s → 5 s → 15 s`) + immediate wake on `expo-network` reachability change (avoids burning cell-edge TX power retrying into a tunnel!). |
 
+*Since 1.52.0 PANIC does this only on a connection measured below 400 kB/s. Every chapter opens with an empty buffer, so on a good connection it used to mean two light pictures at a time; there it now fetches a full burst at the usual quality.*
+
 4. **Early Cross-Chapter Manifest Prefetch (`B7` Fix):** Trigger `loadNext()` at **50% progress** of the current chapter (not 3 pages from the end) and subscribe to `expo-network` connectivity restoration to automatically clear transient `nextState = 'failed'` states.
 
 ---

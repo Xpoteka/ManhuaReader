@@ -7,21 +7,26 @@
  *   viewport to compute `bufferSeconds`.
  * - Runs `decideAbr`: stays radio-silent in SLEEP (`buffer >= 150 s`), refills in one coalesced BURST
  *   when `buffer < 45 s` up to `180 s` (calling `onBurst` so `ProgressSaver` piggybacks pending progress
- *   onto the same radio wake), drops to `'ultra'` tier in PANIC (`buffer < 12 s`), and backs off in DEFER
- *   during dead zones (resuming immediately when `subscribeReachability` fires online).
+ *   onto the same radio wake), fetches a whole burst in PANIC (`buffer < 12 s`; lighter pictures only on a
+ *   slow connection), and backs off in DEFER during dead zones (resuming when `subscribeReachability` fires).
+ * - Plans again at every picture read, loaded, fetched or failed (1.52.0), not only when the page changes: a
+ *   webtoon page is several pictures. Only pictures that have arrived count as ahead (`PrefetchLine`), and
+ *   what a page on the screen loads itself is left to it (`pictureLoads.ts`).
  */
-import { Image } from 'expo-image';
-import { useCallback, useEffect, useRef } from 'react';
-import { PixelRatio, Platform } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PixelRatio } from 'react-native';
 
 import type { ChapterDetail, PageSlice } from '../model/types';
 import { bufferSeconds, decideAbr, VelocityTracker } from '../model/abr';
 import { itemOf, stripItemHeight, type StripItem } from '../model/layout';
 import { keepOpenChapters } from '../model/openChapters';
 import { pageSource, type PageSource, pageVariant, withVariant } from '../services/pageSource';
+import { setPagesLoading } from '../services/pagesLoading';
 import { notePage } from '../services/pictureCache';
-import { isFetched, warmVariant } from '../services/warmChapter';
-import type { ReadingPlace, ReadingPlaceStore } from './readingPlace';
+import { anyShowing, isShowing } from '../services/pictureLoads';
+import { PrefetchLine } from '../services/prefetchLine';
+import { isWarm, warmVariant } from '../services/warmChapter';
+import type { ReadingPlaceStore } from './readingPlace';
 import type { Client } from '@/shared/api/client';
 import {
   errorRate,
@@ -33,6 +38,9 @@ import {
   subscribeReachability,
   throughputKBps,
 } from '@/shared/lib/connection';
+
+/** Changes that come together are planned for once (ms). */
+const PLAN_AFTER_MS = 30;
 
 type Seg = { chapter: ChapterDetail; offline: boolean };
 
@@ -56,14 +64,18 @@ export function usePageSources({
 }) {
   // Chosen variant per item key: fixed once shown so connection shifts never re-fetch an already-visible page
   const variants = useRef(new Map<string, string>());
-  /** Pictures prefetched or loaded, by URI -> chapterId. */
+  /** Pictures planned to be fetched ahead, and those that have arrived, by URI -> chapterId. */
+  const planned = useRef(new Map<string, number>());
   const prefetched = useRef(new Map<string, number>());
+  /** The picture being read, in the strip it belongs to (a page can be many pictures). */
+  const reading = useRef<{ items: StripItem[]; index: number } | null>(null);
   const loadedKeys = useRef(new Set<string>());
   const pageNotes = useRef(new Map<string, { chapterId: number; key: string }>());
   const velocity = useRef(new VelocityTracker());
   const bursting = useRef(false);
   const consecutiveErrors = useRef(0);
   const deferTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onBurstRef = useRef(onBurst);
   useEffect(() => {
     onBurstRef.current = onBurst;
@@ -142,12 +154,40 @@ export function usePageSources({
     [segs, client, pageUrl, variantFor],
   );
 
+  const planRef = useRef<() => void>(() => {});
+  const planTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const planSoon = useCallback(() => {
+    planTimer.current ??= setTimeout(() => {
+      planTimer.current = null;
+      planRef.current();
+    }, PLAN_AFTER_MS);
+  }, []);
+  const [line] = useState(() => new PrefetchLine());
+  useEffect(() => {
+    line.listen((uri) => {
+      const chapterId = planned.current.get(uri);
+      if (chapterId !== undefined) prefetched.current.set(uri, chapterId);
+    }, planSoon);
+  }, [line, planSoon]);
+
   const onPageLoaded = useCallback((itemKey: string) => {
     loadedKeys.current.add(itemKey);
     consecutiveErrors.current = 0;
     const entry = pageNotes.current.get(itemKey);
     if (entry) notePage(entry.chapterId, entry.key);
-  }, []);
+    line.revive();
+    planSoon();
+  }, [line, planSoon]);
+
+  /** The reader is at this item of the strip. */
+  const onReading = useCallback(
+    (index: number) => {
+      if (reading.current?.items === items && reading.current.index === index) return;
+      reading.current = { items, index };
+      planSoon();
+    },
+    [items, planSoon],
+  );
 
   const recordScrollY = useCallback((y: number) => {
     velocity.current.record(y, Date.now());
@@ -160,122 +200,105 @@ export function usePageSources({
     keepOpenChapters(variants.current, open);
     keepOpenChapters(pageNotes.current, open, (_, note) => note.chapterId);
     keepOpenChapters(prefetched.current, open, (_, chapterId) => chapterId);
+    keepOpenChapters(planned.current, open, (_, chapterId) => chapterId);
     for (const k of [...loadedKeys.current]) {
       const cid = Number(k.slice(0, k.indexOf(':')));
       if (!open.has(cid)) loadedKeys.current.delete(k);
     }
   }, [segs]);
 
-  const prefetchRef = useRef<(at: ReadingPlace) => void>(() => {});
-
   // Buffer-driven ABR & Burst-and-Sleep prefetch scheduler
-  const prefetch = useCallback(
-    (at: ReadingPlace) => {
-      if (!client || !segs.length || at.seg >= segs.length) return;
-      if (segs[at.seg]?.offline) return;
-      const readingItem = itemOf(items, at.seg, at.page);
+  const plan = useCallback(() => {
+    const at = place.get();
+    if (!client || !segs.length || at.seg >= segs.length || segs[at.seg]?.offline) {
+      setPagesLoading(false);
+      return;
+    }
+    const readingItem = Math.max(itemOf(items, at.seg, at.page), reading.current?.items === items ? reading.current.index : 0);
 
-      // Compute cached/prefetched pixel horizon ahead of the reading item
-      let cachedPxAhead = 0;
-      const uncached: (StripItem & { kind: 'page' })[] = [];
-      let scanningCached = true;
-      for (let i = readingItem + 1; i < items.length; i++) {
-        const it = items[i];
-        if (it.kind === 'end') continue;
-        if (it.kind === 'gutter') {
-          if (scanningCached) cachedPxAhead += stripItemHeight(it, shownPoints);
-          continue;
-        }
-        const seg = segs[it.seg];
-        if (!seg) continue;
-        const h = stripItemHeight(it, shownPoints);
-        if (seg.offline || loadedKeys.current.has(it.key)) {
-          if (scanningCached) cachedPxAhead += h;
-          continue;
-        }
-        // Check if already prefetched under its chosen URI
-        const existingVar = variants.current.get(it.key) ?? warmVariant(it.key, shownPoints);
-        const existingUri = existingVar !== undefined ? pageSource(client, withVariant(it.slice ? it.slice.url : it.data.url, existingVar)).uri : null;
-        if (existingUri && (prefetched.current.has(existingUri) || isFetched(existingUri))) {
-          if (scanningCached) cachedPxAhead += h;
-          continue;
-        }
-        scanningCached = false;
-        uncached.push(it);
-        if (uncached.length >= 14) break;
+    // Compute cached/prefetched pixel horizon ahead of the reading item
+    let cachedPxAhead = 0;
+    const uncached: (StripItem & { kind: 'page' })[] = [];
+    for (let i = readingItem + 1; i < items.length && uncached.length < 14; i++) {
+      const it = items[i];
+      if (it.kind === 'end') continue;
+      const seg = segs[it.seg];
+      if (!seg) continue;
+      let here = it.kind === 'gutter' || seg.offline || loadedKeys.current.has(it.key);
+      if (!here && it.kind === 'page') {
+        // Check if it was already fetched under its chosen URI
+        const variant = variants.current.get(it.key) ?? warmVariant(it.key, shownPoints);
+        const uri = variant !== undefined ? pageSource(client, withVariant(it.slice ? it.slice.url : it.data.url, variant)).uri : null;
+        here = uri !== null && (prefetched.current.has(uri) || isWarm(uri));
+        const failed = uri !== null && line.state(uri) === 'failed';
+        if (!here && !failed) uncached.push(it);
       }
+      if (here && !uncached.length) cachedPxAhead += stripItemHeight(it, shownPoints);
+    }
+    setPagesLoading(uncached.length > 0 || anyShowing());
 
-      if (!uncached.length) {
-        bursting.current = false;
-        return;
-      }
+    if (!uncached.length) {
+      bursting.current = false;
+      return;
+    }
 
-      const bufSec = bufferSeconds(cachedPxAhead, velocity.current.get());
-      const decision = decideAbr({
-        bufferSeconds: bufSec,
-        throughputKBps: throughputKBps(),
-        errorRate: errorRate(),
-        cellular: isCellular(),
-        offline: !isOnline(),
-        qualityPref: pictureQualitySetting(),
-        wasBursting: bursting.current,
-        consecutiveErrors: consecutiveErrors.current,
-      });
+    const decision = decideAbr({
+      bufferSeconds: bufferSeconds(cachedPxAhead, velocity.current.get()),
+      throughputKBps: throughputKBps(),
+      errorRate: errorRate(),
+      cellular: isCellular(),
+      offline: !isOnline(),
+      qualityPref: pictureQualitySetting(),
+      wasBursting: bursting.current,
+      consecutiveErrors: consecutiveErrors.current,
+    });
 
-      if (decision.mode === 'sleep') {
-        bursting.current = false;
-        return;
-      }
-      if (decision.mode === 'defer') {
-        bursting.current = false;
-        consecutiveErrors.current++;
-        if (deferTimer.current) clearTimeout(deferTimer.current);
-        deferTimer.current = setTimeout(() => {
-          deferTimer.current = null;
-          prefetchRef.current(place.get());
-        }, decision.backoffMs);
-        return;
-      }
+    if (decision.mode === 'sleep') {
+      bursting.current = false;
+      line.want([]);
+      setPagesLoading(anyShowing());
+      return;
+    }
+    if (decision.mode === 'defer') {
+      bursting.current = false;
+      line.want([]);
+      if (deferTimer.current) return; // backing off already
+      consecutiveErrors.current++;
+      deferTimer.current = setTimeout(() => {
+        deferTimer.current = null;
+        planRef.current();
+      }, decision.backoffMs);
+      return;
+    }
 
-      bursting.current = decision.mode === 'burst';
-      const targetPx = decision.targetBufferSeconds * velocity.current.get();
-      let plannedPx = cachedPxAhead;
-      const ahead: PageSource[] = [];
-      for (const it of uncached) {
-        if (ahead.length >= decision.maxItems) break;
-        if (ahead.length > 0 && plannedPx >= targetPx) break;
-        const src = source(it, decision.tier);
-        if (prefetched.current.has(src.uri)) continue;
-        const chapterId = segs[it.seg].chapter.id;
-        prefetched.current.set(src.uri, chapterId);
-        notePage(chapterId, src.cacheKey ?? src.uri);
-        ahead.push(src);
-        plannedPx += stripItemHeight(it, shownPoints);
-      }
-      if (!ahead.length) return;
+    bursting.current = true;
+    const targetPx = decision.targetBufferSeconds * velocity.current.get();
+    let plannedPx = cachedPxAhead;
+    const ahead: PageSource[] = [];
+    for (const it of uncached) {
+      if (ahead.length >= decision.maxItems) break;
+      if (ahead.length > 0 && plannedPx >= targetPx) break;
+      const src = source(it, decision.tier);
+      plannedPx += stripItemHeight(it, shownPoints);
+      if (isShowing(src.uri) || line.state(src.uri) === 'resting') continue;
+      const chapterId = segs[it.seg].chapter.id;
+      planned.current.set(src.uri, chapterId);
+      notePage(chapterId, src.cacheKey ?? src.uri);
+      ahead.push(src);
+    }
+    const idle = line.active === 0;
+    // Piggyback pending reading progress onto this active radio wake
+    if (line.want(ahead) > 0 && idle) onBurstRef.current?.();
 
-      // Piggyback pending reading progress onto this active radio wake
-      onBurstRef.current?.();
-
-      if (Platform.OS === 'web') {
-        void Image.prefetch(
-          ahead.map((a) => a.uri),
-          'disk',
-        ).catch(() => {});
-      } else {
-        void Image.prefetch(
-          ahead.map((a) => a.uri),
-          { cachePolicy: 'disk', headers: { ...ahead[0].headers, Purpose: 'prefetch' } },
-        ).catch(() => {});
-      }
-    },
-    [items, segs, client, shownPoints, source, place],
-  );
+    const again = line.nextTry();
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = again === null ? null : setTimeout(planSoon, again);
+  }, [items, segs, client, shownPoints, source, place, line, planSoon]);
 
   useEffect(() => {
-    prefetchRef.current = prefetch;
-    prefetch(place.get());
-    const unsubPlace = place.subscribe(prefetch);
+    planRef.current = plan;
+    plan();
+    const unsubPlace = place.subscribe(planSoon);
     const unsubNet = subscribeReachability((nowOnline) => {
       if (nowOnline) {
         consecutiveErrors.current = 0;
@@ -283,18 +306,28 @@ export function usePageSources({
           clearTimeout(deferTimer.current);
           deferTimer.current = null;
         }
-        prefetch(place.get());
+        line.forgive();
+        planSoon();
       }
     });
     return () => {
       unsubPlace();
       unsubNet();
-      if (deferTimer.current) {
-        clearTimeout(deferTimer.current);
-        deferTimer.current = null;
+      for (const timer of [deferTimer, planTimer, retryTimer]) {
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = null;
       }
     };
-  }, [place, prefetch]);
+  }, [place, plan, planSoon, line]);
 
-  return { source, sliceSource, onPageLoaded, recordScrollY };
+  // the reader was left: nothing more is fetched, and automatic saving goes on
+  useEffect(
+    () => () => {
+      line.stop();
+      setPagesLoading(false);
+    },
+    [line],
+  );
+
+  return { source, sliceSource, onPageLoaded, recordScrollY, onReading };
 }

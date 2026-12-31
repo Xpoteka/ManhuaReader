@@ -224,7 +224,39 @@ export function useLite(): boolean {
  * Times the pages/slices the readers load: `start` when a load begins, `progress` with total bytes
  * (also capturing first-byte TTFB), `end` when finished (network loads only), `error` on failure.
  */
-const loading = new Map<string, { at: number; firstByteAt: number | null; bytes: number }>();
+type Timed = {
+  at: number;
+  /** When the first bytes were there, how many, and when the last ones came (not the end: the picture is decoded after that). */
+  firstByteAt: number | null;
+  firstBytes: number;
+  lastByteAt: number;
+  bytes: number;
+};
+const loading = new Map<string, Timed>();
+/** Without a first byte to measure from, only a picture this big says that a connection is slow. */
+const BIG_BYTES = 200_000;
+
+/**
+ * What a finished load says about the connection (1.52.0): the bytes after the first ones and the time they
+ * took. The time before is the server's (it may be making the picture) and says nothing about the speed. A
+ * picture that came in one go has no such time: all of it together is the least the speed can be, so it
+ * counts only when that already shows a fast connection. Without that rule small pictures that waited for
+ * the server made a good connection look slow.
+ */
+function measure(l: Timed, now: number): void {
+  const total = now - l.at;
+  if (l.firstByteAt !== null) {
+    const ttfb = Math.max(1, l.firstByteAt - l.at);
+    const rest = l.bytes - l.firstBytes;
+    const restMs = l.lastByteAt - l.firstByteAt;
+    if (rest >= MIN_SAMPLE_BYTES && restMs > 0) return sample(rest, ttfb + restMs, ttfb);
+    if (l.bytes / Math.max(1, total) >= FAST) return sample(l.bytes, total);
+    return recordOutcome(true);
+  }
+  if (l.bytes >= BIG_BYTES || l.bytes / Math.max(1, total) >= FAST) return sample(l.bytes, total);
+  recordOutcome(true);
+}
+
 const MAX_TRACKED = 64;
 const STALE_MS = 60_000;
 
@@ -237,22 +269,22 @@ export const meter = {
   start(key: string) {
     const now = Date.now();
     pruneStale(now);
-    loading.set(key, { at: now, firstByteAt: null, bytes: 0 });
+    loading.set(key, { at: now, firstByteAt: null, firstBytes: 0, lastByteAt: now, bytes: 0 });
   },
-  progress(key: string, total: number) {
+  progress(key: string, total: number, loaded = 0) {
     const l = loading.get(key);
     if (!l) return;
-    if (l.firstByteAt === null) l.firstByteAt = Date.now();
+    l.lastByteAt = Date.now();
+    if (l.firstByteAt === null) {
+      l.firstByteAt = l.lastByteAt;
+      l.firstBytes = loaded;
+    }
     if (total > 0) l.bytes = total;
   },
   end(key: string, cacheType: string | undefined) {
     const l = loading.get(key);
     loading.delete(key);
-    if (l && cacheType === 'none') {
-      const now = Date.now();
-      const ttfb = l.firstByteAt !== null ? l.firstByteAt - l.at : undefined;
-      sample(l.bytes, now - l.at, ttfb);
-    }
+    if (l && cacheType === 'none') measure(l, Date.now());
   },
   error(key: string) {
     const had = loading.delete(key);

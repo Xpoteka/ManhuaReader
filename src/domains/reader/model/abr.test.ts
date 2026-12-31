@@ -26,16 +26,19 @@ describe('buffer-driven ABR & burst-and-sleep controller', () => {
     expect(done.mode).toBe('sleep');
   });
 
-  it('drops to panic ultra-lite tier and cancels low-priority prefetch when buffer < 12 s', () => {
-    const panic = decideAbr({ bufferSeconds: 5, throughputKBps: 180, errorRate: 0.1, cellular: true, qualityPref: 'auto', wasBursting: true });
-    expect(panic.mode).toBe('panic');
-    expect(panic.tier).toBe('ultra');
-    expect(panic.cancelLowPriority).toBe(true);
-    expect(panic.maxItems).toBe(2);
+  const empty = { bufferSeconds: 5, errorRate: 0, cellular: false, qualityPref: 'auto', wasBursting: false } as const;
 
+  it('with nothing ahead on a slow connection fetches the next two, ultra-lite', () => {
+    expect(decideAbr({ ...empty, throughputKBps: 180, cellular: true })).toMatchObject({ mode: 'panic', tier: 'ultra', maxItems: 2 });
     // Best setting overrides quality downgrade even in panic
-    const best = decideAbr({ bufferSeconds: 5, throughputKBps: 180, errorRate: 0, cellular: true, qualityPref: 'best', wasBursting: true });
-    expect(best.tier).toBe('best');
+    expect(decideAbr({ ...empty, throughputKBps: 180, qualityPref: 'best' }).tier).toBe('best');
+  });
+
+  it('with nothing ahead on any other connection fetches a full burst at the usual quality', () => {
+    expect(decideAbr({ ...empty, throughputKBps: null })).toMatchObject({ mode: 'panic', tier: 'normal', maxItems: 8 });
+    expect(decideAbr({ ...empty, throughputKBps: 3_000 })).toMatchObject({ tier: 'normal', maxItems: 8 });
+    expect(decideAbr({ ...empty, throughputKBps: null, cellular: true })).toMatchObject({ tier: 'lite', maxItems: 8 });
+    expect(decideAbr({ ...empty, throughputKBps: 3_000, qualityPref: 'saver' }).tier).toBe('lite');
   });
 
   it('defers with exponential backoff under heavy packet loss when safety cushion exists', () => {
@@ -52,7 +55,6 @@ describe('buffer-driven ABR & burst-and-sleep controller', () => {
     const d = decideAbr({ bufferSeconds: 4, throughputKBps: null, errorRate: 0, cellular: false, offline: true, qualityPref: 'auto', wasBursting: false });
     expect(d.mode).toBe('defer');
     expect(d.maxItems).toBe(0);
-    expect(d.cancelLowPriority).toBe(true);
   });
 
   it('tracks clamped scroll velocity and converts cached pixels to buffer seconds', () => {

@@ -138,6 +138,8 @@ export type DownloadOptions = {
   shownPoints?: number;
   /** Optional fetch override for MRPK Chapter Pack (tests). */
   fetchImpl?: FetchLike;
+  /** Waited for before each page: automatic saving stands aside while the reader waits for pages (1.52.0). */
+  hold?: () => Promise<void>;
 };
 
 const OFFLINE_STEPS = [480, 720, 1080, 1440];
@@ -243,6 +245,7 @@ export async function downloadChapter(
 
     // Step 2: Fast 1-RTT Range-resumable MRPK Chapter Pack when server supports it & most pages are missing
     let usedPack = false;
+    await opts.hold?.();
     if (detail.pack_url && missing.length > 0 && missing.length >= Math.ceil(total / 2)) {
       const packVariant = offlineVariant(detail.pages[0]?.width, quality);
       const packPath = withVariant(detail.pack_url, packVariant);
@@ -253,7 +256,8 @@ export async function downloadChapter(
         const res = await downloadChapterPack(
           packUrl,
           headers,
-          (entry, data) => {
+          async (entry, data) => {
+            await opts.hold?.(); // the rest of the pack stays where it is meanwhile
             const idx = entry.pageIndex;
             if (local[idx]) return;
             const dest = new File(dir, `p${idx}`);
@@ -278,6 +282,7 @@ export async function downloadChapter(
         stillMissing,
         PARALLEL_PAGES,
         async ({ page, i }) => {
+          await opts.hold?.();
           const variant = offlineVariant(page.width, quality);
           const urlPath = withVariant(page.url, variant);
           const file = await retry(

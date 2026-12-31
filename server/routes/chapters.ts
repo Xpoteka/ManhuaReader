@@ -204,6 +204,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     const sliceParam = ctx.url.searchParams.get('slice');
     const sliceNum = sliceParam !== null ? int(sliceParam, 'slice', { min: 0 }) : null;
     const { explicit, acceptsAvif } = parseFmt(ctx);
+    shrinker.asked();
 
     if (w > 0 || lite || ultra || sliceNum !== null || explicit !== null) {
       const entry = meta.pages[index];
@@ -267,6 +268,9 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         const sent = await sendFile(ctx, got.path, got.type, cache, shrunkTag, vary);
         if (sent) return sent;
       }
+      // The whole page must never stand in for a slice of it: the app would keep it for good. The copy is
+      // still being made, and the app asks again (1.52.0).
+      if (crop && shrinker.enabled) throw new HttpError(503, msg('This page is still being made ready'), { 'Retry-After': '1', 'Cache-Control': 'no-store' });
     }
     const etag = `"p${id}-${index}-${v}"`;
     if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), 'image/jpeg', cache, etag);

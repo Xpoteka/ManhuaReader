@@ -3,12 +3,13 @@
  * kept on the device and goes on after the app was closed; at start, half-downloaded chapters are
  * cleaned up first. A full device stops the queue.
  */
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import type { Client } from '@/shared/api/client';
 import { SessionContext } from '@/shared/session/session';
 import { byNewSeries } from '../model/merged';
 import { adoptMerged, cleanUpOffline, downloadChapter, loadIndex, offlineSupported, promoteChapter, removeChapter, warmOfflineCovers } from '../services/offline';
+import { pagesLoading, pagesSettled, subscribePagesLoading } from '../services/pagesLoading';
 import { progressSaver } from '../services/progress';
 import { mayAutoSave, NoSpaceError, queueToResume, queueToSave, type OfflineIndex, type QueueItem, type SavedQueue } from '../model/offline-types';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
@@ -188,10 +189,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   // Work through the queue one chapter at a time.
   const { offlineQuality, autoSave, autoSaveMb, wifiOnlySync } = prefs;
+  // while the reader waits for pages, only what the reader asked for is saved (1.52.0)
+  const held = useSyncExternalStore(subscribePagesLoading, pagesLoading, pagesLoading);
   useEffect(() => {
     const client = clientRef.current ?? sessionClient;
     if (!ready || active || queue.length === 0 || !client) return;
-    const item = queue[0];
+    const item = held ? queue.find((x) => !x.auto) : queue[0];
+    if (!item) return;
     // saving by itself was turned off, reached its limit or is on mobile data now: what the reader asked for goes on
     if (item.auto && !mayAutoSave({ autoSave, autoSaveMb, wifiOnlySync }, index, isCellular())) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- the queue is worked through here
@@ -215,7 +219,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
             setActive({ ...item, done, total });
           },
           abort.signal,
-          { quality: offlineQuality, source: 'pinned', auto: item.auto },
+          { quality: offlineQuality, source: 'pinned', auto: item.auto, hold: item.auto ? () => pagesSettled(abort.signal) : undefined },
         );
         setError(null);
       } catch (e) {
@@ -230,7 +234,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         setActive(null);
       }
     })();
-  }, [queue, active, ready, sessionClient, offlineQuality, index, autoSave, autoSaveMb, wifiOnlySync]);
+  }, [queue, active, ready, held, sessionClient, offlineQuality, index, autoSave, autoSaveMb, wifiOnlySync]);
 
   const enqueue = useCallback(
     (client: Client, items: QueueItem[]) => {

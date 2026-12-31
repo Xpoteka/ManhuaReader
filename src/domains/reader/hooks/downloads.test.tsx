@@ -9,6 +9,7 @@ import { DEFAULT_PREFS } from '@/domains/settings/hooks/prefs';
 import { SessionContext, type SessionValue } from '@/shared/session/session';
 import { NoSpaceError } from '../model/offline-types';
 import { downloadChapter } from '../services/offline';
+import { setPagesLoading } from '../services/pagesLoading';
 import { DownloadsProvider, useDownloads, useDownloadsActions, useDownloadsIndex, useDownloadsStatus } from './downloads';
 
 let emitProgress: ((done: number, total: number) => void) | null = null;
@@ -147,6 +148,23 @@ describe('DownloadsProvider queue kept on the device', () => {
     finishDownload?.();
     await waitFor(() => expect(view?.queue).toEqual([]));
     await waitFor(async () => expect(await AsyncStorage.getItem('manhuareader.downloadQueue')).toBeNull());
+  });
+
+  it('while the reader waits for pages only what was asked for is saved, the rest after', async () => {
+    setPagesLoading(true);
+    const items = [
+      { chapterId: 10, label: 'Ch 1', seriesTitle: 'S', auto: true },
+      { chapterId: 11, label: 'Ch 2', seriesTitle: 'S' },
+    ];
+    await AsyncStorage.setItem('manhuareader.downloadQueue', JSON.stringify({ server: 'http://nas', items }));
+    render(wrap(session('http://nas'), <Spy />));
+    await waitFor(() => expect(view?.active?.chapterId).toBe(11));
+    finishDownload?.();
+    await waitFor(() => expect(view?.queue.map((x) => x.chapterId)).toEqual([10]));
+    expect(view!.active).toBeNull();
+    act(() => setPagesLoading(false));
+    // looked at by the queue again: saving by itself is off in these settings, so it is let go
+    await waitFor(() => expect(view?.queue).toEqual([]));
   });
 
   it('does not download another server’s queue', async () => {

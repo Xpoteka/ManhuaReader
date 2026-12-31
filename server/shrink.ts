@@ -77,6 +77,11 @@ const WAIT_MS = { cover: 1_500, page: 4_000 };
 const WAIT_AHEAD_MS = 20_000;
 /** A copy made ahead of time leaves the line free this long after it, so a request never queues behind many. */
 const IDLE_GAP_MS = 30;
+/**
+ * AVIF copies, which take far longer than WebP ones, are made once nobody has asked for a page for this long
+ * (1.52.0): one that is being made can't be interrupted, and the page somebody waits for stood behind it.
+ */
+export const QUIET_MS = 15_000;
 /** Shut down the idle image child process after this long so WASM memory drops to 0 MB on idle. */
 export const DEFAULT_IDLE_EXIT_MS = 30_000;
 /** Recycle the child process once its RSS crosses this budget (bytes) so peak container memory stays under 500 MB. */
@@ -387,6 +392,10 @@ export class Shrinker {
   private waiting = new Map<string, Promise<Shrunk>>();
   private analyzing = new Map<string, Promise<PageLayout | null>>();
   private quiet: boolean;
+  private quietMs: number;
+  /** When a page was last asked for. */
+  private askedAt = 0;
+  private quietTimer: ReturnType<typeof setTimeout> | null = null;
   private convert: Convert;
   /** Copies made, and pictures sent as they are because no copy was smaller (for the admin's numbers and the tests). */
   made = 0;
@@ -398,10 +407,11 @@ export class Shrinker {
   private pruning: Promise<number> | null = null;
 
   /** `convert` stands in for wasm-vips (tests). */
-  constructor(opts: { dataDir: string; enabled?: boolean; quiet?: boolean; convert?: Convert; budgetBytes?: number; idleMs?: number }) {
+  constructor(opts: { dataDir: string; enabled?: boolean; quiet?: boolean; convert?: Convert; budgetBytes?: number; idleMs?: number; quietMs?: number }) {
     this.dir = join(opts.dataDir, 'shrunk');
     this.enabled = opts.enabled ?? true;
     this.quiet = !!opts.quiet;
+    this.quietMs = opts.quietMs ?? QUIET_MS;
     this.convert = opts.convert ?? childConvert({ idleMs: opts.idleMs });
     this.budget = opts.budgetBytes ?? DEFAULT_BUDGET_BYTES;
   }
@@ -514,6 +524,11 @@ export class Shrinker {
     }
   }
 
+  /** Somebody asked for a page to read: AVIF copies wait until it is quiet again. */
+  asked(): void {
+    this.askedAt = Date.now();
+  }
+
   /** Makes a copy ahead of time, after the ones somebody waits for. */
   ahead(key: string, type: string, want: Want, source: () => Buffer | null): void {
     if (!this.enabled || !READS.test(type) || this.find(key, want)) return;
@@ -533,7 +548,7 @@ export class Shrinker {
       }
       return existing;
     }
-    if (this.line.length >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
+    if (this.waitingFor(rank, false) >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
       this.skipped++;
       return Promise.resolve(null);
     }
@@ -548,6 +563,8 @@ export class Shrinker {
   /** Stops the worker (the server stops). */
   async close(): Promise<void> {
     this.enabled = false;
+    if (this.quietTimer) clearTimeout(this.quietTimer);
+    this.quietTimer = null;
     for (const j of this.line.splice(0)) {
       if (j.kind === 'analyze') j.done(null);
       else j.done('original');
@@ -587,7 +604,7 @@ export class Shrinker {
       }
       return had;
     }
-    if (this.line.length >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
+    if (this.waitingFor(rank, ext) >= (rank === 'idle' ? MAX_LINE : MAX_LINE * 2)) {
       this.skipped++;
       return Promise.resolve('original');
     }
@@ -609,6 +626,8 @@ export class Shrinker {
     this.working = true;
     try {
       while (this.line.length) {
+        // the line is sorted: when a background AVIF copy is first, nothing else waits
+        if (this.line[0].rank === 'idle' && this.line[0].ext && this.waitForQuiet()) break;
         const job = this.line.shift()!;
         if (job.kind === 'analyze') {
           let layout: PageLayout | null = null;
@@ -641,6 +660,24 @@ export class Shrinker {
     } finally {
       this.working = false;
     }
+  }
+
+  /** Somebody is reading: the line goes on once they pause. False when it is quiet already. */
+  private waitForQuiet(): boolean {
+    const left = this.askedAt + this.quietMs - Date.now();
+    if (left <= 0) return false;
+    this.quietTimer ??= setTimeout(() => {
+      this.quietTimer = null;
+      void this.work();
+    }, left);
+    this.quietTimer.unref?.();
+    return true;
+  }
+
+  /** How many wait in the line `rank` stands in: AVIF copies held back must not keep the quick ones out. */
+  private waitingFor(rank: Rank, ext: boolean): number {
+    if (rank === 'idle' && ext) return this.line.length;
+    return this.line.reduce((n, j) => (j.rank === 'idle' && j.ext ? n : n + 1), 0);
   }
 
   /** wasm-vips can't be loaded: every picture goes as it is from now on. */
