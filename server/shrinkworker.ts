@@ -19,6 +19,8 @@
  * - `kind: 'analyze'`: computes per-page or per-slice 25-byte ThumbHash + gutter-aligned vertical slices &
  *   virtual collapsed gutters from a <= 160x1500 shrink-on-load preview (~700 KB instead of 100+ MB).
  */
+import { createRequire } from 'node:module';
+
 import { imageSize } from './images.ts';
 import { computeRowStats, type PageSlice, planSlices, SLICE_MIN_HEIGHT } from './slice.ts';
 import { rgbaToThumbHashBase64 } from './thumbhash.ts';
@@ -46,10 +48,18 @@ type Img = {
   delete(): void;
 };
 
+type VipsSource = {
+  delete(): void;
+};
+
 type Vips = {
   Image: {
     thumbnailBuffer(d: Uint8Array, w: number, o?: Record<string, unknown>): Img;
     newFromBuffer(d: Uint8Array, strOptions?: string, o?: Record<string, unknown>): Img;
+    newFromSource(s: VipsSource, strOptions?: string, o?: Record<string, unknown>): Img;
+  };
+  Source: {
+    newFromMemory(d: Uint8Array): VipsSource;
   };
   concurrency(n?: number): number;
   Cache: { max(n: number): void };
@@ -67,6 +77,18 @@ export const MAX_AVIF_PIXELS = 4_500_000;
 
 /** WebP bitstream hard limit for either width or height (14-bit unsigned dimension + 1). */
 export const WEBP_MAX_DIM = 16_383;
+
+/**
+ * Maximum source pixel count for decoding a multi-slice JPEG/PNG/TIFF strip once in random-access RAM
+ * (~48 MB uncompressed RGBA; e.g. 800x9000 = 7.2 MP stays a fast single-decode batch, while giant
+ * 800x20000 = 16 MP strips stream-crop each slice sequentially so peak RAM stays flat).
+ */
+export const MAX_BATCH_PIXELS = 12_000_000;
+
+/** Whether a multi-slice batch should stream-crop each slice sequentially instead of decoding whole in RAM. */
+export function shouldStreamBatch(width: number, height: number, cropCount: number, isWebp: boolean): boolean {
+  return cropCount > 1 && !isWebp && width * height > MAX_BATCH_PIXELS;
+}
 
 export type CropRect = { y: number; h: number };
 
@@ -120,17 +142,17 @@ function orientationOf(img: Img): number {
 }
 
 /**
- * Loads `data` auto-rotated upright and frees both raw and rotated handles once `fn` returns.
+ * Loads an image auto-rotated upright and frees both raw and rotated handles once `fn` returns.
  * When `preferSequential` is true, tries sequential streaming for top-down orientations (1–2);
  * orientations 3–8 reverse scanline order or transpose axes, which overflows libvips's sequential
  * line cache on tall strips, so those fall straight back to random access without noisy tile errors.
  */
-function withUpright<T>(vips: Vips, data: Uint8Array, preferSequential: boolean, fn: (img: Img) => T): T {
+function withUprightLoad<T>(load: (sequential: boolean) => Img, preferSequential: boolean, fn: (img: Img) => T): T {
   if (preferSequential) {
     let raw: Img | null = null;
     let rot: Img | null = null;
     try {
-      raw = vips.Image.newFromBuffer(data, '', { access: 'sequential' });
+      raw = load(true);
       const ori = orientationOf(raw);
       if (ori <= 2) {
         rot = ori === 2 ? raw.autorot() : raw;
@@ -143,7 +165,7 @@ function withUpright<T>(vips: Vips, data: Uint8Array, preferSequential: boolean,
       raw?.delete();
     }
   }
-  const raw = vips.Image.newFromBuffer(data);
+  const raw = load(false);
   let rot: Img | null = null;
   try {
     const ori = orientationOf(raw);
@@ -153,6 +175,14 @@ function withUpright<T>(vips: Vips, data: Uint8Array, preferSequential: boolean,
     if (rot && rot !== raw) rot.delete();
     raw.delete();
   }
+}
+
+function withUpright<T>(vips: Vips, data: Uint8Array, preferSequential: boolean, fn: (img: Img) => T): T {
+  return withUprightLoad(
+    (seq) => (seq ? vips.Image.newFromBuffer(data, '', { access: 'sequential' }) : vips.Image.newFromBuffer(data)),
+    preferSequential,
+    fn,
+  );
 }
 
 /** Upright image dimensions without decoding pixels (fast JS header parse, lazy libvips fallback for TIFF/etc.). */
@@ -284,7 +314,10 @@ function encodeTarget(img: Img, quality: number, stats: ImageStats | null, fmt: 
   try {
     if (fmt === 'avif' && mode === 'heif') {
       const avifQ = stats?.isMono ? (quality <= 50 ? 40 : 55) : quality <= 50 ? 45 : quality <= 65 ? 55 : 65;
-      return { out: target.heifsaveBuffer({ Q: avifQ, compression: 'av1', effort: 2, strip: true }), type: 'image/avif' };
+      return {
+        out: target.heifsaveBuffer({ Q: avifQ, compression: 'av1', effort: 2, strip: true, options: 'threads=1' }),
+        type: 'image/avif',
+      };
     }
     if (fmt === 'jxl' && mode === 'jxl') {
       const distance = quality <= 50 ? 3.0 : quality <= 65 ? 2.2 : 1.5;
@@ -334,6 +367,23 @@ function isWebpBuffer(data: Uint8Array): boolean {
   );
 }
 
+function cropMaterialized(img: Img, crop: CropRect, width: number): Img {
+  let cropped: Img | null = null;
+  let resized: Img | null = null;
+  try {
+    const y = Math.max(0, Math.min(crop.y, img.height - 1));
+    const h = Math.max(1, Math.min(crop.h, img.height - y));
+    cropped = img.crop(0, y, img.width, h);
+    if (width > 0 && cropped.width > width) {
+      resized = cropped.resize(width / cropped.width);
+    }
+    return (resized ?? cropped).copyMemory();
+  } finally {
+    resized?.delete();
+    cropped?.delete();
+  }
+}
+
 function extractBatch(
   raw: Img,
   indexed: { crop: CropRect; idx: number }[],
@@ -342,21 +392,7 @@ function extractBatch(
 ): { out: Uint8Array; type: string }[] {
   const results = new Array<{ out: Uint8Array; type: string }>(job.crops.length);
   for (const { crop, idx } of indexed) {
-    let cropped: Img | null = null;
-    let resized: Img | null = null;
-    let mat: Img | null = null;
-    try {
-      const y = Math.max(0, Math.min(crop.y, raw.height - 1));
-      const h = Math.max(1, Math.min(crop.h, raw.height - y));
-      cropped = raw.crop(0, y, raw.width, h);
-      if (job.width > 0 && cropped.width > job.width) {
-        resized = cropped.resize(job.width / cropped.width);
-      }
-      mat = (resized ?? cropped).copyMemory();
-    } finally {
-      resized?.delete();
-      cropped?.delete();
-    }
+    const mat = cropMaterialized(raw, crop, job.width);
     try {
       results[idx] = encodeCrop(mat, job.data.length, job.quality, false, requestedFmt);
     } finally {
@@ -370,10 +406,38 @@ function makeBatch(vips: Vips, job: ConvertBatchJob): { out: Uint8Array; type: s
   if (job.crops.length === 0) return [];
   const requestedFmt: OutputFormat = job.format ?? 'webp';
   const indexed = job.crops.map((crop, idx) => ({ crop, idx })).sort((a, b) => a.crop.y - b.crop.y);
+  const isWebp = isWebpBuffer(job.data);
+  // Giant multi-slice JPEG/PNG/TIFF strips (> MAX_BATCH_PIXELS): stream-crop each slice sequentially via
+  // a single reusable vips.Source so the input bytes are copied into WASM once and the full strip is never
+  // decoded into random-access RAM; each slice's pixels are freed before the next.
+  if (indexed.length > 1 && !isWebp) {
+    const dim = dimensionsOf(vips, job.data);
+    if (shouldStreamBatch(dim.width, dim.height, indexed.length, isWebp)) {
+      const source = vips.Source.newFromMemory(job.data);
+      try {
+        const results = new Array<{ out: Uint8Array; type: string }>(job.crops.length);
+        for (const { crop, idx } of indexed) {
+          const mat = withUprightLoad(
+            (seq) => (seq ? vips.Image.newFromSource(source, '', { access: 'sequential' }) : vips.Image.newFromSource(source)),
+            true,
+            (img) => cropMaterialized(img, crop, job.width),
+          );
+          try {
+            results[idx] = encodeCrop(mat, job.data.length, job.quality, false, requestedFmt);
+          } finally {
+            mat.delete();
+          }
+        }
+        return results;
+      } finally {
+        source.delete();
+      }
+    }
+  }
   // Single crop or WebP strip: sequential access avoids duplicating libwebp's decoded buffer (~70 MB lower RSS).
-  // Multi-crop JPEG/PNG/TIFF: libvips sequential loaders reject a 2nd sink evaluation at tile boundaries,
-  // whereas default random access decodes the strip once with flat, bounded RSS across all slices.
-  const preferSequential = indexed.length === 1 || isWebpBuffer(job.data);
+  // Normal multi-crop JPEG/PNG/TIFF (<= MAX_BATCH_PIXELS): libvips sequential loaders reject a 2nd sink evaluation
+  // at tile boundaries, whereas default random access decodes the strip once with bounded RAM across all slices.
+  const preferSequential = indexed.length === 1 || isWebp;
   return withUpright(vips, job.data, preferSequential, (img) => extractBatch(img, indexed, job, requestedFmt));
 }
 
@@ -383,22 +447,7 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
   if (job.crop) {
     const crop = job.crop;
     // Stream-crop directly from source buffer so a 20,000 px strip is NEVER materialized whole in RAM.
-    const mat = withUpright(vips, job.data, true, (img) => {
-      let cropped: Img | null = null;
-      let resized: Img | null = null;
-      try {
-        const y = Math.max(0, Math.min(crop.y, img.height - 1));
-        const h = Math.max(1, Math.min(crop.h, img.height - y));
-        cropped = img.crop(0, y, img.width, h);
-        if (job.width > 0 && cropped.width > job.width) {
-          resized = cropped.resize(job.width / cropped.width);
-        }
-        return (resized ?? cropped).copyMemory();
-      } finally {
-        resized?.delete();
-        cropped?.delete();
-      }
-    });
+    const mat = withUpright(vips, job.data, true, (img) => cropMaterialized(img, crop, job.width));
     try {
       return encodeCrop(mat, job.data.length, job.quality, !!job.cover, requestedFmt);
     } finally {
@@ -503,6 +552,16 @@ const send = (msg: Record<string, unknown>) => {
 // Only boot the IPC loop when spawned as a forked child process (safe to import types/constants from).
 if (typeof process.send === 'function') {
   process.on('disconnect', () => process.exit(0));
+  // Cap logical CPU discovery to 1 BEFORE importing wasm-vips so Emscripten's emscripten_num_logical_cores()
+  // (which calls require('node:os').cpus().length), libvips vips_init(), libheif/libaom hardware_concurrency(),
+  // and libjxl never scale thread pools with all host cores on multi-core NAS hardware.
+  process.env.VIPS_CONCURRENCY = '1';
+  const cjsOs = createRequire(import.meta.url)('node:os') as typeof import('node:os');
+  const cpus = cjsOs.cpus();
+  if (cpus.length > 1) {
+    const oneCpu = [cpus[0]];
+    cjsOs.cpus = () => oneCpu;
+  }
   const dynamicLibraries = mode === 'heif' ? ['vips-heif.wasm'] : mode === 'jxl' ? ['vips-jxl.wasm'] : [];
   try {
     const mod = (await import('wasm-vips')) as unknown as { default: (o?: Record<string, unknown>) => Promise<Vips> };

@@ -20,10 +20,18 @@ import { readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { type CropRect, MAX_AVIF_PIXELS, type OutputFormat, WEBP_MAX_DIM, type WorkerMode } from './shrinkworker.ts';
+import {
+  type CropRect,
+  MAX_AVIF_PIXELS,
+  MAX_BATCH_PIXELS,
+  type OutputFormat,
+  shouldStreamBatch,
+  WEBP_MAX_DIM,
+  type WorkerMode,
+} from './shrinkworker.ts';
 import type { PageSlice } from './slice.ts';
 
-export { MAX_AVIF_PIXELS, WEBP_MAX_DIM };
+export { MAX_AVIF_PIXELS, MAX_BATCH_PIXELS, shouldStreamBatch, WEBP_MAX_DIM };
 export type { CropRect, OutputFormat, WorkerMode };
 
 /** Reads source image bytes on demand, synchronously or asynchronously off the event loop. */
@@ -88,7 +96,9 @@ export const WAIT_MS = { cover: 1_500, page: 4_000, crop: 12_000 } as const;
 /** The same for a page a phone loads ahead: nobody looks at it yet. */
 const WAIT_AHEAD_MS = 20_000;
 /** A copy made ahead of time leaves the line free this long after it, so a request never queues behind many. */
-const IDLE_GAP_MS = 30;
+export const IDLE_GAP_MS = 30;
+/** Background AVIF/JXL jobs pause longer between idle items so NAS CPU and disk stay responsive. */
+export const IDLE_EXT_GAP_MS = 250;
 /**
  * AVIF copies, which take far longer than WebP ones, are made once nobody has asked for a page for this long
  * (1.52.0 / 1.52.1): one that is being made can't be interrupted, and the page somebody waits for stood behind it.
@@ -99,7 +109,7 @@ export const MAX_BOOT_FAILURES = 3;
 /** Shut down the idle image child process after this long so WASM memory drops to 0 MB on idle. */
 export const DEFAULT_IDLE_EXIT_MS = 30_000;
 /** Recycle the child process once its RSS crosses this budget (bytes) so peak container memory stays under 500 MB. */
-const MAX_CHILD_RSS = { fast: 240 * 1024 * 1024, ext: 280 * 1024 * 1024 };
+export const MAX_CHILD_RSS = { fast: 240 * 1024 * 1024, ext: 280 * 1024 * 1024 };
 /** Also recycle after this many encodes to bound allocator fragmentation. */
 const RECYCLE_AFTER = { fast: 250, ext: 100 };
 
@@ -222,6 +232,8 @@ export function childConvert(opts: ChildPoolOptions = {}): Convert {
     for (const p of cur.pending.values()) p.reject(new Error('worker stopped'));
     cur.pending.clear();
     if (cur.child.exitCode !== null || cur.child.signalCode !== null) return;
+    cur.child.ref();
+    (cur.child as unknown as { channel?: { ref?: () => void } }).channel?.ref?.();
     try {
       if (cur.child.connected) cur.child.send({ kind: 'shutdown' });
     } catch {
@@ -250,7 +262,8 @@ export function childConvert(opts: ChildPoolOptions = {}): Convert {
       let stderr = '';
       const child = fork(workerScript, [mode], {
         serialization: 'advanced',
-        execArgv: ['--disable-warning=ExperimentalWarning', '--max-old-space-size=64'],
+        execArgv: ['--disable-warning=ExperimentalWarning', '--max-old-space-size=64', '--v8-pool-size=1'],
+        env: { ...process.env, UV_THREADPOOL_SIZE: '1', VIPS_CONCURRENCY: '1' },
         stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       });
       child.stderr?.on('data', (chunk: Buffer) => {
@@ -446,11 +459,15 @@ export class Shrinker {
   private analyzing = new Map<string, Promise<PageLayout | null>>();
   private quiet: boolean;
   private quietMs: number;
+  private idleGapMs: number;
+  private idleExtGapMs: number;
   private waitMs: { cover: number; page: number; crop: number };
   private bootFailures = 0;
   /** When a page was last asked for. */
   private askedAt = 0;
   private quietTimer: ReturnType<typeof setTimeout> | null = null;
+  private gapTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeGap: (() => void) | null = null;
   private convert: Convert;
   /** Copies made, and pictures sent as they are because no copy was smaller (for the admin's numbers and the tests). */
   made = 0;
@@ -470,12 +487,16 @@ export class Shrinker {
     budgetBytes?: number;
     idleMs?: number;
     quietMs?: number;
+    idleGapMs?: number;
+    idleExtGapMs?: number;
     waitMs?: Partial<{ cover: number; page: number; crop: number }>;
   }) {
     this.dir = join(opts.dataDir, 'shrunk');
     this.enabled = opts.enabled ?? true;
     this.quiet = !!opts.quiet;
     this.quietMs = opts.quietMs ?? QUIET_MS;
+    this.idleGapMs = opts.idleGapMs ?? IDLE_GAP_MS;
+    this.idleExtGapMs = opts.idleExtGapMs ?? IDLE_EXT_GAP_MS;
     this.waitMs = { ...WAIT_MS, ...opts.waitMs };
     this.convert = opts.convert ?? childConvert({ idleMs: opts.idleMs });
     this.budget = opts.budgetBytes ?? DEFAULT_BUDGET_BYTES;
@@ -656,6 +677,7 @@ export class Shrinker {
     this.enabled = false;
     if (this.quietTimer) clearTimeout(this.quietTimer);
     this.quietTimer = null;
+    this.cancelGap();
     this.drainLine();
     await this.convert.close?.();
   }
@@ -777,6 +799,32 @@ export class Shrinker {
     const prio = priorityOf(job);
     const at = this.line.findIndex((j) => priorityOf(j) > prio);
     this.line.splice(at < 0 ? this.line.length : at, 0, job);
+    if (job.rank !== 'idle') this.cancelGap();
+  }
+
+  private pauseGap(ms: number): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      this.wakeGap = resolve;
+      this.gapTimer = setTimeout(() => {
+        this.gapTimer = null;
+        this.wakeGap = null;
+        resolve();
+      }, ms);
+      this.gapTimer.unref?.();
+    });
+  }
+
+  private cancelGap(): void {
+    if (this.gapTimer) {
+      clearTimeout(this.gapTimer);
+      this.gapTimer = null;
+    }
+    if (this.wakeGap) {
+      const wake = this.wakeGap;
+      this.wakeGap = null;
+      wake();
+    }
   }
 
   private async work(): Promise<void> {
@@ -816,7 +864,10 @@ export class Shrinker {
           }
           job.done(result);
         }
-        if (job.rank === 'idle' && this.line.length && this.line[0].rank === 'idle') await new Promise((r) => setTimeout(r, IDLE_GAP_MS));
+        if (job.rank === 'idle' && this.line.length && this.line[0].rank === 'idle') {
+          const gapMs = job.ext || this.line[0].ext ? this.idleExtGapMs : this.idleGapMs;
+          await this.pauseGap(gapMs);
+        }
       }
     } finally {
       this.working = false;

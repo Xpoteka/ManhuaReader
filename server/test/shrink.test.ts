@@ -9,7 +9,23 @@ import { crc32, deflateSync } from 'node:zlib';
 
 import { openDb } from '../db.ts';
 import { imageSize } from '../images.ts';
-import { canAvif, canRead, canWebp, type Convert, MAX_BOOT_FAILURES, pageWidth, QUIET_MS, Shrinker, WAIT_MS, WEBP_MAX_DIM } from '../shrink.ts';
+import {
+  canAvif,
+  canRead,
+  canWebp,
+  type Convert,
+  IDLE_EXT_GAP_MS,
+  IDLE_GAP_MS,
+  MAX_BATCH_PIXELS,
+  MAX_BOOT_FAILURES,
+  MAX_CHILD_RSS,
+  pageWidth,
+  QUIET_MS,
+  shouldStreamBatch,
+  Shrinker,
+  WAIT_MS,
+  WEBP_MAX_DIM,
+} from '../shrink.ts';
 import { parsePackHeader } from '../pack.ts';
 
 import { makeLibrary, sidecar, writeJson, zip } from './fixtures.ts';
@@ -721,6 +737,187 @@ describe('Shrinker', () => {
     } finally {
       await s.close();
       assert.equal(s.workerState(), null);
+    }
+  });
+
+  test('shouldStreamBatch and giant-strip (>12 MP) makeBatch stream-crop slices cleanly with exact geometry and content (1.52.2)', async () => {
+    assert.equal(MAX_BATCH_PIXELS, 12_000_000);
+    assert.equal(shouldStreamBatch(800, 9_000, 4, false), false, '7.2 MP stays single-decode');
+    assert.equal(shouldStreamBatch(800, 15_000, 4, false), false, 'exact 12.0 MP stays single-decode');
+    assert.equal(shouldStreamBatch(800, 15_001, 4, false), true, '>12 MP multi-crop non-WebP streams');
+    assert.equal(shouldStreamBatch(800, 20_000, 4, false), true, '16 MP streams');
+    assert.equal(shouldStreamBatch(800, 20_000, 1, false), false, 'single crop already streams');
+    assert.equal(shouldStreamBatch(800, 20_000, 4, true), false, 'WebP already uses sequential access');
+
+    // Build a realistic ~2 MB 800x16000 (12.8 MP > MAX_BATCH_PIXELS) PNG with alternating solid and detailed bands.
+    // Using an 8-row (~19 KB) high-contrast repeating art pattern stays inside DEFLATE's 32 KB window so
+    // the compressed PNG matches a real webtoon strip (~1–2 MB) while its WebP slices remain detailed.
+    const w = 800;
+    const h = 16_000;
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2; // RGB
+    const stride = w * 3 + 1;
+    const solidRow = Buffer.alloc(stride);
+    solidRow[0] = 0;
+    for (let x = 0; x < w; x++) {
+      solidRow[1 + x * 3] = 30;
+      solidRow[2 + x * 3] = 60;
+      solidRow[3 + x * 3] = 90;
+    }
+    const artRows = Array.from({ length: 8 }, () => {
+      const r = randomBytes(stride);
+      r[0] = 0;
+      return r;
+    });
+    const rows = Buffer.allocUnsafe(h * stride);
+    for (let y = 0; y < h; y++) {
+      // Slice 0 [0..4000): solid, Slice 1 [4000..8000): detailed, Slice 2 [8000..12000): solid, Slice 3 [12000..16000): detailed
+      const src = y < 4000 || (y >= 8000 && y < 12000) ? solidRow : artRows[y & 7];
+      src.copy(rows, y * stride);
+    }
+    const giantPng = Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', deflateSync(rows, { level: 1 })),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+
+    const crops = [
+      { y: 0, h: 4_000 },
+      { y: 4_000, h: 4_000 },
+      { y: 8_000, h: 4_000 },
+      { y: 12_000, h: 4_000 },
+    ];
+    let reads = 0;
+    const s = new Shrinker({ dataDir: dir(), quiet: true });
+    try {
+      // Request out-of-order slice 1 with all 4 siblings -> triggers giant-strip streaming path inside makeBatch()
+      const s1 = await s.get('giant-batch', 'image/png', { width: 480, quality: 82, crop: crops[1] }, () => (reads++, giantPng), 'page', false, crops);
+      assert.equal(reads, 1);
+      assert.ok(s1 !== 'original' && s1.type === 'image/webp');
+      assert.deepEqual(imageSize(readFileSync(s1.path)), { width: 480, height: 2_400 });
+
+      const all = crops.map((crop) => s.find('giant-batch', { width: 480, quality: 82, crop }));
+      for (let i = 0; i < all.length; i++) {
+        const res = all[i];
+        assert.ok(res && res !== 'original', `slice ${i} must be cached`);
+        assert.deepEqual(imageSize(readFileSync(res.path)), { width: 480, height: 2_400 });
+      }
+      // Solid bands (slices 0 & 2) must compress vastly smaller than noisy bands (slices 1 & 3) -> proves exact vertical mapping
+      assert.ok((all[0] as Exclude<(typeof all)[0], null | 'original'>).size < 10_000, 'solid slice 0 should be tiny');
+      assert.ok((all[2] as Exclude<(typeof all)[2], null | 'original'>).size < 10_000, 'solid slice 2 should be tiny');
+      assert.ok((all[1] as Exclude<(typeof all)[1], null | 'original'>).size > 25_000, 'noisy slice 1 should be detailed');
+      assert.ok((all[3] as Exclude<(typeof all)[3], null | 'original'>).size > 25_000, 'noisy slice 3 should be detailed');
+
+      const st = s.workerState();
+      assert.ok(st && st.rss < MAX_CHILD_RSS.fast, `giant stream batch child RSS (${st?.rss}) must stay under MAX_CHILD_RSS.fast (${MAX_CHILD_RSS.fast})`);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('real heif AVIF encode caps threads and stays under MAX_CHILD_RSS.ext without respawning after 1 encode (1.52.2)', async () => {
+    const page1 = noisy(1080, 1500);
+    const page2 = noisy(1080, 1500);
+    const s = new Shrinker({ dataDir: dir(), quiet: true });
+    try {
+      const avif1 = await s.get('avif-cap-1', 'image/png', { width: 1080, quality: 75, format: 'avif' }, () => page1, 'page', true);
+      assert.ok(avif1 !== 'original' && avif1.type === 'image/avif');
+      const st1 = s.workerState();
+      assert.ok(st1 && st1.mode === 'heif' && typeof st1.pid === 'number', 'heif child must stay alive after 1st encode (no respawn thrash)');
+      assert.equal(st1.jobsDone, 1);
+      assert.ok(st1.rss < MAX_CHILD_RSS.ext, `1st AVIF encode RSS (${Math.round(st1.rss / 1048576)} MB) must stay under MAX_CHILD_RSS.ext (${Math.round(MAX_CHILD_RSS.ext / 1048576)} MB)`);
+
+      // Inspect OS thread breakdown of the live forked heif worker on Linux
+      if (process.platform === 'linux') {
+        const tids = readdirSync(`/proc/${st1.pid}/task`);
+        const comms = tids.map((tid) => readFileSync(`/proc/${st1.pid}/task/${tid}/comm`, 'utf8').trim());
+        const v8Workers = comms.filter((c) => c === 'node-V8Worker').length;
+        const emPthreads = comms.filter((c) => c === 'em-pthread').length;
+        assert.ok(v8Workers <= 1, `expected <= 1 node-V8Worker thread, got ${v8Workers} (${comms.join(',')})`);
+        assert.ok(emPthreads <= 3, `expected <= 3 em-pthread threads, got ${emPthreads} (${comms.join(',')})`);
+        assert.ok(tids.length <= 8, `expected <= 8 total OS threads, got ${tids.length} (${comms.join(',')})`);
+      }
+
+      // Second realistic AVIF encode reuses the same warm heif child without cycling kill/respawn
+      const avif2 = await s.get('avif-cap-2', 'image/png', { width: 1080, quality: 75, format: 'avif' }, () => page2, 'page', true);
+      assert.ok(avif2 !== 'original' && avif2.type === 'image/avif');
+      const st2 = s.workerState();
+      assert.ok(st2 && st2.pid === st1.pid, `expected 2nd AVIF encode to reuse pid ${st1.pid}, got ${st2?.pid}`);
+      assert.equal(st2.jobsDone, 2);
+      assert.ok(st2.rss < MAX_CHILD_RSS.ext, `2nd AVIF encode RSS (${Math.round(st2.rss / 1048576)} MB) must stay under MAX_CHILD_RSS.ext`);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('throttles consecutive idle ext (AVIF) jobs with IDLE_EXT_GAP_MS while waking immediately for live requests (1.52.2)', async () => {
+    assert.equal(IDLE_GAP_MS, 30);
+    assert.equal(IDLE_EXT_GAP_MS, 250);
+
+    // 1) Consecutive idle AVIF jobs pause for idleExtGapMs, while idle WebP jobs pause only for idleGapMs
+    const times: { tag: string; at: number }[] = [];
+    const s = new Shrinker({
+      dataDir: dir(),
+      quiet: true,
+      quietMs: 0,
+      idleGapMs: 10,
+      idleExtGapMs: 140,
+      convert: async (_d, want) => {
+        times.push({ tag: `${want.format ?? 'webp'}:${want.width}`, at: Date.now() });
+        return { out: new Uint8Array(12), type: want.format === 'avif' ? 'image/avif' : 'image/webp' };
+      },
+    });
+    try {
+      s.ahead('gap-w1', 'image/png', { width: 100, quality: 80 }, () => big);
+      s.ahead('gap-w2', 'image/png', { width: 200, quality: 80 }, () => big);
+      s.ahead('gap-a1', 'image/png', { width: 300, quality: 80, format: 'avif' }, () => big);
+      s.ahead('gap-a2', 'image/png', { width: 400, quality: 80, format: 'avif' }, () => big);
+      const deadline = Date.now() + 2_000;
+      while (times.length < 4 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 15));
+      assert.deepEqual(
+        times.map((t) => t.tag),
+        ['webp:100', 'webp:200', 'avif:300', 'avif:400'],
+      );
+      const webpGap = times[1].at - times[0].at;
+      const webpToAvifGap = times[2].at - times[1].at;
+      const avifGap = times[3].at - times[2].at;
+      assert.ok(webpGap < 90, `idle WebP gap should use idleGapMs (10 ms), got ${webpGap} ms`);
+      assert.ok(webpToAvifGap >= 110, `idle WebP->AVIF gap should use idleExtGapMs (140 ms), got ${webpToAvifGap} ms`);
+      assert.ok(avifGap >= 110, `idle AVIF->AVIF gap should use idleExtGapMs (140 ms), got ${avifGap} ms`);
+    } finally {
+      await s.close();
+    }
+
+    // 2) A live request arriving during a long idleExtGapMs sleep wakes work() immediately instead of waiting out the gap
+    let firstDone!: () => void;
+    const firstFinished = new Promise<void>((r) => (firstDone = r));
+    const s2 = new Shrinker({
+      dataDir: dir(),
+      quiet: true,
+      quietMs: 0,
+      idleGapMs: 10,
+      idleExtGapMs: 600,
+      convert: async (_d, want) => {
+        if (want.width === 111) queueMicrotask(firstDone);
+        return { out: new Uint8Array(12), type: want.format === 'avif' ? 'image/avif' : 'image/webp' };
+      },
+    });
+    try {
+      s2.ahead('wake-a1', 'image/png', { width: 111, quality: 80, format: 'avif' }, () => big);
+      s2.ahead('wake-a2', 'image/png', { width: 222, quality: 80, format: 'avif' }, () => big);
+      await firstFinished;
+      await new Promise((r) => setTimeout(r, 20)); // now sleeping inside 600 ms idleExtGapMs
+      const t0 = Date.now();
+      const live = await s2.get('wake-live', 'image/png', { width: 333, quality: 80 }, () => big, 'page');
+      const liveMs = Date.now() - t0;
+      assert.notEqual(live, 'original');
+      assert.ok(liveMs < 150, `live request must wake idleExtGapMs immediately, waited ${liveMs} ms`);
+    } finally {
+      await s2.close();
     }
   });
 
