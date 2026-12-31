@@ -67,7 +67,7 @@ describe('usePictureRetry', () => {
     expect(result.current.turn).toBe(0);
   });
 
-  it('a request that says nothing for 15 seconds counts as a stall, one that moves does not', async () => {
+  it('a request that says nothing for 18 seconds counts as a stall, one that moves does not', async () => {
     const { result, onFailed } = start();
     act(() => result.current.heard());
     expect(isShowing(URI)).toBe(true);

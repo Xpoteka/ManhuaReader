@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Client } from '@/shared/api/client';
-import { fetchPicturesAhead, forgetAhead, MAX_CONCURRENT, setAheadPicturesPaused } from './aheadPictures';
+import { fetchPicturesAhead, forgetAhead, MAX_CONCURRENT, PREFETCH_TIMEOUT_MS, setAheadPicturesPaused } from './aheadPictures';
 
 const { prefetch, slow, platform } = vi.hoisted(() => ({
   prefetch: vi.fn<(uri: string | string[], options?: unknown) => Promise<boolean>>(async () => true),
@@ -110,5 +110,91 @@ describe('covers fetched ahead', () => {
     setAheadPicturesPaused(false);
     fetchPicturesAhead(client, [4, 6].map(cover), 112);
     expect(prefetch.mock.calls.map(([u]) => u)).toEqual([1, 2, 3, 4, 6].map(keyOf));
+  });
+});
+
+describe('covers fetched ahead timeouts', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    forgetAhead();
+    vi.useRealTimers();
+  });
+
+  it('releases 3 hung prefetch slots after PREFETCH_TIMEOUT_MS so queued covers proceed and ignores late settlements', async () => {
+    expect(PREFETCH_TIMEOUT_MS).toBe(15_000);
+    const resolvers = new Map<string, (ok: boolean) => void>();
+    prefetch.mockImplementation((uri) => new Promise<boolean>((r) => resolvers.set(String(uri), r)));
+
+    fetchPicturesAhead(client, [1, 2, 3, 4, 5].map(cover), 112);
+    expect(prefetch).toHaveBeenCalledTimes(MAX_CONCURRENT);
+    expect(prefetch.mock.calls.map(([u]) => u)).toEqual([1, 2, 3].map(keyOf));
+
+    // Not yet timed out right before PREFETCH_TIMEOUT_MS
+    await vi.advanceTimersByTimeAsync(PREFETCH_TIMEOUT_MS - 1);
+    expect(prefetch).toHaveBeenCalledTimes(MAX_CONCURRENT);
+
+    // At PREFETCH_TIMEOUT_MS, all 3 hung slots release and queued covers 4 & 5 start
+    await vi.advanceTimersByTimeAsync(1);
+    expect(prefetch.mock.calls.map(([u]) => u)).toEqual([1, 2, 3, 4, 5].map(keyOf));
+
+    // Late settlements of the timed-out promises must NOT double-decrement active slots
+    resolvers.get(keyOf(1))!(true);
+    resolvers.get(keyOf(2))!(false);
+    resolvers.get(keyOf(3))!(true);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Covers 4 & 5 still hold 2 active slots, so only 1 more cover (6) can start immediately
+    fetchPicturesAhead(client, [6, 7, 8].map(cover), 112);
+    expect(prefetch.mock.calls.map(([u]) => u)).toEqual([1, 2, 3, 4, 5, 6].map(keyOf));
+
+    // Settling 4, 5, 6 drains 7 & 8 and leaves zero pending timers
+    resolvers.get(keyOf(4))!(true);
+    resolvers.get(keyOf(5))!(true);
+    resolvers.get(keyOf(6))!(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prefetch.mock.calls.map(([u]) => u)).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map(keyOf));
+
+    resolvers.get(keyOf(7))!(true);
+    resolvers.get(keyOf(8))!(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('clears active timeout timers on forgetAhead() so earlier hung fetches never fire later', async () => {
+    const resolvers = new Map<string, (ok: boolean) => void>();
+    prefetch.mockImplementation((uri) => new Promise<boolean>((r) => resolvers.set(String(uri), r)));
+
+    fetchPicturesAhead(client, [1, 2, 3].map(cover), 112);
+    expect(vi.getTimerCount()).toBe(3);
+
+    forgetAhead();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Late settlements from the forgotten epoch do not affect the new run
+    fetchPicturesAhead(client, [10, 11, 12, 13].map(cover), 112);
+    expect(prefetch.mock.calls.slice(3).map(([u]) => u)).toEqual([10, 11, 12].map(keyOf));
+    resolvers.get(keyOf(1))!(true);
+    resolvers.get(keyOf(2))!(true);
+    resolvers.get(keyOf(3))!(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(prefetch.mock.calls.slice(3).map(([u]) => u)).toEqual([10, 11, 12].map(keyOf));
+  });
+
+  it('releases timed-out slots while paused without pumping until resumed', async () => {
+    prefetch.mockImplementation(() => new Promise<boolean>(() => {}));
+
+    fetchPicturesAhead(client, [1, 2, 3, 4].map(cover), 112);
+    expect(prefetch).toHaveBeenCalledTimes(3);
+
+    setAheadPicturesPaused(true);
+    await vi.advanceTimersByTimeAsync(PREFETCH_TIMEOUT_MS);
+    expect(prefetch).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+
+    setAheadPicturesPaused(false);
+    fetchPicturesAhead(client, [4, 5, 6].map(cover), 112);
+    expect(prefetch.mock.calls.map(([u]) => u)).toEqual([1, 2, 3, 4, 5, 6].map(keyOf));
   });
 });

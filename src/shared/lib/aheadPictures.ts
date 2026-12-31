@@ -21,11 +21,14 @@ const asked = new Set<string>();
 const MOST = 1_000;
 /** Maximum concurrent cover prefetches so visible images always keep OkHttp/Glide headroom. */
 export const MAX_CONCURRENT = 3;
+/** A cover prefetch that has not settled by then releases its slot so hung Android sockets cannot deadlock the queue (ms). */
+export const PREFETCH_TIMEOUT_MS = 15_000;
 
 let queue: Queued[] = [];
 let active = 0;
 let paused = false;
 let epoch = 0;
+const timers = new Set<ReturnType<typeof setTimeout>>();
 
 function pump(): void {
   if (paused || lite()) {
@@ -39,17 +42,23 @@ function pump(): void {
     while (asked.size > MOST) asked.delete(asked.keys().next().value!);
     active++;
     const gen = epoch;
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      timers.delete(timer);
+      if (gen !== epoch) return;
+      active = Math.max(0, active - 1);
+      if (!paused) pump();
+    };
+    const timer = setTimeout(done, PREFETCH_TIMEOUT_MS);
+    timers.add(timer);
     const got =
       Platform.OS === 'web' || !next.token
         ? Image.prefetch(next.uri, 'disk')
         : Image.prefetch(next.uri, { cachePolicy: 'disk', headers: { Authorization: `Bearer ${next.token}` } });
-    void got
-      .catch(() => false)
-      .finally(() => {
-        if (gen !== epoch) return;
-        active = Math.max(0, active - 1);
-        pump();
-      });
+    void got.catch(() => false).finally(done);
   }
 }
 
@@ -85,6 +94,8 @@ export function fetchPicturesAhead(client: Client | null, paths: (string | null 
 /** Tests start with nothing fetched or queued. */
 export function forgetAhead(): void {
   epoch++;
+  for (const timer of timers) clearTimeout(timer);
+  timers.clear();
   asked.clear();
   queue = [];
   active = 0;
