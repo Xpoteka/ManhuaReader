@@ -1547,7 +1547,10 @@ export class Library {
       } else {
         const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
         measured = pages.map(([name]) => {
-          const size = imageSize(readHead(join(base, name)));
+          const fullPath = join(base, name);
+          const head = readHead(fullPath);
+          let size = imageSize(head);
+          if (!size && statSync(fullPath).size > head.length) size = imageSize(readFileSync(fullPath));
           return [name, size?.width ?? null, size?.height ?? null];
         });
       }

@@ -78,7 +78,7 @@ export function imageSize(b: Buffer): { width: number; height: number } | null {
           orientation = tiffOrientation(b, tiffStart, dataStart + len);
           break;
         }
-        if (type === 'IEND' || next <= off || next > b.length) break;
+        if (type === 'IDAT' || type === 'IEND' || next <= off || next > b.length) break;
         off = next;
       }
       return applyOrientation(width, height, orientation);
@@ -96,6 +96,7 @@ export function imageSize(b: Buffer): { width: number; height: number } | null {
         const height = 1 + b.readUIntLE(27, 3);
         let orientation = 0;
         if (b[20] & 0x08) {
+          let foundExif = false;
           let off = 12;
           while (off + 8 <= b.length) {
             const cc = b.toString('latin1', off, off + 4);
@@ -103,13 +104,17 @@ export function imageSize(b: Buffer): { width: number; height: number } | null {
             const dataStart = off + 8;
             const next = dataStart + len + (len & 1);
             if (cc === 'EXIF') {
+              if (dataStart + len > b.length) return null;
               const tiffStart = hasExifPrefix(b, dataStart, dataStart + len) ? dataStart + 6 : dataStart;
               orientation = tiffOrientation(b, tiffStart, dataStart + len);
+              foundExif = true;
               break;
             }
             if (next <= off || next > b.length) break;
             off = next;
           }
+          const riffEnd = 8 + b.readUInt32LE(4);
+          if (!foundExif && b.length < riffEnd) return null;
         }
         return applyOrientation(width, height, orientation);
       }

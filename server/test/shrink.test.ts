@@ -722,6 +722,7 @@ describe('EXIF orientation end-to-end with real JPEGs, TIFF fallback & DB migrat
     regularJpg: Buffer;
     tallCoverJpg: Buffer;
     tallSliceJpg: Buffer;
+    tallSliceWebp: Buffer;
     regularTiff: Buffer;
     tallTiff: Buffer;
   } {
@@ -778,6 +779,12 @@ cov.delete();
 // Raw x in [1200..1520) (16 px JPEG MCU-aligned) becomes upright horizontal black gutter at y in [1200..1520) after 90° CW rotation!
 const tall = noisyRgb(3000, 600, [1200, 1520]);
 writeFileSync(join(outDir, 'tall.jpg'), injectApp1(Buffer.from(tall.jpegsaveBuffer({ Q: 95 }))));
+// Also encode as a real >64 KB libvips VP8X WebP with trailing EXIF orientation-6 chunk
+const tallWebpImg = noisyRgb(3000, 600, [1200, 1520]);
+tallWebpImg.setInt('orientation', 6);
+const tallWebp = Buffer.from(tallWebpImg.webpsaveBuffer({ Q: 95 }));
+writeFileSync(join(outDir, 'tall.webp'), tallWebp);
+tallWebpImg.delete();
 tall.delete();
 
 // 4) Orientation-6 TIFFs (exercise dimensionsOf() libvips fallback since imageSize() returns null for TIFF)
@@ -799,6 +806,7 @@ process.exit(0);
       regularJpg: readFileSync(join(workDir, 'regular.jpg')),
       tallCoverJpg: readFileSync(join(workDir, 'cover.jpg')),
       tallSliceJpg: readFileSync(join(workDir, 'tall.jpg')),
+      tallSliceWebp: readFileSync(join(workDir, 'tall.webp')),
       regularTiff: readFileSync(join(workDir, 'regular.tif')),
       tallTiff: readFileSync(join(workDir, 'tall.tif')),
     };
@@ -885,6 +893,46 @@ process.exit(0);
     assert.deepEqual(imageSize(readFileSync(batchTop.path)), { width: 480, height: 960 });
     assert.deepEqual(imageSize(readFileSync(batchBot.path)), { width: 480, height: 1184 });
     assert.ok(batchTop.size > 50_000 && batchBot.size > 50_000);
+  });
+
+  test('orientation-6 tall >64 KB WebP with trailing EXIF works end-to-end across imageSize(), analyze(), and makeBatch() (1.52.1)', async () => {
+    assert.ok(fx.tallSliceWebp.length > 65_536, `expected >64 KB WebP, got ${fx.tallSliceWebp.length} B`);
+    assert.equal(imageSize(fx.tallSliceWebp.subarray(0, 65_536)), null);
+    assert.deepEqual(imageSize(fx.tallSliceWebp), { width: 600, height: 3000 });
+
+    const layout = await shrinker.analyze('exif-tall-webp', 'image/webp', () => fx.tallSliceWebp);
+    assert.ok(layout && Array.isArray(layout.slices) && layout.slices.length >= 3, 'tall ori-6 WebP must be sliced');
+    assert.equal(
+      layout.slices.reduce((sum, sl) => sum + sl.h, 0),
+      3000,
+    );
+    const gutter = layout.slices.find((sl) => sl.kind === 'gutter');
+    assert.ok(gutter && gutter.color === '#000000' && gutter.y >= 1180 && gutter.y <= 1220 && gutter.h >= 260, `expected rotated black gutter near y=1200, got ${JSON.stringify(gutter)}`);
+
+    const crops = [
+      { y: 0, h: 1200 },
+      { y: 1200, h: 320 },
+      { y: 1520, h: 1480 },
+    ];
+    const batchMid = await shrinker.get('exif-tall-webp-batch', 'image/webp', { width: 480, quality: 82, crop: crops[1] }, () => fx.tallSliceWebp, 'page', false, crops);
+    assert.ok(batchMid !== 'original');
+    assert.deepEqual(imageSize(readFileSync(batchMid.path)), { width: 480, height: 256 });
+    assert.ok(batchMid.size < 3_000, `batch gutter slice should be nearly solid black (<3 KB), got ${batchMid.size} B`);
+    const batchTop = shrinker.find('exif-tall-webp-batch', { width: 480, quality: 82, crop: crops[0] });
+    const batchBot = shrinker.find('exif-tall-webp-batch', { width: 480, quality: 82, crop: crops[2] });
+    assert.ok(batchTop && batchTop !== 'original' && batchBot && batchBot !== 'original');
+    assert.deepEqual(imageSize(readFileSync(batchTop.path)), { width: 480, height: 960 });
+    assert.deepEqual(imageSize(readFileSync(batchBot.path)), { width: 480, height: 1184 });
+  });
+
+  test('post-IDAT PNG eXIf is ignored consistently by imageSize() and libvips shrinker (1.52.1)', async () => {
+    const base = noisy(200, 400);
+    const iendLen = 12;
+    const postIdat = Buffer.concat([base.subarray(0, base.length - iendLen), pngChunk('eXIf', EXIF_ORIENTATION_6), base.subarray(base.length - iendLen)]);
+    assert.deepEqual(imageSize(postIdat), { width: 200, height: 400 });
+    const out = await shrinker.get('post-idat-png', 'image/png', { width: 480, quality: 82 }, () => postIdat, 'page');
+    assert.ok(out !== 'original');
+    assert.deepEqual(imageSize(readFileSync(out.path)), { width: 200, height: 400 });
   });
 
   test('dimensionsOf() libvips fallback auto-rotates orientation-6 TIFFs in make() and analyze()', async () => {

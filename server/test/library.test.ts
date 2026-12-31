@@ -160,29 +160,58 @@ describe('files', () => {
     const zeroLenSeg = Buffer.concat([Buffer.from([0xff, 0xd8]), sof0(1200, 800), Buffer.from([0xff, 0xe2, 0x00, 0x00])]);
     assert.deepEqual(imageSize(zeroLenSeg), { width: 1200, height: 800 });
 
-    // WebP VP8X + EXIF chunk (both raw TIFF and Exif\0\0 prefixed)
-    const makeVp8xWebp = (w: number, h: number, exifPayload: Buffer): Buffer => {
+    // WebP VP8X + EXIF chunk (both raw TIFF and Exif\0\0 prefixed), including >64 KB truncated reads (1.52.1)
+    const makeVp8xWebp = (w: number, h: number, exifPayload: Buffer | null, imagePayloadBytes = 0, flags = 0x08): { buf: Buffer; exifOffset: number } => {
       const vp8x = Buffer.alloc(18);
       vp8x.write('VP8X', 0, 'latin1');
       vp8x.writeUInt32LE(10, 4);
-      vp8x[8] = 0x08; // EXIF flag
+      vp8x[8] = flags;
       vp8x.writeUIntLE(w - 1, 12, 3);
       vp8x.writeUIntLE(h - 1, 15, 3);
-      const pad = exifPayload.length & 1 ? Buffer.from([0]) : Buffer.alloc(0);
-      const exifHdr = Buffer.alloc(8);
-      exifHdr.write('EXIF', 0, 'latin1');
-      exifHdr.writeUInt32LE(exifPayload.length, 4);
-      const body = Buffer.concat([Buffer.from('WEBP', 'latin1'), vp8x, exifHdr, exifPayload, pad]);
+      const chunks: Buffer[] = [Buffer.from('WEBP', 'latin1'), vp8x];
+      if (imagePayloadBytes > 0) {
+        const imgHdr = Buffer.alloc(8);
+        imgHdr.write('VP8 ', 0, 'latin1');
+        imgHdr.writeUInt32LE(imagePayloadBytes, 4);
+        const imgPad = imagePayloadBytes & 1 ? Buffer.from([0]) : Buffer.alloc(0);
+        chunks.push(imgHdr, Buffer.alloc(imagePayloadBytes), imgPad);
+      }
+      const exifOffset = 8 + chunks.reduce((n, c) => n + c.length, 0);
+      if (exifPayload) {
+        const pad = exifPayload.length & 1 ? Buffer.from([0]) : Buffer.alloc(0);
+        const exifHdr = Buffer.alloc(8);
+        exifHdr.write('EXIF', 0, 'latin1');
+        exifHdr.writeUInt32LE(exifPayload.length, 4);
+        chunks.push(exifHdr, exifPayload, pad);
+      }
+      const body = Buffer.concat(chunks);
       const riff = Buffer.alloc(8);
       riff.write('RIFF', 0, 'latin1');
       riff.writeUInt32LE(body.length, 4);
-      return Buffer.concat([riff, body]);
+      return { buf: Buffer.concat([riff, body]), exifOffset };
     };
-    assert.deepEqual(imageSize(makeVp8xWebp(1200, 800, tiffExif(6, 'II'))), { width: 800, height: 1200 });
-    assert.deepEqual(imageSize(makeVp8xWebp(1200, 800, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiffExif(8, 'MM')]))), { width: 800, height: 1200 });
-    assert.deepEqual(imageSize(makeVp8xWebp(1200, 800, tiffExif(3, 'II'))), { width: 1200, height: 800 });
+    assert.deepEqual(imageSize(makeVp8xWebp(1200, 800, tiffExif(6, 'II')).buf), { width: 800, height: 1200 });
+    assert.deepEqual(imageSize(makeVp8xWebp(1200, 800, Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), tiffExif(8, 'MM')])).buf), { width: 800, height: 1200 });
+    assert.deepEqual(imageSize(makeVp8xWebp(1200, 800, tiffExif(3, 'II')).buf), { width: 1200, height: 800 });
 
-    // PNG with eXIf chunk (orientation 6 swaps, orientation 1 keeps)
+    // >64 KB VP8X orientation-6 WebP with trailing EXIF: truncated buffers return null so callers read the full file
+    const bigWebp = makeVp8xWebp(1200, 800, tiffExif(6, 'II'), 72_000);
+    assert.ok(bigWebp.buf.length > 72_000 && bigWebp.exifOffset > 65_536);
+    assert.equal(imageSize(bigWebp.buf.subarray(0, 65_536)), null, 'truncated before EXIF chunk must return null');
+    assert.equal(imageSize(bigWebp.buf.subarray(0, bigWebp.exifOffset + 4)), null, 'truncated inside EXIF header must return null');
+    assert.equal(imageSize(bigWebp.buf.subarray(0, bigWebp.exifOffset + 8 + 10)), null, 'truncated inside EXIF payload must return null');
+    assert.deepEqual(imageSize(bigWebp.buf), { width: 800, height: 1200 }, 'full buffer returns upright dimensions');
+
+    // Complete VP8X with EXIF flag set but missing EXIF chunk (b.length >= riffEnd) returns raw dimensions instead of null
+    const missingExifWebp = makeVp8xWebp(1200, 800, null, 72_000, 0x08);
+    assert.equal(imageSize(missingExifWebp.buf.subarray(0, 65_536)), null);
+    assert.deepEqual(imageSize(missingExifWebp.buf), { width: 1200, height: 800 });
+
+    // VP8X without EXIF flag set still resolves from the first 64 KB without needing a full read
+    const noExifFlagWebp = makeVp8xWebp(1200, 800, null, 72_000, 0x00);
+    assert.deepEqual(imageSize(noExifFlagWebp.buf.subarray(0, 65_536)), { width: 1200, height: 800 });
+
+    // PNG with eXIf chunk: pre-IDAT applies orientation, post-IDAT is ignored to match libvips/libpng
     const basePng = png(1200, 800);
     const pngChunk = (type: string, data: Buffer) => {
       const len = Buffer.alloc(4);
@@ -190,10 +219,17 @@ describe('files', () => {
       return Buffer.concat([len, Buffer.from(type, 'latin1'), data, Buffer.alloc(4)]);
     };
     const ihdrEnd = 8 + 4 + 4 + 13 + 4;
+    const iendLen = 12;
     const pngOri6 = Buffer.concat([basePng.subarray(0, ihdrEnd), pngChunk('eXIf', tiffExif(6, 'MM')), basePng.subarray(ihdrEnd)]);
     const pngOri1 = Buffer.concat([basePng.subarray(0, ihdrEnd), pngChunk('eXIf', tiffExif(1, 'II')), basePng.subarray(ihdrEnd)]);
+    const pngPostIdatOri6 = Buffer.concat([
+      basePng.subarray(0, basePng.length - iendLen),
+      pngChunk('eXIf', tiffExif(6, 'MM')),
+      basePng.subarray(basePng.length - iendLen),
+    ]);
     assert.deepEqual(imageSize(pngOri6), { width: 800, height: 1200 });
     assert.deepEqual(imageSize(pngOri1), { width: 1200, height: 800 });
+    assert.deepEqual(imageSize(pngPostIdatOri6), { width: 1200, height: 800 });
   });
 
   test('A to Z passes over quote marks and punctuation in front (1.47.0)', () => {
@@ -558,6 +594,70 @@ describe('scanning', () => {
     const empty = r.app.library.chapter(chId);
     assert.deepEqual(empty?.page_list, []);
     assert.equal(isSized(chId), 1);
+  });
+
+  test('Library.chapter() measures >64 KB CBZ and >256 KB folder EXIF-rotated WebPs with true upright dimensions (1.52.1)', async () => {
+    const exifOri6 = Buffer.from([
+      0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+      0x00, 0x01,
+      0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00,
+    ]);
+    const makeBigRotatedWebp = (w: number, h: number, payloadBytes: number): Buffer => {
+      const vp8x = Buffer.alloc(18);
+      vp8x.write('VP8X', 0, 'latin1');
+      vp8x.writeUInt32LE(10, 4);
+      vp8x[8] = 0x08;
+      vp8x.writeUIntLE(w - 1, 12, 3);
+      vp8x.writeUIntLE(h - 1, 15, 3);
+      const vp8Hdr = Buffer.alloc(8);
+      vp8Hdr.write('VP8 ', 0, 'latin1');
+      vp8Hdr.writeUInt32LE(payloadBytes, 4);
+      const exifHdr = Buffer.alloc(8);
+      exifHdr.write('EXIF', 0, 'latin1');
+      exifHdr.writeUInt32LE(exifOri6.length, 4);
+      const body = Buffer.concat([Buffer.from('WEBP', 'latin1'), vp8x, vp8Hdr, Buffer.alloc(payloadBytes), exifHdr, exifOri6]);
+      const riff = Buffer.alloc(8);
+      riff.write('RIFF', 0, 'latin1');
+      riff.writeUInt32LE(body.length, 4);
+      return Buffer.concat([riff, body]);
+    };
+
+    const lib = mkdtempSync(join(tmpdir(), 'mr-webp-exif-'));
+    mkdirSync(join(lib, 'Rotated WebP', 'Chapter 2'), { recursive: true });
+    // CBZ chapter: >64 KB orientation-6 WebP (raw 1800x600 -> upright 600x1800)
+    const zipWebp = makeBigRotatedWebp(1800, 600, 72_000);
+    assert.ok(zipWebp.length > 65_536);
+    writeFileSync(join(lib, 'Rotated WebP', 'Chapter 1.cbz'), zip([{ name: '001.webp', data: zipWebp }]));
+    // Folder chapter: >256 KB orientation-6 WebP (raw 2400x800 -> upright 800x2400)
+    const dirWebp = makeBigRotatedWebp(2400, 800, 270_000);
+    assert.ok(dirWebp.length > 262_144);
+    writeFileSync(join(lib, 'Rotated WebP', 'Chapter 2', '001.webp'), dirWebp);
+
+    r = await readerServer({ lib, legacyIds: false });
+    const { reader } = await twoUsers(r);
+    const series = (await r.call('GET', '/api/library', { token: reader })).body[0];
+    const detail = (await r.call('GET', `/api/series/${series.id}`, { token: reader })).body;
+    const ch1Id = detail.chapter_list[0].id as number;
+    const ch2Id = detail.chapter_list[1].id as number;
+
+    const ch1 = r.app.library.chapter(ch1Id);
+    assert.ok(ch1);
+    assert.deepEqual(
+      ch1.page_list.map((p) => [p.width, p.height]),
+      [[600, 1800]],
+      'CBZ >64 KB EXIF-rotated WebP must fall back to full read and store upright dimensions',
+    );
+    const ch2 = r.app.library.chapter(ch2Id);
+    assert.ok(ch2);
+    assert.deepEqual(
+      ch2.page_list.map((p) => [p.width, p.height]),
+      [[800, 2400]],
+      'Folder >256 KB EXIF-rotated WebP must fall back to full read and store upright dimensions',
+    );
+    const isSized = (id: number) => (r!.app.db.prepare('SELECT sized FROM lib_chapters WHERE id = ?').get(id) as { sized: number }).sized;
+    assert.equal(isSized(ch1Id), 1);
+    assert.equal(isSized(ch2Id), 1);
   });
 });
 
