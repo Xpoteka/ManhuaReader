@@ -14,20 +14,21 @@
  *   what a page on the screen loads itself is left to it (`pictureLoads.ts`).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PixelRatio } from 'react-native';
+import { PixelRatio, Platform } from 'react-native';
 
 import type { ChapterDetail, PageSlice } from '../model/types';
 import { bufferSeconds, decideAbr, VelocityTracker } from '../model/abr';
-import { itemOf, stripItemHeight, type StripItem } from '../model/layout';
+import { pagedSlices, resolveReadingItem, stripItemHeight, type StripItem } from '../model/layout';
 import { keepOpenChapters } from '../model/openChapters';
 import { pageSource, type PageSource, pageVariant, withVariant } from '../services/pageSource';
 import { setPagesLoading } from '../services/pagesLoading';
 import { notePage } from '../services/pictureCache';
-import { anyShowing, isShowing } from '../services/pictureLoads';
+import { anyShowing, isShowing, subscribeShowing } from '../services/pictureLoads';
 import { PrefetchLine } from '../services/prefetchLine';
-import { isWarm, warmVariant } from '../services/warmChapter';
+import { isWarm, setWarmPaused, warmVariant } from '../services/warmChapter';
 import type { ReadingPlaceStore } from './readingPlace';
 import type { Client } from '@/shared/api/client';
+import { setAheadPicturesPaused } from '@/shared/lib/aheadPictures';
 import {
   errorRate,
   isCellular,
@@ -49,6 +50,7 @@ export function usePageSources({
   segs,
   items,
   shownPoints,
+  viewportHeight,
   place,
   onBurst,
 }: {
@@ -57,6 +59,8 @@ export function usePageSources({
   items: StripItem[];
   /** How wide a page is shown (points). */
   shownPoints: number;
+  /** Viewport height (points), used in paged mode to match `PagedReader`'s tall-page slicing. */
+  viewportHeight?: number;
   /** The page being read: drives buffer-time ABR and burst prefetching. */
   place: ReadingPlaceStore;
   /** Called right when a network prefetch burst fires so pending progress piggybacks on the same radio wake. */
@@ -132,7 +136,7 @@ export function usePageSources({
 
   /** Builds a memoized PageSource for an image slice inside PagedReader's tall-page ScrollView. */
   const sliceSource = useCallback(
-    (it: StripItem & { kind: 'page' }, slice: Extract<PageSlice, { kind: 'img' }>): PageSource => {
+    (it: StripItem & { kind: 'page' }, slice: Extract<PageSlice, { kind: 'img' }>, tierOverride?: PageTier): PageSource => {
       const kept = sources.current;
       if (kept.client !== client || kept.pageUrl !== pageUrl) sources.current = { client, pageUrl, map: new Map() };
       const map = sources.current.map;
@@ -144,7 +148,7 @@ export function usePageSources({
       if (!seg || seg.offline) {
         src = { uri: it.data.url };
       } else {
-        const url = withVariant(slice.url, variantFor(sliceKey, it.data.width));
+        const url = withVariant(slice.url, variantFor(sliceKey, it.data.width, tierOverride));
         src = pageSource(client!, url);
         pageNotes.current.set(sliceKey, { chapterId: seg.chapter.id, key: src.cacheKey ?? src.uri });
       }
@@ -214,31 +218,69 @@ export function usePageSources({
       setPagesLoading(false);
       return;
     }
-    const readingItem = Math.max(itemOf(items, at.seg, at.page), reading.current?.items === items ? reading.current.index : 0);
+    const readingItem = resolveReadingItem(items, at, reading.current);
 
     // Compute cached/prefetched pixel horizon ahead of the reading item
+    type UncachedUnit = { item: StripItem & { kind: 'page' }; slice?: Extract<PageSlice, { kind: 'img' }>; px: number };
     let cachedPxAhead = 0;
-    const uncached: (StripItem & { kind: 'page' })[] = [];
+    const uncached: UncachedUnit[] = [];
     for (let i = readingItem + 1; i < items.length && uncached.length < 14; i++) {
       const it = items[i];
       if (it.kind === 'end') continue;
       const seg = segs[it.seg];
       if (!seg) continue;
-      let here = it.kind === 'gutter' || seg.offline || loadedKeys.current.has(it.key);
-      if (!here && it.kind === 'page') {
+      if (it.kind === 'gutter' || seg.offline) {
+        if (!uncached.length) cachedPxAhead += stripItemHeight(it, shownPoints);
+        continue;
+      }
+      const slices = pagedSlices(it, shownPoints, viewportHeight);
+      if (slices) {
+        const w = it.data.width!;
+        for (const sl of slices) {
+          if (uncached.length >= 14) break;
+          const px = Math.max(1, Math.round((shownPoints * sl.h) / w));
+          if (sl.kind === 'gutter') {
+            if (!uncached.length) cachedPxAhead += px;
+            continue;
+          }
+          const sliceKey = `${it.key}:s${sl.slice}`;
+          let here = loadedKeys.current.has(sliceKey);
+          let failed = false;
+          if (!here) {
+            const variant = variants.current.get(sliceKey) ?? warmVariant(sliceKey, shownPoints);
+            const uri = variant !== undefined ? pageSource(client, withVariant(sl.url, variant)).uri : null;
+            here = uri !== null && (prefetched.current.has(uri) || isWarm(uri));
+            failed = !here && uri !== null && line.state(uri) === 'failed';
+          }
+          if (here) {
+            if (!uncached.length) cachedPxAhead += px;
+          } else if (!failed) {
+            uncached.push({ item: it, slice: sl, px });
+          }
+        }
+        continue;
+      }
+      const px = stripItemHeight(it, shownPoints);
+      let here = loadedKeys.current.has(it.key);
+      let failed = false;
+      if (!here) {
         // Check if it was already fetched under its chosen URI
         const variant = variants.current.get(it.key) ?? warmVariant(it.key, shownPoints);
         const uri = variant !== undefined ? pageSource(client, withVariant(it.slice ? it.slice.url : it.data.url, variant)).uri : null;
         here = uri !== null && (prefetched.current.has(uri) || isWarm(uri));
-        const failed = uri !== null && line.state(uri) === 'failed';
-        if (!here && !failed) uncached.push(it);
+        failed = !here && uri !== null && line.state(uri) === 'failed';
       }
-      if (here && !uncached.length) cachedPxAhead += stripItemHeight(it, shownPoints);
+      if (here) {
+        if (!uncached.length) cachedPxAhead += px;
+      } else if (!failed) {
+        uncached.push({ item: it, px });
+      }
     }
     setPagesLoading(uncached.length > 0 || anyShowing());
 
     if (!uncached.length) {
       bursting.current = false;
+      line.want([]);
       return;
     }
 
@@ -275,30 +317,42 @@ export function usePageSources({
     const targetPx = decision.targetBufferSeconds * velocity.current.get();
     let plannedPx = cachedPxAhead;
     const ahead: PageSource[] = [];
-    for (const it of uncached) {
+    for (const unit of uncached) {
       if (ahead.length >= decision.maxItems) break;
       if (ahead.length > 0 && plannedPx >= targetPx) break;
-      const src = source(it, decision.tier);
-      plannedPx += stripItemHeight(it, shownPoints);
+      const src = unit.slice ? sliceSource(unit.item, unit.slice, decision.tier) : source(unit.item, decision.tier);
+      plannedPx += unit.px;
       if (isShowing(src.uri) || line.state(src.uri) === 'resting') continue;
-      const chapterId = segs[it.seg].chapter.id;
+      const chapterId = segs[unit.item.seg].chapter.id;
       planned.current.set(src.uri, chapterId);
       notePage(chapterId, src.cacheKey ?? src.uri);
       ahead.push(src);
     }
+    // On Android, yield prefetch starts while visible on-screen pages are still loading so <PageImage> keeps full OkHttp/Glide priority.
+    const pause = Platform.OS === 'android' && anyShowing();
+    if (pause) line.setPaused(true);
     const idle = line.active === 0;
+    // Replace queued line before unpausing so stale items that just finished on screen are never started.
+    let started = line.want(ahead);
+    if (!pause) started += line.setPaused(false);
     // Piggyback pending reading progress onto this active radio wake
-    if (line.want(ahead) > 0 && idle) onBurstRef.current?.();
+    if (started > 0 && idle) onBurstRef.current?.();
 
     const again = line.nextTry();
     if (retryTimer.current) clearTimeout(retryTimer.current);
     retryTimer.current = again === null ? null : setTimeout(planSoon, again);
-  }, [items, segs, client, shownPoints, source, place, line, planSoon]);
+  }, [items, segs, client, shownPoints, viewportHeight, source, sliceSource, place, line, planSoon]);
 
   useEffect(() => {
     planRef.current = plan;
-    plan();
+    // On Android, debounce the initial plan slightly so mounted <PageImage> views register showing() before prefetching starts.
+    if (Platform.OS === 'android') planSoon();
+    else plan();
     const unsubPlace = place.subscribe(planSoon);
+    const unsubShowing = subscribeShowing((nowShowing) => {
+      if (Platform.OS === 'android' && nowShowing) line.setPaused(true);
+      planSoon();
+    });
     const unsubNet = subscribeReachability((nowOnline) => {
       if (nowOnline) {
         consecutiveErrors.current = 0;
@@ -312,6 +366,7 @@ export function usePageSources({
     });
     return () => {
       unsubPlace();
+      unsubShowing();
       unsubNet();
       for (const timer of [deferTimer, planTimer, retryTimer]) {
         if (timer.current) clearTimeout(timer.current);
@@ -320,14 +375,18 @@ export function usePageSources({
     };
   }, [place, plan, planSoon, line]);
 
-  // the reader was left: nothing more is fetched, and automatic saving goes on
-  useEffect(
-    () => () => {
+  // Pause background chapter warming and cover prefetching while the reader is open;
+  // on leave, stop fetching ahead and let background work resume.
+  useEffect(() => {
+    setWarmPaused(true);
+    setAheadPicturesPaused(true);
+    return () => {
       line.stop();
       setPagesLoading(false);
-    },
-    [line],
-  );
+      setWarmPaused(false);
+      setAheadPicturesPaused(false);
+    };
+  }, [line]);
 
   return { source, sliceSource, onPageLoaded, recordScrollY, onReading };
 }

@@ -12,10 +12,12 @@ import {
   itemGap,
   itemOf,
   offsets,
+  pagedSlices,
   pageHeight,
   placeAfterDrop,
   placeIn,
   readerWindow,
+  resolveReadingItem,
   scrollFor,
   segEndsOf,
   startPage,
@@ -174,4 +176,70 @@ test('sliced tall pages expand into image tiles + virtual gutters with zero intr
   // Paged mode keeps 1 logical item per source page (`expandSlices: false`)
   const paged = stripItems([{ id: 10, pages: [tallPage] }], { expandSlices: false });
   expect(paged.map((x) => x.kind)).toEqual(['page', 'end']);
+});
+
+test('pagedSlices matches tall un-expanded sliced pages and ignores short or vertical-expanded items', () => {
+  const slices = [
+    { kind: 'img' as const, y: 0, h: 1500, slice: 0, url: '/p/0?slice=0' },
+    { kind: 'gutter' as const, y: 1500, h: 500, color: '#ffffff' },
+    { kind: 'img' as const, y: 2000, h: 2500, slice: 1, url: '/p/0?slice=1' },
+  ];
+  const tallPage = { index: 0, width: 800, height: 4500, url: '/p/0', slices };
+  const shortSlicedPage = { index: 1, width: 1600, height: 2400, url: '/p/1', slices };
+  const borderlinePage = { index: 2, width: 720, height: 1800, url: '/p/2', slices };
+
+  // Paged mode (expandSlices: false)
+  const paged = stripItems([{ id: 10, pages: [tallPage, shortSlicedPage, borderlinePage] }], { expandSlices: false });
+  const tallItem = paged[0] as Extract<(typeof paged)[number], { kind: 'page' }>;
+  const shortItem = paged[1] as Extract<(typeof paged)[number], { kind: 'page' }>;
+  const borderItem = paged[2] as Extract<(typeof paged)[number], { kind: 'page' }>;
+
+  expect(pagedSlices(tallItem, 400, 800)).toBe(slices);
+  expect(pagedSlices(shortItem, 400, 800)).toBeNull(); // ratio 1.5 < 2.5 -> single image in PagedReader
+  expect(pagedSlices(borderItem, 412, 915)).toBeNull(); // fits phone screen without scrolling
+  expect(pagedSlices(borderItem, 800, 800)).toBe(slices); // tall on laptop viewport
+
+  // Vertical mode (expandSlices: true) already expanded slices into individual items
+  const vertical = stripItems([{ id: 10, pages: [tallPage] }], { expandSlices: true });
+  const vertSlice = vertical[0] as Extract<(typeof vertical)[number], { kind: 'page' }>;
+  expect(pagedSlices(vertSlice, 400, 800)).toBeNull();
+});
+
+test('resolveReadingItem tracks slice index forward and backward without getting stuck at a high-water mark', () => {
+  const sliced = (index: number) => ({
+    index,
+    width: 800,
+    height: 4500,
+    url: `/p/${index}`,
+    slices: [
+      { kind: 'img' as const, y: 0, h: 1500, slice: 0, url: `/p/${index}?slice=0` },
+      { kind: 'img' as const, y: 1500, h: 1500, slice: 1, url: `/p/${index}?slice=1` },
+      { kind: 'img' as const, y: 3000, h: 1500, slice: 2, url: `/p/${index}?slice=2` },
+    ],
+  });
+  const items = stripItems([
+    { id: 1, pages: [sliced(0), sliced(1), sliced(2)] },
+    { id: 2, pages: [{ index: 0, width: 800, height: 1200, url: '/c2/p/0' }] },
+  ]);
+  // seg 0: page 0 -> 0,1,2 | page 1 -> 3,4,5 | page 2 -> 6,7,8 | end -> 9
+  // seg 1: page 0 -> 10 | end -> 11
+
+  // Initial / null reading falls back to first slice of logical page
+  expect(resolveReadingItem(items, { seg: 0, page: 1 }, null)).toBe(3);
+
+  // Within the same page: tracks forward (3 -> 5) and backward (5 -> 4)
+  expect(resolveReadingItem(items, { seg: 0, page: 1 }, { items, index: 5 })).toBe(5);
+  expect(resolveReadingItem(items, { seg: 0, page: 1 }, { items, index: 4 })).toBe(4);
+
+  // Backward scrub/scroll to an earlier page before onReading updates: does NOT stay stuck at index 7
+  expect(resolveReadingItem(items, { seg: 0, page: 0 }, { items, index: 7 })).toBe(0);
+  expect(resolveReadingItem(items, { seg: 0, page: 1 }, { items, index: 10 })).toBe(3);
+
+  // On the chapter end card (logical page is last page = 2): stays at index 9
+  expect(resolveReadingItem(items, { seg: 0, page: 2 }, { items, index: 9 })).toBe(9);
+  // Scrubbing back from end card to page 0 resets to 0
+  expect(resolveReadingItem(items, { seg: 0, page: 0 }, { items, index: 9 })).toBe(0);
+
+  // Stale items reference falls back to itemOf
+  expect(resolveReadingItem(items, { seg: 0, page: 1 }, { items: [], index: 5 })).toBe(3);
 });

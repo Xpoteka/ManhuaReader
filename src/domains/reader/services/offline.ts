@@ -138,7 +138,7 @@ export type DownloadOptions = {
   shownPoints?: number;
   /** Optional fetch override for MRPK Chapter Pack (tests). */
   fetchImpl?: FetchLike;
-  /** Waited for before each page: automatic saving stands aside while the reader waits for pages (1.52.0). */
+  /** Waited for before a chapter pack or each per-page download: automatic saving stands aside while the reader waits for pages (1.52.0). */
   hold?: () => Promise<void>;
 };
 
@@ -245,8 +245,9 @@ export async function downloadChapter(
 
     // Step 2: Fast 1-RTT Range-resumable MRPK Chapter Pack when server supports it & most pages are missing
     let usedPack = false;
-    await opts.hold?.();
     if (detail.pack_url && missing.length > 0 && missing.length >= Math.ceil(total / 2)) {
+      await opts.hold?.();
+      if (signal?.aborted) throw new Error(t('Cancelled'));
       const packVariant = offlineVariant(detail.pages[0]?.width, quality);
       const packPath = withVariant(detail.pack_url, packVariant);
       const packUrl = typeof client.url === 'function' && client.token ? client.url(packPath) : client.imageUrl(packPath);
@@ -256,8 +257,8 @@ export async function downloadChapter(
         const res = await downloadChapterPack(
           packUrl,
           headers,
-          async (entry, data) => {
-            await opts.hold?.(); // the rest of the pack stays where it is meanwhile
+          (entry, data) => {
+            if (signal?.aborted) throw new Error(t('Cancelled'));
             const idx = entry.pageIndex;
             if (local[idx]) return;
             const dest = new File(dir, `p${idx}`);
@@ -283,6 +284,7 @@ export async function downloadChapter(
         PARALLEL_PAGES,
         async ({ page, i }) => {
           await opts.hold?.();
+          if (signal?.aborted) throw new Error(t('Cancelled'));
           const variant = offlineVariant(page.width, quality);
           const urlPath = withVariant(page.url, variant);
           const file = await retry(

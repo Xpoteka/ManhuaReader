@@ -5,17 +5,19 @@
  * - Renders inline 25-byte ThumbHash placeholders natively via `expo-image` with zero extra RTT.
  * - Reports transport errors into `meter.error` so the ABR controller reacts immediately to dead zones.
  * - A picture that fails or hangs is asked for again by itself, then with a tap (usePictureRetry, 1.52.0).
+ * - Guards sliced pages against poisoned whole-page responses by checking loaded vs expected aspect ratio.
  * - Supports optional low-luminance OLED `darkPaper` night mode.
  */
 import { Image } from 'expo-image';
 import { memo, useCallback, useEffect, useMemo } from 'react';
-import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import { type LayoutChangeEvent, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { meter } from '@/shared/lib/connection';
 import { t } from '@/shared/i18n/i18n';
 import { Icon } from '@/shared/ui/atoms/icon';
 import { Text } from '@/shared/ui/atoms/text';
 import { usePictureRetry } from '../hooks/usePictureRetry';
+import { isSliceRatioMismatch } from '../model/pictureRetry';
 import { again, type PageSource } from '../services/pageSource';
 import { isWarm } from '../services/warmChapter';
 import { shown } from '@/shared/lib/timing';
@@ -33,6 +35,8 @@ type Props = {
   /** Points; leave both out to fill the parent. */
   width?: number;
   height?: number;
+  /** True when rendering a cropped slice of a tall page; enables aspect-ratio sanity checks on load. */
+  isSlice?: boolean;
   testID?: string;
   /** The picture's own size once loaded, when the server didn't know it (stable callback). */
   onSize?: (key: string, w: number, h: number) => void;
@@ -40,10 +44,22 @@ type Props = {
   onLoaded?: (key: string) => void;
 };
 
-export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash, darkPaper, width, height, testID, onSize, onLoaded }: Props) {
+export const PageImage = memo(function PageImage({
+  itemKey,
+  page,
+  src,
+  thumbhash,
+  darkPaper,
+  width,
+  height,
+  isSlice,
+  testID,
+  onSize,
+  onLoaded,
+}: Props) {
   useEffect(() => () => meter.cancel(itemKey), [itemKey]);
   const onFailed = useCallback(() => meter.error(itemKey), [itemKey]);
-  const { turn, waiting, gaveUp, heard, loaded, failed, tapped } = usePictureRetry(src.uri, onFailed);
+  const { turn, stalls, fresh, poisoned, gaveUp, laidOut, heard, loaded, failed, rejected, tapped } = usePictureRetry(src.uri, onFailed);
 
   // a picture fetched before the chapter was opened is there at once: nothing stands in for it (1.46.0)
   const placeholder = useMemo(() => (thumbhash && !isWarm(src.uri) ? { thumbhash } : undefined), [thumbhash, src.uri]);
@@ -54,22 +70,30 @@ export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash
       : { opacity: 0.78 }
     : undefined;
 
-  const asked = useMemo(() => again(src, turn), [src, turn]);
-  const image = (
+  const asked = useMemo(() => again(src, stalls, fresh), [src, stalls, fresh]);
+  const onLayout = useCallback(
+    (e: LayoutChangeEvent) => {
+      laidOut(e.nativeEvent.layout.width, e.nativeEvent.layout.height);
+    },
+    [laidOut],
+  );
+  const image = poisoned ? (
+    <View testID={testID} style={baseStyle} onLayout={onLayout} />
+  ) : (
     <Image
       key={turn}
       testID={testID}
-      source={waiting ? null : asked}
+      source={asked}
       placeholder={placeholder}
       placeholderContentFit="contain"
       style={nightStyle ? [baseStyle, nightStyle as never] : baseStyle}
       contentFit="contain"
       recyclingKey={itemKey}
-      cachePolicy="disk"
+      cachePolicy={fresh > 0 ? 'none' : 'disk'}
       decodeFormat={Platform.OS === 'android' ? 'rgb' : undefined}
       transition={0}
+      onLayout={onLayout}
       onLoadStart={() => {
-        if (waiting) return;
         meter.start(itemKey);
         heard();
       }}
@@ -78,6 +102,10 @@ export const PageImage = memo(function PageImage({ itemKey, page, src, thumbhash
         heard();
       }}
       onLoad={(e) => {
+        if (isSlice && isSliceRatioMismatch(width, height, e.source.width, e.source.height)) {
+          rejected();
+          return;
+        }
         loaded();
         meter.end(itemKey, e.cacheType);
         shown('page');

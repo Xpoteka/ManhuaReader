@@ -15,7 +15,7 @@ import type { Library, PageInfo } from '../library.ts';
 import type { ListSync } from '../listsync.ts';
 import { buildPackHeader, PACK_ENTRY_BYTES, PACK_HEADER_BYTES, type PackEntry, WHOLE_PAGE_SLICE } from '../pack.ts';
 import { advanceStatus, brief, markRead, progressJson, progressMap, saveProgress } from '../reading.ts';
-import { AHEAD_PAGES, canAvif, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Rank, type Shrinker, type Want } from '../shrink.ts';
+import { AHEAD_PAGES, canAvif, type CropRect, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Rank, type Shrinker, type Want } from '../shrink.ts';
 import { type PageSlice, SLICE_MIN_HEIGHT } from '../slice.ts';
 import { sendBytes, sendFile, seriesAccess } from './shared.ts';
 
@@ -98,7 +98,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     const layout = await shrinker.analyze(
       `layout:${chapterId}:${version}:${pageIndex}`,
       imageType(name),
-      () => library.page(chapterId, pageIndex)?.data ?? null,
+      () => library.pageAsync(chapterId, pageIndex).then((p) => p?.data ?? null),
       rank,
     );
     if (layout) saveLayout(chapterId, version, pageIndex, layout);
@@ -116,7 +116,79 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     })();
   }
 
-  function decoratePage(page: PageInfo, layout: PageLayout | undefined) {
+  /** Pre-warms remaining sibling slices of the current page and up to 2 upcoming pages already in `page_layouts`. */
+  function prewarmSlices(
+    chapterId: number,
+    version: string,
+    index: number,
+    pages: [string, number | null, number | null][],
+    targetWidth: number,
+    quality: number,
+    explicit: OutputFormat | null,
+    acceptsAvif: boolean,
+    source: (i: number) => () => Promise<Buffer | null>,
+    currentCrops?: CropRect[],
+  ): void {
+    const cur = pages[index];
+    if (cur?.[0] && currentCrops && currentCrops.length > 1) {
+      const [curName, curW, curH] = cur;
+      const curType = imageType(curName);
+      const curKey = `page:${chapterId}:${version}:${index}`;
+      if (explicit === 'avif') {
+        const curAvifCrops = currentCrops.filter((c) => canAvif(curW, curH, targetWidth, c));
+        if (curAvifCrops.length > 0) {
+          shrinker.ahead(curKey, curType, { width: targetWidth, quality, crop: curAvifCrops[0], format: 'avif' }, source(index), curAvifCrops);
+        }
+      } else {
+        shrinker.ahead(curKey, curType, { width: targetWidth, quality, crop: currentCrops[0], format: explicit ?? 'webp' }, source(index), currentCrops);
+        if (!explicit && acceptsAvif) {
+          const curAvifCrops = currentCrops.filter((c) => canAvif(curW, curH, targetWidth, c));
+          if (curAvifCrops.length > 0) {
+            shrinker.ahead(curKey, curType, { width: targetWidth, quality, crop: curAvifCrops[0], format: 'avif' }, source(index), curAvifCrops);
+          }
+        }
+      }
+    }
+    const layouts = loadLayouts(chapterId, version);
+    for (let i = index + 1; i < Math.min(pages.length, index + 3); i++) {
+      const next = pages[i];
+      if (!next?.[0]) continue;
+      const [nextName, nextW, nextH] = next;
+      const nextType = imageType(nextName);
+      if (!shrinker.reads(nextType)) continue;
+      const nextLayout = layouts.get(i);
+      if (!nextLayout) continue;
+      const nextCrops = nextLayout.slices
+        ?.filter((sl): sl is Extract<PageSlice, { kind: 'img' }> => sl.kind === 'img')
+        .map((sl) => ({ y: sl.y, h: sl.h }));
+      const nextKey = `page:${chapterId}:${version}:${i}`;
+      if (nextCrops && nextCrops.length > 0) {
+        if (explicit === 'avif') {
+          const nextAvifCrops = nextCrops.filter((c) => canAvif(nextW, nextH, targetWidth, c));
+          if (nextAvifCrops.length > 0) {
+            shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextAvifCrops[0], format: 'avif' }, source(i), nextAvifCrops);
+          }
+        } else {
+          shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextCrops[0], format: explicit ?? 'webp' }, source(i), nextCrops);
+          if (!explicit && acceptsAvif) {
+            const nextAvifCrops = nextCrops.filter((c) => canAvif(nextW, nextH, targetWidth, c));
+            if (nextAvifCrops.length > 0) {
+              shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, crop: nextAvifCrops[0], format: 'avif' }, source(i), nextAvifCrops);
+            }
+          }
+        }
+      } else {
+        if (explicit !== 'avif' || canAvif(nextW, nextH, targetWidth)) {
+          shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+        }
+        if (!explicit && acceptsAvif && canAvif(nextW, nextH, targetWidth)) {
+          shrinker.ahead(nextKey, nextType, { width: targetWidth, quality, format: 'avif' }, source(i));
+        }
+      }
+    }
+  }
+
+  function decoratePage(page: PageInfo, layout: PageLayout | undefined, allowSlices = true) {
     if (!layout) return page;
     const decorated: PageInfo & {
       thumbhash?: string;
@@ -126,7 +198,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       )[];
     } = { ...page };
     if (layout.thumbhash) decorated.thumbhash = layout.thumbhash;
-    if (layout.slices?.length) {
+    if (allowSlices && layout.slices?.length) {
       decorated.slices = layout.slices.map((s) =>
         s.kind === 'gutter'
           ? s
@@ -149,9 +221,15 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     const c = chapterOr404(ctx.user, int(ctx.params.id, 'id'));
     const progress = progressMap(db, ctx.user.id, [c.series_id]);
     const layouts = loadLayouts(c.id, c.version);
+    const pageMeta = library.chapterPages(c.id)?.pages;
+    const canProcessPage = (index: number): boolean => {
+      if (!shrinker.enabled) return false;
+      const name = pageMeta?.[index]?.[0];
+      return !!name && shrinker.reads(imageType(name));
+    };
 
     // Warm missing layouts in the background; if tall pages exist on cold open, give the first 2 a brief budget
-    const missing = c.page_list.filter((p) => !layouts.has(p.index));
+    const missing = c.page_list.filter((p) => !layouts.has(p.index) && canProcessPage(p.index));
     if (missing.length && shrinker.enabled) {
       const quickTall = missing.filter((p) => (p.height ?? 0) > SLICE_MIN_HEIGHT).slice(0, 2);
       if (quickTall.length) {
@@ -184,7 +262,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       label: c.label,
       version: c.version,
       pack_url: `/api/chapters/${c.id}/pack?v=${c.version}`,
-      pages: c.page_list.map((p) => decoratePage(p, layouts.get(p.index))),
+      pages: c.page_list.map((p) => decoratePage(p, layouts.get(p.index), canProcessPage(p.index))),
       prev: brief(c.prev, progress),
       next: brief(c.next, progress),
       progress: progressJson(progress.get(c.id)),
@@ -194,8 +272,8 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
   router.get('/api/chapters/:id/pages/:index', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const index = int(ctx.params.index, 'index', { min: 0 });
-    const s = library.seriesOfChapter(id);
-    if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
+    const access = library.chapterAccess(id);
+    if (!access || (access.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
     const meta = library.chapterPages(id);
     if (!meta) throw new HttpError(404, msg('Chapter not found'));
     const v = meta.version;
@@ -211,16 +289,23 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       if (!entry?.[0]) throw new HttpError(404, msg('No such page'));
       const [name, pageW, pageH] = entry;
       const mime = imageType(name);
-      let crop: { y: number; h: number } | undefined;
+      let crop: CropRect | undefined;
+      let pageCrops: CropRect[] | undefined;
       if (sliceNum !== null) {
+        if (!shrinker.enabled || !shrinker.reads(mime)) {
+          throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
+        }
         const layout = await ensurePageLayout(id, v, index);
         const foundSlice = layout?.slices?.find((sl) => sl.kind === 'img' && sl.slice === sliceNum);
-        if (!foundSlice || foundSlice.kind !== 'img') throw new HttpError(404, msg('No such page'));
+        if (!foundSlice || foundSlice.kind !== 'img') throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
         crop = { y: foundSlice.y, h: foundSlice.h };
+        pageCrops = layout?.slices
+          ?.filter((sl): sl is Extract<PageSlice, { kind: 'img' }> => sl.kind === 'img')
+          .map((sl) => ({ y: sl.y, h: sl.h }));
       }
       const targetWidth = pageWidth(w || 1080);
       const baseKey = `page:${id}:${v}:${index}`;
-      const source = (i: number) => () => library.page(id, i)?.data ?? null;
+      const source = (i: number) => () => library.pageAsync(id, i).then((p) => p?.data ?? null);
       const ahead = /prefetch/i.test(String(ctx.req.headers['purpose'] ?? ctx.req.headers['sec-purpose'] ?? ''));
       const avifAllowed = acceptsAvif && canAvif(pageW, pageH, targetWidth, crop);
 
@@ -243,11 +328,16 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         return sendBytes(ctx, Buffer.alloc(0), want.format === 'avif' ? 'image/avif' : want.format === 'jxl' ? 'image/jxl' : 'image/webp', cache, shrunkTag);
       }
 
-      const got = cachedAvif && cachedAvif !== 'original' ? cachedAvif : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit);
+      const getSiblings = want.format === 'avif' ? pageCrops?.filter((c) => canAvif(pageW, pageH, targetWidth, c)) : pageCrops;
+      const got =
+        cachedAvif && cachedAvif !== 'original'
+          ? cachedAvif
+          : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit, getSiblings);
 
       // Background pre-warm AVIF copy for AVIF-capable clients (never blocks live WebP!)
       if (!explicit && avifAllowed && !cachedAvif) {
-        shrinker.ahead(baseKey, mime, avifWant, source(index));
+        const avifCrops = pageCrops?.filter((c) => canAvif(pageW, pageH, targetWidth, c));
+        shrinker.ahead(baseKey, mime, avifWant, source(index), avifCrops);
       }
       // Pre-warm next pages (WebP fast line, plus AVIF extended line for pages within the AVIF pixel budget)
       if (sliceNum === null) {
@@ -257,7 +347,9 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
           if (!next?.[0]) continue;
           const [nextName, nextW, nextH] = next;
           const nextType = imageType(nextName);
-          shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+          if (explicit !== 'avif' || canAvif(nextW, nextH, targetWidth)) {
+            shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+          }
           if (!explicit && acceptsAvif && canAvif(nextW, nextH, targetWidth)) {
             shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: 'avif' }, source(i));
           }
@@ -266,11 +358,20 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       if (got !== 'original') {
         const vary: Record<string, string> = !explicit ? { Vary: 'Accept, X-MR-Codecs' } : {};
         const sent = await sendFile(ctx, got.path, got.type, cache, shrunkTag, vary);
-        if (sent) return sent;
+        if (sent) {
+          if (sliceNum !== null && shrinker.enabled) {
+            prewarmSlices(id, v, index, meta.pages, targetWidth, quality, explicit, acceptsAvif, source, pageCrops);
+          }
+          return sent;
+        }
       }
-      // The whole page must never stand in for a slice of it: the app would keep it for good. The copy is
-      // still being made, and the app asks again (1.52.0).
-      if (crop && shrinker.enabled) throw new HttpError(503, msg('This page is still being made ready'), { 'Retry-After': '1', 'Cache-Control': 'no-store' });
+      // The whole page must never stand in for a slice of it: the app would keep it for good (1.52.0 / 1.52.1).
+      if (crop) {
+        if (!shrinker.enabled || !shrinker.reads(mime)) {
+          throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
+        }
+        throw new HttpError(503, msg('This page is still being made ready'), { 'Retry-After': '1', 'Cache-Control': 'no-store' });
+      }
     }
     const etag = `"p${id}-${index}-${v}"`;
     if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), 'image/jpeg', cache, etag);
@@ -338,7 +439,14 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
                 const got =
                   cachedAvif && cachedAvif !== 'original'
                     ? cachedAvif
-                    : await shrinker.get(`page:${id}:${c.version}:${p.index}`, origMime, want, () => library.page(id, p.index)?.data ?? null, 'page', true);
+                    : await shrinker.get(
+                        `page:${id}:${c.version}:${p.index}`,
+                        origMime,
+                        want,
+                        () => library.pageAsync(id, p.index).then((pg) => pg?.data ?? null),
+                        'page',
+                        true,
+                      );
                 if (got !== 'original') {
                   data = readFileSync(got.path);
                   mime = got.type;
@@ -417,20 +525,18 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
 
   // the place alone (1.43.2): a chapter saved on the device asks where it was left without waiting for the pages
   router.get('/api/progress/:id', 'user', async (ctx) => {
-    const id = library.shownChapter(int(ctx.params.id, 'id'));
-    const series = library.seriesOfChapter(id);
-    if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
-    return { progress: progressJson(progressMap(db, ctx.user.id, [series.id]).get(id)) };
+    const access = library.chapterAccess(int(ctx.params.id, 'id'));
+    if (!access || (access.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
+    return { progress: progressJson(progressMap(db, ctx.user.id, [access.series_id]).get(access.id)) };
   });
 
   router.put('/api/progress/:id', 'user', async (ctx) => {
-    const id = library.shownChapter(int(ctx.params.id, 'id'));
+    const rawId = int(ctx.params.id, 'id');
     const body = await readJson(ctx.req);
-    const series = library.seriesOfChapter(id);
-    if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
-    const chapter = series.chapter_list.find((c) => c.id === id)!;
+    const access = library.chapterAccess(rawId);
+    if (!access || (access.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
     const page = int(body.page as number, 'page', { min: 0, fallback: 0 });
-    const pages = body.pages === null || body.pages === undefined ? chapter.pages : int(body.pages as number, 'pages', { min: 1 });
+    const pages = body.pages === null || body.pages === undefined ? access.pages : int(body.pages as number, 'pages', { min: 1 });
     const completed = bool(body.completed, 'completed') ?? null;
     let offset: number | null = null;
     if (body.offset !== undefined && body.offset !== null) {
@@ -439,10 +545,11 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       }
       offset = body.offset;
     }
-    const saved = saveProgress(db, ctx.user.id, id, series.id, page, pages, completed, offset);
+    const saved = saveProgress(db, ctx.user.id, access.id, access.series_id, page, pages, completed, offset);
     if (saved.completed) {
-      if (advanceStatus(db, ctx.user.id, series)) lists.schedule(ctx.user.id, series.id, 'status');
-      lists.schedule(ctx.user.id, series.id);
+      const series = library.seriesById(access.series_id);
+      if (series && advanceStatus(db, ctx.user.id, series)) lists.schedule(ctx.user.id, access.series_id, 'status');
+      lists.schedule(ctx.user.id, access.series_id);
     }
     return progressJson(saved);
   });
@@ -450,8 +557,8 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
   router.post('/api/progress', 'user', async (ctx) => {
     const body = await readJson(ctx.req);
     const read = bool(body.read, 'read') ?? true;
-    const ids = new Set(Array.isArray(body.chapter_ids) ? body.chapter_ids.filter((x): x is number => Number.isInteger(x)).map((x) => library.shownChapter(x)) : []);
     const series = visibleSeries(ctx.user);
+    const ids = new Set(Array.isArray(body.chapter_ids) ? body.chapter_ids.filter((x): x is number => Number.isInteger(x)).map((x) => library.shownChapter(x)) : []);
     const picked: { id: number; series_id: number; pages: number | null }[] = [];
     if (body.series_id !== undefined && body.series_id !== null) {
       const sid = int(body.series_id as number, 'series_id');

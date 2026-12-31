@@ -64,7 +64,7 @@ import { num, t, tn } from '@/shared/i18n/i18n';
 import { useLanguageStamp } from '@/shared/i18n/stamp';
 
 /** Rows of covers fetched ahead of the last one in sight. */
-const ROWS_AHEAD = 12;
+const ROWS_AHEAD = 4;
 
 export default function Library() {
   useLanguageStamp(); // its texts follow the language

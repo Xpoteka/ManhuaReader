@@ -5,7 +5,7 @@ export const COMMUTE_TASK = 'manhuareader-commute-buffer';
 
 export async function syncCommuteBuffer(
   _client: Client,
-  _opts: { budgetMb: number; wifiOnly: boolean; background: boolean; onIndexChanged?: () => void },
+  _opts: { budgetMb: number; wifiOnly: boolean; background: boolean; onIndexChanged?: () => void; signal?: AbortSignal },
 ): Promise<{ staged: number; evicted: number }> {
   return { staged: 0, evicted: 0 };
 }

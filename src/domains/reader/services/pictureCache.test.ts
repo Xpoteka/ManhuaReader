@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** The phone's storage stays small (owner rule since 1.25.0): a ceiling, and pages of the last chapters only. */
@@ -29,8 +30,9 @@ const load = async () => {
   return import('./pictureCache');
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   deleted.length = 0;
+  await AsyncStorage.clear();
 });
 
 describe('pictures kept on the phone', () => {
@@ -84,5 +86,31 @@ describe('pictures kept on the phone', () => {
     expect(info.mock.calls).toEqual([['file:///cache/']]);
     info.mockRejectedValueOnce(new Error('no such folder'));
     expect(await cache.keptBytes()).toBe(0);
+  });
+
+  it('clears poisoned pre-1.52 slice disk cache once on upgrade from version 1 to 2', async () => {
+    await AsyncStorage.setItem('manhuareader.pictureCacheVersion', '1');
+    const cache = await load();
+    cache.startPictureCache();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(image.clearDiskCache).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem('manhuareader.pictureCacheVersion')).toBe('2');
+
+    // A subsequent app launch at version 2 leaves the disk cache untouched
+    image.clearDiskCache.mockClear();
+    const nextStart = await load();
+    nextStart.startPictureCache();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(image.clearDiskCache).not.toHaveBeenCalled();
+  });
+
+  it('retries clearing disk cache on the next launch if clearDiskCache fails during upgrade', async () => {
+    await AsyncStorage.setItem('manhuareader.pictureCacheVersion', '1');
+    image.clearDiskCache.mockRejectedValueOnce(new Error('disk busy'));
+    const cache = await load();
+    cache.startPictureCache();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(image.clearDiskCache).toHaveBeenCalledTimes(1);
+    expect(await AsyncStorage.getItem('manhuareader.pictureCacheVersion')).toBe('1');
   });
 });

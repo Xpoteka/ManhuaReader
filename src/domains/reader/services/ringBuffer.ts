@@ -19,6 +19,7 @@ import { AppState } from 'react-native';
 
 import { type ActiveSeriesPlan, planRingBuffer, shouldRunOpportunisticSync } from '../model/ringBuffer';
 import { downloadChapter, loadIndex, offlineSupported, removeChapter } from './offline';
+import { pagesLoading, pagesSettled, subscribePagesLoading } from './pagesLoading';
 import { savedAutoSave } from '@/domains/settings/model/autoSave';
 import { usePrefs, type Prefs } from '@/domains/settings/hooks/prefs';
 import { Client } from '@/shared/api/client';
@@ -33,6 +34,7 @@ const NO_LIMIT_MB = 100_000;
 const MIN_RUN_GAP_MS = 10 * 60_000;
 
 let running: Promise<{ staged: number; evicted: number }> | null = null;
+let runningSignal: AbortSignal | undefined;
 let lastRunAt = 0;
 
 async function readDevicePowerAndNet() {
@@ -60,14 +62,26 @@ async function readDevicePowerAndNet() {
  */
 export async function syncCommuteBuffer(
   client: Client,
-  opts: { budgetMb: number; wifiOnly: boolean; background: boolean; onIndexChanged?: () => void },
+  opts: { budgetMb: number; wifiOnly: boolean; background: boolean; onIndexChanged?: () => void; signal?: AbortSignal },
 ): Promise<{ staged: number; evicted: number }> {
   if (!offlineSupported) return { staged: 0, evicted: 0 };
-  if (running) return running;
+  if (running && !runningSignal?.aborted) return running;
+
+  const prev = running;
+  const waitQuiet = async (): Promise<boolean> => {
+    if (opts.signal?.aborted) return false;
+    if (!opts.background) await pagesSettled(opts.signal);
+    return !opts.signal?.aborted;
+  };
 
   const work = (async () => {
+    if (prev) await prev.catch(() => {});
+    if (opts.signal?.aborted) return { staged: 0, evicted: 0 };
+
     const dev = await readDevicePowerAndNet();
+    if (opts.signal?.aborted) return { staged: 0, evicted: 0 };
     const index = await loadIndex();
+    if (opts.signal?.aborted) return { staged: 0, evicted: 0 };
     const budgetBytes = Math.max(0, opts.budgetMb) * 1024 * 1024;
 
     // Even when offline or on battery, evict ring chapters immediately if user disabled the budget
@@ -89,9 +103,11 @@ export async function syncCommuteBuffer(
       return { staged: 0, evicted: 0 };
     }
 
+    if (!(await waitQuiet())) return { staged: 0, evicted: 0 };
     const cont = await client.continueReading(5);
     const activeSeries: ActiveSeriesPlan[] = [];
     for (const card of cont.slice(0, 3)) {
+      if (!(await waitQuiet())) return { staged: 0, evicted: 0 };
       try {
         const detail = await client.series(card.id);
         activeSeries.push({
@@ -110,6 +126,7 @@ export async function syncCommuteBuffer(
       }
     }
 
+    if (opts.signal?.aborted) return { staged: 0, evicted: 0 };
     const plan = planRingBuffer({ activeSeries, index, budgetBytes });
     let evicted = 0;
     for (const id of plan.toEvict) {
@@ -117,10 +134,16 @@ export async function syncCommuteBuffer(
       evicted++;
     }
 
+    const hold = opts.background ? undefined : () => pagesSettled(opts.signal);
     let staged = 0;
     for (const item of plan.toStage.slice(0, MAX_CHAPTERS_PER_RUN)) {
+      if (!(await waitQuiet())) break;
       try {
-        await downloadChapter(client, item.chapterId, undefined, undefined, { quality: 'compact', source: 'ring' });
+        await downloadChapter(client, item.chapterId, undefined, opts.signal, {
+          quality: 'compact',
+          source: 'ring',
+          ...(hold ? { hold } : null),
+        });
         staged++;
       } catch {
         // full disk or transient network drop: stop this pass cleanly
@@ -128,13 +151,17 @@ export async function syncCommuteBuffer(
       }
     }
     if (evicted || staged) opts.onIndexChanged?.();
-    lastRunAt = Date.now();
+    if (!opts.signal?.aborted) lastRunAt = Date.now();
     return { staged, evicted };
   })().finally(() => {
-    running = null;
+    if (running === work) {
+      running = null;
+      runningSignal = undefined;
+    }
   });
 
   running = work;
+  runningSignal = opts.signal;
   return work;
 }
 
@@ -206,20 +233,36 @@ export function CommuteBufferWatcher({ onIndexChanged }: { onIndexChanged?: () =
   useEffect(() => {
     // turned off, what was saved ahead stays until it is read or removed (1.49.0)
     if (!offlineSupported || status !== 'signedIn' || !client || !on) return;
+    const abort = new AbortController();
+    let deferred = false;
     const kick = () => {
+      if (abort.signal.aborted) return;
       if (Date.now() - lastRunAt < MIN_RUN_GAP_MS) return;
+      if (pagesLoading()) {
+        deferred = true;
+        return;
+      }
+      deferred = false;
       void syncCommuteBuffer(client, {
         budgetMb: prefs.autoSaveMb || NO_LIMIT_MB,
         wifiOnly: prefs.wifiOnlySync,
         background: false,
+        signal: abort.signal,
         onIndexChanged: () => cbRef.current?.(),
       }).catch(() => {});
     };
     kick();
-    const sub = AppState.addEventListener('change', (s) => {
+    const appSub = AppState.addEventListener('change', (s) => {
       if (s === 'active') kick();
     });
-    return () => sub.remove();
+    const pagesSub = subscribePagesLoading(() => {
+      if (!pagesLoading() && deferred) kick();
+    });
+    return () => {
+      abort.abort();
+      appSub.remove();
+      pagesSub();
+    };
   }, [client, status, on, prefs.autoSaveMb, prefs.wifiOnlySync]);
 
   return null;

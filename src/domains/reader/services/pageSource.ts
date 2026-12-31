@@ -60,9 +60,20 @@ export function pageSource(client: Client, url: string): PageSource {
 
 /**
  * The same picture asked for again (1.52.0). Android's loader joins a request to one under way for the same
- * address and headers, also when that one hangs; a header of its own makes it a new request. The picture is
- * kept on the device under its address, as before.
+ * address and headers, also when that one hangs; on a silent stall retry (`stallCount > 0`), a header of
+ * its own makes it a new request without breaking Glide coalescing on ordinary HTTP error retries.
+ * When `fresh > 0` (after a poisoned/mismatched-aspect-ratio slice load), appends a cache-busting query
+ * parameter and clears `cacheKey` so disk and HTTP caches cannot replay the bad response.
  */
-export function again(src: PageSource, turn: number): PageSource {
-  return turn > 0 && Platform.OS === 'android' ? { ...src, headers: { ...src.headers, 'X-MR-Try': String(turn) } } : src;
+export function again(src: PageSource, stallCount: number, fresh = 0): PageSource {
+  let out = src;
+  if (fresh > 0 && !/^(?:file|data|blob):/i.test(out.uri)) {
+    const sep = out.uri.includes('?') ? '&' : '?';
+    out = { ...out, uri: `${out.uri}${sep}_r=${fresh}`, cacheKey: undefined };
+  }
+  const tries = stallCount + fresh;
+  if (tries > 0 && Platform.OS === 'android') {
+    out = { ...out, headers: { ...out.headers, 'X-MR-Try': String(tries) } };
+  }
+  return out;
 }

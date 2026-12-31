@@ -393,6 +393,10 @@ const MIGRATIONS: string[] = [
      b INTEGER NOT NULL REFERENCES lib_series(id) ON DELETE CASCADE,
      PRIMARY KEY (a, b)
    );`,
+  // 20: 1.52.1. EXIF orientation is now applied consistently in imageSize() and slice crops: reset stored
+  // chapter dimensions and cached page layouts so EXIF-rotated pages refresh lazily on next open.
+  `UPDATE lib_chapters SET sized = 0 WHERE sized = 1;
+   DELETE FROM page_layouts;`,
 ];
 
 export type Db = DatabaseSync;

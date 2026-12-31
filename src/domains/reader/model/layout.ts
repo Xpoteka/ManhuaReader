@@ -1,5 +1,5 @@
 /** Reader geometry: page & slice heights, virtual gutters, exact (page, offset) mapping, tap zones. Pure functions, unit tested. */
-import type { Page } from './types';
+import type { Page, PageSlice } from './types';
 
 /** Pages whose size is unknown are drawn this tall (height / width) until they load. */
 export const FALLBACK_RATIO = 1.45;
@@ -193,6 +193,31 @@ export function itemOf(items: StripItem[], seg: number, page: number): number {
     : i;
 }
 
+/**
+ * Current strip item index from the logical reading place `(seg, page)` and the reader's exact
+ * strip index (which distinguishes slices within a page and the end card). Only uses `reading.index`
+ * when it belongs to `items` and matches `(at.seg, at.page)`, so backward scrolls or scrubs to an
+ * earlier page never stay pinned to a prior high-water mark.
+ */
+export function resolveReadingItem(
+  items: StripItem[],
+  at: { seg: number; page: number },
+  reading: { items: StripItem[]; index: number } | null,
+): number {
+  if (reading && reading.items === items) {
+    const it = items[reading.index];
+    if (it && it.seg === at.seg) {
+      if (it.kind !== 'end' && it.page === at.page) return reading.index;
+      if (it.kind === 'end') {
+        const prev = reading.index > 0 ? items[reading.index - 1] : undefined;
+        const lastPage = prev && prev.seg === at.seg && prev.kind !== 'end' ? prev.page : -1;
+        if (at.page === lastPage) return reading.index;
+      }
+    }
+  }
+  return itemOf(items, at.seg, at.page);
+}
+
 /** The item of a chapter's end. */
 export function endOf(items: StripItem[], seg: number): number {
   return items.findIndex((it) => it.seg === seg && it.kind === 'end');
@@ -263,6 +288,19 @@ export function isTall(page: Pick<Page, 'width' | 'height'>, boxWidth: number, b
   if (!page.width || !page.height || boxWidth <= 0 || boxHeight <= 0) return false;
   const ratio = page.height / page.width;
   return ratio >= 2.5 && boxHeight / ratio < boxWidth * 0.7;
+}
+
+/**
+ * The vertical slices `PagedReader` renders inside a tall un-expanded page's ScrollView, or `null`
+ * when the page is rendered as a single image (already expanded in vertical mode, short, or unsliced).
+ */
+export function pagedSlices(item: StripItem & { kind: 'page' }, pageWidth: number, viewportHeight?: number): PageSlice[] | null {
+  if (item.slice || !item.data.slices || item.data.slices.length <= 1 || !item.data.width) return null;
+  const tall =
+    viewportHeight !== undefined
+      ? isTall(item.data, pageWidth, viewportHeight)
+      : !!(item.data.height && item.data.height / item.data.width >= 2.5);
+  return tall ? item.data.slices : null;
 }
 
 /** Where a chapter opens: its saved page and how far into it, or the start when it was finished. */

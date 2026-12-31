@@ -15,6 +15,7 @@
 import { forwardRef, memo, type ReactNode, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLanguageStamp } from '@/shared/i18n/stamp';
 import {
+  type GestureResponderEvent,
   NativeScrollEvent,
   NativeSyntheticEvent,
   PanResponder,
@@ -30,7 +31,7 @@ import Animated, { Easing, type SharedValue, useAnimatedStyle, useReducedMotion,
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { clampTo, pictureSize, reach, TAP_ZOOM, type Zoom, ZOOM_SNAP, zoomAround } from '../model/zoom';
-import { isTall, pageHeight, Place, StripItem, tapZone } from '../model/layout';
+import { isTall, pagedSlices, pageHeight, Place, StripItem, tapZone } from '../model/layout';
 import { type Tap, useDoubleTap } from '../hooks/useDoubleTap';
 import type { PageSlice } from '../model/types';
 import type { PageSource } from '../services/pageSource';
@@ -143,7 +144,7 @@ const SlotPage = memo(function SlotPage({
   onPageLoaded,
 }: {
   item: PageItem;
-  src: PageSource;
+  src?: PageSource;
   sliceSource?: (item: PageItem, slice: Extract<PageSlice, { kind: 'img' }>) => PageSource;
   width: number;
   height: number;
@@ -152,7 +153,7 @@ const SlotPage = memo(function SlotPage({
   darkPaper?: boolean;
   contentHeight: number;
   initialY: number;
-  onPress: (pageX: number, pageY: number) => void;
+  onPress: (pageX: number, pageY: number, loaded: boolean) => void;
   /** The zoom, for the page on screen (Android). */
   zoom?: SharedValue<Zoom>;
   register: (key: string, s: Scroller | null) => void;
@@ -168,6 +169,24 @@ const SlotPage = memo(function SlotPage({
     scrollTo: (y, animated) => scroll.current?.scrollTo({ y, animated }),
   });
   const { key } = item;
+  const uri = src?.uri ?? null;
+  const loadedUri = useRef<string | null>(null);
+  useEffect(() => {
+    if (loadedUri.current !== uri) loadedUri.current = null;
+  }, [uri]);
+  const handleLoaded = useCallback(
+    (loadedKey: string) => {
+      loadedUri.current = uri;
+      onPageLoaded?.(loadedKey);
+    },
+    [uri, onPageLoaded],
+  );
+  const handlePress = useCallback(
+    (e: GestureResponderEvent) => {
+      onPress(e.nativeEvent.pageX, e.nativeEvent.pageY, uri !== null && loadedUri.current === uri);
+    },
+    [onPress, uri],
+  );
 
   useEffect(() => {
     if (!tall) return;
@@ -193,7 +212,7 @@ const SlotPage = memo(function SlotPage({
   }, [tall, contentHeight, height]);
 
   // drawn on its own (PageImage): turning pages doesn't load the pictures of the pages beside again
-  const slices = tall && sliceSource && item.data.slices && item.data.slices.length > 1 && item.data.width ? item.data.slices : null;
+  const slices = sliceSource ? pagedSlices(item, pageWidth, height) : null;
   const image = slices ? (
     <View style={{ width: pageWidth, alignSelf: 'center' }}>
       {slices.map((sl, idx) => {
@@ -209,15 +228,16 @@ const SlotPage = memo(function SlotPage({
             darkPaper={darkPaper}
             width={pageWidth}
             height={sh}
+            isSlice
             onLoaded={onPageLoaded}
           />
         );
       })}
     </View>
   ) : tall ? (
-    <PageImage itemKey={key} page={item.page} src={src} thumbhash={item.data.thumbhash} darkPaper={darkPaper} width={pageWidth} height={contentHeight} onLoaded={onPageLoaded} />
+    <PageImage itemKey={key} page={item.page} src={src!} thumbhash={item.data.thumbhash} darkPaper={darkPaper} width={pageWidth} height={contentHeight} onLoaded={handleLoaded} />
   ) : (
-    <PageImage itemKey={key} page={item.page} src={src} thumbhash={item.data.thumbhash} darkPaper={darkPaper} onLoaded={onPageLoaded} />
+    <PageImage itemKey={key} page={item.page} src={src!} thumbhash={item.data.thumbhash} darkPaper={darkPaper} onLoaded={handleLoaded} />
   );
   const testID = item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`;
 
@@ -232,7 +252,7 @@ const SlotPage = memo(function SlotPage({
           state.current.y = e.nativeEvent.contentOffset.y;
           onY(key, state.current.y);
         }}>
-        <Pressable testID={testID} style={{ width, height: contentHeight }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
+        <Pressable testID={testID} style={{ width, height: contentHeight }} onPress={handlePress}>
           {image}
         </Pressable>
       </ScrollView>
@@ -240,7 +260,7 @@ const SlotPage = memo(function SlotPage({
   }
   if (ZOOMS) {
     const pressable = (
-      <Pressable testID={testID} style={{ width, height }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
+      <Pressable testID={testID} style={{ width, height }} onPress={handlePress}>
         {image}
       </Pressable>
     );
@@ -264,7 +284,7 @@ const SlotPage = memo(function SlotPage({
       scrollEnabled={Platform.OS === 'ios'}
       onScroll={Platform.OS === 'ios' ? (e) => zoomed.set((e.nativeEvent.zoomScale ?? 1) > 1.01) : undefined}
       scrollEventThrottle={64}>
-      <Pressable testID={testID} style={{ width, height }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
+      <Pressable testID={testID} style={{ width, height }} onPress={handlePress}>
         {image}
       </Pressable>
     </ScrollView>
@@ -611,8 +631,11 @@ export const PagedReader = memo(
     );
     const tap = useDoubleTap(onSingle, zoomTo);
     const onPress = useCallback(
-      // at the edges pages turn at once
-      (x: number, y: number) => tap({ x, y }, !zoomable || (tapToTurn && tapZone(x, width, rtl) !== 'menu' && !zoomed.get())),
+      // at the edges pages turn at once; unloaded pages cannot zoom in (already-zoomed pages still zoom out)
+      (x: number, y: number, loaded = false) => {
+        const canZoom = zoomable && (zoomed.get() || loaded);
+        tap({ x, y }, !canZoom || (tapToTurn && tapZone(x, width, rtl) !== 'menu' && !zoomed.get()));
+      },
       [tap, zoomable, tapToTurn, width, rtl, zoomed],
     );
 
@@ -634,13 +657,13 @@ export const PagedReader = memo(
               height={height}
               testID={k === index ? 'paged-current' : undefined}>
               {it.kind === 'end' ? (
-                <Pressable testID={`end-slot-${it.seg}`} style={{ width, height, justifyContent: 'center' }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY)}>
+                <Pressable testID={`end-slot-${it.seg}`} style={{ width, height, justifyContent: 'center' }} onPress={(e) => onPress(e.nativeEvent.pageX, e.nativeEvent.pageY, false)}>
                   {renderEnd(it)}
                 </Pressable>
               ) : it.kind === 'page' ? (
                 <SlotPage
                   item={it}
-                  src={source(it)}
+                  src={sliceSource && pagedSlices(it, pageWidth, height) ? undefined : source(it)}
                   sliceSource={sliceSource}
                   width={width}
                   height={height}
