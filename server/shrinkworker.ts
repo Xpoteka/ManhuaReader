@@ -198,7 +198,7 @@ function analyzeContentFromImg(img: Img): ImageStats {
 }
 
 function analyzeContentFromBuffer(vips: Vips, data: Uint8Array): ImageStats {
-  const small = vips.Image.thumbnailBuffer(data, 96, { height: 2000, size: 'down' });
+  const small = vips.Image.thumbnailBuffer(data, 96, { height: 2000, size: 'down', no_rotate: true });
   try {
     return measureContent(small, small.bands);
   } finally {
@@ -288,13 +288,14 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
 
   // Non-crop: inspect dimensions without decoding pixels, probe content on a tiny <= 96 px thumbnail,
   // then stream thumbnailBuffer straight into the encoder without materializing a full uncompressed copy.
+  // Keep `no_rotate: true` so output orientation matches `imageSize()` and `analyze()` on EXIF-rotated scans.
   const dim = dimensionsOf(vips, job.data);
-  let options: Record<string, unknown> = { height: 10_000_000, size: 'down' };
+  let options: Record<string, unknown> = { height: 10_000_000, size: 'down', no_rotate: true };
   let outW = Math.min(dim.width, job.width);
   let outH = dim.width > 0 ? Math.round(dim.height * (outW / dim.width)) : dim.height;
   if (job.cover && dim.height > dim.width * 1.8) {
     outH = Math.round(job.width * 1.5);
-    options = { height: outH, crop: 'low', size: 'down' };
+    options = { height: outH, crop: 'low', size: 'down', no_rotate: true };
   }
 
   const fmt = effectiveFormat(requestedFmt, outW, outH);

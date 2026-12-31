@@ -48,15 +48,15 @@ function saveSoon() {
   }, 2_000);
 }
 
-/** Raised when what was kept before can't be trusted to be cleaned up: the first start empties it once. */
-const VERSION = 1;
+/** Raised when what was kept before can't be trusted (1: 1.25.0 unbounded cache; 2: 1.52.1 pre-1.52 poisoned slice cache): first start empties it once. */
+const VERSION = 2;
 const VERSION_KEY = 'manhuareader.pictureCacheVersion';
 
 let started = false;
 /**
- * Sets the ceiling (once, when the app starts). The first start of 1.25.0 also empties what earlier
- * versions kept without end (every page read, pages loaded ahead kept twice): that is most of the space,
- * and the covers come back on their own, smaller.
+ * Sets the ceiling (once, when the app starts). When VERSION rises (1.25.0 unbounded cache, 1.52.1
+ * pre-1.52 slice URLs poisoned with whole tall pages), the first start empties the disk cache once so
+ * clean copies take its place.
  */
 export function startPictureCache(): void {
   if (started) return;

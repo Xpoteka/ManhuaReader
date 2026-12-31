@@ -366,6 +366,80 @@ describe('scanning', () => {
     const page = (await r.call('GET', `/api/series/${back.id}`, { token: admin })).body;
     assert.deepEqual([page.chapter_list[0].id, page.chapter_list[0].progress?.completed], [one.next.id, true]);
   });
+
+  test('transient measure() failure leaves sized = 0 so the next open retries and persists dimensions (1.52.1)', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    mkdirSync(join(lib, 'Retry Measure'));
+    const cbzPath = join(lib, 'Retry Measure', 'Chapter 1.cbz');
+    writeFileSync(
+      cbzPath,
+      zip([
+        { name: '001.png', data: png(320, 640, 'rm1') },
+        { name: '002.png', data: png(320, 800, 'rm2') },
+      ]),
+    );
+    r = await readerServer({ lib, legacyIds: false });
+    const { reader } = await twoUsers(r);
+    const series = (await r.call('GET', '/api/library', { token: reader })).body[0];
+    const chId = series.next.id as number;
+    const isSized = () => (r!.app.db.prepare('SELECT sized FROM lib_chapters WHERE id = ?').get(chId) as { sized: number }).sized;
+    assert.equal(isSized(), 0);
+
+    // Simulate a transient NAS I/O failure while opening the chapter for the first time
+    const awayPath = `${cbzPath}.away`;
+    renameSync(cbzPath, awayPath);
+    const failed = await r.call('GET', `/api/chapters/${chId}`, { token: reader });
+    assert.equal(failed.status, 200);
+    assert.deepEqual(
+      failed.body.pages.map((p: { width: number | null; height: number | null }) => [p.width, p.height]),
+      [
+        [null, null],
+        [null, null],
+      ],
+    );
+    assert.equal(isSized(), 0, 'failed measure() must not permanently set sized = 1');
+
+    // Once the file is reachable again, the next chapter open measures and persists dimensions
+    renameSync(awayPath, cbzPath);
+    const recovered = await r.call('GET', `/api/chapters/${chId}`, { token: reader });
+    assert.equal(recovered.status, 200);
+    assert.deepEqual(
+      recovered.body.pages.map((p: { width: number | null; height: number | null }) => [p.width, p.height]),
+      [
+        [320, 640],
+        [320, 800],
+      ],
+    );
+    assert.equal(isSized(), 1);
+  });
+
+  test('unreadable page headers do not lock sized = 1, while empty chapters mark sized = 1 (1.52.1)', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-lib-'));
+    mkdirSync(join(lib, 'Bad Headers', 'Chapter 1'), { recursive: true });
+    const pagePath = join(lib, 'Bad Headers', 'Chapter 1', '001.png');
+    writeFileSync(pagePath, 'truncated or corrupt header');
+    r = await readerServer({ lib, legacyIds: false });
+    const { reader } = await twoUsers(r);
+    const series = (await r.call('GET', '/api/library', { token: reader })).body[0];
+    const chId = series.next.id as number;
+    const isSized = (id: number) => (r!.app.db.prepare('SELECT sized FROM lib_chapters WHERE id = ?').get(id) as { sized: number }).sized;
+
+    const first = await r.call('GET', `/api/chapters/${chId}`, { token: reader });
+    assert.deepEqual([first.body.pages[0].width, first.body.pages[0].height], [null, null]);
+    assert.equal(isSized(chId), 0, '0 measured pages must not lock sized = 1');
+
+    // Repairing the page file lets the next open measure and persist
+    writeFileSync(pagePath, png(240, 480, 'fixed'));
+    const second = await r.call('GET', `/api/chapters/${chId}`, { token: reader });
+    assert.deepEqual([second.body.pages[0].width, second.body.pages[0].height], [240, 480]);
+    assert.equal(isSized(chId), 1);
+
+    // An empty chapter (0 pages) still marks sized = 1 cleanly
+    r.app.db.prepare("UPDATE lib_chapters SET pages = '[]', page_count = 0, sized = 0 WHERE id = ?").run(chId);
+    const empty = r.app.library.chapter(chId);
+    assert.deepEqual(empty?.page_list, []);
+    assert.equal(isSized(chId), 1);
+  });
 });
 
 describe('upgrading from 0.9.x', () => {

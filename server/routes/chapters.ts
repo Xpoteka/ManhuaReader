@@ -116,7 +116,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     })();
   }
 
-  function decoratePage(page: PageInfo, layout: PageLayout | undefined) {
+  function decoratePage(page: PageInfo, layout: PageLayout | undefined, allowSlices = true) {
     if (!layout) return page;
     const decorated: PageInfo & {
       thumbhash?: string;
@@ -126,7 +126,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       )[];
     } = { ...page };
     if (layout.thumbhash) decorated.thumbhash = layout.thumbhash;
-    if (layout.slices?.length) {
+    if (allowSlices && layout.slices?.length) {
       decorated.slices = layout.slices.map((s) =>
         s.kind === 'gutter'
           ? s
@@ -149,9 +149,15 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
     const c = chapterOr404(ctx.user, int(ctx.params.id, 'id'));
     const progress = progressMap(db, ctx.user.id, [c.series_id]);
     const layouts = loadLayouts(c.id, c.version);
+    const pageMeta = library.chapterPages(c.id)?.pages;
+    const canProcessPage = (index: number): boolean => {
+      if (!shrinker.enabled) return false;
+      const name = pageMeta?.[index]?.[0];
+      return !!name && shrinker.reads(imageType(name));
+    };
 
     // Warm missing layouts in the background; if tall pages exist on cold open, give the first 2 a brief budget
-    const missing = c.page_list.filter((p) => !layouts.has(p.index));
+    const missing = c.page_list.filter((p) => !layouts.has(p.index) && canProcessPage(p.index));
     if (missing.length && shrinker.enabled) {
       const quickTall = missing.filter((p) => (p.height ?? 0) > SLICE_MIN_HEIGHT).slice(0, 2);
       if (quickTall.length) {
@@ -184,7 +190,7 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       label: c.label,
       version: c.version,
       pack_url: `/api/chapters/${c.id}/pack?v=${c.version}`,
-      pages: c.page_list.map((p) => decoratePage(p, layouts.get(p.index))),
+      pages: c.page_list.map((p) => decoratePage(p, layouts.get(p.index), canProcessPage(p.index))),
       prev: brief(c.prev, progress),
       next: brief(c.next, progress),
       progress: progressJson(progress.get(c.id)),
@@ -213,9 +219,12 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       const mime = imageType(name);
       let crop: { y: number; h: number } | undefined;
       if (sliceNum !== null) {
+        if (!shrinker.enabled || !shrinker.reads(mime)) {
+          throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
+        }
         const layout = await ensurePageLayout(id, v, index);
         const foundSlice = layout?.slices?.find((sl) => sl.kind === 'img' && sl.slice === sliceNum);
-        if (!foundSlice || foundSlice.kind !== 'img') throw new HttpError(404, msg('No such page'));
+        if (!foundSlice || foundSlice.kind !== 'img') throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
         crop = { y: foundSlice.y, h: foundSlice.h };
       }
       const targetWidth = pageWidth(w || 1080);
@@ -268,9 +277,13 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
         const sent = await sendFile(ctx, got.path, got.type, cache, shrunkTag, vary);
         if (sent) return sent;
       }
-      // The whole page must never stand in for a slice of it: the app would keep it for good. The copy is
-      // still being made, and the app asks again (1.52.0).
-      if (crop && shrinker.enabled) throw new HttpError(503, msg('This page is still being made ready'), { 'Retry-After': '1', 'Cache-Control': 'no-store' });
+      // The whole page must never stand in for a slice of it: the app would keep it for good (1.52.0 / 1.52.1).
+      if (crop) {
+        if (!shrinker.enabled || !shrinker.reads(mime)) {
+          throw new HttpError(404, msg('No such page'), { 'Cache-Control': 'no-store' });
+        }
+        throw new HttpError(503, msg('This page is still being made ready'), { 'Retry-After': '1', 'Cache-Control': 'no-store' });
+      }
     }
     const etag = `"p${id}-${index}-${v}"`;
     if (ctx.req.headers['if-none-match'] === etag) return sendBytes(ctx, Buffer.alloc(0), 'image/jpeg', cache, etag);

@@ -100,8 +100,13 @@ export const DEFAULT_BUDGET_BYTES = 4 * 1024 * 1024 * 1024;
 /** A copy used again is marked as used at most this often (its file time is what the clean-up goes by). */
 const TOUCH_AFTER_MS = 24 * 3600_000;
 
-/** Picture types libvips reads here (no animation: GIF goes as it is). */
-const READS = /^image\/(jpeg|png|webp|bmp|tiff)$/;
+/** Picture types libvips reads here (no animation: GIF goes as it is; AVIF isn't decoded in fast mode). */
+export const READS = /^image\/(jpeg|png|webp|bmp|tiff)$/;
+
+/** Whether `Shrinker` can decode, analyze, resize, or crop images of this MIME type. */
+export function canRead(type: string): boolean {
+  return READS.test(type);
+}
 
 const FORMAT_EXT: Record<OutputFormat, string> = { webp: 'webp', avif: 'avif', jxl: 'jxl' };
 const FORMAT_MIME: Record<OutputFormat, string> = { webp: 'image/webp', avif: 'image/avif', jxl: 'image/jxl' };
@@ -421,6 +426,11 @@ export class Shrinker {
     return this.convert.workerState?.() ?? null;
   }
 
+  /** Whether `Shrinker` can decode, analyze, resize, or crop images of this MIME type. */
+  reads(type: string): boolean {
+    return canRead(type);
+  }
+
   /**
    * Keeps the copies under the budget: when they take more, the least recently used go (by file time)
    * until they take at most nine tenths of it. Returns how many were taken away. Reads the folder
@@ -509,7 +519,7 @@ export class Shrinker {
    * the copy isn't there by then, 'original', and the copy is still made for the next time.
    */
   async get(key: string, type: string, want: Want, source: () => Buffer | null, kind: 'cover' | 'page', ahead = false): Promise<Shrunk> {
-    if (!this.enabled || !READS.test(type)) return 'original';
+    if (!this.enabled || !canRead(type)) return 'original';
     const found = this.find(key, want);
     if (found) return found;
     const work = this.make(key, want, source, ahead ? 'soon' : 'now');
@@ -531,13 +541,13 @@ export class Shrinker {
 
   /** Makes a copy ahead of time, after the ones somebody waits for. */
   ahead(key: string, type: string, want: Want, source: () => Buffer | null): void {
-    if (!this.enabled || !READS.test(type) || this.find(key, want)) return;
+    if (!this.enabled || !canRead(type) || this.find(key, want)) return;
     void this.make(key, want, source, 'idle');
   }
 
   /** Computes ThumbHash and optional gutter-aligned slice plan for a page (deduplicated per key, priority-queued). */
   analyze(key: string, type: string, source: () => Buffer | null, rank: Rank = 'now'): Promise<PageLayout | null> {
-    if (!this.enabled || !READS.test(type) || !this.convert.analyze) return Promise.resolve(null);
+    if (!this.enabled || !canRead(type) || !this.convert.analyze) return Promise.resolve(null);
     const existing = this.analyzing.get(key);
     if (existing) {
       const queued = this.line.find((j): j is AnalyzeQueueJob => j.kind === 'analyze' && j.key === key);

@@ -1390,8 +1390,11 @@ export class Library {
     if (!row || !series) return null;
     let pages = JSON.parse(row.pages) as [string, number | null, number | null][];
     if (!row.sized) {
-      pages = this.measure(row, pages);
-      this.db.prepare('UPDATE lib_chapters SET pages = ?, sized = 1 WHERE id = ?').run(JSON.stringify(pages), id);
+      const measured = this.measure(row, pages);
+      pages = measured.pages;
+      if (measured.ok) {
+        this.db.prepare('UPDATE lib_chapters SET pages = ?, sized = 1 WHERE id = ?').run(JSON.stringify(pages), id);
+      }
     }
     const version = Library.versionOf(row);
     const list = series.chapter_list;
@@ -1410,10 +1413,15 @@ export class Library {
     };
   }
 
-  private measure(row: ChapterRow & { dir: string }, pages: [string, number | null, number | null][]): [string, number | null, number | null][] {
+  private measure(
+    row: ChapterRow & { dir: string },
+    pages: [string, number | null, number | null][],
+  ): { pages: [string, number | null, number | null][]; ok: boolean } {
+    if (!pages.length) return { pages, ok: true };
     try {
+      let measured: [string, number | null, number | null][];
       if (row.kind === 'zip') {
-        return withZip(join(row.dir, row.file), (fd, entries) => {
+        measured = withZip(join(row.dir, row.file), (fd, entries) => {
           const byName = new Map(entries.map((e) => [e.name, e]));
           return pages.map(([name]) => {
             const e = byName.get(name);
@@ -1423,14 +1431,16 @@ export class Library {
             return [name, size?.width ?? null, size?.height ?? null];
           });
         });
+      } else {
+        const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
+        measured = pages.map(([name]) => {
+          const size = imageSize(readHead(join(base, name)));
+          return [name, size?.width ?? null, size?.height ?? null];
+        });
       }
-      const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
-      return pages.map(([name]) => {
-        const size = imageSize(readHead(join(base, name)));
-        return [name, size?.width ?? null, size?.height ?? null];
-      });
+      return { pages: measured, ok: measured.some(([, w, h]) => w !== null && h !== null) };
     } catch {
-      return pages;
+      return { pages, ok: false };
     }
   }
 

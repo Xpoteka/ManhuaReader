@@ -1,27 +1,36 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 
 import { imageSize } from '../images.ts';
-import { canAvif, pageWidth, Shrinker } from '../shrink.ts';
+import { canAvif, canRead, pageWidth, Shrinker } from '../shrink.ts';
 import { crc32, deflateSync } from 'node:zlib';
 
-import { makeLibrary } from './fixtures.ts';
+import { makeLibrary, sidecar, writeJson, zip } from './fixtures.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
 
+/** Minimal big-endian TIFF/EXIF payload with Orientation = 6 (90° CW). */
+const EXIF_ORIENTATION_6 = Buffer.from([
+  0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08,
+  0x00, 0x01,
+  0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00,
+  0x00, 0x00, 0x00, 0x00,
+]);
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+
 /** A PNG full of noise (a scan's detail): it doesn't compress, as real covers and pages don't. */
-function noisy(width: number, height: number): Buffer {
-  const chunk = (type: string, data: Buffer) => {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
-    const crc = Buffer.alloc(4);
-    crc.writeUInt32BE(crc32(td));
-    return Buffer.concat([len, td, crc]);
-  };
+function noisy(width: number, height: number, extraChunks: Buffer[] = []): Buffer {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
@@ -29,7 +38,67 @@ function noisy(width: number, height: number): Buffer {
   ihdr[9] = 2; // RGB
   const rows = randomBytes(height * (width * 3 + 1));
   for (let y = 0; y < height; y++) rows[y * (width * 3 + 1)] = 0;
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    ...extraChunks,
+    pngChunk('IDAT', deflateSync(rows)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** Clean digital B&W PNG (uncompressed DEFLATE so VP8L lossless beats 65% of input bytes). */
+function cleanBwPng(width: number, height: number, extraChunks: Buffer[] = []): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2; // RGB
+  const stride = width * 3 + 1;
+  const rows = Buffer.alloc(height * stride, 255);
+  for (let y = 0; y < height; y++) {
+    const base = y * stride;
+    rows[base] = 0;
+    if (y >= 20 && y < height - 20) {
+      for (let x = 20; x < width - 20; x++) {
+        const border = x < 28 || x >= width - 28 || y < 28 || y >= height - 28;
+        const bar = y >= 140 && y < 180 && x >= 60 && x < width - 60;
+        if (border || bar) {
+          rows[base + 1 + x * 3] = 0;
+          rows[base + 2 + x * 3] = 0;
+          rows[base + 3 + x * 3] = 0;
+        }
+      }
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    ...extraChunks,
+    pngChunk('IDAT', deflateSync(rows, { level: 0 })),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** Minimal valid GIF89a header with the given width & height. */
+function fakeGif(width: number, height: number): Buffer {
+  const b = Buffer.alloc(16);
+  b.write('GIF89a', 0, 'latin1');
+  b.writeUInt16LE(width, 6);
+  b.writeUInt16LE(height, 8);
+  b[13] = 0x3b;
+  return b;
+}
+
+/** Minimal AVIF `ftyp` + `ispe` header that `imageSize()` parses. */
+function fakeAvif(width: number, height: number): Buffer {
+  const b = Buffer.alloc(32);
+  b.writeUInt32BE(16, 0);
+  b.write('ftypavif', 4, 'latin1');
+  b.write('ispe', 16, 'latin1');
+  b.writeUInt32BE(width, 24);
+  b.writeUInt32BE(height, 28);
+  return b;
 }
 
 describe('smaller copies of covers and pages (1.25.0)', () => {
@@ -209,6 +278,159 @@ describe('Shrinker', () => {
     } finally {
       await s.close();
       assert.equal(s.workerState(), null);
+    }
+  });
+
+  test('canRead / shrinker.reads match supported static formats and reject GIF/AVIF (1.52.1)', () => {
+    const s = new Shrinker({ dataDir: dir(), quiet: true, enabled: false });
+    for (const mime of ['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/tiff']) {
+      assert.equal(canRead(mime), true, mime);
+      assert.equal(s.reads(mime), true, mime);
+    }
+    for (const mime of ['image/gif', 'image/avif', 'application/octet-stream']) {
+      assert.equal(canRead(mime), false, mime);
+      assert.equal(s.reads(mime), false, mime);
+    }
+  });
+
+  test('non-crop thumbnailBuffer preserves raw orientation (no_rotate) on EXIF-rotated scans in both lossy and VP8L paths (1.52.1)', async () => {
+    const s = new Shrinker({ dataDir: dir(), quiet: true });
+    try {
+      const rotatedColor = noisy(200, 400, [pngChunk('eXIf', EXIF_ORIENTATION_6)]);
+      assert.deepEqual(imageSize(rotatedColor), { width: 200, height: 400 });
+      const colorOut = await s.get('exif-color', 'image/png', { width: 480, quality: 82 }, () => rotatedColor, 'page');
+      assert.ok(colorOut !== 'original');
+      const colorBuf = readFileSync(colorOut.path);
+      assert.equal(colorBuf.toString('latin1', 12, 16), 'VP8 ');
+      assert.deepEqual(imageSize(colorBuf), { width: 200, height: 400 });
+
+      const rotatedBw = cleanBwPng(200, 400, [pngChunk('eXIf', EXIF_ORIENTATION_6)]);
+      assert.deepEqual(imageSize(rotatedBw), { width: 200, height: 400 });
+      const bwOut = await s.get('exif-bw', 'image/png', { width: 480, quality: 82 }, () => rotatedBw, 'page');
+      assert.ok(bwOut !== 'original');
+      const bwBuf = readFileSync(bwOut.path);
+      assert.equal(bwBuf.toString('latin1', 12, 16), 'VP8L');
+      assert.deepEqual(imageSize(bwBuf), { width: 200, height: 400 });
+    } finally {
+      await s.close();
+    }
+  });
+});
+
+describe('slice form-factor & un-croppable guards (1.52.1)', () => {
+  let r: Reader;
+  let token: string;
+  let version: string;
+
+  before(async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-slice-guard-'));
+    const seriesDir = join(lib, 'Slice Guard');
+    mkdirSync(seriesDir, { recursive: true });
+    writeFileSync(
+      join(seriesDir, 'Chapter 1.cbz'),
+      zip([
+        { name: '001.png', data: noisy(400, 3600) },
+        { name: '002.gif', data: fakeGif(400, 3600) },
+        { name: '003.avif', data: fakeAvif(400, 3600) },
+      ]),
+    );
+    writeJson(
+      join(seriesDir, 'manhua.json'),
+      sidecar({
+        title: 'Slice Guard',
+        scraperId: 77,
+        chapters: [{ file: 'Chapter 1.cbz', number: 1, scraper_chapter_id: 770 }],
+      }),
+    );
+    r = await readerServer({ lib });
+    token = (await twoUsers(r)).reader;
+    // Open once to get version, then seed page_layouts for all 3 pages (including un-croppable GIF/AVIF)
+    r.app.shrinker.enabled = false;
+    const init = (await r.call('GET', '/api/chapters/770', { token })).body;
+    version = init.version;
+    const fakeSlices = JSON.stringify([
+      { kind: 'img', y: 0, h: 1800, slice: 0, thumbhash: 'SLICE0' },
+      { kind: 'img', y: 1800, h: 1800, slice: 1, thumbhash: 'SLICE1' },
+    ]);
+    const ins = r.app.db.prepare(
+      'INSERT OR REPLACE INTO page_layouts (chapter_id, version, page_index, thumbhash, slices) VALUES (?, ?, ?, ?, ?)',
+    );
+    for (const idx of [0, 1, 2]) ins.run(770, version, idx, `HASH${idx}`, fakeSlices);
+    r.app.shrinker.enabled = true;
+  });
+
+  after(() => r.close());
+
+  test('strips slices in chapter metadata for un-croppable MIME types (.gif, .avif) while keeping thumbhash, and rejects slice requests with 404 no-store', async () => {
+    r.app.shrinker.enabled = true;
+    const ch = (await r.call('GET', '/api/chapters/770', { token })).body;
+    // Croppable PNG keeps thumbhash + slices
+    assert.equal(ch.pages[0].thumbhash, 'HASH0');
+    assert.equal(ch.pages[0].slices?.length, 2);
+    // Un-croppable GIF & AVIF keep thumbhash, omit slices
+    assert.equal(ch.pages[1].thumbhash, 'HASH1');
+    assert.equal(ch.pages[1].slices, undefined);
+    assert.equal(ch.pages[2].thumbhash, 'HASH2');
+    assert.equal(ch.pages[2].slices, undefined);
+
+    // Stale client requesting ?slice=0 on GIF or AVIF gets 404 no-store (never whole page, never infinite 503)
+    for (const idx of [1, 2]) {
+      const res = await fetch(`${r.url}/api/chapters/770/pages/${idx}?v=${version}&slice=0&w=480&token=${token}`);
+      assert.equal(res.status, 404, `page ${idx} slice must 404`);
+      assert.match(res.headers.get('cache-control') ?? '', /no-store/);
+      assert.doesNotMatch(res.headers.get('cache-control') ?? '', /immutable/);
+    }
+
+    // Whole-page request without ?slice still serves the original GIF cleanly
+    const wholeGif = await fetch(`${r.url}/api/chapters/770/pages/1?v=${version}&w=480&token=${token}`);
+    assert.equal(wholeGif.status, 200);
+    assert.equal(wholeGif.headers.get('content-type'), 'image/gif');
+  });
+
+  test('returns 503 Retry-After when a croppable slice is temporarily unavailable, and 404 no-store when shrinker is disabled (never whole page)', async () => {
+    const origGet = r.app.shrinker.get.bind(r.app.shrinker);
+    try {
+      // 1) Temporary timeout / queue full (got === 'original' while shrinker.enabled && reads(mime)) -> 503 Retry-After: 1
+      r.app.shrinker.enabled = true;
+      r.app.shrinker.get = async () => 'original';
+      const busy = await fetch(`${r.url}/api/chapters/770/pages/0?v=${version}&slice=0&w=480&token=${token}`);
+      assert.equal(busy.status, 503);
+      assert.equal(busy.headers.get('retry-after'), '1');
+      assert.match(busy.headers.get('cache-control') ?? '', /no-store/);
+
+      // 2) Shrunk file pruned between get() and sendFile() -> still 503, never whole page
+      r.app.shrinker.get = async () => ({ path: '/nonexistent/pruned.webp', type: 'image/webp', size: 10, key: 'dead' });
+      const missing = await fetch(`${r.url}/api/chapters/770/pages/0?v=${version}&slice=0&w=480&token=${token}`);
+      assert.equal(missing.status, 503);
+      assert.equal(missing.headers.get('retry-after'), '1');
+      assert.match(missing.headers.get('cache-control') ?? '', /no-store/);
+
+      // 3) Shrinker turns itself off mid-request (wasm-vips failed) -> 404 no-store, never whole page
+      r.app.shrinker.get = async () => {
+        r.app.shrinker.enabled = false;
+        return 'original';
+      };
+      const died = await fetch(`${r.url}/api/chapters/770/pages/0?v=${version}&slice=0&w=480&token=${token}`);
+      assert.equal(died.status, 404);
+      assert.match(died.headers.get('cache-control') ?? '', /no-store/);
+
+      // 4) While shrinker.enabled === false: chapter omits slices (keeps thumbhash), slice URL returns 404 no-store
+      r.app.shrinker.enabled = false;
+      const ch = (await r.call('GET', '/api/chapters/770', { token })).body;
+      assert.equal(ch.pages[0].thumbhash, 'HASH0');
+      assert.equal(ch.pages[0].slices, undefined);
+
+      const offSlice = await fetch(`${r.url}/api/chapters/770/pages/0?v=${version}&slice=0&w=480&token=${token}`);
+      assert.equal(offSlice.status, 404);
+      assert.match(offSlice.headers.get('cache-control') ?? '', /no-store/);
+
+      // Whole-page request without ?slice still works while shrinker is disabled
+      const wholePng = await fetch(`${r.url}/api/chapters/770/pages/0?v=${version}&w=480&token=${token}`);
+      assert.equal(wholePng.status, 200);
+      assert.equal(wholePng.headers.get('content-type'), 'image/png');
+    } finally {
+      r.app.shrinker.get = origGet;
+      r.app.shrinker.enabled = true;
     }
   });
 });
