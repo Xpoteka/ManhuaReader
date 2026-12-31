@@ -33,3 +33,12 @@ it('taps at the edges turn pages at once, however quick', () => {
   expect(single).toHaveBeenCalledTimes(2);
   expect(double).not.toHaveBeenCalled();
 });
+
+it('an immediate tap right after a delayed tap never triggers a double tap', () => {
+  const { single, double, tap } = setup();
+  tap({ x: 200, y: 400 }, false);
+  tap({ x: 204, y: 404 }, true);
+  vi.advanceTimersByTime(DOUBLE_TAP_MS);
+  expect(double).not.toHaveBeenCalled();
+  expect(single).toHaveBeenCalledTimes(1);
+});

@@ -17,9 +17,6 @@ import { type Tap, useDoubleTap } from '../hooks/useDoubleTap';
 import { TAP_ZOOM, ZOOM_SNAP, zoomStrip } from '../model/zoom';
 import { PageImage } from './PageImage';
 
-/** The apps zoom by themselves only on iOS; a browser zooms the whole page. */
-const ZOOMS = Platform.OS === 'android';
-
 export type ReaderHandle = {
   /** Paged mode: turn a page (a long page scrolls first). Vertical mode: scroll most of a screen. */
   go: (dir: 'prev' | 'next') => void;
@@ -57,6 +54,8 @@ export const VerticalReader = memo(
     ref,
   ) {
     useLanguageStamp(); // its texts follow the language
+    /** The apps zoom by themselves only on iOS; a browser zooms the whole page. */
+    const zooms = Platform.OS === 'android';
     const list = useRef<FlatList<StripItem>>(null);
     const [loadedSizes, setLoadedSizes] = useState<Record<string, { w: number; h: number }>>({});
     const pageWidth = maxWidth > 0 ? Math.min(width, maxWidth) : width;
@@ -71,9 +70,9 @@ export const VerticalReader = memo(
     const setList = useCallback(
       (l: FlatList<StripItem> | null) => {
         list.current = l;
-        if (ZOOMS) animatedList(l);
+        if (zooms) animatedList(l);
       },
-      [animatedList],
+      [animatedList, zooms],
     );
     const zoom = useSharedValue({ scale: 1, x: 0 });
     const scrolled = useSharedValue(0);
@@ -187,7 +186,7 @@ export const VerticalReader = memo(
         const y = e.nativeEvent.contentOffset.y;
         seenY.current = y;
         moved.current = true;
-        if (ZOOMS) scrolled.set(y);
+        if (zooms) scrolled.set(y);
         viewport.current = (e.nativeEvent.layoutMeasurement.height || height) / scaleRef.current;
         if (restoring.current !== null) {
           if (Math.abs(y - restoring.current) > 2) return;
@@ -199,7 +198,7 @@ export const VerticalReader = memo(
         onScrollY?.(y);
         report();
       },
-      [height, onScrollStart, onScrollY, report, scrolled],
+      [height, onScrollStart, onScrollY, report, scrolled, zooms],
     );
 
     useImperativeHandle(
@@ -222,14 +221,14 @@ export const VerticalReader = memo(
 
     // a turned screen starts at the strip's own size
     useEffect(() => {
-      if (!ZOOMS) return;
+      if (!zooms) return;
       zoom.set({ scale: 1, x: 0 });
       setScale(1);
-    }, [width, zoom]);
+    }, [width, zoom, zooms]);
 
     const from = useSharedValue({ scale: 1, x: 0, scroll: 0, fx: 0, fy: 0 });
     const gesture = useMemo(() => {
-      if (!ZOOMS) return null;
+      if (!zooms) return null;
       const pinch = Gesture.Pinch()
         .onStart((e) => {
           from.set({ ...zoom.get(), scroll: scrolled.get(), fx: e.focalX, fy: e.focalY });
@@ -271,7 +270,7 @@ export const VerticalReader = memo(
           scrollTo(animatedList, 0, z.scroll, false);
         });
       return Gesture.Race(pinch, move);
-    }, [width, zoom, scrolled, from, animatedList]);
+    }, [width, zoom, scrolled, from, animatedList, zooms]);
     const zoomStyle = useAnimatedStyle(() => {
       const z = zoom.get();
       return { transform: [{ translateX: z.x }, { scale: z.scale }] };
@@ -289,7 +288,16 @@ export const VerticalReader = memo(
       [zoom, width],
     );
     const tap = useDoubleTap(onSingle, onDouble);
-    const onPress = useCallback((e: GestureResponderEvent) => tap({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }, !ZOOMS), [tap]);
+    // Do not zoom into an unloaded/retrying page (keeps single-tap chrome instant and prevents accidental 2.2x crop).
+    // When already zoomed in, allow double-tap anywhere to zoom back out to 1x.
+    const onPress = useCallback(
+      (e: GestureResponderEvent, loaded: boolean) => {
+        const canZoom = zooms && (zoom.get().scale > 1 || loaded);
+        tap({ x: e.nativeEvent.pageX, y: e.nativeEvent.pageY }, !canZoom);
+      },
+      [tap, zooms, zoom],
+    );
+    const onGutterPress = useCallback((e: GestureResponderEvent) => onPress(e, true), [onPress]);
 
     const renderItem = useCallback<ListRenderItem<StripItem>>(
       ({ item, index }) => {
@@ -299,7 +307,7 @@ export const VerticalReader = memo(
         }
         if (item.kind === 'gutter') {
           return (
-            <Pressable onPress={onPress} style={{ width, height: heights[index], marginBottom: mb, alignItems: 'center' }}>
+            <Pressable onPress={onGutterPress} style={{ width, height: heights[index], marginBottom: mb, alignItems: 'center' }}>
               <View style={{ width: pageWidth, height: heights[index], backgroundColor: item.color }} />
             </Pressable>
           );
@@ -319,7 +327,7 @@ export const VerticalReader = memo(
           />
         );
       },
-      [width, pageWidth, heights, itemGaps, gap, readingSeg, darkPaper, renderEnd, source, onPress, onSize, onPageLoaded],
+      [width, pageWidth, heights, itemGaps, gap, readingSeg, darkPaper, renderEnd, source, onPress, onGutterPress, onSize, onPageLoaded],
     );
 
     const strip = (
@@ -380,7 +388,7 @@ const PageCell = memo(function PageCell({
   height: number;
   gap: number;
   darkPaper?: boolean;
-  onPress: (e: GestureResponderEvent) => void;
+  onPress: (e: GestureResponderEvent, loaded: boolean) => void;
   onSize?: (key: string, w: number, h: number) => void;
   onLoaded?: (key: string) => void;
 }) {
@@ -388,9 +396,27 @@ const PageCell = memo(function PageCell({
   const baseId = item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`;
   const testID = isFirstSlice ? baseId : `${baseId}-s${item.slice!.index}`;
   const thumbhash = item.slice?.thumbhash ?? item.data.thumbhash;
+  const uri = src?.uri ?? null;
+  const loadedUri = useRef<string | null>(null);
+  useEffect(() => {
+    if (loadedUri.current !== uri) loadedUri.current = null;
+  }, [uri]);
+  const handleLoaded = useCallback(
+    (key: string) => {
+      loadedUri.current = uri;
+      onLoaded?.(key);
+    },
+    [uri, onLoaded],
+  );
+  const handlePress = useCallback(
+    (e: GestureResponderEvent) => {
+      onPress(e, uri !== null && loadedUri.current === uri);
+    },
+    [onPress, uri],
+  );
 
   return (
-    <Pressable onPress={onPress} style={{ width, height, marginBottom: gap }}>
+    <Pressable onPress={handlePress} style={{ width, height, marginBottom: gap }}>
       {src ? (
         <PageImage
           itemKey={item.key}
@@ -403,7 +429,7 @@ const PageCell = memo(function PageCell({
           isSlice={!!item.slice}
           testID={testID}
           onSize={onSize}
-          onLoaded={onLoaded}
+          onLoaded={handleLoaded}
         />
       ) : null}
     </Pressable>

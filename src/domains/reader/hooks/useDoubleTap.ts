@@ -22,7 +22,7 @@ export function useDoubleTap(onSingle: (at: Tap) => void, onDouble: (at: Tap) =>
       if (before) {
         clearTimeout(before.timer);
         first.current = null;
-        if (Math.hypot(at.x - before.x, at.y - before.y) < NEAR) {
+        if (!now && Math.hypot(at.x - before.x, at.y - before.y) < NEAR) {
           onDouble(at);
           return;
         }
