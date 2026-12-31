@@ -32,11 +32,12 @@ import {
   stripItems,
   toPageProgress,
 } from '@/domains/reader/model/layout';
+import { mergeRemoteChapter } from '@/domains/reader/model/mergePages';
 import { openingPlace } from '@/domains/reader/model/place';
 import { offlineChapter } from '@/domains/reader/services/offline';
 import { forgetOldPages } from '@/domains/reader/services/pictureCache';
 import { progressSaver } from '@/domains/reader/services/progress';
-import { warmedChapter } from '@/domains/reader/services/warmChapter';
+import { refreshWarmedChapter, warmedChapter } from '@/domains/reader/services/warmChapter';
 import { useReportReaderBars } from '@/domains/books/hooks/playing';
 import { usePrefs } from '@/domains/settings/hooks/prefs';
 import { subscribeReachability } from '@/shared/lib/connection';
@@ -190,28 +191,28 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       readingPlace.set({ seg: 0, page: at.page });
       setStart(mapped);
       if (fromHere) {
-        // fresher neighbours from the server when it is reachable
+        // fresher neighbours (and newly analyzed slices/thumbhashes) from the server when it is reachable
         client
           ?.chapter(chapterId)
           .then((remote) => {
+            if (!seg.offline && client) refreshWarmedChapter(client, remote);
+            const cur = readingPlace.get();
+            const afterPage = cur.seg === 0 ? cur.page : Number.POSITIVE_INFINITY;
+            const merged = mergeRemoteChapter(seg.chapter, remote, { offline: seg.offline, afterPage });
             // the server answered late: go to its place, unless reading has begun
             if (unsure.current) {
               unsure.current = null;
               saver?.adopt(chapterId, remote.progress);
-              const later = startPlace(remote.progress, seg.chapter.pages.length);
+              const later = startPlace(remote.progress, merged.pages.length);
               if (remote.progress && (later.page !== at.page || later.offset !== at.offset)) {
-                const now = stripItems([seg.chapter], { expandSlices: setupRef.current(seg.chapter.series_id, seg.chapter.series_type).mode === 'vertical' });
+                const now = stripItems([merged], { expandSlices: setupRef.current(merged.series_id, merged.series_type).mode === 'vertical' });
+                readingPlace.set({ seg: 0, page: later.page });
                 setStart(fromPageProgress(now, 0, later.page, later.offset));
               }
             }
             setSegs((s) =>
               s.map((x, i) =>
-                i !== 0
-                  ? x
-                  : // the file was replaced since it was fetched ahead: its new pages
-                    !x.offline && remote.version !== x.chapter.version
-                    ? { ...x, chapter: remote }
-                    : { ...x, chapter: { ...x.chapter, series_type: remote.series_type ?? x.chapter.series_type, progress: remote.progress, prev: remote.prev, next: remote.next } },
+                i !== 0 || x.chapter.id !== chapterId ? x : { ...x, chapter: mergeRemoteChapter(x.chapter, remote, { offline: x.offline, afterPage }) },
               ),
             );
           })
@@ -370,7 +371,15 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
 
   const shownPoints = prefs.maxWidth ? Math.min(width, prefs.maxWidth) : width;
   const onBurst = useCallback(() => saver?.flushIfPending(), [saver]);
-  const { source, sliceSource, onPageLoaded, recordScrollY, onReading } = usePageSources({ client, segs, items, shownPoints, place: readingPlace, onBurst });
+  const { source, sliceSource, onPageLoaded, recordScrollY, onReading } = usePageSources({
+    client,
+    segs,
+    items,
+    shownPoints,
+    viewportHeight: height,
+    place: readingPlace,
+    onBurst,
+  });
   useEffect(() => {
     readingRef.current = onReading;
   }, [onReading]);

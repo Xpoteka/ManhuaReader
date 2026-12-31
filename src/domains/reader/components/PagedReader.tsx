@@ -30,7 +30,7 @@ import Animated, { Easing, type SharedValue, useAnimatedStyle, useReducedMotion,
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { clampTo, pictureSize, reach, TAP_ZOOM, type Zoom, ZOOM_SNAP, zoomAround } from '../model/zoom';
-import { isTall, pageHeight, Place, StripItem, tapZone } from '../model/layout';
+import { isTall, pagedSlices, pageHeight, Place, StripItem, tapZone } from '../model/layout';
 import { type Tap, useDoubleTap } from '../hooks/useDoubleTap';
 import type { PageSlice } from '../model/types';
 import type { PageSource } from '../services/pageSource';
@@ -143,7 +143,7 @@ const SlotPage = memo(function SlotPage({
   onPageLoaded,
 }: {
   item: PageItem;
-  src: PageSource;
+  src?: PageSource;
   sliceSource?: (item: PageItem, slice: Extract<PageSlice, { kind: 'img' }>) => PageSource;
   width: number;
   height: number;
@@ -193,7 +193,7 @@ const SlotPage = memo(function SlotPage({
   }, [tall, contentHeight, height]);
 
   // drawn on its own (PageImage): turning pages doesn't load the pictures of the pages beside again
-  const slices = tall && sliceSource && item.data.slices && item.data.slices.length > 1 && item.data.width ? item.data.slices : null;
+  const slices = sliceSource ? pagedSlices(item, pageWidth, height) : null;
   const image = slices ? (
     <View style={{ width: pageWidth, alignSelf: 'center' }}>
       {slices.map((sl, idx) => {
@@ -216,9 +216,9 @@ const SlotPage = memo(function SlotPage({
       })}
     </View>
   ) : tall ? (
-    <PageImage itemKey={key} page={item.page} src={src} thumbhash={item.data.thumbhash} darkPaper={darkPaper} width={pageWidth} height={contentHeight} onLoaded={onPageLoaded} />
+    <PageImage itemKey={key} page={item.page} src={src!} thumbhash={item.data.thumbhash} darkPaper={darkPaper} width={pageWidth} height={contentHeight} onLoaded={onPageLoaded} />
   ) : (
-    <PageImage itemKey={key} page={item.page} src={src} thumbhash={item.data.thumbhash} darkPaper={darkPaper} onLoaded={onPageLoaded} />
+    <PageImage itemKey={key} page={item.page} src={src!} thumbhash={item.data.thumbhash} darkPaper={darkPaper} onLoaded={onPageLoaded} />
   );
   const testID = item.seg === 0 ? `page-${item.page}` : `page-${item.seg}-${item.page}`;
 
@@ -641,7 +641,7 @@ export const PagedReader = memo(
               ) : it.kind === 'page' ? (
                 <SlotPage
                   item={it}
-                  src={source(it)}
+                  src={sliceSource && pagedSlices(it, pageWidth, height) ? undefined : source(it)}
                   sliceSource={sliceSource}
                   width={width}
                   height={height}

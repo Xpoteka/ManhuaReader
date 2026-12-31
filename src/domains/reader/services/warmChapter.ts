@@ -12,16 +12,16 @@
  */
 import { PixelRatio } from 'react-native';
 
-import { startPlace, stripItems } from '../model/layout';
+import { pagedSlices, startPlace, stripItems } from '../model/layout';
 import { openingPlace } from '../model/place';
 import type { ChapterDetail } from '../model/types';
-import { warmItems } from '../model/warm';
+import { WARM_PICTURES, warmItems } from '../model/warm';
 import { offlineChapter } from './offline';
 import { type PageSource, pageSource, pageVariant, withVariant } from './pageSource';
 import { notePage } from './pictureCache';
 import { fetchAhead, isShowing } from './pictureLoads';
 import { progressSaver } from './progress';
-import { cached, load } from '@/shared/api/cache';
+import { cached, keep, load } from '@/shared/api/cache';
 import type { Client } from '@/shared/api/client';
 import { isCellular, isOnline, pageQuality } from '@/shared/lib/connection';
 
@@ -63,6 +63,12 @@ export function warmedChapter(client: Client | null, id: number): ChapterDetail 
   return c && Date.now() - c.at < KEEP_MS ? c.data : null;
 }
 
+/** Updates the warmed chapter cache once fresher metadata (e.g. newly computed slices) arrives. */
+export function refreshWarmedChapter(client: Client | null, chapter: ChapterDetail): void {
+  if (!client) return;
+  keep(client, chapterKey(chapter.id), chapter);
+}
+
 /** Tests start with nothing fetched. */
 export function forgetWarm(): void {
   variants.clear();
@@ -84,15 +90,30 @@ export async function warmChapter(client: Client | null, id: number, screen: War
     const items = stripItems([chapter], { expandSlices: screen.mode(chapter) === 'vertical' });
     const quality = pageQuality();
     const todo: PageSource[] = [];
-    for (const it of warmItems(items, at, screen.width, screen.height)) {
-      const key = variantKey(it.key, screen.width);
-      const variant = variants.get(key) ?? pageVariant(it.data.width, screen.width, PixelRatio.get(), quality);
+    let picked = 0;
+    const queue = (itemKey: string, pageWidth: number | null | undefined, url: string) => {
+      if (picked >= WARM_PICTURES) return false;
+      picked++;
+      const key = variantKey(itemKey, screen.width);
+      const variant = variants.get(key) ?? pageVariant(pageWidth, screen.width, PixelRatio.get(), quality);
       variants.set(key, variant);
-      const src = pageSource(client, withVariant(it.slice ? it.slice.url : it.data.url, variant));
-      if (ready.has(src.uri) || busy.has(src.uri)) continue;
+      const src = pageSource(client, withVariant(url, variant));
+      if (ready.has(src.uri) || busy.has(src.uri)) return true;
       busy.add(src.uri);
       notePage(id, src.cacheKey ?? src.uri, true);
       todo.push(src);
+      return true;
+    };
+    for (const it of warmItems(items, at, screen.width, screen.height)) {
+      const slices = pagedSlices(it, screen.width, screen.height);
+      if (slices) {
+        for (const sl of slices) {
+          if (sl.kind !== 'img') continue;
+          if (!queue(`${it.key}:s${sl.slice}`, it.data.width, sl.url)) break;
+        }
+      } else {
+        if (!queue(it.key, it.data.width, it.slice ? it.slice.url : it.data.url)) break;
+      }
     }
     trim(variants);
     // one after the other, the page it opens at first
