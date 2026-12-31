@@ -69,6 +69,13 @@ export type Series = {
 
 export type PageInfo = { index: number; width: number | null; height: number | null; url: string };
 
+export type ChapterAccess = {
+  id: number;
+  series_id: number;
+  adult: boolean;
+  pages: number | null;
+};
+
 export type ChapterDetail = Chapter & {
   series_id: number;
   series_title: string;
@@ -984,7 +991,7 @@ export class Library {
     // folders an admin said are one title (doubles.ts): the chapters of both under the one they went into
     const live = new Set((this.db.prepare('SELECT id FROM lib_series WHERE gone_at IS NULL').all() as { id: number }[]).map((r) => r.id));
     const mergedInto = new Map(
-      (this.db.prepare('SELECT series_id, into_id FROM series_merge').all() as { series_id: number; into_id: number }[])
+      (this.db.prepare('SELECT series_id, into_id FROM series_merge ORDER BY series_id').all() as { series_id: number; into_id: number }[])
         .filter((r) => live.has(r.into_id))
         .map((r) => [r.series_id, r.into_id]),
     );
@@ -1043,7 +1050,7 @@ export class Library {
         pages: c.page_count,
         published_at: c.published_at,
       };
-      curRows.push({ chapter, file: c.file, added_at: c.added_at, key: c.number === null ? chapter.label.toLowerCase() : `#${c.number}` });
+      curRows.push({ chapter, file: c.file, added_at: c.added_at, key: Library.chapterKey(c) });
       chapterSeries.set(c.id, mergedInto.get(c.series_id) ?? c.series_id);
     }
     flushSeries();
@@ -1095,20 +1102,54 @@ export class Library {
     return this.base;
   }
 
+  private static chapterKey(c: { number: number | null; file: string }): string {
+    return c.number === null ? c.file.replace(/\.[a-z0-9]+$/i, '').toLowerCase() : `#${c.number}`;
+  }
+
+  private isFolderAdult(id: number, side: SidecarLite | null, comic: ComicLite | null): boolean {
+    const facts = this.meta?.facts(id) ?? null;
+    return facts?.adult_override ?? (!!side?.adult || !!facts?.adult || !!comic?.adult || (comic?.genres ?? []).some(adultGenre));
+  }
+
+  /**
+   * Resolves a chapter in a merged-in folder (`row.series_id` merged into live `intoId`) to the
+   * chapter that shows (either its twin in `intoId`/an earlier merged folder, or itself).
+   * Mirrors `readBase()`'s twin deduplication without reading any other series.
+   */
+  private resolveMergedTwin(
+    row: { id: number; series_id: number; file: string; number: number | null; page_count: number },
+    intoId: number,
+  ): { id: number; page_count: number } {
+    type ChapBrief = { id: number; file: string; number: number | null; page_count: number };
+    const chapsOf = this.db.prepare('SELECT id, file, number, page_count FROM lib_chapters WHERE series_id = ? AND gone_at IS NULL ORDER BY file');
+    const have = new Map<string, { id: number; page_count: number }>();
+    for (const c of chapsOf.all(intoId) as ChapBrief[]) {
+      have.set(Library.chapterKey(c), { id: c.id, page_count: c.page_count });
+    }
+    const sources = this.db
+      .prepare('SELECT series_id FROM series_merge WHERE into_id = ? AND series_id < ? ORDER BY series_id')
+      .all(intoId, row.series_id) as { series_id: number }[];
+    for (const { series_id } of sources) {
+      const more: { key: string; id: number; page_count: number }[] = [];
+      for (const c of chapsOf.all(series_id) as ChapBrief[]) {
+        const key = Library.chapterKey(c);
+        if (!have.has(key)) more.push({ key, id: c.id, page_count: c.page_count });
+      }
+      for (const c of more) have.set(c.key, { id: c.id, page_count: c.page_count });
+    }
+    return have.get(Library.chapterKey(row)) ?? { id: row.id, page_count: row.page_count };
+  }
+
   /** The quick half: the looked up details over what the folders say. Runs again each time a look-up is stored. */
   private build() {
     const key = `${this.generation}:${this.meta?.version() ?? 0}`;
     if (this.cache?.key === key) return this.cache;
     const base = this.readBase();
-    const isAdult = (id: number, side: SidecarLite | null, comic: ComicLite | null) => {
-      const facts = this.meta?.facts(id) ?? null;
-      return facts?.adult_override ?? (!!side?.adult || !!facts?.adult || !!comic?.adult || (comic?.genres ?? []).some(adultGenre));
-    };
     // what an 18+ folder went into is 18+ too, unless an admin says otherwise
-    const adultInside = new Set(base.merged.filter((m) => isAdult(m.id, m.side, m.comic)).map((m) => m.into));
+    const adultInside = new Set(base.merged.filter((m) => this.isFolderAdult(m.id, m.side, m.comic)).map((m) => m.into));
     const series: Series[] = base.series.map(({ side, comic, first_released, ...b }) => {
       const facts = this.meta?.facts(b.id) ?? null;
-      const adult = isAdult(b.id, side, comic) || (adultInside.has(b.id) && (facts?.adult_override ?? null) === null);
+      const adult = this.isFolderAdult(b.id, side, comic) || (adultInside.has(b.id) && (facts?.adult_override ?? null) === null);
       const status = facts?.status ?? side?.status ?? 'unknown';
       const year = facts?.year ?? side?.year ?? comic?.year ?? null;
       const dated = !datesAreUploads(status, year, first_released);
@@ -1185,7 +1226,79 @@ export class Library {
 
   /** The chapter that shows for this one: itself, or its twin where two folders were merged. */
   shownChapter(chapterId: number): number {
-    return this.readBase().twins.get(chapterId) ?? chapterId;
+    if (this.base?.generation === this.generation) return this.base.twins.get(chapterId) ?? chapterId;
+    const row = this.db
+      .prepare(
+        `SELECT c.id, c.series_id, c.file, c.number, c.page_count, m.into_id
+         FROM lib_chapters c
+         JOIN series_merge m ON m.series_id = c.series_id
+         JOIN lib_series target ON target.id = m.into_id AND target.gone_at IS NULL
+         WHERE c.id = ? AND c.gone_at IS NULL`,
+      )
+      .get(chapterId) as { id: number; series_id: number; file: string; number: number | null; page_count: number; into_id: number } | undefined;
+    if (!row) return chapterId;
+    return this.resolveMergedTwin(row, row.into_id).id;
+  }
+
+  /**
+   * Fast per-chapter access check (shown chapter id, effective series id, 18+ flag, page count)
+   * without rebuilding the full library index after `touch()` (1.52.1).
+   */
+  chapterAccess(chapterId: number): ChapterAccess | null {
+    const key = `${this.generation}:${this.meta?.version() ?? 0}`;
+    if (this.cache?.key === key && this.base?.generation === this.generation) {
+      const shownId = this.base.twins.get(chapterId) ?? chapterId;
+      const sid = this.cache.chapterSeries.get(shownId);
+      if (sid === undefined) return null;
+      const s = this.cache.byId.get(sid);
+      if (!s) return null;
+      const ch = s.chapter_list.find((c) => c.id === shownId);
+      if (!ch) return null;
+      return { id: shownId, series_id: s.id, adult: s.adult, pages: ch.pages };
+    }
+    const row = this.db
+      .prepare(
+        `SELECT c.id, c.series_id, c.file, c.number, c.page_count, s.sidecar, s.comic
+         FROM lib_chapters c
+         JOIN lib_series s ON s.id = c.series_id
+         WHERE c.id = ? AND c.gone_at IS NULL AND s.gone_at IS NULL`,
+      )
+      .get(chapterId) as
+      | { id: number; series_id: number; file: string; number: number | null; page_count: number; sidecar: string | null; comic: string | null }
+      | undefined;
+    if (!row) return null;
+
+    const into = this.db
+      .prepare(
+        `SELECT s.id, s.sidecar, s.comic
+         FROM series_merge m
+         JOIN lib_series s ON s.id = m.into_id AND s.gone_at IS NULL
+         WHERE m.series_id = ?`,
+      )
+      .get(row.series_id) as { id: number; sidecar: string | null; comic: string | null } | undefined;
+
+    const target = into ?? { id: row.series_id, sidecar: row.sidecar, comic: row.comic };
+    const shown = into ? this.resolveMergedTwin(row, into.id) : { id: row.id, page_count: row.page_count };
+
+    const targetFacts = this.meta?.facts(target.id) ?? null;
+    let adult = this.isFolderAdult(target.id, compactSidecar(json<Sidecar>(target.sidecar)), compactComic(json<ComicInfo>(target.comic)));
+    if (!adult && (targetFacts?.adult_override ?? null) === null) {
+      const mergedIn = this.db
+        .prepare(
+          `SELECT s.id, s.sidecar, s.comic
+           FROM series_merge m
+           JOIN lib_series s ON s.id = m.series_id AND s.gone_at IS NULL
+           WHERE m.into_id = ?`,
+        )
+        .all(target.id) as { id: number; sidecar: string | null; comic: string | null }[];
+      for (const m of mergedIn) {
+        if (this.isFolderAdult(m.id, compactSidecar(json<Sidecar>(m.sidecar)), compactComic(json<ComicInfo>(m.comic)))) {
+          adult = true;
+          break;
+        }
+      }
+    }
+    return { id: shown.id, series_id: target.id, adult, pages: shown.page_count };
   }
 
   /** Every chapter that is behind another one since its folder was merged → that one. */

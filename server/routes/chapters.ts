@@ -253,8 +253,8 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
   router.get('/api/chapters/:id/pages/:index', 'media', async (ctx) => {
     const id = int(ctx.params.id, 'id');
     const index = int(ctx.params.index, 'index', { min: 0 });
-    const s = library.seriesOfChapter(id);
-    if (!s || (s.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
+    const access = library.chapterAccess(id);
+    if (!access || (access.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
     const meta = library.chapterPages(id);
     if (!meta) throw new HttpError(404, msg('Chapter not found'));
     const v = meta.version;
@@ -503,20 +503,18 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
 
   // the place alone (1.43.2): a chapter saved on the device asks where it was left without waiting for the pages
   router.get('/api/progress/:id', 'user', async (ctx) => {
-    const id = library.shownChapter(int(ctx.params.id, 'id'));
-    const series = library.seriesOfChapter(id);
-    if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
-    return { progress: progressJson(progressMap(db, ctx.user.id, [series.id]).get(id)) };
+    const access = library.chapterAccess(int(ctx.params.id, 'id'));
+    if (!access || (access.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
+    return { progress: progressJson(progressMap(db, ctx.user.id, [access.series_id]).get(access.id)) };
   });
 
   router.put('/api/progress/:id', 'user', async (ctx) => {
-    const id = library.shownChapter(int(ctx.params.id, 'id'));
+    const rawId = int(ctx.params.id, 'id');
     const body = await readJson(ctx.req);
-    const series = library.seriesOfChapter(id);
-    if (!series || (series.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
-    const chapter = series.chapter_list.find((c) => c.id === id)!;
+    const access = library.chapterAccess(rawId);
+    if (!access || (access.adult && hides(ctx.user))) throw new HttpError(404, msg('Chapter not found'));
     const page = int(body.page as number, 'page', { min: 0, fallback: 0 });
-    const pages = body.pages === null || body.pages === undefined ? chapter.pages : int(body.pages as number, 'pages', { min: 1 });
+    const pages = body.pages === null || body.pages === undefined ? access.pages : int(body.pages as number, 'pages', { min: 1 });
     const completed = bool(body.completed, 'completed') ?? null;
     let offset: number | null = null;
     if (body.offset !== undefined && body.offset !== null) {
@@ -525,10 +523,11 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       }
       offset = body.offset;
     }
-    const saved = saveProgress(db, ctx.user.id, id, series.id, page, pages, completed, offset);
+    const saved = saveProgress(db, ctx.user.id, access.id, access.series_id, page, pages, completed, offset);
     if (saved.completed) {
-      if (advanceStatus(db, ctx.user.id, series)) lists.schedule(ctx.user.id, series.id, 'status');
-      lists.schedule(ctx.user.id, series.id);
+      const series = library.seriesById(access.series_id);
+      if (series && advanceStatus(db, ctx.user.id, series)) lists.schedule(ctx.user.id, access.series_id, 'status');
+      lists.schedule(ctx.user.id, access.series_id);
     }
     return progressJson(saved);
   });
