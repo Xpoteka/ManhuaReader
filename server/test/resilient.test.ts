@@ -255,3 +255,121 @@ describe('resilient reading server endpoints', () => {
     assert.equal(bad.status, 416);
   });
 });
+
+describe('quickTall targeting from saved progress (1.52.2)', () => {
+  let r: Reader;
+  let token: string;
+
+  before(async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mr-quicktall-'));
+    const seriesDir = join(dir, 'Resume Strip');
+    mkdirSync(seriesDir, { recursive: true });
+    // 10 tall strips (200x2600) with a solid black gutter at y=1100..1360
+    const strip = rgbPng(200, 2600, (x, y) => {
+      if (y >= 1100 && y < 1360) return [0, 0, 0];
+      return [(x * 3 + y) & 255, (y * 2) & 255, ((x ^ y) * 5) & 255];
+    });
+    const entries = Array.from({ length: 10 }, (_, i) => ({
+      name: `${String(i + 1).padStart(3, '0')}.png`,
+      data: strip,
+    }));
+    writeFileSync(join(seriesDir, 'Chapter 1.cbz'), zip(entries));
+    writeJson(
+      join(seriesDir, 'manhua.json'),
+      sidecar({
+        title: 'Resume Strip',
+        scraperId: 91,
+        chapters: [{ file: 'Chapter 1.cbz', number: 1, scraper_chapter_id: 910 }],
+      }),
+    );
+    r = await readerServer({ lib: dir });
+    token = (await twoUsers(r)).reader;
+  });
+
+  after(() => r.close());
+
+  test('GET /api/chapters/:id prioritizes saved reading page sequentially in quickTall and orders background analysis outward', async () => {
+    // Save reading progress at page 6 (not completed)
+    const saved = await r.call('PUT', '/api/progress/910', { token, body: { page: 6, pages: 10, completed: false } });
+    assert.equal(saved.status, 200);
+    r.app.db.prepare('DELETE FROM page_layouts WHERE chapter_id = 910').run();
+
+    const origAnalyze = r.app.shrinker.analyze.bind(r.app.shrinker);
+    const events: string[] = [];
+    const calls: { page: number; rank: string }[] = [];
+    r.app.shrinker.analyze = ((key, type, source, rank = 'now') => {
+      const page = Number(key.split(':').pop());
+      calls.push({ page, rank });
+      events.push(`start:${page}:${rank}`);
+      return origAnalyze(key, type, source, rank).then((layout) => {
+        events.push(`end:${page}:${rank}`);
+        return layout;
+      });
+    }) as typeof r.app.shrinker.analyze;
+
+    try {
+      const ch = (await r.call('GET', '/api/chapters/910', { token })).body;
+      // Page 6 (the opening page) and page 7 must arrive already sliced in the initial chapter response
+      assert.ok(Array.isArray(ch.pages[6]?.slices) && ch.pages[6].slices.length >= 2, 'opening page 6 should be sliced in quickTall');
+      assert.ok(Array.isArray(ch.pages[7]?.slices) && ch.pages[7].slices.length >= 2, 'page 7 should be sliced in quickTall');
+
+      // Sequential quickTall: page 6 finished before page 7 even started
+      const end6 = events.indexOf('end:6:now');
+      const start7 = events.indexOf('start:7:now');
+      assert.ok(end6 >= 0 && start7 > end6, `expected page 6 to finish before page 7 started, got ${JSON.stringify(events)}`);
+
+      // Wait for all 10 pages to finish background analysis
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && calls.length < 10) {
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      assert.deepEqual(
+        calls,
+        [
+          { page: 6, rank: 'now' },
+          { page: 7, rank: 'now' },
+          { page: 8, rank: 'idle' },
+          { page: 9, rank: 'idle' },
+          { page: 0, rank: 'idle' },
+          { page: 1, rank: 'idle' },
+          { page: 2, rank: 'idle' },
+          { page: 3, rank: 'idle' },
+          { page: 4, rank: 'idle' },
+          { page: 5, rank: 'idle' },
+        ],
+      );
+
+      // Completed progress restarts at page 0
+      await r.call('PUT', '/api/progress/910', { token, body: { page: 6, pages: 10, completed: true } });
+      // Wait for any in-flight analyze from first open to settle before clearing page_layouts
+      const settleDeadline = Date.now() + 5_000;
+      while (Date.now() < settleDeadline && events.filter((e) => e.startsWith('end:')).length < 10) {
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      r.app.db.prepare('DELETE FROM page_layouts WHERE chapter_id = 910').run();
+      calls.length = 0;
+      events.length = 0;
+
+      const chDone = (await r.call('GET', '/api/chapters/910', { token })).body;
+      assert.ok(Array.isArray(chDone.pages[0]?.slices) && chDone.pages[0].slices.length >= 2, 'completed chapter opens at page 0');
+      assert.ok(Array.isArray(chDone.pages[1]?.slices) && chDone.pages[1].slices.length >= 2, 'completed chapter slices page 1 second');
+      const end0 = events.indexOf('end:0:now');
+      const start1 = events.indexOf('start:1:now');
+      assert.ok(end0 >= 0 && start1 > end0, `expected page 0 to finish before page 1 started, got ${JSON.stringify(events)}`);
+
+      const deadline2 = Date.now() + 10_000;
+      while (Date.now() < deadline2 && events.filter((e) => e.startsWith('end:')).length < 10) {
+        await new Promise((res) => setTimeout(res, 50));
+      }
+      assert.deepEqual(
+        calls.map((c) => c.page),
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      );
+      assert.equal(calls[0].rank, 'now');
+      assert.equal(calls[1].rank, 'now');
+      assert.equal(calls[2].rank, 'idle');
+    } finally {
+      r.app.shrinker.analyze = origAnalyze;
+    }
+  });
+});

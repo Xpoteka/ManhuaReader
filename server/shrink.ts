@@ -20,10 +20,10 @@ import { readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { type CropRect, MAX_AVIF_PIXELS, type OutputFormat, type WorkerMode } from './shrinkworker.ts';
+import { type CropRect, MAX_AVIF_PIXELS, type OutputFormat, WEBP_MAX_DIM, type WorkerMode } from './shrinkworker.ts';
 import type { PageSlice } from './slice.ts';
 
-export { MAX_AVIF_PIXELS };
+export { MAX_AVIF_PIXELS, WEBP_MAX_DIM };
 export type { CropRect, OutputFormat, WorkerMode };
 
 /** Reads source image bytes on demand, synchronously or asynchronously off the event loop. */
@@ -72,6 +72,15 @@ export function canAvif(width: number | null | undefined, height: number | null 
   const scale = outW / width;
   const outH = Math.round((crop ? crop.h : height) * scale);
   return outW * outH <= MAX_AVIF_PIXELS;
+}
+
+/** Whether a page/slice of these dimensions fits inside WebP's 16,383 px maximum side length. */
+export function canWebp(width: number | null | undefined, height: number | null | undefined, targetWidth: number, crop?: { y: number; h: number }): boolean {
+  if (!width || !height || width <= 0 || height <= 0) return true;
+  const outW = targetWidth > 0 ? Math.min(width, targetWidth) : width;
+  const scale = outW / width;
+  const outH = Math.round((crop ? crop.h : height) * scale);
+  return outW <= WEBP_MAX_DIM && outH <= WEBP_MAX_DIM;
 }
 
 /** How long a request waits for its copy before falling back (or 503 on live slice crops) (ms). */
@@ -864,6 +873,9 @@ export class Shrinker {
   }
 
   private storeConverted(key: string, want: Want, sourceLen: number, raw: ConvertResult): Shrunk {
+    if (!(raw instanceof Uint8Array) && raw.type === 'original') {
+      return 'original';
+    }
     const out = raw instanceof Uint8Array ? raw : raw.out;
     const requested = this.file(key, want);
     const mime = raw instanceof Uint8Array ? requested.mime : raw.type;

@@ -9,7 +9,8 @@ import { crc32, deflateSync } from 'node:zlib';
 
 import { openDb } from '../db.ts';
 import { imageSize } from '../images.ts';
-import { canAvif, canRead, type Convert, MAX_BOOT_FAILURES, pageWidth, QUIET_MS, Shrinker, WAIT_MS } from '../shrink.ts';
+import { canAvif, canRead, canWebp, type Convert, MAX_BOOT_FAILURES, pageWidth, QUIET_MS, Shrinker, WAIT_MS, WEBP_MAX_DIM } from '../shrink.ts';
+import { parsePackHeader } from '../pack.ts';
 
 import { makeLibrary, sidecar, writeJson, zip } from './fixtures.ts';
 import { type Reader, readerServer, twoUsers } from './helpers.ts';
@@ -621,6 +622,71 @@ describe('Shrinker', () => {
     assert.equal(canAvif(1080, 15000, 1080), false);
     assert.equal(canAvif(1440, 20000, 1440), false);
     assert.equal(canAvif(null, null, 1080), true);
+  });
+
+  test('canWebp and WEBP_MAX_DIM guard >16,383 px outputs while allowing downscaled strips that fit (1.52.2)', () => {
+    assert.equal(WEBP_MAX_DIM, 16_383);
+    assert.equal(canWebp(800, 16_383, 1080), true);
+    assert.equal(canWebp(800, 16_384, 1080), false);
+    // 1600x20000 downscaled to 1080 wide -> 1080x13500 (fits WebP)
+    assert.equal(canWebp(1600, 20_000, 1080), true);
+    // 1600x25000 downscaled to 1080 wide -> 1080x16875 (exceeds WebP)
+    assert.equal(canWebp(1600, 25_000, 1080), false);
+    assert.equal(canWebp(20_000, 1000, 0), false);
+    assert.equal(canWebp(null, null, 1080), true);
+  });
+
+  test('shrinkworker skips >16,383 px non-crop WebP cleanly as original with zero error logs (1.52.2)', async () => {
+    // Fast tiny-compressed PNGs exceeding WebP's 16,383 px height limit:
+    // 1) Color strip 32x16500
+    // 2) Wide strip 300x16500 (> MAX_AVIF_PIXELS so AVIF downgrades to WebP and also skips cleanly)
+    const makeFlatPng = (w: number, h: number, rgb: [number, number, number]) => {
+      const ihdr = Buffer.alloc(13);
+      ihdr.writeUInt32BE(w, 0);
+      ihdr.writeUInt32BE(h, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      const stride = w * 3 + 1;
+      const row = Buffer.alloc(stride);
+      row[0] = 0;
+      for (let x = 0; x < w; x++) {
+        row[1 + x * 3] = rgb[0];
+        row[2 + x * 3] = rgb[1];
+        row[3 + x * 3] = rgb[2];
+      }
+      const rows = Buffer.allocUnsafe(h * stride);
+      for (let y = 0; y < h; y++) row.copy(rows, y * stride);
+      return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', ihdr),
+        pngChunk('IDAT', deflateSync(rows)),
+        pngChunk('IEND', Buffer.alloc(0)),
+      ]);
+    };
+    const giantColor = makeFlatPng(32, 16_500, [200, 100, 50]);
+    const giantBw = makeFlatPng(32, 16_500, [255, 255, 255]);
+    const giantAvifDowngrade = makeFlatPng(300, 16_500, [180, 90, 60]);
+
+    const errors: string[] = [];
+    const origErr = console.error;
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
+    const s = new Shrinker({ dataDir: dir(), quiet: false });
+    try {
+      const resColor = await s.get('giant-color', 'image/png', { width: 480, quality: 82 }, () => giantColor, 'page');
+      assert.equal(resColor, 'original');
+      assert.equal(s.find('giant-color', { width: 480, quality: 82 }), null, 'must not write .same or empty .webp');
+
+      const resBw = await s.get('giant-bw', 'image/png', { width: 480, quality: 82 }, () => giantBw, 'page');
+      assert.equal(resBw, 'original');
+
+      const resAvif = await s.get('giant-avif', 'image/png', { width: 480, quality: 82, format: 'avif' }, () => giantAvifDowngrade, 'page', true);
+      assert.equal(resAvif, 'original');
+
+      assert.deepEqual(errors, [], `expected zero console.error logs, got: ${errors.join('; ')}`);
+    } finally {
+      console.error = origErr;
+      await s.close();
+    }
   });
 
   test('isolated child worker shuts down on idle and reuses a single process across codec switches', async () => {
@@ -1278,6 +1344,132 @@ describe('single-pass batch slicing, slice pre-warming & async ZIP reads (1.52.1
       }
     } finally {
       r.app.shrinker.ahead = origAhead;
+    }
+  });
+});
+
+describe('whole-page tall ahead skip & >16,383 px WebP route guards (1.52.2)', () => {
+  let r: Reader;
+  let token: string;
+  let version: string;
+
+  function solidPng(w: number, h: number, rgb: [number, number, number]): Buffer {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr[8] = 8;
+    ihdr[9] = 2;
+    const stride = w * 3 + 1;
+    const row = Buffer.alloc(stride);
+    row[0] = 0;
+    for (let x = 0; x < w; x++) {
+      row[1 + x * 3] = rgb[0];
+      row[2 + x * 3] = rgb[1];
+      row[3 + x * 3] = rgb[2];
+    }
+    const rows = Buffer.allocUnsafe(h * stride);
+    for (let y = 0; y < h; y++) row.copy(rows, y * stride);
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      pngChunk('IHDR', ihdr),
+      pngChunk('IDAT', deflateSync(rows)),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+  }
+
+  before(async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-giant-guard-'));
+    const seriesDir = join(lib, 'Giant Strip');
+    mkdirSync(seriesDir, { recursive: true });
+    writeFileSync(
+      join(seriesDir, 'Chapter 1.cbz'),
+      zip([
+        { name: '001.png', data: noisy(400, 600) },
+        { name: '002.png', data: solidPng(400, 3600, [40, 80, 120]) },
+        { name: '003.png', data: noisy(400, 600) },
+        { name: '004.png', data: solidPng(32, 16_500, [200, 80, 40]) },
+      ]),
+    );
+    writeJson(
+      join(seriesDir, 'manhua.json'),
+      sidecar({
+        title: 'Giant Strip',
+        scraperId: 92,
+        chapters: [{ file: 'Chapter 1.cbz', number: 1, scraper_chapter_id: 920 }],
+      }),
+    );
+    r = await readerServer({ lib });
+    token = (await twoUsers(r)).reader;
+    r.app.shrinker.enabled = false;
+    const init = (await r.call('GET', '/api/chapters/920', { token })).body;
+    version = init.version;
+    r.app.shrinker.enabled = true;
+  });
+
+  after(() => r.close());
+
+  test('whole-page GET skips shrinker.ahead on upcoming tall pages and skips shrinker.get on >16,383 px WebP without error logs', async () => {
+    const origAhead = r.app.shrinker.ahead.bind(r.app.shrinker);
+    const origGet = r.app.shrinker.get.bind(r.app.shrinker);
+    const origErr = console.error;
+    const aheadKeys: { key: string; fmt: string }[] = [];
+    const getKeys: string[] = [];
+    const errors: string[] = [];
+
+    r.app.shrinker.ahead = ((key, type, want, source, siblings) => {
+      aheadKeys.push({ key, fmt: want.format ?? 'webp' });
+      return origAhead(key, type, want, source, siblings);
+    }) as typeof r.app.shrinker.ahead;
+    r.app.shrinker.get = ((key, type, want, source, kind, ahead, siblings) => {
+      getKeys.push(key);
+      return origGet(key, type, want, source, kind, ahead, siblings);
+    }) as typeof r.app.shrinker.get;
+    console.error = (...args: unknown[]) => errors.push(args.map(String).join(' '));
+
+    try {
+      // Request whole short page 0 with AVIF capability:
+      // upcoming page 2 (400x600 <= SLICE_MIN_HEIGHT) SHOULD pre-warm;
+      // upcoming tall pages 1 (400x3600) and 3 (32x16500) MUST NEVER be queued for whole-page ahead!
+      const p0 = await fetch(`${r.url}/api/chapters/920/pages/0?v=${version}&w=480&token=${token}`, {
+        headers: { 'X-MR-Codecs': 'avif,webp' },
+      });
+      assert.equal(p0.status, 200);
+      assert.ok(
+        aheadKeys.some((a) => a.key === `page:920:${version}:2` && a.fmt === 'webp'),
+        'short upcoming page 2 should queue WebP ahead',
+      );
+      assert.ok(
+        aheadKeys.some((a) => a.key === `page:920:${version}:2` && a.fmt === 'avif'),
+        'short upcoming page 2 should queue AVIF ahead',
+      );
+      assert.equal(
+        aheadKeys.some((a) => a.key === `page:920:${version}:1` || a.key === `page:920:${version}:3`),
+        false,
+        `tall upcoming pages 1 & 3 must not queue whole-page ahead, got ${JSON.stringify(aheadKeys)}`,
+      );
+
+      // Request whole giant page 3 (>16,383 px): must skip shrinker.get() cleanly and serve original PNG with zero error logs
+      getKeys.length = 0;
+      const p3 = await fetch(`${r.url}/api/chapters/920/pages/3?v=${version}&w=480&token=${token}`);
+      assert.equal(p3.status, 200);
+      assert.equal(p3.headers.get('content-type'), 'image/png');
+      assert.deepEqual(getKeys, [] as string[], 'giant >16,383 px WebP page must skip shrinker.get()');
+
+      // Chapter pack with ?w=480 must also skip shrinker.get() on giant page 3 and embed original PNG cleanly
+      getKeys.length = 0;
+      const packRes = await fetch(`${r.url}/api/chapters/920/pack?v=${version}&w=480&token=${token}`);
+      assert.equal(packRes.status, 200);
+      const packBuf = Buffer.from(await packRes.arrayBuffer());
+      const parsed = parsePackHeader(packBuf)!;
+      assert.equal(parsed.entries.length, 4);
+      assert.equal(parsed.entries[3].mime, 'image/png');
+      assert.equal(getKeys.includes(`page:920:${version}:3`), false, 'pack must skip shrinker.get() on >16,383 px WebP page');
+
+      assert.deepEqual(errors, [], `expected zero console.error logs, got: ${errors.join('; ')}`);
+    } finally {
+      r.app.shrinker.ahead = origAhead;
+      r.app.shrinker.get = origGet;
+      console.error = origErr;
     }
   });
 });

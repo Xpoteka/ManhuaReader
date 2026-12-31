@@ -65,6 +65,9 @@ export type WorkerMode = 'fast' | 'heif' | 'jxl';
  */
 export const MAX_AVIF_PIXELS = 4_500_000;
 
+/** WebP bitstream hard limit for either width or height (14-bit unsigned dimension + 1). */
+export const WEBP_MAX_DIM = 16_383;
+
 export type CropRect = { y: number; h: number };
 
 export type ConvertJob = {
@@ -306,6 +309,9 @@ function encodeCrop(
   requestedFmt: OutputFormat,
 ): { out: Uint8Array; type: string } {
   const fmt = effectiveFormat(requestedFmt, mat.width, mat.height);
+  if (fmt === 'webp' && (mat.width > WEBP_MAX_DIM || mat.height > WEBP_MAX_DIM)) {
+    return { out: new Uint8Array(0), type: 'original' };
+  }
   const stats = cover ? null : analyzeContentFromImg(mat);
   if (stats?.isMono && stats.paperNoise < 1.8 && stats.uniqueTones <= 48 && fmt === 'webp') {
     const lossless = mat.webpsaveBuffer({ lossless: true, effort: 4, strip: true });
@@ -412,6 +418,10 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
   }
 
   const fmt = effectiveFormat(requestedFmt, outW, outH);
+  // WebP's bitstream caps width and height at 16,383 px; skip cleanly instead of failing with `webpsave: image too large`.
+  if (fmt === 'webp' && (outW > WEBP_MAX_DIM || outH > WEBP_MAX_DIM)) {
+    return { out: new Uint8Array(0), type: 'original' };
+  }
   const stats = job.cover ? null : analyzeContentFromBuffer(vips, job.data);
 
   // Clean digital B&W manga -> try VP8L lossless streaming; fall back to lossy on a fresh stream if larger.
@@ -419,6 +429,9 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
     const thumb = vips.Image.thumbnailBuffer(job.data, job.width, options);
     let lossless: Uint8Array;
     try {
+      if (thumb.width > WEBP_MAX_DIM || thumb.height > WEBP_MAX_DIM) {
+        return { out: new Uint8Array(0), type: 'original' };
+      }
       lossless = thumb.webpsaveBuffer({ lossless: true, effort: 4, strip: true });
     } finally {
       thumb.delete();
@@ -428,6 +441,9 @@ function make(vips: Vips, job: ConvertJob): { out: Uint8Array; type: string } {
 
   const thumb = vips.Image.thumbnailBuffer(job.data, job.width, options);
   try {
+    if (fmt === 'webp' && (thumb.width > WEBP_MAX_DIM || thumb.height > WEBP_MAX_DIM)) {
+      return { out: new Uint8Array(0), type: 'original' };
+    }
     return encodeTarget(thumb, job.quality, stats, fmt);
   } finally {
     thumb.delete();

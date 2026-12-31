@@ -33,7 +33,7 @@ import {
   toPageProgress,
 } from '@/domains/reader/model/layout';
 import {
-  COLD_SLICE_REFRESH_MS,
+  coldSliceRefreshMs,
   hasUnslicedTallPages,
   mergeRemoteChapter,
   parsePageItemKey,
@@ -259,8 +259,9 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
             unsure.current = null;
           });
       } else if (!seg.offline && client && hasUnslicedTallPages(seg.chapter)) {
-        // Cold-opened chapter: the server analyzed up to 2 tall pages synchronously and queued pages 3+
-        // in the background; do a single delayed refresh so upcoming pages adopt slices instead of monoliths.
+        // Cold-opened chapter: the server analyzed up to 2 tall pages from the opening page synchronously and
+        // queued the rest in the background; do a single delayed refresh (sooner when the opening page itself
+        // still lacks slices) so unloaded/upcoming pages adopt slices instead of monoliths.
         if (r.timer) clearTimeout(r.timer);
         r.timer = setTimeout(() => {
           r.timer = null;
@@ -280,7 +281,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
               );
             })
             .catch(() => {});
-        }, COLD_SLICE_REFRESH_MS);
+        }, coldSliceRefreshMs(seg.chapter, at.page));
       }
     } catch (e) {
       if (r.mounted && r.epoch === epoch) setError(handleError(e));
