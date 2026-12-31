@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Client } from '@/shared/api/client';
 import { cleanUpOffline, downloadChapter, loadIndex, promoteChapter, removeChapter } from './offline';
 import { PACK_ENTRY_BYTES, PACK_HEADER_BYTES, WHOLE_PAGE_SLICE } from './pack';
+import { pagesSettled, setPagesLoading } from './pagesLoading';
 
 /** A small file system in memory: paths of folders and files. */
 const fs = vi.hoisted(() => ({
@@ -138,8 +139,13 @@ beforeEach(async () => {
   fs.files.clear();
   fs.free = Number.NaN;
   fs.download = null;
+  setPagesLoading(false);
   vi.mocked(Image.getCachePathAsync).mockResolvedValue(null);
   await AsyncStorage.clear();
+});
+
+afterEach(() => {
+  setPagesLoading(false);
 });
 
 describe('downloadChapter', () => {
@@ -296,6 +302,128 @@ describe('downloadChapter', () => {
     await downloadChapter(client(), 1);
     await Promise.all([downloadChapter(client(), 2), downloadChapter(client(), 3), removeChapter(1), downloadChapter(client(), 4)]);
     expect(Object.keys(await loadIndex()).sort()).toEqual(['2', '3', '4']);
+  });
+
+  it('waits on hold() before starting /pack, and drains the pack stream without pausing if pagesLoading flips true mid-response', async () => {
+    const p0 = new Uint8Array(50);
+    const p1 = new Uint8Array(60);
+    const p2 = new Uint8Array(70);
+    const pack = makePack([
+      { pageIndex: 0, bytes: p0 },
+      { pageIndex: 1, bytes: p1 },
+      { pageIndex: 2, bytes: p2 },
+    ]);
+    const split = PACK_HEADER_BYTES + 3 * PACK_ENTRY_BYTES + p0.byteLength;
+
+    let fetchCalls = 0;
+    const fetchImpl = async () => {
+      fetchCalls++;
+      let step = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(ctrl) {
+          if (step === 0) {
+            step++;
+            ctrl.enqueue(pack.subarray(0, split));
+          } else if (step === 1) {
+            step++;
+            ctrl.enqueue(pack.subarray(split));
+          } else {
+            ctrl.close();
+          }
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'application/x-manhua-pack' } });
+    };
+
+    const hold = vi.fn(() => pagesSettled());
+    setPagesLoading(true);
+
+    const downloadPromise = downloadChapter(
+      client(3, { pack_url: '/api/chapters/40/pack' }),
+      40,
+      (done) => {
+        if (done === 1) setPagesLoading(true);
+      },
+      undefined,
+      { fetchImpl, hold },
+    );
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hold).toHaveBeenCalledTimes(1);
+    expect(fetchCalls).toBe(0);
+
+    setPagesLoading(false);
+    const entry = await Promise.race([
+      downloadPromise,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Pack stalled mid-stream while pagesLoading was true')), 500)),
+    ]);
+
+    expect(fetchCalls).toBe(1);
+    expect(hold).toHaveBeenCalledTimes(1);
+    expect(entry.bytes).toBe(50 + 60 + 70);
+    expect(fs.files.has('/doc/chapters/40/p0')).toBe(true);
+    expect(fs.files.has('/doc/chapters/40/p1')).toBe(true);
+    expect(fs.files.has('/doc/chapters/40/p2')).toBe(true);
+  });
+
+  it('waits on hold() before each per-page download and aborts cleanly if cancelled while held', async () => {
+    const started: string[] = [];
+    const resolvers: (() => void)[] = [];
+    fs.download = async (url) => {
+      if (!url.includes('/pages/')) return;
+      started.push(url);
+      if (started.length === 1) setPagesLoading(true);
+      await new Promise<void>((resolve) => {
+        resolvers.push(resolve);
+      });
+    };
+
+    const hold = vi.fn(() => pagesSettled());
+    setPagesLoading(true);
+    const p = downloadChapter(client(4), 41, undefined, undefined, { hold });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toEqual([]);
+
+    setPagesLoading(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toHaveLength(3);
+
+    while (resolvers.length) resolvers.shift()!();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toHaveLength(3);
+
+    setPagesLoading(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(started).toHaveLength(4);
+    while (resolvers.length) resolvers.shift()!();
+
+    const entry = await p;
+    expect(entry.pages).toBe(4);
+    expect(hold).toHaveBeenCalledTimes(4);
+
+    // Aborting while held before /pack cancels cleanly without starting a network request
+    const ac = new AbortController();
+    let packFetched = false;
+    setPagesLoading(true);
+    const aborted = downloadChapter(
+      client(2, { pack_url: '/api/chapters/42/pack' }),
+      42,
+      undefined,
+      ac.signal,
+      {
+        fetchImpl: async () => {
+          packFetched = true;
+          return new Response('', { status: 404 });
+        },
+        hold: () => pagesSettled(ac.signal),
+      },
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    ac.abort();
+    await expect(aborted).rejects.toThrow('Cancelled');
+    expect(packFetched).toBe(false);
+    expect(fs.dirs.has('/doc/chapters/42')).toBe(false);
   });
 });
 
