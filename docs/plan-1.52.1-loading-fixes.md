@@ -29,4 +29,5 @@ Branch: `fix/1.52.1-loading-and-form-factor` (from `origin/main` `v1.52.0`, comm
 
 ## Phase 4 — Full verification & release prep
 
-- [ ] **4.1 Full verification suite & `1.52.1` release prep** — Run `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:components`, `npm run test:server`, and `npm run build:web && npm run e2e`; fix any remaining issues; bump version to `1.52.1` in `package.json`, `package-lock.json`, and `app.json`; add `docs/releases/1.52.1.md`.
+- [x] **4.1 Full verification suite & `1.52.1` release prep** — Run `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:components`, `npm run test:server`, and `npm run build:web && npm run e2e`; fix any remaining issues; bump version to `1.52.1` in `package.json`, `package-lock.json`, and `app.json`; add `docs/releases/1.52.1.md`.
+  - Done (`7f4934d`): Bumped version to `1.52.1` across `package.json`, `package-lock.json`, and `app.json` and added `docs/releases/1.52.1.md`. Full verification passed cleanly on first run: `typecheck` (0 errors), `lint` (0 errors/warnings), `npm test` (84/84 files, 486/486), `test:components` (30/30 files, 98/98), `test:server` (87 suites, 304/304), and `build:web && e2e` (153 passed, 4 skipped, 0 failed).
