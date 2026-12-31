@@ -32,7 +32,12 @@ import {
   stripItems,
   toPageProgress,
 } from '@/domains/reader/model/layout';
-import { mergeRemoteChapter } from '@/domains/reader/model/mergePages';
+import {
+  COLD_SLICE_REFRESH_MS,
+  hasUnslicedTallPages,
+  mergeRemoteChapter,
+  parsePageItemKey,
+} from '@/domains/reader/model/mergePages';
 import { openingPlace } from '@/domains/reader/model/place';
 import { offlineChapter } from '@/domains/reader/services/offline';
 import { forgetOldPages } from '@/domains/reader/services/pictureCache';
@@ -93,6 +98,7 @@ const END_HEIGHT = 420;
 const PLACE_WAIT_MS = 500;
 /** A chapter fetched ahead waits less: what it was fetched with is minutes old at most (ms). */
 const READY_WAIT_MS = 150;
+const EMPTY_LOADED_PAGES: ReadonlySet<number> = new Set();
 
 function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapterId: number) => void }) {
   useLanguageStamp(); // its texts follow the language
@@ -163,10 +169,39 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
   const isOpen = useRef(false);
   /** Opened from this device before the server said where it was left elsewhere: where that was, until the reader moves. */
   const unsure = useRef<{ page: number; offset: number } | null>(null);
+  const refresh = useRef<{ mounted: boolean; epoch: number; timer: ReturnType<typeof setTimeout> | null }>({
+    mounted: true,
+    epoch: 0,
+    timer: null,
+  });
+  /** Loaded page indices per chapterId (whole-page or slice loads), so removed slices stay stable on loaded pages. */
+  const loadedPagesByChapter = useRef(new Map<number, Set<number>>());
+
+  useEffect(() => {
+    const r = refresh.current;
+    r.mounted = true;
+    return () => {
+      r.mounted = false;
+      r.epoch++;
+      if (r.timer) {
+        clearTimeout(r.timer);
+        r.timer = null;
+      }
+    };
+  }, [chapterId]);
+
+  useEffect(() => {
+    const open = new Set(segs.map((s) => s.chapter.id));
+    for (const id of [...loadedPagesByChapter.current.keys()]) {
+      if (!open.has(id)) loadedPagesByChapter.current.delete(id);
+    }
+  }, [segs]);
 
   const load = useCallback(async () => {
     // a new client (a renewed sign-in) while reading: the chapter stays open where it is
     if (isOpen.current) return;
+    const r = refresh.current;
+    const epoch = ++r.epoch;
     try {
       // read before the server is asked, so a place on its way there is not taken for an old one
       const kept = saver ? await saver.place(chapterId) : null;
@@ -175,10 +210,11 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
       let server: Progress | null | undefined = fromHere ? undefined : seg.chapter.progress;
       if (fromHere && client && (!kept || kept.sent)) {
         server = await withTimeout(client.progress(chapterId), seg.offline ? PLACE_WAIT_MS : READY_WAIT_MS).then(
-          (r) => r.progress,
+          (res) => res.progress,
           () => undefined,
         );
       }
+      if (!r.mounted || r.epoch !== epoch || isOpen.current) return;
       if (server !== undefined) saver?.adopt(chapterId, server);
       const at = startPlace(openingPlace(kept, server, fromHere ? seg.chapter.progress : null), seg.chapter.pages.length);
       isOpen.current = true;
@@ -195,10 +231,12 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
         client
           ?.chapter(chapterId)
           .then((remote) => {
+            if (!r.mounted || r.epoch !== epoch) return;
             if (!seg.offline && client) refreshWarmedChapter(client, remote);
             const cur = readingPlace.get();
             const afterPage = cur.seg === 0 ? cur.page : Number.POSITIVE_INFINITY;
-            const merged = mergeRemoteChapter(seg.chapter, remote, { offline: seg.offline, afterPage });
+            const loadedPages = loadedPagesByChapter.current.get(chapterId) ?? EMPTY_LOADED_PAGES;
+            const merged = mergeRemoteChapter(seg.chapter, remote, { offline: seg.offline, afterPage, loadedPages });
             // the server answered late: go to its place, unless reading has begun
             if (unsure.current) {
               unsure.current = null;
@@ -211,17 +249,41 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
               }
             }
             setSegs((s) =>
-              s.map((x, i) =>
-                i !== 0 || x.chapter.id !== chapterId ? x : { ...x, chapter: mergeRemoteChapter(x.chapter, remote, { offline: x.offline, afterPage }) },
-              ),
+              s[0]?.chapter.id !== chapterId
+                ? s
+                : [{ ...s[0], chapter: mergeRemoteChapter(s[0].chapter, remote, { offline: s[0].offline, afterPage, loadedPages }) }, ...s.slice(1)],
             );
           })
           .catch(() => {
+            if (!r.mounted || r.epoch !== epoch) return;
             unsure.current = null;
           });
+      } else if (!seg.offline && client && hasUnslicedTallPages(seg.chapter)) {
+        // Cold-opened chapter: the server analyzed up to 2 tall pages synchronously and queued pages 3+
+        // in the background; do a single delayed refresh so upcoming pages adopt slices instead of monoliths.
+        if (r.timer) clearTimeout(r.timer);
+        r.timer = setTimeout(() => {
+          r.timer = null;
+          if (!r.mounted || r.epoch !== epoch) return;
+          client
+            .chapter(chapterId)
+            .then((remote) => {
+              if (!r.mounted || r.epoch !== epoch) return;
+              refreshWarmedChapter(client, remote);
+              const cur = readingPlace.get();
+              const afterPage = cur.seg === 0 ? cur.page : Number.POSITIVE_INFINITY;
+              const loadedPages = loadedPagesByChapter.current.get(chapterId) ?? EMPTY_LOADED_PAGES;
+              setSegs((s) =>
+                s[0]?.chapter.id !== chapterId
+                  ? s
+                  : [{ ...s[0], chapter: mergeRemoteChapter(s[0].chapter, remote, { offline: s[0].offline, afterPage, loadedPages }) }, ...s.slice(1)],
+              );
+            })
+            .catch(() => {});
+        }, COLD_SLICE_REFRESH_MS);
       }
     } catch (e) {
-      setError(handleError(e));
+      if (r.mounted && r.epoch === epoch) setError(handleError(e));
     }
   }, [chapterId, client, saver, fetchChapter, handleError, readingPlace]);
 
@@ -380,6 +442,21 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
     place: readingPlace,
     onBurst,
   });
+  const handlePageLoaded = useCallback(
+    (itemKey: string) => {
+      const parsed = parsePageItemKey(itemKey);
+      if (parsed) {
+        let set = loadedPagesByChapter.current.get(parsed.chapterId);
+        if (!set) {
+          set = new Set();
+          loadedPagesByChapter.current.set(parsed.chapterId, set);
+        }
+        set.add(parsed.page);
+      }
+      onPageLoaded(itemKey);
+    },
+    [onPageLoaded],
+  );
   useEffect(() => {
     readingRef.current = onReading;
   }, [onReading]);
@@ -563,7 +640,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
           onTap={toggleChrome}
           onScrollStart={hideChrome}
           onScrollY={recordScrollY}
-          onPageLoaded={onPageLoaded}
+          onPageLoaded={handlePageLoaded}
         />
       ) : (
         <PagedReader
@@ -584,7 +661,7 @@ function Reader({ chapterId, onFollow }: { chapterId: number; onFollow: (chapter
           onTap={toggleChrome}
           onEdge={onEdge}
           onScrollStart={hideChrome}
-          onPageLoaded={onPageLoaded}
+          onPageLoaded={handlePageLoaded}
         />
       )}
 
