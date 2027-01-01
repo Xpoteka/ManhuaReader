@@ -35,7 +35,7 @@ jobs:
       # End-to-end: the web build, served by ManhuaReader's server, reading a seeded library folder (e2e/seed.mts)
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --trace off
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-results
@@ -58,7 +58,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:components
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: screenshot-differences
@@ -162,7 +162,7 @@ jobs:
             --out "out/ManhuaReader-$v.apk" "$apk"
           "$signer" verify --print-certs "out/ManhuaReader-$v.apk" | head -3
           rm release.jks
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: out/*.apk
