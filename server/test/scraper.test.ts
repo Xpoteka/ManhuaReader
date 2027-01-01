@@ -1,5 +1,7 @@
 /** ManhuaScraper, optional (1.0.0): the connection, requests for new series, what is still downloading, the release calendar. */
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 
 import { DEX_COVER, DOT_PNG, fakeMeta, type FakeMeta, fakeScraper, type FakeScraper, SCRAPER_KEY } from './fakemeta.ts';
@@ -148,6 +150,55 @@ describe('the connection', () => {
     const warmed = await r.call('GET', '/api/calendar?start=2026-12-16&end=2027-01-23', { token: reader });
     assert.equal(warmed.status, 200);
     assert.equal(calCalls(), 4);
+  });
+
+  test('the calendar fails soft when scraper.calendar() returns null or non-object (1.52.2)', async () => {
+    const orig = r.app.scraper.calendar.bind(r.app.scraper);
+    try {
+      r.app.scraper.calendar = async () => null;
+      const full = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31', { token: reader });
+      assert.equal(full.status, 200);
+      assert.equal(full.body.connected, true);
+      assert.equal(full.body.start, '2026-12-01');
+      assert.equal(full.body.end, '2026-12-31');
+      assert.equal(typeof full.body.now, 'string');
+      assert.deepEqual(full.body.entries, []);
+      assert.deepEqual(full.body.watch, []);
+
+      const slim = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31&slim=1&until=2026-12-15', { token: reader });
+      assert.equal(slim.status, 200);
+      assert.equal(slim.body.connected, true);
+      assert.deepEqual(slim.body.entries, []);
+      assert.deepEqual(slim.body.watch, []);
+      assert.equal(slim.body.more, false);
+
+      r.app.scraper.calendar = async () => [];
+      const arr = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31', { token: reader });
+      assert.equal(arr.status, 200);
+      assert.deepEqual(arr.body.entries, []);
+      assert.deepEqual(arr.body.watch, []);
+    } finally {
+      r.app.scraper.calendar = orig;
+    }
+
+    // Real HTTP 200 with empty body (causes Scraper.json() to return null)
+    const empty = createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end();
+    });
+    await new Promise<void>((ok) => empty.listen(0, '127.0.0.1', ok));
+    try {
+      const { port } = empty.address() as AddressInfo;
+      await r.call('PUT', '/api/settings', { token: admin, body: { scraper_url: `http://127.0.0.1:${port}`, scraper_api_key: SCRAPER_KEY } });
+      const res = await r.call('GET', '/api/calendar?start=2026-12-01&end=2026-12-31&slim=1', { token: reader });
+      assert.equal(res.status, 200);
+      assert.equal(res.body.connected, true);
+      assert.deepEqual(res.body.entries, []);
+      assert.deepEqual(res.body.watch, []);
+      assert.equal(res.body.more, false);
+    } finally {
+      await new Promise<void>((ok) => empty.close(() => ok()));
+    }
   });
 });
 

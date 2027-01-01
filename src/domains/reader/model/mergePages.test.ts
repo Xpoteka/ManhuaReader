@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { itemGap, offsets, stripItemHeight, stripItems } from './layout';
 import {
+  COLD_CURRENT_SLICE_REFRESH_MS,
   COLD_SLICE_REFRESH_MS,
+  coldSliceRefreshMs,
   hasUnslicedTallPages,
   mergePages,
   mergeRemoteChapter,
@@ -133,7 +135,7 @@ describe('mergePages', () => {
     expect(loadedCurrent[3].slices).toBeUndefined();
   });
 
-  it('never adopts NEW slices or fills unknown dimensions at or before afterPage even when unloaded', () => {
+  it('adopts NEW slices and unknown dimensions on unloaded afterPage when loadedPages omits it, while keeping earlier, loaded, and untracked pages untouched', () => {
     const current = [
       makePage(0, { width: null, height: null }),
       makePage(1, { width: null, height: null }),
@@ -145,10 +147,56 @@ describe('mergePages', () => {
       makePage(2, { width: 800, height: 3400, thumbhash: 't2', slices: makeSlices(1, 2) }),
     ];
 
-    const merged = mergePages(current, remote, 1, new Set());
-    expect(merged[0]).toEqual({ ...current[0], thumbhash: 't0' });
-    expect(merged[1]).toEqual({ ...current[1], thumbhash: 't1' });
-    expect(merged[2]).toEqual(remote[2]);
+    // Unloaded current page (afterPage = 1 not in loadedPages): page 1 upgrades, page 0 (< afterPage) stays layout-stable
+    const unloadedCurrent = mergePages(current, remote, 1, new Set([0]));
+    expect(unloadedCurrent[0]).toEqual({ ...current[0], thumbhash: 't0' });
+    expect(unloadedCurrent[0].slices).toBeUndefined();
+    expect(unloadedCurrent[1]).toEqual(remote[1]);
+    expect(unloadedCurrent[2]).toEqual(remote[2]);
+
+    // Empty loadedPages: page 0 (< afterPage) still stays layout-stable even though unloaded; page 1 (=== afterPage) upgrades
+    const noneLoaded = mergePages(current, remote, 1, new Set());
+    expect(noneLoaded[0]).toEqual({ ...current[0], thumbhash: 't0' });
+    expect(noneLoaded[0].slices).toBeUndefined();
+    expect(noneLoaded[1]).toEqual(remote[1]);
+    expect(noneLoaded[2]).toEqual(remote[2]);
+
+    // Already-loaded current page (afterPage = 1 in loadedPages): page 1 stays untouched, page 2 (> afterPage) upgrades
+    const loadedCurrent = mergePages(current, remote, 1, new Set([1]));
+    expect(loadedCurrent[0]).toEqual({ ...current[0], thumbhash: 't0' });
+    expect(loadedCurrent[1]).toEqual({ ...current[1], thumbhash: 't1' });
+    expect(loadedCurrent[1].slices).toBeUndefined();
+    expect(loadedCurrent[2]).toEqual(remote[2]);
+
+    // loadedPages omitted: page 1 stays untouched (backward-safe default)
+    const withoutTracking = mergePages(current, remote, 1);
+    expect(withoutTracking[0]).toEqual({ ...current[0], thumbhash: 't0' });
+    expect(withoutTracking[1]).toEqual({ ...current[1], thumbhash: 't1' });
+    expect(withoutTracking[1].slices).toBeUndefined();
+    expect(withoutTracking[2]).toEqual(remote[2]);
+  });
+
+  it('keeps VerticalReader tops identical up to an unloaded current page when it adopts slices', () => {
+    const current = [makePage(0), makePage(1), makePage(2)];
+    const remote = [
+      makePage(0, { slices: makeSlices(1, 0) }),
+      makePage(1, { slices: makeSlices(1, 1) }),
+      makePage(2, { slices: makeSlices(1, 2) }),
+    ];
+
+    const beforeItems = stripItems([{ id: 1, pages: current }]);
+    const merged = mergePages(current, remote, 1, new Set([0]));
+    const afterItems = stripItems([{ id: 1, pages: merged }]);
+
+    const computeTops = (its: typeof beforeItems) => {
+      const heights = its.map((it) => (it.kind === 'end' ? 420 : stripItemHeight(it, 400)));
+      const gaps = its.map((it) => itemGap(it, 8));
+      return offsets(heights, 8, gaps);
+    };
+    // Page 0 stayed unsliced; page 1 expanded at index 1 with the exact same top offset (zero scroll jump)
+    expect(computeTops(beforeItems).slice(0, 2)).toEqual(computeTops(afterItems).slice(0, 2));
+    expect(merged[0].slices).toBeUndefined();
+    expect(merged[1].slices).toEqual(remote[1].slices);
   });
 
   it('does not change layout on any page when afterPage is Infinity (user already in a later segment)', () => {
@@ -262,6 +310,25 @@ describe('hasUnslicedTallPages', () => {
   it('exposes expected threshold and cold refresh delay constants', () => {
     expect(SLICE_MIN_HEIGHT).toBe(2_200);
     expect(COLD_SLICE_REFRESH_MS).toBe(3_500);
+    expect(COLD_CURRENT_SLICE_REFRESH_MS).toBe(2_000);
+  });
+
+  it('chooses shorter cold-open refresh delay when the opening page itself is tall and lacks slices', () => {
+    const ch = makeChapter([
+      makePage(0, { height: 3400, slices: makeSlices(1, 0) }),
+      makePage(1, { height: 3400 }),
+      makePage(2, { height: 1400 }),
+      makePage(3, { height: 2200 }),
+      makePage(4, { height: null }),
+      makePage(5, { height: 3400, slices: [makeSlices(1, 5)[0]] }),
+    ]);
+    expect(coldSliceRefreshMs(ch, 0)).toBe(COLD_SLICE_REFRESH_MS);
+    expect(coldSliceRefreshMs(ch, 1)).toBe(COLD_CURRENT_SLICE_REFRESH_MS);
+    expect(coldSliceRefreshMs(ch, 2)).toBe(COLD_SLICE_REFRESH_MS);
+    expect(coldSliceRefreshMs(ch, 3)).toBe(COLD_SLICE_REFRESH_MS);
+    expect(coldSliceRefreshMs(ch, 4)).toBe(COLD_SLICE_REFRESH_MS);
+    expect(coldSliceRefreshMs(ch, 5)).toBe(COLD_CURRENT_SLICE_REFRESH_MS);
+    expect(coldSliceRefreshMs(ch, 99)).toBe(COLD_SLICE_REFRESH_MS);
   });
 
   it('returns true when any page exceeds SLICE_MIN_HEIGHT without multi-slice metadata', () => {

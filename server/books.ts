@@ -14,7 +14,8 @@
  * files), and one that disappears is hidden for 30 days, so reading state survives a remount.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync, type Dirent, type Stats } from 'node:fs';
+import { existsSync, statSync, type Dirent, type Stats } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
 
 import { type Db, nowIso, tx } from './db.ts';
@@ -214,7 +215,7 @@ export class Books {
       for (const lib of this.libraries()) {
         const units: Unit[] = [];
         try {
-          readdirSync(lib.path);
+          await readdir(lib.path);
         } catch (e) {
           st.error = `Can't read ${lib.path}: ${(e as Error).message}`;
           continue; // an unreachable library hides nothing
@@ -235,7 +236,7 @@ export class Books {
         }
         for (const u of units) {
           try {
-            const id = this.readUnit(lib, u);
+            const id = await this.readUnit(lib, u);
             if (id !== null) {
               changed.push(id);
               seen.add(id);
@@ -266,7 +267,7 @@ export class Books {
     const dir = join(root, rel);
     let listing: Dirent[];
     try {
-      listing = readdirSync(dir, { withFileTypes: true });
+      listing = await readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -275,12 +276,14 @@ export class Books {
     const ebooks: { name: string; st: Stats }[] = [];
     const side: { name: string; st: Stats }[] = [];
     const dirs: string[] = [];
-    for (const e of listing) {
+    for (let i = 0; i < listing.length; i++) {
+      if (i > 0 && i % 64 === 0) await breather();
+      const e = listing[i];
       if (e.name.startsWith('.') || /\.(part|tmp|!qb)$/i.test(e.name)) continue;
       const p = join(dir, e.name);
       let st: Stats;
       try {
-        st = statSync(p);
+        st = await stat(p);
       } catch {
         continue;
       }
@@ -298,13 +301,21 @@ export class Books {
     if (discs.length) {
       for (const d of discs) {
         try {
-          for (const e of readdirSync(join(dir, d), { withFileTypes: true }).sort((a, b) => naturalCompare(a.name, b.name))) {
+          const discEntries = (await readdir(join(dir, d), { withFileTypes: true })).sort((a, b) => naturalCompare(a.name, b.name));
+          for (let i = 0; i < discEntries.length; i++) {
+            if (i > 0 && i % 64 === 0) await breather();
+            const e = discEntries[i];
             if (!e.isFile() || !AUDIO_EXT.test(e.name) || e.name.startsWith('.')) continue;
-            discAudio.push({ name: `${d}/${e.name}`, st: statSync(join(dir, d, e.name)) });
+            try {
+              discAudio.push({ name: `${d}/${e.name}`, st: await stat(join(dir, d, e.name)) });
+            } catch {
+              // vanished meanwhile: skipped
+            }
           }
         } catch {
           // unreadable disc folder: skipped
         }
+        await breather();
       }
     }
     const allAudio = [...audio, ...discAudio];
@@ -323,12 +334,12 @@ export class Books {
     for (const d of dirs) {
       if (allAudio.length && discs.includes(d)) continue;
       await this.walk(root, rel ? `${rel}/${d}` : d, depth + 1, out);
-      if (depth < 2) await breather();
+      await breather();
     }
   }
 
   /** Reads one book when its files changed. Returns its id when something changed, else null. */
-  private readUnit(lib: LibraryRow, u: Unit): number | null {
+  private async readUnit(lib: LibraryRow, u: Unit): Promise<number | null> {
     const sig = createHash('sha1');
     for (const f of [...u.files, ...u.side]) sig.update(`${f.name}\0${f.st.size}\0${Math.floor(f.st.mtimeMs)}\n`);
     const signature = sig.digest('hex');
@@ -344,7 +355,7 @@ export class Books {
           .join('\n'),
       )
       .digest('hex');
-    const read = this.readDetails(dir, u);
+    const read = await this.readDetails(dir, u);
     const now = nowIso();
     return tx(this.db, () => {
       if (!row) {
@@ -397,7 +408,7 @@ export class Books {
   }
 
   /** Details, files in reading order, chapters and cover of one book. */
-  private readDetails(dir: string, u: Unit): { title: string; facts: Facts; files: BookFile[]; chapters: AudioChapter[]; cover: CoverRef | null } {
+  private async readDetails(dir: string, u: Unit): Promise<{ title: string; facts: Facts; files: BookFile[]; chapters: AudioChapter[]; cover: CoverRef | null }> {
     const parts = u.folder === '.' ? [] : u.folder.split('/');
     const folderName = parts[parts.length - 1] ?? '';
     const authorFolder = parts.length >= 2 ? parts[parts.length - 2] : null;
@@ -407,11 +418,11 @@ export class Books {
     for (const s of u.side) {
       const p = join(dir, s.name);
       try {
-        if (/^metadata\.json$/i.test(s.name)) local = { ...parseAbsJson(readFileSync(p, 'utf8')), ...local };
-        else if (/\.opf$/i.test(s.name)) local = { ...parseOpf(readFileSync(p, 'utf8')), ...local };
-        else if (/^desc\.txt$/i.test(s.name)) local.description ??= readFileSync(p, 'utf8').trim() || undefined;
+        if (/^metadata\.json$/i.test(s.name)) local = { ...parseAbsJson(await readFile(p, 'utf8')), ...local };
+        else if (/\.opf$/i.test(s.name)) local = { ...parseOpf(await readFile(p, 'utf8')), ...local };
+        else if (/^desc\.txt$/i.test(s.name)) local.description ??= (await readFile(p, 'utf8')).trim() || undefined;
         else if (/^reader\.txt$/i.test(s.name)) {
-          const n = readFileSync(p, 'utf8').trim();
+          const n = (await readFile(p, 'utf8')).trim();
           if (n) local.narrators ??= [n];
         } else if (COVER.test(s.name)) cover ??= { file: s.name };
       } catch {
@@ -441,15 +452,18 @@ export class Books {
         }
       }
     } else {
-      const probed = u.files.map((f) => {
+      const probed: { f: { name: string; st: Stats }; p: ReturnType<typeof probeAudio> }[] = [];
+      for (let i = 0; i < u.files.length; i++) {
+        if (i > 0 && i % 8 === 0) await breather();
+        const f = u.files[i];
         let p: ReturnType<typeof probeAudio> = { duration: null, tags: {}, chapters: [], picture: null };
         try {
           p = probeAudio(join(dir, f.name));
         } catch {
           // unreadable: no tags
         }
-        return { f, p };
-      });
+        probed.push({ f, p });
+      }
       // reading order: disc + track numbers when every file has a different one, else the file names
       const nums = probed.map(({ p }) => (p.tags.disc ?? 0) * 10_000 + (p.tags.track ?? 0));
       const byTrack = probed.every(({ p }) => p.tags.track) && new Set(nums).size === nums.length;

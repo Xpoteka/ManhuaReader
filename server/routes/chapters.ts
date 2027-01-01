@@ -15,9 +15,12 @@ import type { Library, PageInfo } from '../library.ts';
 import type { ListSync } from '../listsync.ts';
 import { buildPackHeader, PACK_ENTRY_BYTES, PACK_HEADER_BYTES, type PackEntry, WHOLE_PAGE_SLICE } from '../pack.ts';
 import { advanceStatus, brief, markRead, progressJson, progressMap, saveProgress } from '../reading.ts';
-import { AHEAD_PAGES, canAvif, type CropRect, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Rank, type Shrinker, type Want } from '../shrink.ts';
+import { AHEAD_PAGES, canAvif, canWebp, type CropRect, type OutputFormat, PAGE_QUALITY, type PageLayout, pageWidth, type Rank, type Shrinker, type Want } from '../shrink.ts';
 import { type PageSlice, SLICE_MIN_HEIGHT } from '../slice.ts';
 import { sendBytes, sendFile, seriesAccess } from './shared.ts';
+
+/** Budget (ms) for inline tall-page layout analysis on cold chapter open (starting at the user's opening page). */
+const QUICK_TALL_BUDGET_MS = 4_000;
 
 export type ChapterDeps = {
   db: Db;
@@ -228,26 +231,36 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       return !!name && shrinker.reads(imageType(name));
     };
 
-    // Warm missing layouts in the background; if tall pages exist on cold open, give the first 2 a brief budget
+    const saved = progress.get(c.id);
+    const maxIndex = Math.max(0, c.page_list.length - 1);
+    const openPage = saved && !saved.completed ? Math.max(0, Math.min(saved.page, maxIndex)) : 0;
+
+    // Warm missing layouts in the background; if tall pages exist on cold open, give the first 2 from openPage a brief budget
     const missing = c.page_list.filter((p) => !layouts.has(p.index) && canProcessPage(p.index));
     if (missing.length && shrinker.enabled) {
-      const quickTall = missing.filter((p) => (p.height ?? 0) > SLICE_MIN_HEIGHT).slice(0, 2);
+      const ordered = [...missing.filter((p) => p.index >= openPage), ...missing.filter((p) => p.index < openPage)];
+      const quickTall = ordered.filter((p) => (p.height ?? 0) > SLICE_MIN_HEIGHT).slice(0, 2);
       if (quickTall.length) {
-        const quickWork = Promise.all(
-          quickTall.map(async (p) => {
+        let timedOut = false;
+        const quickWork = (async () => {
+          for (const p of quickTall) {
+            if (timedOut) break;
             const layout = await ensurePageLayout(c.id, c.version, p.index);
             if (layout) layouts.set(p.index, layout);
-          }),
-        );
+          }
+        })();
         let t: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
           quickWork,
           new Promise<void>((r) => {
-            t = setTimeout(r, 1_500);
+            t = setTimeout(() => {
+              timedOut = true;
+              r();
+            }, QUICK_TALL_BUDGET_MS);
           }),
         ]).finally(() => clearTimeout(t));
       }
-      const rest = missing.map((p) => p.index).filter((i) => !layouts.has(i));
+      const rest = ordered.map((p) => p.index).filter((i) => !layouts.has(i));
       analyzeChapterBackground(c.id, c.version, rest);
     }
 
@@ -324,7 +337,9 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       const cropTag = crop ? `-s${sliceNum}` : '';
       const fmtTag = (want.format ?? 'webp') === 'webp' ? '' : `-${want.format}`;
       const shrunkTag = `"p${id}-${index}-${v}-${want.width}-${want.quality}${cropTag}${fmtTag}"`;
-      if (ctx.req.headers['if-none-match'] === shrunkTag) {
+      const effectiveWebp = (want.format ?? 'webp') === 'webp' || (want.format === 'avif' && !canAvif(pageW, pageH, targetWidth, crop));
+      const skipWebp = sliceNum === null && effectiveWebp && !canWebp(pageW, pageH, targetWidth);
+      if (!skipWebp && ctx.req.headers['if-none-match'] === shrunkTag) {
         return sendBytes(ctx, Buffer.alloc(0), want.format === 'avif' ? 'image/avif' : want.format === 'jxl' ? 'image/jxl' : 'image/webp', cache, shrunkTag);
       }
 
@@ -332,23 +347,28 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
       const got =
         cachedAvif && cachedAvif !== 'original'
           ? cachedAvif
-          : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit, getSiblings);
+          : skipWebp
+            ? 'original'
+            : await shrinker.get(baseKey, mime, want, source(index), 'page', ahead || !!explicit, getSiblings);
 
       // Background pre-warm AVIF copy for AVIF-capable clients (never blocks live WebP!)
       if (!explicit && avifAllowed && !cachedAvif) {
         const avifCrops = pageCrops?.filter((c) => canAvif(pageW, pageH, targetWidth, c));
         shrinker.ahead(baseKey, mime, avifWant, source(index), avifCrops);
       }
-      // Pre-warm next pages (WebP fast line, plus AVIF extended line for pages within the AVIF pixel budget)
+      // Pre-warm next pages (WebP fast line, plus AVIF extended line for pages within the AVIF pixel budget).
+      // Never queue whole-page copies of tall strips (> SLICE_MIN_HEIGHT): those are sliced via analyze + prewarmSlices.
       if (sliceNum === null) {
         const count = meta.pages.length;
         for (let i = index + 1; i < Math.min(count, index + 1 + AHEAD_PAGES); i++) {
           const next = meta.pages[i];
           if (!next?.[0]) continue;
           const [nextName, nextW, nextH] = next;
+          if ((nextH ?? 0) > SLICE_MIN_HEIGHT) continue;
           const nextType = imageType(nextName);
-          if (explicit !== 'avif' || canAvif(nextW, nextH, targetWidth)) {
-            shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: explicit ?? 'webp' }, source(i));
+          const nextFmt = explicit ?? 'webp';
+          if ((nextFmt !== 'avif' || canAvif(nextW, nextH, targetWidth)) && (nextFmt !== 'webp' || canWebp(nextW, nextH, targetWidth))) {
+            shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: nextFmt }, source(i));
           }
           if (!explicit && acceptsAvif && canAvif(nextW, nextH, targetWidth)) {
             shrinker.ahead(`page:${id}:${v}:${i}`, nextType, { width: targetWidth, quality, format: 'avif' }, source(i));
@@ -426,8 +446,10 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
             let offset = reserved;
             if (reserved > 0) writeSync(fd, Buffer.alloc(reserved), 0, reserved, 0);
             for (const p of c.page_list) {
-              const name = pagesMeta[p.index]?.[0];
+              const entry = pagesMeta[p.index];
+              const name = entry?.[0];
               if (!name) continue;
+              const [, pageW, pageH] = entry;
               const origMime = imageType(name);
               let data: Buffer | null = null;
               let mime = origMime;
@@ -436,17 +458,21 @@ export function chapterRoutes(router: Router, deps: ChapterDeps): void {
                 const want: Want = { width, quality, format: explicit ?? 'webp' };
                 const avifWant: Want = { width, quality, format: 'avif' };
                 const cachedAvif = !explicit && acceptsAvif ? shrinker.find(`page:${id}:${c.version}:${p.index}`, avifWant) : null;
+                const effectiveWebp = (want.format ?? 'webp') === 'webp' || (want.format === 'avif' && !canAvif(pageW, pageH, width));
+                const skipWebp = effectiveWebp && !canWebp(pageW, pageH, width);
                 const got =
                   cachedAvif && cachedAvif !== 'original'
                     ? cachedAvif
-                    : await shrinker.get(
-                        `page:${id}:${c.version}:${p.index}`,
-                        origMime,
-                        want,
-                        () => library.pageAsync(id, p.index).then((pg) => pg?.data ?? null),
-                        'page',
-                        true,
-                      );
+                    : skipWebp
+                      ? 'original'
+                      : await shrinker.get(
+                          `page:${id}:${c.version}:${p.index}`,
+                          origMime,
+                          want,
+                          () => library.pageAsync(id, p.index).then((pg) => pg?.data ?? null),
+                          'page',
+                          true,
+                        );
                 if (got !== 'original') {
                   data = readFileSync(got.path);
                   mime = got.type;

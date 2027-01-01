@@ -301,6 +301,49 @@ describe('book library', () => {
     assert.equal(await pick(), undefined);
   });
 
+  test('async books.scan() yields during traversal and skips unchanged folders on rescan (1.52.2)', async () => {
+    const lib = makeBookLibrary();
+    r = await readerServer({ lib: null, books: lib, scan: false });
+    let ticks = 0;
+    const scan1 = r.app.books.scan();
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        if (r!.app.books.busy) {
+          ticks++;
+          setImmediate(tick);
+        } else {
+          resolve();
+        }
+      };
+      setImmediate(tick);
+    });
+    const st1 = await scan1;
+    assert.ok(ticks >= 2, `expected multiple event-loop turns during async book scan, got ${ticks}`);
+    assert.equal(st1.error, null);
+    assert.equal(st1.books, 7);
+    assert.equal(st1.changed, 7);
+
+    // Second scan with no filesystem changes reports 0 changed and still yields during async directory walk
+    let unchangedTicks = 0;
+    const scan2 = r.app.books.scan();
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        if (r!.app.books.busy) {
+          unchangedTicks++;
+          setImmediate(tick);
+        } else {
+          resolve();
+        }
+      };
+      setImmediate(tick);
+    });
+    const st2 = await scan2;
+    assert.ok(unchangedTicks >= 2, `expected multiple event-loop turns during unchanged async book walk, got ${unchangedTicks}`);
+    assert.equal(st2.error, null);
+    assert.equal(st2.books, 7);
+    assert.equal(st2.changed, 0);
+  });
+
   test('admins add book libraries; manhua scans leave them alone', async () => {
     r = await readerServer({ lib: null });
     const { admin, reader } = await twoUsers(r);

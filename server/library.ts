@@ -19,13 +19,13 @@
  */
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, type Stats } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import { type Db, nowIso, Settings, tx } from './db.ts';
 import { IMAGE_EXT, imageSize } from './images.ts';
 import { placeSideStories } from './sidestories.ts';
-import { readEntry, readEntryAsync, withZip, type ZipEntry } from './zip.ts';
+import { readEntry, readFromZipAsync, withZip, withZipAsync, type ZipEntry } from './zip.ts';
 
 // ---------------------------------------------------------------------- the shapes the API serves
 
@@ -264,8 +264,56 @@ function imagesOf(dir: string): string[] {
     .sort(naturalCompare);
 }
 
+async function imagesOfAsync(dir: string): Promise<string[]> {
+  return (await readdir(dir, { withFileTypes: true }))
+    .filter((e) => e.isFile() && IMAGE_EXT.test(e.name) && !e.name.startsWith('.'))
+    .map((e) => e.name)
+    .sort(naturalCompare);
+}
+
 function zipImages(entries: ZipEntry[]): ZipEntry[] {
   return entries.filter((e) => IMAGE_EXT.test(e.name) && !/(^|\/)(__MACOSX|\.)/.test(e.name)).sort((a, b) => naturalCompare(a.name, b.name));
+}
+
+/** Async version of scanPages(): reads CBZ central directory / ComicInfo.xml and image folders off the event loop (1.52.2). */
+async function scanPagesAsync(seriesDir: string, f: Found): Promise<ScannedPages> {
+  if (f.kind === 'zip') {
+    return await withZipAsync(join(seriesDir, f.file), async (fh, entries) => {
+      const imgs = zipImages(entries);
+      const ci = entries.find((e) => e.name.toLowerCase() === 'comicinfo.xml' || e.name.toLowerCase().endsWith('/comicinfo.xml'));
+      let comic: ComicInfo | null = null;
+      if (ci && ci.size < 1_000_000) {
+        try {
+          comic = parseComicInfo((await readFromZipAsync(fh, ci)).toString('utf8'));
+        } catch {
+          comic = null;
+        }
+      }
+      const first = imgs[0];
+      const last = imgs[imgs.length - 1];
+      return {
+        pages: imgs.map((e) => [e.name, null, null] as [string, null, null]),
+        fingerprint: first ? `${imgs.length}:${first.crc.toString(16)}:${last.crc.toString(16)}:${first.size}` : `0:${f.size}`,
+        comic,
+      };
+    });
+  }
+  const dir = f.kind === 'dir' ? join(seriesDir, f.file) : seriesDir;
+  const imgs = (await imagesOfAsync(dir)).filter((n) => f.kind === 'dir' || !COVER.test(n));
+  const sizes = imgs.length ? [(await stat(join(dir, imgs[0]))).size, (await stat(join(dir, imgs[imgs.length - 1]))).size] : [0, 0];
+  let comic: ComicInfo | null = null;
+  if (f.kind === 'dir') {
+    try {
+      comic = parseComicInfo(await readFile(join(dir, 'ComicInfo.xml'), 'utf8'));
+    } catch {
+      comic = null;
+    }
+  }
+  return {
+    pages: imgs.map((n) => [n, null, null] as [string, null, null]),
+    fingerprint: `${imgs.length}:dir:${sizes[0]}:${sizes[1]}`,
+    comic,
+  };
 }
 
 /** Pages (names only: sizes come when the chapter is opened), a fingerprint and ComicInfo of one chapter. */
@@ -643,7 +691,7 @@ export class Library {
         try {
           folders =
             wanted ??
-            readdirSync(lib.path, { withFileTypes: true })
+            (await readdir(lib.path, { withFileTypes: true }))
               .filter((e) => e.isDirectory() && !SKIP_DIR.test(e.name))
               .map((e) => e.name);
         } catch (e) {
@@ -710,7 +758,7 @@ export class Library {
     const dir = join(lib.path, folder);
     let listing;
     try {
-      listing = readdirSync(dir, { withFileTypes: true });
+      listing = await readdir(dir, { withFileTypes: true });
     } catch {
       return null;
     }
@@ -719,12 +767,15 @@ export class Library {
     const loose: string[] = [];
     let cover: string | null = null;
     let hasSidecar = false;
-    for (const e of listing.sort((a, b) => naturalCompare(a.name, b.name))) {
+    const sorted = listing.sort((a, b) => naturalCompare(a.name, b.name));
+    for (let i = 0; i < sorted.length; i++) {
+      if (i > 0 && i % 64 === 0) await breather();
+      const e = sorted[i];
       if (e.name.startsWith('.') || e.name.endsWith('.part')) continue;
       const p = join(dir, e.name);
       let st: Stats;
       try {
-        st = statSync(p);
+        st = await stat(p);
       } catch {
         continue;
       }
@@ -732,7 +783,7 @@ export class Library {
         if (SKIP_DIR.test(e.name)) continue;
         let imgs: string[];
         try {
-          imgs = imagesOf(p);
+          imgs = await imagesOfAsync(p);
         } catch {
           continue;
         }
@@ -766,7 +817,7 @@ export class Library {
     let sidecar: Sidecar | null = null;
     if (hasSidecar) {
       try {
-        sidecar = JSON.parse(readFileSync(join(dir, SIDECAR), 'utf8')) as Sidecar;
+        sidecar = JSON.parse(await readFile(join(dir, SIDECAR), 'utf8')) as Sidecar;
         if (!sidecar || typeof sidecar !== 'object') sidecar = null;
       } catch {
         sidecar = null;
@@ -787,7 +838,7 @@ export class Library {
       const c = known.get(f.file);
       if (c && c.size === f.size && c.mtime === f.mtime && c.kind === f.kind) continue;
       try {
-        read.set(f.file, scanPages(dir, f));
+        read.set(f.file, await scanPagesAsync(dir, f));
       } catch (e) {
         read.set(f.file, e as Error);
       }
@@ -1215,6 +1266,24 @@ export class Library {
     return this.build().series;
   }
 
+  /** Every visible series' id straight from SQLite without rebuilding the full chapter cache (1.52.2). */
+  allSeriesIds(): number[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT s.id FROM lib_series s
+           WHERE s.gone_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM series_merge m
+               JOIN lib_series t ON t.id = m.into_id AND t.gone_at IS NULL
+               WHERE m.series_id = s.id
+             )
+           ORDER BY s.id`,
+        )
+        .all() as { id: number }[]
+    ).map((r) => r.id);
+  }
+
   seriesById(id: number): Series | null {
     return this.build().byId.get(id) ?? null;
   }
@@ -1587,6 +1656,73 @@ export class Library {
   }
 
   /**
+   * The first chapter of a series (for fallback covers when the folder has no cover image),
+   * querying only this series' chapters from SQLite when the full cache is cold (1.52.2).
+   */
+  private firstChapterId(seriesId: number): number | null {
+    const key = `${this.generation}:${this.meta?.version() ?? 0}`;
+    if (this.cache?.key === key) return this.cache.byId.get(seriesId)?.chapter_list[0]?.id ?? null;
+    if (this.base?.generation === this.generation) return this.base.series.find((x) => x.id === seriesId)?.chapters[0]?.id ?? null;
+    const liveSelf = this.db.prepare('SELECT 1 FROM lib_series WHERE id = ? AND gone_at IS NULL').get(seriesId);
+    if (!liveSelf) return null;
+    const mergedAway = this.db
+      .prepare(
+        `SELECT 1 FROM series_merge m
+         JOIN lib_series t ON t.id = m.into_id AND t.gone_at IS NULL
+         WHERE m.series_id = ?`,
+      )
+      .get(seriesId);
+    if (mergedAway) return null;
+    const mergedFrom = (
+      this.db
+        .prepare(
+          `SELECT m.series_id FROM series_merge m
+           JOIN lib_series s ON s.id = m.series_id AND s.gone_at IS NULL
+           WHERE m.into_id = ? ORDER BY m.series_id`,
+        )
+        .all(seriesId) as { series_id: number }[]
+    ).map((r) => r.series_id);
+    type Row = { id: number; series_id: number; file: string; number: number | null; title: string | null; published_at: string | null; side: number | null };
+    const ids = [seriesId, ...mergedFrom];
+    const chapsStmt = this.db.prepare(
+      `SELECT c.id, c.series_id, c.file, c.number, c.title, c.published_at, cs.side
+       FROM lib_chapters c
+       LEFT JOIN chapter_side cs ON cs.chapter_id = c.id
+       WHERE c.series_id = ? AND c.gone_at IS NULL`,
+    );
+    const rows: { id: number; number: number; title: string | null; label: string; published_at: string | null; file: string; aside?: boolean }[] = [];
+    const byHand = new Map<number, boolean>();
+    const have = new Set<string>();
+    for (const sid of ids) {
+      const batch: { key: string; item: (typeof rows)[number] }[] = [];
+      for (const c of chapsStmt.all(sid) as Row[]) {
+        const ck = Library.chapterKey(c);
+        if (sid !== seriesId && have.has(ck)) continue;
+        if (c.side !== null) byHand.set(c.id, !!c.side);
+        batch.push({
+          key: ck,
+          item: {
+            id: c.id,
+            number: c.number ?? 0,
+            title: c.title,
+            label: c.number !== null ? `Chapter ${formatNumber(c.number)}` : c.file.replace(/\.[a-z0-9]+$/i, ''),
+            published_at: c.published_at,
+            file: c.file,
+          },
+        });
+      }
+      for (const b of batch) {
+        have.add(b.key);
+        rows.push(b.item);
+      }
+    }
+    if (!rows.length) return null;
+    placeSideStories(rows, byHand);
+    rows.sort((a, b) => a.number - b.number || naturalCompare(a.file, b.file));
+    return rows[0].id;
+  }
+
+  /**
    * What names the cover without reading it (1.25.0): its file, or the first chapter's first page and that
    * chapter's file stamp. `key` changes when the cover does.
    */
@@ -1601,8 +1737,26 @@ export class Library {
         return null;
       }
     }
-    const first = this.seriesById(seriesId)?.chapter_list[0];
-    const row = first ? this.chapterRow(first.id) : null;
+    const first = this.firstChapterId(seriesId);
+    const row = first !== null ? this.chapterRow(first) : null;
+    const name = row ? (JSON.parse(row.pages) as [string][])[0]?.[0] : undefined;
+    return row && name ? { key: `cover:p${row.id}:${row.size}:${row.mtime}:${row.fingerprint}:${name}`, name } : null;
+  }
+
+  /** Async coverStamp(): stats folder cover via fs/promises or queries first chapter without rebuilding readBase() (1.52.2). */
+  async coverStampAsync(seriesId: number): Promise<{ key: string; name: string } | null> {
+    const f = this.seriesFiles(seriesId);
+    if (!f) return null;
+    if (f.cover) {
+      try {
+        const st = await stat(join(f.path, f.cover));
+        return { key: `cover:${join(f.path, f.cover)}:${st.size}:${Math.floor(st.mtimeMs)}`, name: f.cover };
+      } catch {
+        return null;
+      }
+    }
+    const first = this.firstChapterId(seriesId);
+    const row = first !== null ? this.chapterRow(first) : null;
     const name = row ? (JSON.parse(row.pages) as [string][])[0]?.[0] : undefined;
     return row && name ? { key: `cover:p${row.id}:${row.size}:${row.mtime}:${row.fingerprint}:${name}`, name } : null;
   }
@@ -1636,9 +1790,10 @@ export class Library {
     const name = (JSON.parse(row.pages) as [string][])[index]?.[0];
     if (!name) return null;
     if (row.kind === 'zip') {
-      const path = join(row.dir, row.file);
-      const e = withZip(path, (_fd, entries) => entries.find((x) => x.name === name));
-      return e ? { name, data: await readEntryAsync(path, e) } : null;
+      return await withZipAsync(join(row.dir, row.file), async (fh, entries) => {
+        const e = entries.find((x) => x.name === name);
+        return e ? { name, data: await readFromZipAsync(fh, e) } : null;
+      });
     }
     const base = row.kind === 'dir' ? join(row.dir, row.file) : row.dir;
     return { name, data: await readFile(join(base, name)) };
@@ -1655,8 +1810,28 @@ export class Library {
     const f = this.seriesFiles(seriesId);
     if (!f) return null;
     if (f.cover) return { path: join(f.path, f.cover), name: f.cover };
-    const first = this.seriesById(seriesId)?.chapter_list[0];
-    return first ? this.page(first.id, 0) : null;
+    const first = this.firstChapterId(seriesId);
+    return first !== null ? this.page(first, 0) : null;
+  }
+
+  /** Async cover bytes: reads folder cover via fs/promises or first chapter's page 0 via pageAsync, without rebuilding readBase() (1.52.2). */
+  async coverAsync(seriesId: number): Promise<{ name: string; data: Buffer } | null> {
+    const f = this.seriesFiles(seriesId);
+    if (!f) return null;
+    if (f.cover) {
+      try {
+        return { name: f.cover, data: await readFile(join(f.path, f.cover)) };
+      } catch {
+        return null;
+      }
+    }
+    const first = this.firstChapterId(seriesId);
+    if (first === null) return null;
+    try {
+      return await this.pageAsync(first, 0);
+    } catch {
+      return null;
+    }
   }
 
   /** Counts for the admin page. */

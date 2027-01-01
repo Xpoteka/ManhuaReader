@@ -464,6 +464,135 @@ describe('scanning', () => {
     assert.equal(s.app.library.busy, false);
   });
 
+  test('async scan yields inside large folders and preserves unchanged/changed/gone/sidecar/loose semantics (1.52.2)', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-async-scan-'));
+    // A single folder with > 64 chapters so intra-folder breather() fires during listing/stat
+    mkdirSync(join(lib, 'Long Run'));
+    for (let n = 1; n <= 75; n++) writeFileSync(join(lib, 'Long Run', `Chapter ${n}.cbz`), cbz(`lr-${n}`, 1));
+    writeJson(
+      join(lib, 'Long Run', 'manhua.json'),
+      sidecar({ title: 'Long Run', chapters: [{ file: 'Chapter 1.cbz', number: 1, title: 'Pilot' }] }),
+    );
+    mkdirSync(join(lib, 'Loose Art'));
+    writeFileSync(join(lib, 'Loose Art', '01.png'), png(80, 120, 'la1'));
+    writeFileSync(join(lib, 'Loose Art', '02.png'), png(80, 120, 'la2'));
+    mkdirSync(join(lib, 'Dir Chapters', 'Chapter 1'), { recursive: true });
+    writeFileSync(join(lib, 'Dir Chapters', 'Chapter 1', '01.png'), png(90, 110, 'dc1'));
+
+    r = await readerServer({ lib, legacyIds: false, scan: false });
+    let ticks = 0;
+    const scan1 = r.app.library.scan();
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        if (r!.app.library.busy) {
+          ticks++;
+          setImmediate(tick);
+        } else {
+          resolve();
+        }
+      };
+      setImmediate(tick);
+    });
+    const st1 = await scan1;
+    assert.ok(ticks >= 2, `expected multiple event-loop turns during async folder scan, got ${ticks}`);
+    assert.equal(st1.error, null);
+    assert.equal(st1.changed, 3);
+
+    // Unchanged re-scan detects 0 changes (signatures match) AND still yields during the single large folder's listing/stat pass
+    let unchangedTicks = 0;
+    const scan2 = r.app.library.scan([`${r.app.library.comicLibraries()[0].id}/Long Run`]);
+    await new Promise<void>((resolve) => {
+      const tick = () => {
+        if (r!.app.library.busy) {
+          unchangedTicks++;
+          setImmediate(tick);
+        } else {
+          resolve();
+        }
+      };
+      setImmediate(tick);
+    });
+    const st2 = await scan2;
+    assert.ok(unchangedTicks >= 2, `expected event-loop yields during unchanged single-folder stat loop, got ${unchangedTicks}`);
+    assert.equal(st2.error, null);
+    assert.equal(st2.changed, 0);
+
+    // Adding a chapter + removing a series updates only what changed
+    writeFileSync(join(lib, 'Long Run', 'Chapter 76.cbz'), cbz('lr-76', 2));
+    rmSync(join(lib, 'Loose Art'), { recursive: true });
+    const st3 = await r.app.library.scan();
+    assert.equal(st3.error, null);
+    assert.equal(st3.changed, 2);
+    const all = r.app.library.allSeries();
+    assert.deepEqual(titles(all), ['Dir Chapters', 'Long Run']);
+    const longRun = all.find((s) => s.title === 'Long Run')!;
+    assert.equal(longRun.chapter_list.length, 76);
+    assert.equal(longRun.chapter_list[0].title, 'Pilot');
+    assert.equal(longRun.chapter_list[75].pages, 2);
+  });
+
+  test('allSeriesIds(), coverStampAsync() and coverAsync() match sync cover helpers across folder, CBZ, dir, and missing covers (1.52.2)', async () => {
+    const lib = mkdtempSync(join(tmpdir(), 'mr-async-cover-'));
+    const coverBytes = png(120, 180, 'folder-cover');
+    mkdirSync(join(lib, 'With Cover'));
+    writeFileSync(join(lib, 'With Cover', 'cover.png'), coverBytes);
+    writeFileSync(join(lib, 'With Cover', 'Chapter 1.cbz'), cbz('wc1', 1));
+
+    const cbzFirstBytes = png(140, 200, 'cbz-first');
+    mkdirSync(join(lib, 'From CBZ'));
+    writeFileSync(join(lib, 'From CBZ', 'Chapter 2.cbz'), cbz('fc2', 1));
+    writeFileSync(join(lib, 'From CBZ', 'Chapter 1.cbz'), zip([{ name: '001.png', data: cbzFirstBytes }]));
+
+    const dirFirstBytes = png(130, 190, 'dir-first');
+    mkdirSync(join(lib, 'From Dir', 'Chapter 1'), { recursive: true });
+    writeFileSync(join(lib, 'From Dir', 'Chapter 1', '001.png'), dirFirstBytes);
+
+    mkdirSync(join(lib, 'Empty Sidecar'));
+    writeJson(join(lib, 'Empty Sidecar', 'manhua.json'), sidecar({ title: 'Empty Sidecar' }));
+
+    r = await readerServer({ lib, legacyIds: false });
+    const all = r.app.library.allSeries();
+    assert.deepEqual(
+      r.app.library.allSeriesIds().sort((a, b) => a - b),
+      all.map((s) => s.id).sort((a, b) => a - b),
+    );
+
+    const byTitle = new Map(all.map((s) => [s.title, s.id]));
+    const withCoverId = byTitle.get('With Cover')!;
+    const fromCbzId = byTitle.get('From CBZ')!;
+    const fromDirId = byTitle.get('From Dir')!;
+    const emptyId = byTitle.get('Empty Sidecar')!;
+
+    for (const id of [withCoverId, fromCbzId, fromDirId, emptyId]) {
+      assert.deepEqual(await r.app.library.coverStampAsync(id), r.app.library.coverStamp(id));
+    }
+
+    const gotFolder = await r.app.library.coverAsync(withCoverId);
+    assert.ok(gotFolder);
+    assert.equal(gotFolder.name, 'cover.png');
+    assert.deepEqual(gotFolder.data, coverBytes);
+
+    const gotCbz = await r.app.library.coverAsync(fromCbzId);
+    assert.ok(gotCbz);
+    assert.equal(gotCbz.name, '001.png');
+    assert.deepEqual(gotCbz.data, cbzFirstBytes);
+
+    const gotDir = await r.app.library.coverAsync(fromDirId);
+    assert.ok(gotDir);
+    assert.equal(gotDir.name, '001.png');
+    assert.deepEqual(gotDir.data, dirFirstBytes);
+
+    assert.equal(await r.app.library.coverStampAsync(emptyId), null);
+    assert.equal(await r.app.library.coverAsync(emptyId), null);
+    assert.equal(await r.app.library.coverStampAsync(999999), null);
+    assert.equal(await r.app.library.coverAsync(999999), null);
+
+    // Deleted cover file returns null instead of throwing
+    rmSync(join(lib, 'With Cover', 'cover.png'));
+    assert.equal(await r.app.library.coverStampAsync(withCoverId), null);
+    assert.equal(await r.app.library.coverAsync(withCoverId), null);
+  });
+
   test('the download webhook scans the folder it names', async () => {
     r = await readerServer();
     const { admin } = await twoUsers(r);

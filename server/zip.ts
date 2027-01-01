@@ -51,33 +51,14 @@ function num64(buf: Buffer, at: number): number {
   return Number(v);
 }
 
-/** Every entry of the ZIP file open as `fd`. */
-export function listEntries(fd: number): ZipEntry[] {
-  const size = fstatSync(fd).size;
-  if (size < 22) throw new ZipError('Not a ZIP file');
-  const tailLen = Math.min(size, 22 + 65_535 + 20);
-  const tail = readAt(fd, size - tailLen, tailLen);
-  let at = -1;
+function findEocd(tail: Buffer): number {
   for (let i = tail.length - 22; i >= 0; i--) {
-    if (tail.readUInt32LE(i) === EOCD) {
-      at = i;
-      break;
-    }
+    if (tail.readUInt32LE(i) === EOCD) return i;
   }
-  if (at < 0) throw new ZipError('Not a ZIP file (no end of central directory)');
-  let count = tail.readUInt16LE(at + 10);
-  let cdSize = tail.readUInt32LE(at + 12);
-  let cdOffset = tail.readUInt32LE(at + 16);
-  if ((count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) && at >= 20 && tail.readUInt32LE(at - 20) === EOCD64_LOCATOR) {
-    const eocd64At = num64(tail, at - 20 + 8);
-    const e = readAt(fd, eocd64At, 56);
-    if (e.readUInt32LE(0) !== EOCD64) throw new ZipError('Broken ZIP64 directory');
-    count = num64(e, 32);
-    cdSize = num64(e, 40);
-    cdOffset = num64(e, 48);
-  }
-  if (cdOffset + cdSize > size) throw new ZipError('Broken ZIP directory');
-  const cd = readAt(fd, cdOffset, cdSize);
+  return -1;
+}
+
+function parseCentralDirectory(cd: Buffer, count: number, size: number): ZipEntry[] {
   const out: ZipEntry[] = [];
   let p = 0;
   for (let i = 0; i < count && p + 46 <= cd.length; i++) {
@@ -118,6 +99,54 @@ export function listEntries(fd: number): ZipEntry[] {
     p = end + commentLen;
   }
   return out;
+}
+
+/** Every entry of the ZIP file open as `fd`. */
+export function listEntries(fd: number): ZipEntry[] {
+  const size = fstatSync(fd).size;
+  if (size < 22) throw new ZipError('Not a ZIP file');
+  const tailLen = Math.min(size, 22 + 65_535 + 20);
+  const tail = readAt(fd, size - tailLen, tailLen);
+  const at = findEocd(tail);
+  if (at < 0) throw new ZipError('Not a ZIP file (no end of central directory)');
+  let count = tail.readUInt16LE(at + 10);
+  let cdSize = tail.readUInt32LE(at + 12);
+  let cdOffset = tail.readUInt32LE(at + 16);
+  if ((count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) && at >= 20 && tail.readUInt32LE(at - 20) === EOCD64_LOCATOR) {
+    const eocd64At = num64(tail, at - 20 + 8);
+    const e = readAt(fd, eocd64At, 56);
+    if (e.readUInt32LE(0) !== EOCD64) throw new ZipError('Broken ZIP64 directory');
+    count = num64(e, 32);
+    cdSize = num64(e, 40);
+    cdOffset = num64(e, 48);
+  }
+  if (cdOffset + cdSize > size) throw new ZipError('Broken ZIP directory');
+  const cd = readAt(fd, cdOffset, cdSize);
+  return parseCentralDirectory(cd, count, size);
+}
+
+/** Every entry of the ZIP file open as `fh`, read off the event loop (1.52.2). */
+export async function listEntriesAsync(fh: FileHandle): Promise<ZipEntry[]> {
+  const size = (await fh.stat()).size;
+  if (size < 22) throw new ZipError('Not a ZIP file');
+  const tailLen = Math.min(size, 22 + 65_535 + 20);
+  const tail = await readAtAsync(fh, size - tailLen, tailLen);
+  const at = findEocd(tail);
+  if (at < 0) throw new ZipError('Not a ZIP file (no end of central directory)');
+  let count = tail.readUInt16LE(at + 10);
+  let cdSize = tail.readUInt32LE(at + 12);
+  let cdOffset = tail.readUInt32LE(at + 16);
+  if ((count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) && at >= 20 && tail.readUInt32LE(at - 20) === EOCD64_LOCATOR) {
+    const eocd64At = num64(tail, at - 20 + 8);
+    const e = await readAtAsync(fh, eocd64At, 56);
+    if (e.readUInt32LE(0) !== EOCD64) throw new ZipError('Broken ZIP64 directory');
+    count = num64(e, 32);
+    cdSize = num64(e, 40);
+    cdOffset = num64(e, 48);
+  }
+  if (cdOffset + cdSize > size) throw new ZipError('Broken ZIP directory');
+  const cd = await readAtAsync(fh, cdOffset, cdSize);
+  return parseCentralDirectory(cd, count, size);
 }
 
 /** Where an entry's bytes start, after its local header; throws when the header is broken or the entry too big. */
@@ -169,23 +198,28 @@ async function readAtAsync(fh: FileHandle, position: number, length: number): Pr
   return done === length ? buf : buf.subarray(0, done);
 }
 
+/** One entry's bytes from an already-open ZIP handle, read and unpacked off the event loop (1.52.2). */
+export async function readFromZipAsync(fh: FileHandle, entry: ZipEntry): Promise<Buffer> {
+  const max = MAX_ENTRY_BYTES.value;
+  const start = dataStart(await readAtAsync(fh, entry.offset, 30), entry, max);
+  if (entry.method === 0) return await readAtAsync(fh, start, entry.size);
+  const raw = await readAtAsync(fh, start, entry.compressedSize);
+  try {
+    return await inflateRawAsync(raw, { maxOutputLength: max });
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new ZipError(`ZIP entry ${entry.name} is too big`);
+    throw e;
+  }
+}
+
 /**
  * One entry's bytes, read and unpacked without holding the server up (pages: 1.34.0). The entry comes
  * from listEntries() of the same file.
  */
 export async function readEntryAsync(path: string, entry: ZipEntry): Promise<Buffer> {
-  const max = MAX_ENTRY_BYTES.value;
   const fh = await open(path, 'r');
   try {
-    const start = dataStart(await readAtAsync(fh, entry.offset, 30), entry, max);
-    if (entry.method === 0) return await readAtAsync(fh, start, entry.size);
-    const raw = await readAtAsync(fh, start, entry.compressedSize);
-    try {
-      return await inflateRawAsync(raw, { maxOutputLength: max });
-    } catch (e) {
-      if ((e as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') throw new ZipError(`ZIP entry ${entry.name} is too big`);
-      throw e;
-    }
+    return await readFromZipAsync(fh, entry);
   } finally {
     await fh.close();
   }
@@ -198,5 +232,15 @@ export function withZip<T>(path: string, fn: (fd: number, entries: ZipEntry[]) =
     return fn(fd, listEntries(fd));
   } finally {
     closeSync(fd);
+  }
+}
+
+/** Opens a ZIP file off the event loop, calls `fn` with its handle and entries, and closes it (1.52.2). */
+export async function withZipAsync<T>(path: string, fn: (fh: FileHandle, entries: ZipEntry[]) => Promise<T> | T): Promise<T> {
+  const fh = await open(path, 'r');
+  try {
+    return await fn(fh, await listEntriesAsync(fh));
+  } finally {
+    await fh.close();
   }
 }

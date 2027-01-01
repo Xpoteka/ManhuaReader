@@ -470,17 +470,27 @@ export function requestRoutes(router: Router, deps: RequestDeps): { searches: Bo
     const end = ctx.url.searchParams.get('end') ?? new Date(today.getTime() + 28 * 86_400_000).toISOString().slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}/.test(start) || !/^\d{4}-\d{2}-\d{2}/.test(end)) throw new HttpError(400, 'start and end are dates (YYYY-MM-DD)');
     const fresh = ctx.url.searchParams.get('fresh') === '1';
-    const cal = (await scraper.calendar(start, end, fresh)) as {
-      entries?: Record<string, unknown>[];
-      watch?: Record<string, unknown>[];
-      start?: string;
-      end?: string;
-      now?: string;
+    const slim = ctx.url.searchParams.get('slim') === '1';
+    const until = slim ? ctx.url.searchParams.get('until') : null;
+    if (until !== null && !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new HttpError(400, 'until is a date (YYYY-MM-DD)');
+    const raw = await scraper.calendar(start, end, fresh);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { connected: true, start, end, now: nowIso(), entries: [], watch: [], ...(slim ? { more: false } : {}) };
+    }
+    const cal = raw as {
+      entries?: unknown;
+      watch?: unknown;
+      start?: unknown;
+      end?: unknown;
+      now?: unknown;
     };
+    const entries = Array.isArray(cal.entries) ? (cal.entries as Record<string, unknown>[]) : [];
+    const watch = Array.isArray(cal.watch) ? (cal.watch as Record<string, unknown>[]) : [];
     const byScraper = library.scraperIds();
     const hide = hides(ctx.user);
-    const link = (list: Record<string, unknown>[] | undefined) =>
-      (list ?? []).flatMap((e) => {
+    const link = (list: Record<string, unknown>[]) =>
+      list.flatMap((e) => {
+        if (!e || typeof e !== 'object') return [];
         const sid = typeof e.series_id === 'number' ? (byScraper.get(e.series_id) ?? null) : null;
         const s = sid !== null ? library.seriesById(sid) : null;
         if (hide && (!s || s.adult)) return [];
@@ -489,19 +499,25 @@ export function requestRoutes(router: Router, deps: RequestDeps): { searches: Bo
         return [{ ...rest, scraper_series_id: scraperId, series_id: s?.id ?? null, cover: s ? s.cover : null }];
       });
     revalidate(ctx.res);
-    const whole = { connected: true, start: cal.start ?? start, end: cal.end ?? end, now: cal.now ?? nowIso() };
-    if (ctx.url.searchParams.get('slim') !== '1') return { ...whole, entries: link(cal.entries), watch: link(cal.watch) };
+    const whole = {
+      connected: true,
+      start: typeof cal.start === 'string' ? cal.start : start,
+      end: typeof cal.end === 'string' ? cal.end : end,
+      now: typeof cal.now === 'string' ? cal.now : nowIso(),
+    };
+    if (!slim) return { ...whole, entries: link(entries), watch: link(watch) };
     // 1.46.0: only what the agenda draws (what came out is in /api/releases), its first weeks first
-    const until = ctx.url.searchParams.get('until');
-    if (until !== null && !/^\d{4}-\d{2}-\d{2}$/.test(until)) throw new HttpError(400, 'until is a date (YYYY-MM-DD)');
-    const due = (cal.entries ?? []).filter((e) => e.kind === 'known' || e.kind === 'estimate');
+    const due = entries.filter((e) => e && typeof e === 'object' && (e.kind === 'known' || e.kind === 'estimate'));
     const near = until === null ? due : due.filter((e) => String(e.at ?? '').slice(0, 10) <= until);
     const pick = (list: Record<string, unknown>[], keys: readonly string[]) =>
       link(list).map((e) => Object.fromEntries(keys.flatMap((k) => (e[k as keyof typeof e] === undefined || e[k as keyof typeof e] === null ? [] : [[k, e[k as keyof typeof e]]]))));
     return {
       ...whole,
       entries: pick(near, ['title', 'kind', 'at', 'status', 'numbers', 'confidence', 'due', 'series_id', 'scraper_series_id', 'cover']),
-      watch: pick((cal.watch ?? []).filter((w) => w.status === 'delayed' || w.status === 'hiatus'), ['title', 'status', 'series_id', 'scraper_series_id', 'cover', 'overdue_days', 'last_release_at', 'next_chapter']),
+      watch: pick(
+        watch.filter((w) => w && typeof w === 'object' && (w.status === 'delayed' || w.status === 'hiatus')),
+        ['title', 'status', 'series_id', 'scraper_series_id', 'cover', 'overdue_days', 'last_release_at', 'next_chapter'],
+      ),
       more: near.length < due.length,
     };
   });
